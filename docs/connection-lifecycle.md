@@ -5,7 +5,7 @@ belongs to the server runtime; shared plugin bundles must not import Node file
 system APIs. MCP, the plugin host connection and Reviewer cancellation use the
 same parser. Wildcard bind addresses connect through loopback.
 
-HTTP and stdio use `shared/request-scheduler.mjs`. Business calls have four
+HTTP is the only Workbench MCP transport and uses `shared/request-scheduler.mjs`. Business calls have four
 active slots and sixteen queued slots. Discovery uses a separate bounded lane.
 A request deadline includes queue time. Cancellation responds once, and an active
 slot is retained until the handler and its owned cleanup settle. An expired queued

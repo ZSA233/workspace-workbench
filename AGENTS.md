@@ -25,7 +25,7 @@ Neither `running` nor `full-access` proves planning/execution state. Recheck hos
 mode at execution boundaries; never reset a reused worker to its initial mode or
 redeliver an uncertain handoff automatically.
 
-Keep one maintained production implementation and one Workbench MCP entry per
+Keep one maintained production implementation and one HTTP Workbench MCP entry per
 native session, supplied by the installed plugin. Upgrades must migrate and replace
 owned legacy entries instead of keeping parallel copies or version-specific paths.
 Verify existing sessions use the current implementation after updates. Migration

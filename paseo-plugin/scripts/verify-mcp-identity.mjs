@@ -10,8 +10,11 @@ export async function verifyMcpIdentity({client,root,configs,wait,report,reload}
   const plugin='workspace-workbench-paseo', config=configs[0], directory=dirname(config);
   const saved=JSON.parse(readFileSync(config,'utf8'));
   const legacyPath=join(directory,'.codex','config.toml');
+  // A retired package identity is enough for migration; no stdio server exists.
+  const legacyPackage=join(root,'retired-stdio-package');mkdirSync(legacyPackage,{recursive:true});
+  writeFileSync(join(legacyPackage,'package.json'),JSON.stringify({name:plugin,version:'0.10.6'}));
   mkdirSync(dirname(legacyPath),{recursive:true});
-  writeFileSync(legacyPath,`# Preserve user settings\nmodel = "fixture-model"\n[mcp_servers.workspace_workbench]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(join(import.meta.dirname,'..','mcp.mjs'))}]\n[mcp_servers.workspace_workbench.env]\nWORKBENCH_PROJECT_CONFIG = ${JSON.stringify(config)}\n`);
+  writeFileSync(legacyPath,`# Preserve user settings\nmodel = "fixture-model"\n[mcp_servers.workspace_workbench]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(join(legacyPackage,'mcp.mjs'))}]\n[mcp_servers.workspace_workbench.env]\nWORKBENCH_PROJECT_CONFIG = ${JSON.stringify(config)}\n`);
   const configured=value=>writeFileSync(config,JSON.stringify(value));
   const identity=agentId=>client.invokePluginRpc(plugin,'workspace.workbench.agent_context',{projectConfig:config,agentId});
   const agent=async id=>(await client.fetchAgent({agentId:id})).agent;

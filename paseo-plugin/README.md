@@ -197,12 +197,12 @@ handoff 的 `requestId`，不能用 `workspaceId` 单独代替；需要执行 Ag
 `operationId` 查询。恢复同一次创建时沿用原请求 ID 和原参数。
 
 项目关联 Workbench 后，Paseo 交互式会话默认自动获得项目上下文和独立的 MCP 身份，无需配置
-`agent.provider`、桥接脚本或 Token。它使用插件级共享 HTTP MCP 网关，不会为每个
-会话创建独立的 `mcp.mjs` 进程。需要关闭自动注入时，在 `agent.bridge` 中显式设置
+`agent.provider`、桥接脚本或 Token。Workbench 只提供插件级共享 HTTP MCP 网关，
+不再提供 stdio MCP 入口。需要关闭自动注入时，在 `agent.bridge` 中显式设置
 `autoInject: false`。Worker 和 Reviewer 也复用同一个网关，只通过会话角色限制工具范围。
 同一原生会话只保留一套 Workbench 工具。旧项目 `.codex/config.toml` 中能确认属于本项目的
 Workbench stdio 配置会备份后停用，其他服务和注释保留；不要再手工添加第二个兼容入口。
-独立外部客户端仍可使用 stdio 协议，但不能与原生会话入口并行注册。备份与迁移规则见
+外部客户端同样使用 HTTP；发布包不再包含 stdio 启动脚本或分发器。备份与迁移规则见
 [MCP 会话入口维护](../docs/design/mcp-session-ownership.md)。
 支持会话打开时注入 MCP 的宿主还会在恢复已有会话时补齐缺失身份。插件更新后继续同一会话，
 宿主在下一轮开始前自动更新运行连接，保留会话 ID、历史和模式；不会打断正在执行的一轮。
@@ -215,7 +215,8 @@ Workbench stdio 配置会备份后停用，其他服务和注释保留；不要�
 MCP 注入不等待后端就绪，以免暂时故障阻止宿主创建会话，实际调用分别检查连接和身份。
 `workbench_connection_status` 可在没有项目上下文时查看这三个连接阶段，并单独标明请求是否
 携带项目及会话 Token，并核验 token 对应的精确项目／会话身份；连接正常不代表身份已验证。缺少身份时不会派发备注写入，也不会误报为
-可通过反复检查连接解决。历史 stdio 会话仍由宿主自行管理。
+可通过反复检查连接解决。旧版本已经启动的 stdio 进程需要随原会话正常重开退出；
+停用旧配置不会中断正在执行的一轮。
 
 出现连接、刷新或 Android 入口异常时，可以调用只读诊断接口
 `workspace.workbench.diagnostics`（或轻量的 `workspace.workbench.mcp.status`），也可以在插件状态目录查看最近的脱敏 JSONL 事件。诊断会显示插件

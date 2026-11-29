@@ -48,7 +48,7 @@ const probe = netServer(); await new Promise(r => probe.listen(0, '127.0.0.1', r
 const port = probe.address().port; await new Promise(r => probe.close(r));
 if (projectConfig) {
   const config = JSON.parse(await readFile(projectConfig, 'utf8'));
-  config.agent = { provider: 'paseo', bridge: { script: resolve('paseo-plugin/mcp.mjs'), endpoint: `127.0.0.1:${port}` } };
+  config.agent = { provider: 'paseo' };
   config.review = { mode: 'manual', reviewerTarget: 'independent', autoFix: false };
   await writeFile(projectConfig, JSON.stringify(config));
 }

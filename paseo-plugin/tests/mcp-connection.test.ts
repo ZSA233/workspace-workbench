@@ -4,6 +4,14 @@ import test from 'node:test';
 import { withMcpConnection } from '../shared/mcp-connection.mjs';
 const never = () => new Promise(() => {});
 const budgets = () => ({ connectMs: 20, deadline: Date.now() + 80, closeMs: 20 });
+test('100 disposable lifecycles retain no pending SDK connections', async () => {
+  let live = 0, destroyed = 0;
+  for (let n = 0; n < 100; n++) {
+    await withMcpConnection({ connect: async () => { live++; }, close: async () => {} }, async () => n,
+      { forceClose: () => { live--; destroyed++; } });
+  }
+  assert.equal(live, 0); assert.equal(destroyed, 100);
+});
 test('stalled handshake is bounded, closed and never dispatches an RPC', async () => {
   let closed = 0, dispatched = 0;
   await assert.rejects(withMcpConnection({ connect: never, close: async () => { closed++; } }, () => { dispatched++; }, budgets()), /not_dispatched:connect_timeout/);

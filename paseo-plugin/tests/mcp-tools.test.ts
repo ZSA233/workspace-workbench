@@ -1,22 +1,63 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after, before } from "node:test";
 
-// A test launched from an execution/reviewer session must not inherit that
-// session's MCP role. Each case explicitly selects its own role below.
-const mcpEnv = { ...process.env };
-delete mcpEnv.WORKBENCH_REVIEW_ONLY;
-delete mcpEnv.WORKBENCH_EXECUTION_REPORT_ONLY;
-
-test("MCP exposes only the public Workbench tool names with compact schemas", () => {
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../mcp.mjs", import.meta.url))], {
-    encoding: "utf8",
-    env: mcpEnv,
-    input: '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n',
+const home = mkdtempSync(join(tmpdir(), 'workbench-http-tools-'));
+const key = randomUUID();
+let child: ChildProcess;
+let url: string;
+before(async () => {
+  const env = { ...process.env };
+  // HTTP headers select each case's role, independently of the invoking Agent.
+  for (const name of ['WORKBENCH_ROLE', 'WORKBENCH_REVIEW_ONLY', 'WORKBENCH_EXECUTION_REPORT_ONLY', 'WORKBENCH_EXECUTION_REPORT']) delete env[name];
+  child = spawn(process.execPath, [fileURLToPath(new URL('../mcp-gateway.mjs', import.meta.url))], {
+    env: { ...env, PASEO_HOME: home, WORKBENCH_GATEWAY_PARENT_PID: String(process.pid),
+      WORKBENCH_GATEWAY_PORT: '0', WORKBENCH_GATEWAY_KEY: key, WORKBENCH_DIAGNOSTICS_ROOT: home },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  assert.equal(result.status, 0, result.stderr);
-  const response = JSON.parse(result.stdout.trim()) as { result: { tools: Array<{ name: string; description: string; inputSchema: { required: string[]; properties: Record<string, { description?: string }> } }> } };
+  let errors = '';
+  child.stderr!.on('data', chunk => { errors = (errors + String(chunk)).slice(-8000); });
+  const port = await new Promise<number>((resolve, reject) => {
+    let buffer = '';
+    const timer = setTimeout(() => reject(Error('HTTP MCP start timeout: ' + errors)), 5000);
+    child.stdout!.on('data', chunk => {
+      buffer += String(chunk);
+      for (;;) {
+        const end = buffer.indexOf('\n'); if (end < 0) break;
+        const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+        const event = JSON.parse(line);
+        if (event.event === 'ready') { clearTimeout(timer); resolve(event.port); }
+      }
+    });
+    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('exit', code => { clearTimeout(timer); reject(Error(`HTTP MCP exited: ${code}: ${errors}`)); });
+  });
+  url = `http://127.0.0.1:${port}/mcp`;
+});
+after(async () => {
+  if (child && child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited; }
+  rmSync(home, { recursive: true, force: true });
+});
+async function mcp(method: string, role = 'interactive', params = {}) {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json',
+      'X-Workbench-Gateway-Key': key, 'X-Workbench-Role': role },
+      body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }), signal: controller.signal });
+    assert.equal(response.status, 200);
+    const result = await response.json(); assert.equal(result.error, undefined);
+    return result;
+  } finally { clearTimeout(timer); }
+}
+
+test("HTTP MCP exposes only the public Workbench tool names with compact schemas", async () => {
+  const response = await mcp('tools/list') as { result: { tools: Array<{ name: string; description: string; inputSchema: { required: string[]; properties: Record<string, { description?: string }> } }> } };
   assert.ok(JSON.stringify(response.result.tools).length < 36_000, 'review tool-catalog growth instead of silently expanding every session');
   assert.deepEqual(response.result.tools.map((tool) => tool.name), [
     "workbench_change_notes_read", "workbench_change_notes_write",
@@ -73,40 +114,26 @@ test("MCP exposes only the public Workbench tool names with compact schemas", ()
   }
 });
 
-test("review and execution MCP processes expose only their role tools", () => {
-  const input = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n';
-  const reviewer = spawnSync(process.execPath, [fileURLToPath(new URL("../mcp.mjs", import.meta.url))], { encoding: "utf8", input, env: { ...mcpEnv, WORKBENCH_REVIEW_ONLY: "1" } });
-  assert.equal(reviewer.status, 0, reviewer.stderr);
-  assert.deepEqual(JSON.parse(reviewer.stdout.trim()).result.tools.map((tool: { name: string }) => tool.name), ["workbench_reviewer_read", "workbench_reviewer_result", "workbench_handoff_read", "workbench_handoff_search", "workbench_handoff_asset", "workbench_connection_status"]);
-  const execution = spawnSync(process.execPath, [fileURLToPath(new URL("../mcp.mjs", import.meta.url))], { encoding: "utf8", input, env: { ...mcpEnv, WORKBENCH_EXECUTION_REPORT_ONLY: "1" } });
-  assert.equal(execution.status, 0, execution.stderr);
-  assert.deepEqual(JSON.parse(execution.stdout.trim()).result.tools.map((tool: { name: string }) => tool.name), ["workbench_execution_report", "workbench_handoff_read", "workbench_handoff_search", "workbench_handoff_asset", "workbench_change_notes_read", "workbench_change_notes_write", "workbench_connection_status"]);
+test("HTTP review and execution connections expose only their role tools", async () => {
+  const reviewer = await mcp('tools/list', 'reviewer');
+  assert.deepEqual(reviewer.result.tools.map((tool: { name: string }) => tool.name), ["workbench_reviewer_read", "workbench_reviewer_result", "workbench_handoff_read", "workbench_handoff_search", "workbench_handoff_asset", "workbench_connection_status"]);
+  const execution = await mcp('tools/list', 'execution-report');
+  assert.deepEqual(execution.result.tools.map((tool: { name: string }) => tool.name), ["workbench_execution_report", "workbench_handoff_read", "workbench_handoff_search", "workbench_handoff_asset", "workbench_change_notes_read", "workbench_change_notes_write", "workbench_connection_status"]);
 });
 
-test("independent execution MCP keeps public tools and completion reporting", () => {
-  const input = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n';
-  const worker = spawnSync(process.execPath, [fileURLToPath(new URL("../mcp.mjs", import.meta.url))], {
-    encoding: "utf8",
-    input,
-    env: { ...mcpEnv, WORKBENCH_EXECUTION_REPORT: "1" },
-  });
-  assert.equal(worker.status, 0, worker.stderr);
-  const names = JSON.parse(worker.stdout.trim()).result.tools.map((tool: { name: string }) => tool.name);
+test("independent HTTP execution keeps public tools and completion reporting", async () => {
+  const worker = await mcp('tools/list', 'worker');
+  const names = worker.result.tools.map((tool: { name: string }) => tool.name);
   assert.ok(names.includes("workbench_workspace_submit"));
   assert.ok(names.includes("workbench_execution_report"));
   assert.equal(names.includes("workbench_reviewer_result"), false);
 });
 
-test("MCP initialization gives coordinator guidance only to interactive sessions", () => {
-  for (const role of ["interactive", "WORKBENCH_REVIEW_ONLY", "WORKBENCH_EXECUTION_REPORT_ONLY"]) {
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL("../mcp.mjs", import.meta.url))], {
-      encoding: "utf8", timeout: 10_000,
-      env: { ...mcpEnv, ...(role === "interactive" ? {} : { [role]: "1" }) },
-      input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\n",
-    });
-    assert.equal(result.status, 0, result.stderr);
-    const response = JSON.parse(result.stdout.trim()).result;
+test("HTTP initialization gives coordinator guidance only to interactive sessions", async () => {
+  for (const role of ["interactive", "reviewer", "execution-report"]) {
+    const response = (await mcp('initialize', role, { protocolVersion: "2024-11-05" })).result;
     assert.equal(response.protocolVersion, "2024-11-05");
+    assert.equal(response._meta.workbench.transport, 'http');
     if (role === "interactive") assert.match(response.instructions, /end this turn/);
     else assert.equal(response.instructions, undefined);
   }

@@ -129,7 +129,7 @@ writeFileSync(
 );
 for (const config of configs) {
   const value = JSON.parse(readFileSync(config, "utf8"));
-  value.agent = { provider: "paseo", bridge: { script: join(plugin, "mcp.mjs"), endpoint: `127.0.0.1:${port}` } };
+  value.agent = { provider: "paseo" };
   value.review = { mode: "manual", reviewerTarget: "independent", autoFix: false };
   writeFileSync(config, JSON.stringify(value));
 }

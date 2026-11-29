@@ -5,9 +5,9 @@ Agent 编排是可选能力。它由项目配置开启，并继续使用 Paseo �
 ## Bridge 工作方式
 
 Paseo 创建新的主控 Agent 时，插件 hook 会根据 Agent 的工作目录匹配已登记的 Workbench
-项目。如果项目配置了 Paseo bridge，hook 只会注入本地 `mcp.mjs` 进程和项目身份。
-它不会修改 Agent 的 `systemPrompt`、Plan 状态、权限模式或用户提示。这个进程由 Paseo
-为 Agent 启动，不需要用户另外执行创建子 Agent 的脚本。
+项目。hook 注入插件共享 HTTP MCP 网关的连接和独立会话身份，不再启动 stdio MCP 进程。
+它不会修改 Agent 的 `systemPrompt`、Plan 状态、权限模式或用户提示。不需要用户另外
+执行创建子 Agent 的脚本。
 
 Bridge 只暴露以下公开工具：
 
@@ -27,7 +27,7 @@ workbench_review_stop
 workbench_review_resume
 ```
 
-这些工具和面板使用同一个 Workbench 编排器。新建的主控 Agent 会常驻加载这个 bridge，
+这些工具和面板使用同一个 Workbench 编排器。主控 Agent 通过同一个 HTTP 入口按需发现工具，
 工具 schema 和说明保持精简，也不会暴露项目专属仓库名。流程约束由服务端状态机和每次
 handoff 的结构化结果执行；不会通过全局系统提示词教会话记住 Workbench 流程。
 

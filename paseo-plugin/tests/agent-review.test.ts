@@ -34,6 +34,7 @@ import type { AgentContext } from "../server/agent-provider.ts";
 import { digest, readState, writeState, writeReviewState, readReviewState } from "../server/orchestration-state.ts";
 import { handleSessionOperation } from "../server/session-tools.ts";
 import { sessionOperation } from "../shared/session-tools.ts";
+import { ReviewDispatch } from "../server/review/dispatch.ts";
 
 type Harness = {
   root: string;
@@ -71,7 +72,7 @@ function harness(): Harness {
     stateRoot: join(root, "state"),
     workspaceRoot: join(root, "state", "workspaces"),
     repositories: [{ id: "fixture", path: ".", enabled: true }],
-    agent: { provider: "paseo", bridge: { script: "mcp.mjs", endpoint: "127.0.0.1:6789" } },
+    agent: { provider: "paseo", bridge: { endpoint: "127.0.0.1:1" } },
   }));
   const sent: string[] = [];
   const reviewerSent: string[] = [];
@@ -886,7 +887,7 @@ test("active review start is idempotent and a later request creates a separate h
   });
 });
 
-test("stop stays in stopping when host cancellation is unavailable instead of pretending it succeeded", async () => {
+test("stop without a retired MCP script stays in stopping when host cancellation is unavailable", async () => {
   const fixture = harness();
   await withFixture(fixture, async () => {
     const session = await startReview({ projectConfig: fixture.config, workspaceId: "managed-fixture", executionAgentId: "execution-fixture" }, fixture.context);

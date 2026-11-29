@@ -326,7 +326,6 @@ export class McpGatewayManager {
       pluginGeneration: this.pluginGeneration,
       transport: "http",
       scope: "plugin-generation",
-      legacyStdio: "external-session-owned",
       pid: entry?.child.pid || null,
       parentPid: process.pid,
       port: entry?.port || readState().port || null,
@@ -401,4 +400,4 @@ export async function mcpGatewayConfig(projectConfig: string, token: string, rol
   };
   return activeGateway.configForRequest(projectConfig, token, role, workspaceId, options);
 }
-export function mcpGatewayStatus(): ReturnType<McpGatewayManager["status"]> { return activeGateway?.status() || { state: "uninitialized", pluginGeneration: "uninitialized", transport: "http", scope: "plugin-generation", legacyStdio: "external-session-owned", pid: null, parentPid: process.pid, port: null, generation: null, startedAt: null, activeLeases: 0, restartCount: 0, cleanupFailures: 0, lastSuccessAt: null, readiness: { stage: "uninitialized", failures: 0 }, diagnostics: { file: "", dropped: 0 } }; }
+export function mcpGatewayStatus(): ReturnType<McpGatewayManager["status"]> { return activeGateway?.status() || { state: "uninitialized", pluginGeneration: "uninitialized", transport: "http", scope: "plugin-generation", pid: null, parentPid: process.pid, port: null, generation: null, startedAt: null, activeLeases: 0, restartCount: 0, cleanupFailures: 0, lastSuccessAt: null, readiness: { stage: "uninitialized", failures: 0 }, diagnostics: { file: "", dropped: 0 } }; }

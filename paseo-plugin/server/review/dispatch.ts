@@ -1,7 +1,6 @@
 import type { PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { nativeWebSocketFactory } from "@getpaseo/client/internal/daemon-client-websocket-transport";
-import { dirname, resolve } from "node:path";
 import { reviewResultSchema, type ReviewLocale, type ReviewSession } from "../../shared/agent-review.ts";
 import { formatCopyFrom, getWorkbenchCopy } from "../../shared/copy.ts";
 import { normalizePaseoEndpoint } from "../../shared/paseo-endpoint.mjs";
@@ -57,22 +56,16 @@ export class ReviewDispatch {
             throw new Error(`reviewer_model_unavailable:${requested}`);
         return { model: found.id, models };
     }
-    bridgeEndpoint(configPath: string): {
-        endpoint: string;
-        script: string;
-    } {
+    cancellationEndpoint(): string {
         const config = this.deps.settings.projectConfigRaw();
         const bridge = config.agent && typeof config.agent === "object" && !Array.isArray(config.agent) ? (config.agent as Record<string, unknown>).bridge : null;
-        if (!bridge || typeof bridge !== "object" || Array.isArray(bridge))
-            throw new Error("reviewer_bridge_unavailable");
-        const script = (bridge as Record<string, unknown>).script;
-        const configured = (bridge as Record<string, unknown>).endpoint;
-        if (typeof script !== "string" || !script.trim() || typeof configured !== "string" || !configured.trim())
-            throw new Error("reviewer_bridge_unavailable");
-        const endpoint = configured === 'auto' ? localPaseoEndpoint() : normalizePaseoEndpoint(configured);
+        const configured = bridge && typeof bridge === "object" && !Array.isArray(bridge) ? (bridge as Record<string, unknown>).endpoint : undefined;
+        if (configured !== undefined && (typeof configured !== "string" || !configured.trim()))
+            throw new Error("cancel_unavailable");
+        const endpoint = configured === undefined || configured === 'auto' ? localPaseoEndpoint() : normalizePaseoEndpoint(configured as string);
         if (!endpoint)
-            throw new Error("reviewer_bridge_endpoint_unavailable");
-        return { endpoint, script: resolve(dirname(configPath), script) };
+            throw new Error("cancel_unavailable");
+        return endpoint;
     }
     reviewMcpEnvironment(session: ReviewSession, reviewerAgentId: string, token: string): Record<string, string> {
         return {
@@ -445,9 +438,8 @@ export class ReviewDispatch {
         const project = this.deps.projects.currentProject();
         if (!project)
             throw new Error("cancel_unavailable");
-        const bridge = this.bridgeEndpoint(project.configPath);
         const client = new DaemonClient({
-            url: bridge.endpoint,
+            url: this.cancellationEndpoint(),
             clientId: `workspace-workbench-review-cancel-${this.deps.identity.randomUUID()}`,
             clientType: "mcp",
             reconnect: { enabled: false },

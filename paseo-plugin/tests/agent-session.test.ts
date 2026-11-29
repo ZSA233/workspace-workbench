@@ -19,7 +19,7 @@ function configFixture(root: string): string {
     workspaceRoot: join(root, "workspaces"),
     stateRoot: join(root, "state"),
     repositories: [{ id: "fixture", path: ".", enabled: true }],
-    agent: { provider: "paseo", bridge: { script: "mcp.mjs", endpoint: "127.0.0.1:6789" } },
+    agent: { provider: "paseo" },
   }));
   return path;
 }

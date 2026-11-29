@@ -17,6 +17,8 @@ export function isWorkbenchMcpServer(raw: unknown): boolean {
   if (config.url && headers['X-Workbench-Gateway-Key'] && headers['X-Workbench-Project']) {
     try { const url = new URL(config.url); return url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) && url.pathname === '/mcp'; } catch { return false; }
   }
+  // Recognize retired stdio registrations only so they can be removed/migrated.
+  // The plugin no longer implements that transport or ships the referenced file.
   if (!Array.isArray(config.args)) return false;
   return config.args.some((arg: unknown) => {
     if (typeof arg !== 'string' || basename(arg) !== 'mcp.mjs' || !isAbsolute(arg)) return false;

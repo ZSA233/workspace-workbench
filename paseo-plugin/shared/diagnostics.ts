@@ -9,6 +9,6 @@ export const diagnosticsQuery = defineRpc({
 
 export const mcpStatusQuery = defineRpc({
   name: "workspace.workbench.mcp.status",
-  input: z.object({}),
+  input: z.object({ projectConfig: z.string().trim().min(1).optional(), token: z.string().min(1).optional() }),
   output: z.object({ ok: z.boolean() }).passthrough(),
 });

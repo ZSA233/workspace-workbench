@@ -363,8 +363,9 @@ export async function handle(message, lifecycle = {}, overrides = {}) {
   const tool = tools.find((value) => message.params?.name === value.name);
   let args = callArguments(message);
   if (tool?.name === "workbench_connection_status") {
-    const status = await probePaseo(lifecycle);
-    const context = { projectConfigured: Boolean(runtime.projectConfig), agentTokenPresent: Boolean(runtime.token), identityValidated: false,
+    const status = await probePaseo(lifecycle, { ...(runtime.projectConfig ? {projectConfig:runtime.projectConfig} : {}), ...(runtime.token ? {token:runtime.token} : {}) });
+    const context = { projectConfigured: Boolean(runtime.projectConfig), agentTokenPresent: Boolean(runtime.token), identityValidated: status.context?.identityValidated === true,
+      ...(status.context?.agentId ? {agentId:status.context.agentId} : {}),
       ...(!runtime.projectConfig ? { nextAction: "open_session_in_registered_project" }
         : !runtime.token ? { nextAction: "resume_session_to_attach_workbench" } : {}) };
     return { content: [{ type: "text", text: JSON.stringify({ ...status, context }) }], isError: !status.ok };

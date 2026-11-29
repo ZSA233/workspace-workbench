@@ -10,7 +10,7 @@ export type McpGatewayConfig = {
   type: "http";
   url: string;
   headers: Record<string, string>;
-  alwaysLoad: true;
+  alwaysLoad: boolean;
 };
 export type McpGatewayConfigOptions = {
   /**
@@ -219,7 +219,7 @@ export class McpGatewayManager {
   revokeToken(token: string): void { if (token) this.activeLeases.delete(token); }
 
   private configFor(port: number, key = readState().key || ""): McpGatewayConfig {
-    return { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: { "X-Workbench-Gateway-Key": key }, alwaysLoad: true };
+    return { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: { "X-Workbench-Gateway-Key": key }, alwaysLoad: false };
   }
 
   private async waitForOwnedPort(port: number, state: GatewayState): Promise<void> {
@@ -394,7 +394,7 @@ export async function mcpGatewayConfig(projectConfig: string, token: string, rol
     type: "http",
     url: "http://127.0.0.1:0/mcp",
     headers: { Authorization: `Bearer ${token}`, "X-Workbench-Gateway-Key": "test", "X-Workbench-Project": projectConfig, "X-Workbench-Role": role, ...(workspaceId ? { "X-Workbench-Workspace": workspaceId } : {}) },
-    alwaysLoad: true,
+    alwaysLoad: false,
   };
   return activeGateway.configForRequest(projectConfig, token, role, workspaceId, options);
 }

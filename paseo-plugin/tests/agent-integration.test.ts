@@ -44,7 +44,7 @@ test("MCP binds exact identity; workers do not recurse; notifications steer and 
     }
     const bridge = injected.config.mcpServers?.["workspace-workbench"];
     assert.equal(bridge?.type, "http");
-    assert.equal(bridge?.alwaysLoad, true);
+    assert.equal(bridge?.alwaysLoad, false);
     if (bridge?.type !== "http") throw new Error("missing bridge");
     assert.match(bridge.url, /^http:\/\/127\.0\.0\.1:/);
     assert.match(bridge.headers?.Authorization || "", /Bearer/);
@@ -147,7 +147,8 @@ test("registered projects need no bridge setup; old sessions acquire their own r
     assert.ok(created.env.WORKBENCH_AGENT_TOKEN, "new projects inject without an agent section");
     assert.equal(created.config.modeId, "plan");
     const unrelated = { type: "http", url: "http://127.0.0.1:1/mcp" };
-    const open = { agentId: "old-session", cwd: root, purpose: "interactive", reason: "resume", env: { CUSTOM: "keep" }, mcpServers: { unrelated, "workspace-workbench": unrelated } };
+    const legacy = { type: 'http', url: 'http://127.0.0.1:2/mcp', headers: { 'X-Workbench-Gateway-Key':'legacy', 'X-Workbench-Project':config } };
+    const open = { agentId: "old-session", cwd: root, purpose: "interactive", reason: "resume", env: { CUSTOM: "keep" }, mcpServers: { unrelated, "workspace-workbench": legacy, 'workspace-workbench-session':legacy } };
     const restored = await hooks.get("agent.session_open")!({ request: open });
     const token = restored.env.WORKBENCH_AGENT_TOKEN;
     assert.ok(token);
@@ -155,12 +156,16 @@ test("registered projects need no bridge setup; old sessions acquire their own r
     assert.equal(restored.env.WORKBENCH_AGENT_ID, open.agentId);
     assert.equal(restored.env.CUSTOM, "keep");
     assert.deepEqual(restored.mcpServers.unrelated, unrelated);
-    assert.deepEqual(restored.mcpServers["workspace-workbench"], unrelated);
-    assert.equal(restored.mcpServers["workspace-workbench-session"].headers.Authorization, `Bearer ${token}`);
+    assert.deepEqual(Object.keys(restored.mcpServers).sort(), ['unrelated','workspace-workbench']);
+    assert.equal(restored.mcpServers["workspace-workbench"].headers.Authorization, `Bearer ${token}`);
     assert.deepEqual(withProject({ projectConfig: config }, () => readState(`context:${token}`)), { agentId: open.agentId, cwd: root });
     assert.deepEqual(withProject({ projectConfig: config }, () => readState(`session:${open.agentId}`)), { token });
     const resumed = await hooks.get("agent.session_open")!({ request: open });
     assert.equal(resumed.env.WORKBENCH_AGENT_TOKEN, token, "same Agent can recover its exact identity again");
+    const existing = await hooks.get('agent.session_open')!({request: {...open, env: restored.env, mcpServers: {unrelated}}});
+    assert.deepEqual(Object.keys(existing.mcpServers), ['unrelated'], 'a saved-token session does not receive a second runtime entry');
+    const collision = {...open, agentId:'unrelated-collision', mcpServers: {'workspace-workbench':unrelated}};
+    assert.deepEqual(await hooks.get('agent.session_open')!({request:collision}),collision);
     const other = await hooks.get("agent.session_open")!({ request: { ...open, agentId: "parallel-session" } });
     assert.notEqual(other.env.WORKBENCH_AGENT_TOKEN, token, "a shared cwd never shares authorship");
     const forged = { ...open, agentId: "parallel-session", env: { WORKBENCH_AGENT_TOKEN: token } };

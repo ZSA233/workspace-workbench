@@ -17,6 +17,7 @@ test("MCP exposes only the public Workbench tool names with compact schemas", ()
   });
   assert.equal(result.status, 0, result.stderr);
   const response = JSON.parse(result.stdout.trim()) as { result: { tools: Array<{ name: string; description: string; inputSchema: { required: string[]; properties: Record<string, { description?: string }> } }> } };
+  assert.ok(JSON.stringify(response.result.tools).length < 36_000, 'review tool-catalog growth instead of silently expanding every session');
   assert.deepEqual(response.result.tools.map((tool) => tool.name), [
     "workbench_change_notes_read", "workbench_change_notes_write",
     "workbench_handoff_read", "workbench_handoff_search", "workbench_handoff_asset",

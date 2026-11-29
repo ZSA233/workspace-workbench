@@ -200,7 +200,10 @@ handoff 的 `requestId`，不能用 `workspaceId` 单独代替；需要执行 Ag
 `agent.provider`、桥接脚本或 Token。它使用插件级共享 HTTP MCP 网关，不会为每个
 会话创建独立的 `mcp.mjs` 进程。需要关闭自动注入时，在 `agent.bridge` 中显式设置
 `autoInject: false`。Worker 和 Reviewer 也复用同一个网关，只通过会话角色限制工具范围。
-已有会话或手工配置的 stdio MCP 仍可继续使用，但会在诊断中标记为 `legacy-stdio`。
+同一原生会话只保留一套 Workbench 工具。旧项目 `.codex/config.toml` 中能确认属于本项目的
+Workbench stdio 配置会备份后停用，其他服务和注释保留；不要再手工添加第二个兼容入口。
+独立外部客户端仍可使用 stdio 协议，但不能与原生会话入口并行注册。备份与迁移规则见
+[MCP 会话入口维护](../docs/design/mcp-session-ownership.md)。
 支持会话打开时注入 MCP 的宿主还会在恢复已有会话时补齐缺失身份。插件更新后继续同一会话，
 宿主在下一轮开始前自动更新运行连接，保留会话 ID、历史和模式；不会打断正在执行的一轮。
 
@@ -211,7 +214,7 @@ handoff 的 `requestId`，不能用 `workspaceId` 单独代替；需要执行 Ag
 `/health` 只检查 HTTP 存活，带网关密钥的 `/ready` 还会检查 Paseo 连接和插件 RPC；
 MCP 注入不等待后端就绪，以免暂时故障阻止宿主创建会话，实际调用分别检查连接和身份。
 `workbench_connection_status` 可在没有项目上下文时查看这三个连接阶段，并单独标明请求是否
-携带项目及会话 Token；连接正常不代表身份已验证。缺少身份时不会派发备注写入，也不会误报为
+携带项目及会话 Token，并核验 token 对应的精确项目／会话身份；连接正常不代表身份已验证。缺少身份时不会派发备注写入，也不会误报为
 可通过反复检查连接解决。历史 stdio 会话仍由宿主自行管理。
 
 出现连接、刷新或 Android 入口异常时，可以调用只读诊断接口

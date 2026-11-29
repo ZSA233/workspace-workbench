@@ -9,6 +9,7 @@ import {orchestrate} from '../server/orchestrator.ts';
 import {workflowSubmitRequest} from '../shared/orchestration.ts';
 import {readBundle,readBundleFile} from '../server/handoff-bundles.ts';
 import {creationSource} from '../server/workspace-creator.ts';
+import {handleMcpStatus} from '../server/diagnostics.ts';
 import type {AgentContext} from '../server/agent-provider.ts';
 async function fixture(run:(f:any)=>Promise<void>){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-light-'))),config=join(root,'project.json');
@@ -55,5 +56,10 @@ test('creator lookup uses saved token identity, tolerates missing identity and i
  writeState('context:token',{agentId:'parent',cwd:f.root,title:'Saved session'});writeState('session:parent',{token:'token'});
  assert.equal(creationSource({token:'token'})?.agentId,'parent');assert.equal(creationSource({contextAgentId:'parent'})?.name,'Saved session');
  assert.equal(creationSource({token:'wrong',contextAgentId:'parent'}),undefined);
+ assert.deepEqual(handleMcpStatus({projectConfig:f.config,token:'token'}).context,{identityValidated:true,agentId:'parent'});
+ assert.equal(handleMcpStatus({projectConfig:f.config,token:'wrong'}).context.identityValidated,false);
+ assert.equal(handleMcpStatus({projectConfig:f.config}).context.identityValidated,false);
+ assert.doesNotMatch(JSON.stringify(handleMcpStatus({projectConfig:f.config,token:'private-secret'})),/private-secret/);
  writeState('context:token',{agentId:'parent',cwd:f.root,revoked:true});assert.equal(creationSource({token:'token'}),undefined);
+ assert.equal(handleMcpStatus({projectConfig:f.config,token:'token'}).context.identityValidated,false);
 }));

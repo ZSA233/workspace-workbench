@@ -77,7 +77,7 @@ test("connection status distinguishes a healthy service from a missing request i
   const original = { connect: DaemonClient.prototype.connect, close: DaemonClient.prototype.close, invoke: DaemonClient.prototype.invokePluginRpc };
   DaemonClient.prototype.connect = async function () {};
   DaemonClient.prototype.close = async function () {};
-  DaemonClient.prototype.invokePluginRpc = async function () { return { ok: true }; };
+  DaemonClient.prototype.invokePluginRpc = async function (_plugin, _method, input: any) { return { ok: true, ...(input?.token==='validated-identity' ? {context:{identityValidated:true,agentId:'verified-agent'}} : {}) }; };
   try {
     for (const token of ["", "private-identity"]) {
       const response = await handle({ method: "tools/call", params: { name: "workbench_connection_status", arguments: {} } }, {}, { token });
@@ -89,6 +89,10 @@ test("connection status distinguishes a healthy service from a missing request i
       assert.equal(status.context.nextAction, token ? undefined : "resume_session_to_attach_workbench");
       assert.doesNotMatch(JSON.stringify(status), /private-identity/);
     }
+    const response = await handle({ method:'tools/call',params:{name:'workbench_connection_status',arguments:{}} }, {}, {token:'validated-identity'});
+    const status=JSON.parse(response.content[0].text);
+    assert.equal(status.context.identityValidated,true);assert.equal(status.context.agentId,'verified-agent');
+    assert.doesNotMatch(JSON.stringify(status),/validated-identity/);
   } finally {
     DaemonClient.prototype.connect = original.connect; DaemonClient.prototype.close = original.close; DaemonClient.prototype.invokePluginRpc = original.invoke;
     if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;

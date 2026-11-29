@@ -255,7 +255,7 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
   measured.handle(diagnosticsQuery, input => handleDiagnostics(input, metrics));
-  measured.handle(mcpStatusQuery, () => handleMcpStatus());
+  measured.handle(mcpStatusQuery, input => handleMcpStatus(input));
   measured.handle(projectRuntimeSettingsGet, (input) => withProject(input, () => handleProjectRuntimeSettingsGet(input)));
   measured.handle(projectRuntimeSettingsUpdate, (input) => withProject(input, () => handleProjectRuntimeSettingsUpdate(input)));
   measured.handle(projectBackendStart, async (input) => ({ ...await handleProjectBackendStart(input), hostTransport: host.status(), rpcMetrics: metrics.snapshot() }));

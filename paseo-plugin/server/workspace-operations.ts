@@ -31,12 +31,13 @@ function operationResult(operationId: string | undefined, response: ObserverResp
 export async function handleWorkspaceCreate(input: WorkspaceCreateInput) {
   try {
     return await withProject({ projectConfig: input.projectConfig }, async () => {
+      const source = creationSource(input);
       const response = await handleObserver({ method: "workspace.create", params: {
         ...(input.requestId ? { requestId: input.requestId } : {}),
         name: input.name,
         ...(input.taskBrief ? { taskBrief: input.taskBrief } : {}),
         ...(input.taskKind ? { taskKind: input.taskKind } : {}),
-        creator: creationSource(input),
+        creator: source,
         ...(input.repositories ? { repositories: input.repositories } : {}),
         ...(input.parentWorkspaceId ? { parentWorkspaceId: input.parentWorkspaceId } : {}),
         ...(input.sourceWorkspaceId ? { sourceWorkspaceId: input.sourceWorkspaceId } : {}),
@@ -44,7 +45,13 @@ export async function handleWorkspaceCreate(input: WorkspaceCreateInput) {
         ...(input.rootBaseRef ? { rootBaseRef: input.rootBaseRef } : {}),
         baseRefs: input.baseRefs,
       } });
-      return operationResult(input.requestId, response);
+      const result = operationResult(input.requestId, response);
+      if (!('result' in result)) return result;
+      return { ...result, result: { ...result.result,
+        attribution: result.result?.creator ? { state: 'recorded' } : result.inProgress ? { state: 'pending' } : {
+          state: 'unavailable', code: 'workspace_creator_unavailable', message: 'Workspace created without session attribution. Use the session-owned MCP entry for future creates; do not recreate this Workspace.',
+          nextAction: 'use_session_mcp_for_future_creates',
+        } } };
     });
   } catch (error) { return failed(error); }
 }

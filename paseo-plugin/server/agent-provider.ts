@@ -33,6 +33,7 @@ import { resolveAgentRelationship } from "./agent-session.ts";
 import { getAgentBinding,putAgentBinding,type AgentBinding } from "./agent-store.ts";
 import { artifactSnapshotContent,resolveArtifactReference,resolvedArtifactImageAttachments,type ResolvedWorkbenchArtifact } from "./artifacts.ts";
 import { mcpGatewayConfig } from "./mcp-gateway.ts";
+import { sessionMcpConfiguration } from './mcp-configuration.ts';
 import { queryObserver } from "./observer.ts";
 
 type RuntimeResult = {
@@ -460,10 +461,7 @@ async function delegateAgent(
       provider: selectedProvider,
       ...(gateway ? {
         toolPolicy: { ...(childConfig.toolPolicy || {}), preapproved },
-        mcpServers: {
-          ...(childConfig.mcpServers || {}),
-          [workerMcpServer]: gateway,
-        },
+        ...sessionMcpConfiguration({ ...childConfig, toolPolicy: { ...(childConfig.toolPolicy || {}), preapproved } }, gateway, workerMcpServer),
       } : {}),
     };
     await verifyCoordinator();

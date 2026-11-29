@@ -1,13 +1,17 @@
 /** Actual isolated Paseo lifecycle and HTTP MCP; local Codex protocol fixture, no model. */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {digest} from '../server/orchestration-state.ts';
+import {parse} from 'smol-toml';
 
 export async function verifyMcpIdentity({client,root,configs,wait,report,reload}) {
   const plugin='workspace-workbench-paseo', config=configs[0], directory=dirname(config);
   const saved=JSON.parse(readFileSync(config,'utf8'));
+  const legacyPath=join(directory,'.codex','config.toml');
+  mkdirSync(dirname(legacyPath),{recursive:true});
+  writeFileSync(legacyPath,`# Preserve user settings\nmodel = "fixture-model"\n[mcp_servers.workspace_workbench]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(join(import.meta.dirname,'..','mcp.mjs'))}]\n[mcp_servers.workspace_workbench.env]\nWORKBENCH_PROJECT_CONFIG = ${JSON.stringify(config)}\n`);
   const configured=value=>writeFileSync(config,JSON.stringify(value));
   const identity=agentId=>client.invokePluginRpc(plugin,'workspace.workbench.agent_context',{projectConfig:config,agentId});
   const agent=async id=>(await client.fetchAgent({agentId:id})).agent;
@@ -39,6 +43,9 @@ export async function verifyMcpIdentity({client,root,configs,wait,report,reload}
     assert.equal((await identity(old.id)).available,true);
     const token=sessionToken(old.id), launch=after.mcpLaunches.at(-1);
     assert.equal(launch.agentId,old.id);assert.equal(launch.tokenMatchesEnvironment,true);
+    assert.deepEqual(launch.serverNames.filter(name=>name.includes('workbench')),['workspace-workbench']);
+    assert.equal(parse(readFileSync(legacyPath,'utf8')).mcp_servers.workspace_workbench.enabled,false);
+    assert.ok(existsSync(join(directory,'state','mcp-config-backups')));
     assert.equal(launch.authorizationDigest,createHash('sha256').update('Bearer '+token).digest('hex'));
     report.checks.push('existing tokenless native session gains MCP on the next ordinary turn, retaining Agent ID, native thread, both turns and mode; no manual session reload');
     await reload();
@@ -46,9 +53,11 @@ export async function verifyMcpIdentity({client,root,configs,wait,report,reload}
     const reopened=await completed(old.id,3);
     assert.equal(reopened.id,before.id);assert.equal(sessionToken(old.id),token);
     assert.equal(reopened.mcpLaunches.at(-1).tokenMatchesEnvironment,true);
+    assert.deepEqual(reopened.mcpLaunches.at(-1).serverNames.filter(name=>name.includes('workbench')),['workspace-workbench']);
     report.checks.push('a second plugin update recovers the same runtime identity and native history without duplicate MCP names or manual configuration');
     const fresh=await client.createAgent({config:{provider:'codex',cwd:directory,modeId:'auto'},initialPrompt:'New registered project without any bridge settings'});
-    await completed(fresh.id,1);assert.equal((await identity(fresh.id)).available,true);
+    const freshThread=await completed(fresh.id,1);assert.equal((await identity(fresh.id)).available,true);
+    assert.deepEqual(freshThread.mcpLaunches.at(-1).serverNames.filter(name=>name.includes('workbench')),['workspace-workbench']);
     assert.notEqual(sessionToken(fresh.id),token);
     const otherConfig=configs[1], otherDefaults=JSON.parse(readFileSync(otherConfig,'utf8'));delete otherDefaults.agent;writeFileSync(otherConfig,JSON.stringify(otherDefaults));
     const other=await client.createAgent({config:{provider:'codex',cwd:dirname(otherConfig),modeId:'auto'},initialPrompt:'Another registered project'});
@@ -56,6 +65,14 @@ export async function verifyMcpIdentity({client,root,configs,wait,report,reload}
     assert.equal((await client.invokePluginRpc(plugin,'workspace.workbench.agent_context',{projectConfig:otherConfig,agentId:other.id})).available,true);
     assert.equal((await identity(other.id)).available,false);
     report.checks.push('fresh sessions in two registered projects automatically receive isolated identities without agent/bridge configuration');
+    const create=await call(token,'workbench_workspace_create',{name:'mcp-attributed',repositories:['one'],requestId:'mcp-attributed-once'});
+    assert.ok(create.ok,JSON.stringify(create));assert.equal(create.result.creator.agentId,old.id);assert.equal(create.result.attribution.state,'recorded');
+    const otherToken=JSON.parse(readFileSync(join(dirname(otherConfig),'state','orchestration',digest('session:'+other.id)+'.json'),'utf8')).token;
+    const wrongProject=await call(otherToken,'workbench_connection_status',{});assert.equal(wrongProject.context.identityValidated,false);
+    const healthyIdentity=await call(token,'workbench_connection_status',{});assert.equal(healthyIdentity.context.identityValidated,true);assert.equal(healthyIdentity.context.agentId,old.id);
+    const view=await client.invokePluginRpc(plugin,'workspace.workbench.organizer',{projectConfig:config,request:{action:'session.associations',targetId:(await agent(old.id)).workspaceId}});
+    assert.ok(view.ok,JSON.stringify(view));assert.ok(view.result.workspaces.some(row=>row.id==='mcp-attributed'&&row.linked&&row.source==='automatic'));
+    report.checks.push('one native MCP entry survives legacy stdio migration and repeated reloads; HTTP creation records the exact session and appears in its automatic associations');
     const workspace=await client.invokePluginRpc(plugin,'workspace.workbench.query',{projectConfig:config,method:'workspace.create',params:{name:'mcp-identity',repositories:['one']}});
     assert.ok(workspace.ok,JSON.stringify(workspace));
     writeFileSync(join(directory,'workspaces','trees','mcp-identity','one','README'),'changed by isolated MCP verification\n');

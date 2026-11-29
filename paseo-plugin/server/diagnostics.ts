@@ -8,9 +8,13 @@ import { join } from "node:path";
 import type { diagnosticsQuery } from "../shared/diagnostics.ts";
 import { mcpGatewayStatus } from "./mcp-gateway.ts";
 import { clientDiagnosticsSnapshot } from "./client-diagnostics.ts";
+import { withProject } from './projects.ts';
+import { creationSource } from './workspace-creator.ts';
 
-export function handleMcpStatus() {
-  return { ok: true, ...mcpGatewayStatus() };
+export function handleMcpStatus(input: { projectConfig?: string; token?: string } = {}) {
+  let source;
+  try { if (input.projectConfig && input.token) source = withProject(input, () => creationSource(input)); } catch { /* Connectivity and session identity are separate. */ }
+  return { ok: true, ...mcpGatewayStatus(), context: { identityValidated: Boolean(source), ...(source ? { agentId: source.agentId } : {}) } };
 }
 
 export async function handleDiagnostics(input: z.input<typeof diagnosticsQuery.input>, metrics: { snapshot(): unknown }) {

@@ -13,6 +13,7 @@ import { liveAgentIdentity, type AgentIdentity } from "./agent-identity.ts";
 import { allAgentBindings, getAgentBinding, putAgentBinding, type AgentBinding } from "./agent-store.ts";
 import { getMcpGateway, mcpGatewayConfig } from "./mcp-gateway.ts";
 import { claimSessionRecovery } from "./session-recovery/current.ts";
+import { migrateLegacyProjectMcp, sessionMcpConfiguration } from './mcp-configuration.ts';
 
 function bridgeEnabled(configPath: string): boolean {
   try {
@@ -45,13 +46,15 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
     request = {...request,...await bindSessionRuntime(project,request.config,request.env || {})};
     if (!bridgeEnabled(project.configPath)) return request;
     const token = randomUUID();
-    let gateway;
+    let gateway, mcpConfig;
     try {
       // The HTTP endpoint is stable before Paseo's endpoint/RPC is ready.
       // Do not turn a transient MCP outage into a host-level Agent creation
       // failure; tool calls will report the connection state and recover once
       // the local Paseo daemon is available again.
       gateway = await mcpGatewayConfig(project.configPath, token, "interactive", undefined, { waitForReady: false });
+      mcpConfig = sessionMcpConfiguration(request.config, gateway);
+      migrateLegacyProjectMcp(project, request.config.cwd);
     } catch (error) {
       // A port/process failure is still isolated to Workbench MCP. Agent
       // creation itself belongs to the host and must remain possible.
@@ -71,7 +74,7 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
     }
     // Paseo also copies systemPrompt into mode overrides; keep tool guidance in MCP.
     return { ...request, env: { ...request.env, ...environment }, config: { ...request.config,
-      mcpServers: { ...request.config.mcpServers, "workspace-workbench": gateway },
+      ...mcpConfig,
     } };
   }), server.before("agent.session_open", async ({ request }) => {
     if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return request;
@@ -87,14 +90,12 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
         const attachAtOpen = !token && runtimeMcp !== undefined;
         if (!token && !attachAtOpen) return request;
         const currentSession = readState<{ token: string }>(`session:${request.agentId}`);
-        let gateway;
         if (attachAtOpen) {
           const prior = currentSession && readState<AgentIdentity>(`context:${currentSession.token}`);
           // Only the host's exact Agent/cwd binding may be recovered. Never
           // borrow another session's identity based on a shared directory.
           if (prior && (prior.agentId !== request.agentId || prior.cwd !== request.cwd || prior.workspaceId)) return request;
           token = prior ? currentSession!.token : randomUUID();
-          gateway = await mcpGatewayConfig(project.configPath, token!, "interactive", undefined, { waitForReady: false });
           if (!prior) writeState(`context:${token}`, { agentId: request.agentId, cwd: request.cwd });
         }
         // Bind the exact create-time token, never match concurrent creations by cwd.
@@ -107,14 +108,18 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
           console.warn("workbench_agent_context_unavailable", "agent_context_changed");
           return request;
         }
+        // The host merges runtime contributions with saved Agent configuration.
+        // A create-time token already has its saved MCP entry: adding another
+        // runtime entry would collide or expose the same tools twice.
+        const mcpConfig = !attachAtOpen ? undefined : sessionMcpConfiguration({mcpServers: runtimeMcp},
+          await mcpGatewayConfig(project.configPath, token, "interactive", undefined, { waitForReady: false }));
+        migrateLegacyProjectMcp(project, request.cwd);
         const prior = readState<{ token: string }>(`session:${request.agentId}`);
         if (prior && prior.token !== token) writeState(`context:${prior.token}`, { agentId: request.agentId, cwd: request.cwd, revoked: true });
         writeState(`context:${token}`, { agentId: request.agentId, cwd: request.cwd });
         writeState(`session:${request.agentId}`, { token });
         return { ...request,
-          // Older sessions may already have a manually saved server under the
-          // legacy name. Runtime contributions must not collide with it.
-          ...(gateway ? { mcpServers: { ...runtimeMcp, "workspace-workbench-session": gateway } } : {}),
+          ...(mcpConfig || {}),
           env: { ...(request.env || {}), WORKBENCH_AGENT_ID: request.agentId, WORKBENCH_AGENT_TOKEN: token, WORKBENCH_PROJECT_CONFIG: project.configPath },
         };
       });

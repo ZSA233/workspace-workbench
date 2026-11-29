@@ -99,7 +99,7 @@ async function acquireStateLock(): Promise<() => void> {
 }
 
 export class McpGatewayManager {
-  private readonly entryPath: string;
+  private readonly entryPath: string | (() => string);
   private entry: ChildEntry | null = null;
   private closed = false;
   private readonly diagnostics: DiagnosticSink;
@@ -117,7 +117,7 @@ export class McpGatewayManager {
   private transportFlight: Promise<McpGatewayConfig> | null = null;
   private readonly readinessProbe: (port: number, key: string) => Promise<{ ok: boolean; stage: string; code?: string }>;
 
-  constructor(entryPath: string, generation = `plugin:${process.pid}:${randomUUID()}`,
+  constructor(entryPath: string | (() => string), generation = `plugin:${process.pid}:${randomUUID()}`,
     readinessProbe?: (port: number, key: string) => Promise<{ ok: boolean; stage: string; code?: string }>) {
     this.entryPath = entryPath;
     this.pluginGeneration = generation;
@@ -258,7 +258,10 @@ export class McpGatewayManager {
       WORKBENCH_DIAGNOSTICS_ROOT: diagnosticsRoot(),
     };
     this.diagnostics.record({ event: this.restarts ? "gateway_restart_started" : "gateway_starting", phase: "connect", transport: "http", generation });
-    const child = spawn(process.execPath, [this.entryPath], { cwd: dirname(this.entryPath), env, stdio: ["ignore", "pipe", "pipe"] });
+    // A host update can publish its new install path after this generation has
+    // loaded, then remove the previous checkout. Resolve again on every retry.
+    const entryPath = typeof this.entryPath === "function" ? this.entryPath() : this.entryPath;
+    const child = spawn(process.execPath, [entryPath], { cwd: dirname(entryPath), env, stdio: ["ignore", "pipe", "pipe"] });
     const entry: ChildEntry = { child, port, key, generation, startedAt: new Date().toISOString(), stderr: "" };
     this.entry = entry;
     child.once("exit", () => {

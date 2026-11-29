@@ -90,7 +90,7 @@ export default function contribute(server: PluginServerContext) {
   const organizer = new OrganizerService({ api: () => host.api(),legacyBranches:async()=>{if(!displaySettings?.read)return{};const state=await displaySettings.read();if(state.status!=='ready')throw Error('organizer_production_settings_unavailable');return state.values.productionBranches;} });
   const cleanupOrganizer = registerOrganizer(server, organizer);
   const metrics = new RpcMetrics();
-  const gateway = new McpGatewayManager(defaultMcpGatewayEntry());
+  const gateway = new McpGatewayManager(defaultMcpGatewayEntry);
   setMcpGateway(gateway);
   // Keep the plugin-owned HTTP endpoint alive for the whole generation. Agent
   // sessions retain the URL they received during injection; waiting until a

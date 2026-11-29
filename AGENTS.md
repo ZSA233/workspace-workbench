@@ -38,6 +38,8 @@ missing attribution. Verify one effective entry, unchanged native history/mode,
 creator association and role-limited tools after repeated reloads in an isolated
 host. Keep tool descriptions compact and review catalog growth; do not force the
 whole catalog into every prompt. See `docs/design/mcp-session-ownership.md`.
+Gateway retries must resolve the current plugin installation path again: a host
+update can retire the old checkout after loading the next plugin generation.
 
 Use `npm --prefix paseo-plugin run typecheck` and the affected Node tests; the full
 suite includes protocol, runtime/cache, handoff-image and Reviewer regressions.

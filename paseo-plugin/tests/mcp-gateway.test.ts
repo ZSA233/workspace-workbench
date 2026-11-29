@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import test from "node:test";
-import { McpGatewayManager } from "../server/mcp-gateway.ts";
+import { defaultMcpGatewayEntry, McpGatewayManager } from "../server/mcp-gateway.ts";
 const ready = async () => ({ ok: true, stage: "ready" });
 
 function postWithoutPooling(url: string, key: string, message: unknown): Promise<{ status: number; body: any }> {
@@ -215,6 +215,47 @@ test("a crashed gateway and a plugin replacement keep the same URL and key", asy
     await firstManager.close();
     await secondManager?.close();
     if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("gateway retries resolve the current installation after the host removes its old checkout", async () => {
+  const home = mkdtempSync(join(tmpdir(), "workbench-gateway-install-update-"));
+  const previousHome = process.env.PASEO_HOME;
+  const previousRoot = process.env.WORKSPACE_WORKBENCH_PLUGIN_ROOT;
+  process.env.PASEO_HOME = home;
+  delete process.env.WORKSPACE_WORKBENCH_PLUGIN_ROOT;
+  const firstManager = new McpGatewayManager(join(process.cwd(), "mcp-gateway.mjs"), undefined, ready);
+  const oldRoot = join(home, "removed-checkout");
+  mkdirSync(oldRoot);
+  writeFileSync(join(oldRoot, "mcp-gateway.mjs"), "");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { "workspace-workbench-paseo": { path: oldRoot } } }));
+  let resolutions = 0;
+  const replacement = new McpGatewayManager(() => {
+    const entry = defaultMcpGatewayEntry();
+    if (++resolutions === 1) {
+      assert.equal(entry, join(oldRoot, "mcp-gateway.mjs"));
+      rmSync(oldRoot, { recursive: true });
+    }
+    return entry;
+  }, undefined, ready);
+  try {
+    const original = await firstManager.ensure();
+    await firstManager.close();
+    await assert.rejects(replacement.ensure(), /ENOENT/);
+    writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { "workspace-workbench-paseo": { path: process.cwd() } } }));
+    const until = Date.now() + 10_000;
+    while (replacement.status().state !== "ready" && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(replacement.status().state, "ready", "retry must recover without another Agent injection or plugin reload");
+    const recovered = await replacement.ensure();
+    assert.ok(resolutions >= 2);
+    assert.equal(recovered.url, original.url);
+    assert.equal(recovered.headers["X-Workbench-Gateway-Key"], original.headers["X-Workbench-Gateway-Key"]);
+  } finally {
+    await firstManager.close();
+    await replacement.close();
+    if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;
+    if (previousRoot === undefined) delete process.env.WORKSPACE_WORKBENCH_PLUGIN_ROOT; else process.env.WORKSPACE_WORKBENCH_PLUGIN_ROOT = previousRoot;
     rmSync(home, { recursive: true, force: true });
   }
 });

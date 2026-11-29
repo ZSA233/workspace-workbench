@@ -25,21 +25,11 @@ Neither `running` nor `full-access` proves planning/execution state. Recheck hos
 mode at execution boundaries; never reset a reused worker to its initial mode or
 redeliver an uncertain handoff automatically.
 
-Each native session has one Workbench MCP entry, supplied by the current plugin.
-Deduplicate verified Workbench-owned aliases; account for additive host runtime
-configuration so saved-token sessions do not receive a second entry. Do not
-add fallback/project-hashed/versioned entries alongside them. Migrate known legacy
-project configurations with a private backup, preserving unrelated MCP servers,
-comments and user settings. Do not terminate active sessions to clean up MCP.
-Connectivity, saved session identity, creator provenance and execution bindings are
-distinct: validate the exact session token and project; never infer an identity
-from cwd/name or rewrite historical creators. Anonymous Git creation must report
-missing attribution. Verify one effective entry, unchanged native history/mode,
-creator association and role-limited tools after repeated reloads in an isolated
-host. Keep tool descriptions compact and review catalog growth; do not force the
-whole catalog into every prompt. See `docs/design/mcp-session-ownership.md`.
-Gateway retries must resolve the current plugin installation path again: a host
-update can retire the old checkout after loading the next plugin generation.
+Keep one maintained production implementation and one Workbench MCP entry per
+native session, supplied by the installed plugin. Upgrades must migrate and replace
+owned legacy entries instead of keeping parallel copies or version-specific paths.
+Verify existing sessions use the current implementation after updates. Migration
+and protocol details belong in `docs/design/mcp-session-ownership.md`.
 
 Use `npm --prefix paseo-plugin run typecheck` and the affected Node tests; the full
 suite includes protocol, runtime/cache, handoff-image and Reviewer regressions.

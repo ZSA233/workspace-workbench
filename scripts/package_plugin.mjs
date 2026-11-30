@@ -10,7 +10,7 @@ import { checkMetadata, readVersion } from "./version.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const entries = [
   "client", "server", "shared", "backend", "scripts", "index.client.tsx", "index.server.ts",
-  "mcp-gateway.mjs", "paseo-plugin.json", "tsconfig.json", "README.md", "ORGANIZER.md", "package.json", "package-lock.json",
+  "mcp-gateway.mjs", "paseo-plugin.json", "tsconfig.json", "README.md", "FILES.md", "ORGANIZER.md", "package.json", "package-lock.json",
 ];
 
 export async function buildArchive(base = root, outputDir = join(base, "dist")) {

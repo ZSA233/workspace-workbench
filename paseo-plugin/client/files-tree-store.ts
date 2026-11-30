@@ -10,6 +10,7 @@ export class FilesTreeState {
   pages = new Map<string, DirectoryPage>();
   expanded = new Set<string>(['']);
   selected = new Set<string>();
+  nativeSelection = false;
   scroll = 0;
   root = '';
   filter = '';
@@ -47,8 +48,8 @@ export class FilesTreeState {
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   snapshot = () => this.revision;
   emit(kind: 'structure' | 'view' = 'structure') { if(kind==='structure')this.structureRevision++; this.revision++; this.listeners.forEach(fn => fn()); }
-  save() { writePreference(this.key, { baseDirectory: this.baseDirectory, instance: this.instance, root: this.root, filter: this.filter, filterBrowsed: [...this.filterBrowsed], expanded: [...this.expanded], selected: [...this.selected], scroll: this.scroll }); }
-  clear() { this.epoch++; this.history = []; this.root = ''; this.filter = ''; this.filterBrowsed.clear(); this.navigationRevision++; this.sortReady.clear(); this.directoryEpochs.clear(); this.dirty.clear(); this.flights.clear(); this.refreshing.clear(); this.changesFlight = undefined; this.decorations.clear(); this.pages.clear(); this.expanded = new Set(['']); this.selected.clear(); this.scroll = 0; this.instance = ''; removePreference(this.key); this.emit(); }
+  save() { writePreference(this.key, { baseDirectory: this.baseDirectory, instance: this.instance, root: this.root, filter: this.filter, filterBrowsed: [...this.filterBrowsed], expanded: [...this.expanded], selected: this.nativeSelection ? [] : [...this.selected], scroll: this.scroll }); }
+  clear() { this.nativeSelection = false; this.epoch++; this.history = []; this.root = ''; this.filter = ''; this.filterBrowsed.clear(); this.navigationRevision++; this.sortReady.clear(); this.directoryEpochs.clear(); this.dirty.clear(); this.flights.clear(); this.refreshing.clear(); this.changesFlight = undefined; this.decorations.clear(); this.pages.clear(); this.expanded = new Set(['']); this.selected.clear(); this.scroll = 0; this.instance = ''; removePreference(this.key); this.emit(); }
   setBaseDirectory(directory: string | undefined) {
     if (directory === undefined || this.baseDirectory === directory) return;
     this.clear(); this.baseDirectory = directory; this.save();
@@ -74,6 +75,24 @@ export class FilesTreeState {
     this.root = view.root; this.filter = view.filter; this.filterBrowsed = view.filterBrowsed; this.expanded = view.expanded; this.selected = view.selected; this.scroll = view.scroll; this.navigationRevision++;
     this.save(); this.emit('view');
     if (!this.pages.has(this.root)) void this.load(this.root, rpc);
+  }
+  async reveal(path: string, rpc: FilesCall, current: () => boolean): Promise<boolean> {
+    const directory = parent(path);
+    if (!current()) return false;
+    this.enter(directory, rpc);
+    await this.load(directory, rpc);
+    // Bound foreground pagination. The native selection remains downloadable
+    // even when its directory is too large to reveal immediately.
+    for (let page = 0; page < 8 && current(); page++) {
+      const listing = this.pages.get(directory);
+      if (listing?.entries.some(entry => entry.path === path)) {
+        if (!current()) return false;
+        this.selected = new Set([path]); this.save(); this.emit('view'); return true;
+      }
+      if (!listing?.cursor) break;
+      await this.load(directory, rpc, true);
+    }
+    return false;
   }
   toggle(path: string, rpc: FilesCall, expanded = this.filter ? !!this.rows().find(row => !row.more && row.path === path)?.expanded : this.expanded.has(path)) {
     if (this.filter && path !== this.root) this.filterBrowsed.add(path);

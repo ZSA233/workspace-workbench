@@ -73,6 +73,13 @@ export default function contribute(client: PluginClientContext) {
 }
 
 function contributeClient(client: PluginClientContext, scope: RegistrationScope, platform: string) {
+  if (platform === 'web') {
+    let retired = false;
+    scope.own('native-file-selection-lifetime', () => { retired = true; });
+    void import('./client/native-file-context').then(module => {
+      if (!retired) scope.own('native-file-selection', module.observeNativeFiles());
+    }).catch(error => { if (!retired) scope.failure('native-file-selection', error); });
+  }
   if(typeof client.addTimelineRenderer==='function')scope.optional('topic-chat-images',()=>client.addTimelineRenderer({kind:topicChatMediaKind,version:1,schema:topicChatMediaSchema,
     Component:TopicChatImageEntry}));
   if(typeof client.addTimelineRenderer==='function')scope.optional('chat-media',()=>client.addTimelineRenderer({kind:chatMediaKind,version:1,schema:chatMediaSchema,Component:ChatMediaEntry}));

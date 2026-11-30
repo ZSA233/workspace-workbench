@@ -1,6 +1,8 @@
 import { OrganizerService, registerOrganizer } from './server/organizer/service';
 import {changeNotesRpc} from './shared/change-notes-rpc';
 import { filesRpc } from './shared/file-rpc';
+import { nativeFileRpc } from './shared/native-file';
+import { handleNativeFile } from './server/native-file';
 import { queryObserver } from './server/observer';
 import {handleChangeNotes} from './server/change-notes';
 import { creationSource } from './server/workspace-creator';
@@ -140,6 +142,7 @@ export default function contribute(server: PluginServerContext) {
     }),
   };
   withHost.handle(changeNotesRpc,(input,context)=>withProject(input,()=>handleChangeNotes(input,context)));
+  measured.handle(nativeFileRpc, input => handleNativeFile(host, input));
   measured.handle(filesRpc, input => withProject(input, async () => {
     const response = await queryObserver({ method: 'files.request', params: input.request });
     if (input.request.action !== 'delegate' || !response.ok || (response.result as any)?.pending) return response;

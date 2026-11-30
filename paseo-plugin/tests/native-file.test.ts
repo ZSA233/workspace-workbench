@@ -30,6 +30,25 @@ test('native file selection is per host/conversation and manual selection surviv
   assert.equal(store.get('host-a', 'session'), undefined, 'closing a file invalidates its remembered selection');
 });
 
+test('mobile preview selection survives dismissal and Workbench focus until a new explicit file selection', () => {
+  const store = new NativeFileSelections();
+  const base = { serverId: 'host', workspaceId: 'session', openPaths: ['one.md', 'two.md'] };
+  store.observe({ ...base, focus: 'main/one', focusedPath: 'one.md' });
+  store.observe({ ...base, focus: 'sheet/two', focusedPath: 'two.md', preview: true });
+  store.observe({ ...base, openPaths: ['one.md'], focus: 'main/one', focusedPath: 'one.md' });
+  assert.equal(store.get('host', 'session')?.path, 'two.md', 'dismissing the preview must not select the uncovered old file');
+  store.observe({ ...base, openPaths: ['one.md'], focus: 'explorer', focusedPath: 'one.md', passive: true });
+  assert.equal(store.get('host', 'session')?.path, 'two.md');
+  const selected = store.get('host', 'session')!;
+  store.dismiss(selected);
+  store.observe({ ...base, openPaths: ['one.md'], focus: 'explorer', focusedPath: 'one.md', passive: true });
+  assert.equal(store.get('host', 'session'), undefined, 'passive pane discovery cannot replace manual selection');
+  store.observe({ ...base, openPaths: ['one.md'], focus: 'main/one', focusedPath: 'one.md' });
+  assert.equal(store.get('host', 'session')?.path, 'one.md');
+  store.observe({ ...base, openPaths: [], focus: 'chat' });
+  assert.equal(store.get('host', 'session'), undefined, 'persistent file tabs still clear when closed');
+});
+
 function fixture() {
   const file = (path: string) => ({ tabId: 'file:' + path, target: { kind: 'file', path } });
   const state: any = { layoutByWorkspace: { 'host/session': { focusedPaneId: 'main', root: { kind: 'group', group: { children: [

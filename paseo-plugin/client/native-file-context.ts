@@ -79,6 +79,7 @@ export function readNativeFileContext(modules: NativeFileModules, pathname: stri
   const selected = file(focused) ? focused : fallback;
   return { serverId: route.serverId, workspaceId: workspace.id,
     openPaths: tabs.filter(file).map(tab => tab.target.path), focusedPath: selected?.target.path,
+    preview: !!selected && (selected === sheets.at(-1)?.tab || selected === underlyingSheet), passive: !!fallback,
     focus: JSON.stringify([layout.focusedPaneId, focused?.tabId, selected?.tabId]) };
 }
 
@@ -120,7 +121,7 @@ export function observeNativeFiles(web: any = globalThis): () => void {
       };
       const schedule = () => { if (queued || disposed) return; queued = true; web.requestAnimationFrame(() => { queued = false; read(); }); };
       const interaction = () => { schedule(); clearTimeout(settling); settling = setTimeout(read, 100); };
-      releases.push(modules.layouts.subscribe(schedule), modules.sessions.subscribe(schedule));
+      releases.push(modules.layouts.subscribe(() => { read(); schedule(); }), modules.sessions.subscribe(schedule));
       for (const [target, event] of [[web, 'popstate'], [web, 'focus'], [web.document, 'pointerup'], [web.document, 'visibilitychange']] as const) {
         target.addEventListener(event, interaction, { passive: true }); releases.push(() => target.removeEventListener(event, interaction));
       }

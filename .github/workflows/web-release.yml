@@ -67,16 +67,7 @@ jobs:
       - run: npm --prefix web-assets test
       - run: python3 -m unittest discover -s web-assets/test -p 'test_*.py'
       - run: python3 web-assets/src/build-release.py --lock .local/web-release/lock.json --work .local/web-release/source --output .local/web-release/output
-      - run: npm --prefix paseo-plugin ci --ignore-scripts
-      - name: Prepare video test tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
-      - run: npm --prefix paseo-plugin run typecheck
-      - run: npm --prefix paseo-plugin test
-      - name: Verify actual plugin in an isolated compatible daemon
+      - name: Smoke test the packaged web UI in an isolated daemon
         env:
           PASEO_UPSTREAM_VERSION: ${{ needs.resolve.outputs.upstream_version }}
         run: |
@@ -85,7 +76,6 @@ jobs:
           .local/web-release/browser/node_modules/.bin/playwright install --with-deps chromium
           export PASEO_CLI="$PWD/.local/web-release/host/node_modules/.bin/paseo"
           export PLAYWRIGHT_MODULE_PATH="$PWD/.local/web-release/browser/node_modules/playwright/index.mjs"
-          export WORKBENCH_LIVE_WEB_DIST="$(node -p "require('path').resolve('.local/web-release/source/paseo-'+require('./.local/web-release/lock.json').source_commit+'/packages/server/dist/server/web-ui')")"
           node web-assets/src/verify-host.mjs
       - uses: actions/upload-artifact@v7
         if: always()

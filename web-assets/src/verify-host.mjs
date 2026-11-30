@@ -1,56 +1,107 @@
-// The freshly built web UI must work with the exact backend claimed by the
-// release descriptor, in a disposable home/project registry and browser.
+// Smoke test the release archive itself. Plugin behavior and upstream project
+// creation flows belong to their own suites, not the independent web release.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {createInterface} from 'node:readline';
-import {mkdir,readFile,writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
-import {verifyRuntime} from './release.mjs';
-import {selectGlobalWorkbenchProject} from '../../paseo-plugin/scripts/ui-project-selection.mjs';
-const root=resolve(import.meta.dirname,'../..');
-const lock=JSON.parse(await readFile(resolve(root,'.local/web-release/lock.json'),'utf8'));
-const descriptor=JSON.parse(await readFile(resolve(root,'.local/web-release/output/frontend-release.json'),'utf8'));
+import {spawn, execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {verifyPublication, verifyRuntime} from './release.mjs';
+
+const execFileAsync=promisify(execFile);
+const releaseRoot=resolve(process.env.WEB_RELEASE_ROOT || fileURLToPath(new URL('../../.local/web-release/',import.meta.url)));
+const lock=JSON.parse(await readFile(join(releaseRoot,'lock.json'),'utf8'));
+const output=join(releaseRoot,'output'), evidence=join(releaseRoot,'evidence');
+const descriptor=JSON.parse(await readFile(join(output,'frontend-release.json'),'utf8'));
+const archive=await readFile(join(output,descriptor.archive.name));
+verifyPublication(lock,descriptor,new Map([[descriptor.archive.name,archive]]));
+assert.ok(process.env.PASEO_CLI,'The matching Paseo CLI is required');
+const cli=process.env.PASEO_CLI;
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE_PATH);
-if(!process.env.WORKBENCH_LIVE_WEB_DIST)throw new Error('Fresh web dist required');
-const child=spawn(process.execPath,['paseo-plugin/scripts/verify-live.mjs'],{cwd:root,env:{...process.env,WORKBENCH_LIVE_UI:'1'},stdio:['ignore','pipe','pipe']});
-let ui,browser,currentPage,errors=[],hostResult;
-const exit=new Promise(resolveExit=>child.once('exit',resolveExit));
-const ready=new Promise((accept,reject)=>{
- const timer=setTimeout(()=>reject(Error('Isolated web host timed out')),180_000);
- const lines=createInterface({input:child.stdout});
- lines.on('line',line=>{try{const v=JSON.parse(line);if(v.kind==='ui-ready'){clearTimeout(timer);accept(v);}}catch{}});
- child.once('exit',code=>{clearTimeout(timer);reject(Error(`Isolated web host exited early (${code})`));});
- child.stderr.on('data',()=>{}); // Isolated host owns its bounded private error log.
-});
-const evidence=resolve(root,'.local/web-release/evidence');await mkdir(evidence,{recursive:true});
+await mkdir(evidence,{recursive:true});
+
+const root=await mkdtemp(join(tmpdir(),'paseo-web-smoke-'));
+const home=join(root,'home'), dist=join(root,'web');
+let child, browser, page, status, exited, spawnError, exit;
+let logs='';
+const env={...process.env,PASEO_HOME:home,PASEO_DICTATION_ENABLED:'false',PASEO_VOICE_MODE_ENABLED:'false'};
+delete env.WORKSPACE_WORKBENCH_CONFIG;
+delete env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+delete env.WORKSPACE_WORKBENCH_PLUGIN_ROOT;
 try {
- ui=await ready;
- const status=await (await fetch(ui.url+'/api/status')).json();verifyRuntime(lock,descriptor,{name:'@getpaseo/server',version:status.version});
- browser=await chromium.launch({headless:true,...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
- const page=await browser.newPage({viewport:{width:1280,height:900}});currentPage=page;page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(ui.url);await page.getByText(/^Add (?:a )?project$/).filter({visible:true}).first().waitFor();
-  const skip=page.getByText('Skip setup',{exact:true});if(await skip.isVisible())await skip.click();
-  const dismiss=page.getByLabel('Dismiss',{exact:true}).last();if(await dismiss.isVisible())await dismiss.click();
-  await page.getByText(/^Add (?:a )?project$/).filter({visible:true}).first().click();
-  await page.getByText('Search for directory',{exact:true}).click();await page.getByPlaceholder('Search directories or enter a path...').fill(ui.project);
-  await page.getByText('Open this path',{exact:true}).click();await page.getByText('Workspace Workbench',{exact:true}).first().click();
-  await selectGlobalWorkbenchProject(page,'a');
-  await page.getByText('Repositories',{exact:true}).filter({visible:true}).first().waitFor({timeout:30_000});
-  await page.getByText('one',{exact:true}).filter({visible:true}).first().waitFor({timeout:30_000});
- for(const width of [1280,390]) {
-  await page.setViewportSize({width,height:900});
-  await page.getByText('Repositories',{exact:true}).filter({visible:true}).first().waitFor();
-  assert.equal(await page.locator('vite-error-overlay').count(),0);
-  await page.screenshot({path:resolve(evidence,`web-${width}.png`)});
- }
- assert.deepEqual(errors,[]);hostResult={ok:true,backend:status.version,viewports:[1280,390],fresh_dist:true,plugin_rpc:true,isolated_home:true};
+  await mkdir(home);await mkdir(dist);
+  await execFileAsync('tar',['-xzf',join(output,descriptor.archive.name),'-C',dist]);
+  const listener=createServer();
+  await new Promise((accept,reject)=>listener.once('error',reject).listen(0,'127.0.0.1',accept));
+  const port=listener.address().port;
+  await new Promise((accept,reject)=>listener.close(error=>error?reject(error):accept()));
+  await writeFile(join(home,'config.json'),JSON.stringify({
+    version:1,pluginsEnabled:false,
+    daemon:{listen:`127.0.0.1:${port}`,relay:{enabled:false},mcp:{enabled:false,injectIntoAgents:false}},
+    features:{webUi:{enabled:true,distDir:dist}},
+  }));
+  child=spawn(cli,['daemon','run','--home',home],{env,stdio:['ignore','pipe','pipe']});
+  exit=new Promise(accept=>{
+    child.once('exit',(code,signal)=>{exited={code,signal};accept();});
+    child.once('error',error=>{spawnError=error;accept();});
+  });
+  for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-1_000_000);});
+  const url=`http://127.0.0.1:${port}`;
+  const deadline=Date.now()+60_000;
+  while(Date.now()<deadline) {
+    if(spawnError)throw spawnError;
+    if(exited)throw Error(`Isolated daemon exited: ${JSON.stringify(exited)}`);
+    try {
+      const response=await fetch(url+'/api/status',{signal:AbortSignal.timeout(1000)});
+      if(response.ok)status=await response.json();
+    } catch {} // Startup can precede the HTTP listener.
+    if(status)break;
+    await delay(100);
+  }
+  assert.ok(status,'Isolated daemon startup timed out');
+  verifyRuntime(lock,descriptor,{name:'@getpaseo/server',version:status.version});
+  browser=await chromium.launch({headless:true,...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
+  page=await browser.newPage({viewport:{width:1280,height:900}});
+  const errors=[], scripts=new Set();
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('response',response=>{
+    if(new URL(response.url()).origin!==url || !['script','stylesheet'].includes(response.request().resourceType()))return;
+    if(response.status()>=400)errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+    else if(response.request().resourceType()==='script')scripts.add(response.url());
+  });
+  page.on('requestfailed',request=>{
+    if(new URL(request.url()).origin===url && ['script','stylesheet'].includes(request.resourceType()))
+      errors.push(`${new URL(request.url()).pathname}: ${request.failure()?.errorText}`);
+  });
+  const response=await page.goto(url,{waitUntil:'load'});
+  assert.equal(response.status(),200);
+  await page.waitForFunction(()=>Boolean(document.getElementById('root')?.textContent?.trim()),{},{timeout:30_000});
+  assert.ok(scripts.size,'The packaged application JavaScript must load');
+  for(const width of [1280,390]) {
+    await page.setViewportSize({width,height:900});
+    await page.screenshot({path:join(evidence,`web-${width}.png`)});
+  }
+  assert.deepEqual(errors,[],'The packaged web UI must load without script or asset errors');
+  const report={ok:true,backend:status.version,viewports:[1280,390],archive:descriptor.archive.name,packaged_web:true,isolated_home:true};
+  await writeFile(join(evidence,'result.json'),JSON.stringify(report,null,2)+'\n');
+  console.log(JSON.stringify(report));
 } catch(error) {
- if(currentPage&&!currentPage.isClosed()){await currentPage.screenshot({path:resolve(evidence,'failure.png')});await writeFile(resolve(evidence,'failure.txt'),(await currentPage.locator('body').innerText()).slice(0,30000));}
- throw error;
+  if(page&&!page.isClosed()) {
+    await page.screenshot({path:join(evidence,'failure.png')}).catch(()=>{});
+    await writeFile(join(evidence,'failure.txt'),(await page.locator('body').innerText()).slice(0,30_000)).catch(()=>{});
+  }
+  await writeFile(join(evidence,'failure.log'),`${error.stack}\n${logs}`,{mode:0o600});
+  throw error;
 } finally {
- if(browser)await browser.close();
- if(ui)await writeFile(ui.continueFile,'continue');else child.kill('SIGTERM');
- const code=await Promise.race([exit,new Promise(r=>setTimeout(()=>{child.kill('SIGTERM');r(1);},15_000).unref())]);
- if(code!==0)throw Error('Actual host lifecycle regression failed');
+  if(browser)await browser.close().catch(()=>{});
+  if(child) {
+    await execFileAsync(cli,['daemon','stop','--home',home,'--timeout','5','--json'],{env,timeout:10_000}).catch(()=>{});
+    if(!exited&&!spawnError)child.kill('SIGTERM');
+    await Promise.race([exit,delay(5000,undefined,{ref:false})]);
+    if(!exited&&!spawnError){child.kill('SIGKILL');await exit;}
+  }
+  await rm(root,{recursive:true,force:true});
 }
-await writeFile(resolve(evidence,'result.json'),JSON.stringify(hostResult,null,2));console.log(JSON.stringify(hostResult));

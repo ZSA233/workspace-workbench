@@ -16,7 +16,7 @@ export function useFileConnection(project: string, scope: string, enabled: boole
   return store;
 }
 const noSubscription = () => () => {};
-export function FileTransfers({ store, theme, foreground = true }: { store: FileTransferStore; theme: any; foreground?: boolean }) {
+export function FileTransfers({ store, theme, foreground = true, hideWhenIdle = false }: { store: FileTransferStore; theme: any; foreground?: boolean; hideWhenIdle?: boolean }) {
   const zh = useWorkbenchLocale() === 'zh-CN', snapshot = useSyncExternalStore(foreground ? store.subscribe : noSubscription, store.getSnapshot), [open, setOpen] = useState(false), [batch, setBatch] = useState(false), [error, setError] = useState('');
   const [page, setPage] = useState(0);
   const { height } = useWindowDimensions();
@@ -25,6 +25,7 @@ export function FileTransfers({ store, theme, foreground = true }: { store: File
   const labels: Record<string, string> = zh ? { queued: '等待中', preparing: '正在准备', active: '传输中', paused: '已暂停', interrupted: '已中断 · 可继续', conflict: '同名冲突', ready_to_save: '等待保存', complete: '已完成', cancelled: '已取消', failed: '需要处理', delegated: '交由浏览器下载' } : { queued: 'Queued', preparing: 'Preparing', active: 'Transferring', paused: 'Paused', interrupted: 'Interrupted · resumable', conflict: 'Name conflict', ready_to_save: 'Ready to save', complete: 'Complete', cancelled: 'Cancelled', failed: 'Needs attention', delegated: 'Handed to browser' };
   const button = (label: string, onPress: () => void, key = label) => <Pressable key={key} accessibilityRole="button" onPress={onPress} style={{ paddingHorizontal: 7, paddingVertical: 5, borderRadius: 4, backgroundColor: c.surface2 || c.surface0 }}><Text style={{ color: c.foreground, fontSize: 11 }}>{label}</Text></Pressable>;
   const control = (id: string, command: string) => run(async () => { const source = active.find(t => t.id === id); await store.control(id, command); if (batch && source?.batchId && source.conflict !== 'changed' && ['skip', 'keep', 'replace'].includes(command)) { store.applyBatchPolicy(source.batchId, command); for (const task of active.filter(t => t.state === 'conflict' && t.id !== id && t.batchId === source.batchId && t.conflict !== 'changed' && !(command === 'replace' && t.canReplace === false))) await store.control(task.id, command); } });
+  if (hideWhenIdle && !open && !active.length && !snapshot.error && !error && !snapshot.temporaryBytes && !snapshot.localBytes) return null;
   return <View style={{ borderTopWidth: 1, borderTopColor: c.border || c.foregroundMuted, backgroundColor: c.surface1 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={zh ? '传输队列' : 'Transfers'} accessibilityState={{ expanded: open }} onPress={() => { setOpen(!open); void store.poll(); }} style={{ paddingHorizontal: 8, paddingVertical: 5, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
       <Text style={{ color: c.foreground, fontSize: 12 }}>{open ? '⌄' : '›'} {zh ? '传输' : 'Transfers'} · {active.length} {zh ? '项待完成' : 'pending'}</Text>

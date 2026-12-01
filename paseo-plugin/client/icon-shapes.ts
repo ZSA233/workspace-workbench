@@ -20,6 +20,7 @@ export const iconShapes:Record<string,IconPart[]>={
  Activity:[...path(3,12,7,12,10,4,14,20,17,12,21,12)],
  Settings:[circle(12,12,4),...path(9,3,15,3,16,6,19,7,21,11,19,14,18,17,14,20,10,21,7,18,4,16,3,12,5,9,6,6,9,3)],
  ChevronDown:down,ChevronUp:up,ChevronRight:right,ChevronLeft:path(15,6,9,12,15,18),ChevronsUpDown:[...path(8,8,12,4,16,8),...path(8,16,12,20,16,16)],
+ Download:[...path(4,16,4,21,20,21,20,16),line(12,3,12,16),...path(6,10,12,16,18,10)],
  ArrowLeft:[...path(11,5,4,12,11,19),line(4,12,21,12)], ArrowLeftRight:swap,GitCompare:swap,
  Ellipsis:[circle(5,12,1.6,true),circle(12,12,1.6,true),circle(19,12,1.6,true)],
  X:[line(6,6,18,18),line(6,18,18,6)],CircleX:[circle(12,12,9),line(8,8,16,16),line(8,16,16,8)],

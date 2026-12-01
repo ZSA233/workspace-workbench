@@ -5,7 +5,7 @@ import type { FilePathTarget } from './file-paths';
 import { observerAccent } from './theme';
 
 /** Copying a path never invokes the file-transfer clipboard or closes its menu. */
-export function FilePathActions({ paths, theme, zh }: { paths: FilePathTarget[]; theme: any; zh: boolean }) {
+export function FilePathActions({ paths, theme, zh, layout = 'inline' }: { paths: FilePathTarget[]; theme: any; zh: boolean; layout?: 'inline' | 'menu' }) {
   const c = theme.colors, accent = observerAccent(theme);
   const [feedback, setFeedback] = useState<{ text: string; fallback?: string }>();
   const [pending, setPending] = useState(false);
@@ -17,12 +17,12 @@ export function FilePathActions({ paths, theme, zh }: { paths: FilePathTarget[];
       .finally(() => setPending(false));
   };
   return <View testID="files-path-actions" style={{ gap: 4 }}>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
+    <View style={{ flexDirection: layout === 'menu' ? 'column' : 'row', flexWrap: 'wrap', gap: layout === 'menu' ? 0 : 4 }}>
       {(['relative', 'absolute'] as const).map(kind => {
         const label = zh ? `复制${kind === 'relative' ? '相对' : '绝对'}路径` : `Copy ${kind} path`;
         const disabled = pending || !paths.length || paths.some(path => !path[kind]);
-        return <Pressable key={kind} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={() => copy(kind)} style={{ paddingHorizontal: 9, paddingVertical: 8, opacity: disabled ? 0.4 : 1 }}>
-          <Text style={{ color: accent, fontSize: 12 }}>{label}</Text>
+        return <Pressable key={kind} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={() => copy(kind)} style={{ minHeight: layout === 'menu' ? 36 : undefined, justifyContent: 'center', paddingHorizontal: 9, paddingVertical: 8, opacity: disabled ? 0.4 : 1 }}>
+          <Text style={{ color: layout === 'menu' ? c.foreground : accent, fontSize: 12 }}>{label}</Text>
         </Pressable>;
       })}
     </View>

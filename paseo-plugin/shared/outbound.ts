@@ -2,7 +2,8 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
 // Matches the source-scoped native Blueprint contract in Communications.
-export type OutboundRecipient = { id:string; kind:string; name:string; conversationId?:string; userId?:string; openDingTalkId?:string; lastActivityAt?:number };
+export type OutboundRecipient = { id:string; kind:string; name:string; conversationId?:string; userId?:string; openDingTalkId?:string; lastActivityAt?:number; avatarUrl?:string; avatarAssetId?:string };
+export type OutboundAvatar = {mimeType:string;base64:string};
 export type OutboundPage = { snapshotId:string; items:OutboundRecipient[]; nextCursor:string; complete:boolean; diagnostic?:string; expiresAt:number };
 export type OutboundFile = { id:string; name:string; bytes:number; sha256:string; expiresAt:number };
 export type OutboundPart = OutboundFile & { state:string; attempt:number; error?:string; receipt?:Record<string,unknown> };
@@ -17,6 +18,7 @@ export const outboundRequest=z.discriminatedUnion('action',[
  z.object({action:z.literal('sources')}),
  z.object({action:z.literal('capabilities'),sourceId:z.string().min(1)}),
  z.object({action:z.literal('recipients'),sourceId:z.string().min(1),query:z.string().max(200).default(''),kind:z.enum(['all','group','direct']).default('all'),cursor:z.string().max(256).optional()}),
+ z.object({action:z.literal('avatar'),sourceId:z.string().min(1),assetId:z.string().min(1).max(256)}),
  z.object({action:z.literal('prepare'),requestId,sourceId:z.string().min(1),snapshotId:key,recipientId:key,sender:z.enum(['bot-first','bot','user']).default('bot-first'),entries:z.array(outboundEntry).min(1).max(20)}),
  z.object({action:z.literal('preparation'),id:key}),
  z.object({action:z.literal('resume'),id:key}),

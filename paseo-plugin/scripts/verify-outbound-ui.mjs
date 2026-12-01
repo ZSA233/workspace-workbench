@@ -60,6 +60,8 @@ try{
  browser=await chromium.launch({headless:true,executablePath:executable});
  const page=await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN'}),errors=[],warnings=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')warnings.push(m.text());});
+ const avatar=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAIAAABaGO0eAAAA70lEQVR4nO3RMQ0CAQAEQYSgEZ3IoaGhAQV05PfJzeYEXDKXx/Nl4S75g/EBALA9AAC2BwDA9r4CXG93++EAANgeAADbAwBgewAAbA8AgO0BALA9AAC2BwDA9gAA2B4AANs7AuA9E4A4AHEA4gDEAYgDEAcgDkAcgDgAcQDiAMQBiAMQByAOQByAOABxAOIAxAGIAxAHIA5AHIA4AHEA4gDEAYgDEAcgDkAcgDgAcQDiAMQBiDspgAE47wAA2B4AANsDAGB7AABsDwCA7QEAsD0AALYHAMD2AADYHoB/A7BjBgDA9gAA2B4AANsDEO8D97fe16TJ2KEAAAAASUVORK5CYII=','base64');
+ await page.route('https://static.dingtalk.com/media/workbench-outbound-fixture*.png',route=>route.request().url().includes('broken')?route.abort():route.fulfill({status:200,contentType:'image/png',body:avatar}));
  await openIsolatedWorkbench(page,url,'outbound-qa');
  assert.equal(new URL(page.url()).host,new URL(url).host);assert.ok((await page.title()).length>0);
  await page.getByRole('tab',{name:/^(Files|文件)$/}).click();
@@ -68,11 +70,14 @@ try{
  await page.locator('[data-file-path="one/chart.png"]').click({modifiers:['ControlOrMeta']});
  await page.getByRole('button',{name:/^(发送到钉钉|Send to DingTalk)$/}).click();
  await page.getByRole('button',{name:'最近项目群',exact:true}).waitFor({timeout:20000});
+ await page.getByRole('img',{name:/最近项目群(头像| avatar)$/}).waitFor();
+ await page.getByLabel(/早期项目群(默认头像| default avatar)$/).waitFor();
  const names=await page.getByRole('button').allTextContents();
  assert.ok(names.findIndex(n=>n.includes('最近项目群'))<names.findIndex(n=>n.includes('早期项目群')));
  await page.getByRole('button',{name:'最近项目群',exact:true}).click();
  await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).click();
  await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).waitFor({timeout:20000});
+ await page.getByRole('img',{name:/最近项目群(头像| avatar)$/}).waitFor();
  await page.screenshot({path:join(proof,'desktop-preview.png')});
  await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).click();
  await page.getByText(/^(平台已接收全部文件|All files accepted)$/).waitFor({timeout:20000});
@@ -94,6 +99,7 @@ try{
  await page.locator('[data-file-path="one/chart.png"]').click();
  await page.getByRole('button',{name:/^(发送到钉钉|Send to DingTalk)$/}).click();
  await page.getByRole('button',{name:'最近联系人',exact:true}).waitFor();
+ await page.getByRole('img',{name:/最近联系人(头像| avatar)$/}).waitFor();
  await page.getByRole('button',{name:'最近联系人',exact:true}).click({trial:true});
  await page.screenshot({path:join(proof,'mobile-recipient-picker.png')});
  await page.getByRole('button',{name:'最近联系人',exact:true}).click();
@@ -119,12 +125,14 @@ try{
  await page.getByRole('button',{name:/^(单聊|People)$/}).click();
  await page.getByLabel(/^(搜索群或人员|Search groups or people)$/).fill('合成同事');
  await page.getByRole('button',{name:'合成同事',exact:true}).click();
+ await page.getByLabel(/合成同事(默认头像| default avatar)$/).waitFor({timeout:10000});
  await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).click();
  await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).click({timeout:20000});
  await page.getByText(/^(平台已接收全部文件|All files accepted)$/).waitFor({timeout:20000});
  const peopleSends=readFileSync(ledger,'utf8').trim().split('\n').map(line=>JSON.parse(line));
  assert.equal(peopleSends.length,5);assert.ok(peopleSends[4].args.includes('fixture-colleague'));
  check('person search reads native result/meta identities and bot sends without an existing direct conversation');
+ check('desktop and mobile render group/peer avatars in recipients and previews; missing or failed images retain name fallbacks');
 
  assert.equal(errors.length,0,JSON.stringify(errors));
  assert.equal(await page.getByText(/Internal Server Error|Uncaught Error|Something went wrong/).count(),0);

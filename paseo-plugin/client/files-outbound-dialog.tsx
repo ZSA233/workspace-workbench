@@ -7,6 +7,7 @@ import { useWorkbenchLocale } from './i18n';
 import { fileBytes } from './files-transfer-panel';
 import { newFileId } from './files-platform';
 import { outboundError, outboundExecutionLabel, outboundState, pollOutbound } from './outbound-display';
+import { OutboundRecipientAvatar } from './outbound-recipient-avatar';
 import { communicationsConnectionRpc } from '../shared/extensions';
 import { outboundRpc, type OutboundEntry, type OutboundPage, type OutboundPreparation, type OutboundRecipient, type OutboundRequest, type OutboundSource } from '../shared/outbound';
 
@@ -71,8 +72,13 @@ export function FilesOutboundDialog({project,entries,theme,onClose}:{project:str
    {actual?<>
     {label(actual.sender==='bot'?(zh?'机器人 · ':'Robot · ')+(actual.botId||actual.accountId):(zh?'钉钉用户 · ':'DingTalk user · ')+actual.accountId)}
     {actual.sender==='bot'?label((zh?'账号：':'Account: ')+actual.accountId,true):null}
-    {label((zh?'收件人：':'Recipient: ')+actual.target.name+' · '+(actual.target.kind==='group'?(zh?'群聊':'Group'):(zh?'单聊':'Direct')))}
-    {label(actual.target.userId||actual.target.openDingTalkId||actual.target.conversationId||'',true)}
+    <View style={{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:6}}>
+     <OutboundRecipientAvatar recipient={actual.target} project={project} revision={revision} sourceId={job?.sourceId||sourceId}/>
+     <View style={{flex:1,minWidth:0}}>
+      {label((zh?'收件人：':'Recipient: ')+actual.target.name+' · '+(actual.target.kind==='group'?(zh?'群聊':'Group'):(zh?'单聊':'Direct')))}
+      {label(actual.target.userId||actual.target.openDingTalkId||actual.target.conversationId||'',true)}
+     </View>
+    </View>
     {job?.preview?.fallbackReason?label(zh?'此对象的机器人发送不可用，将以当前钉钉账号发送。':'Robot delivery is unavailable; the current DingTalk user will send.',true):null}
    </>:null}
    {job?label(outboundExecutionLabel(job.delivery,job.state,zh)):null}
@@ -96,7 +102,10 @@ export function FilesOutboundDialog({project,entries,theme,onClose}:{project:str
   </>:historyOpen?<>
    <ScrollView style={{maxHeight:400}}>
     {history.data?.length===0?label(zh?'暂无发送记录':'No deliveries yet',true):null}
-    {history.data?.map(item=><View key={item.id}>{button((item.delivery?.target.name||item.preview?.target.name||item.files[0]?.name||'文件')+' · '+outboundState(item.delivery?.state||item.state,zh),()=>{setHistoryOpen(false);setJobId(item.id);})}</View>)}
+    {history.data?.map(item=>{const target=item.delivery?.target||item.preview?.target;const title=(target?.name||item.files[0]?.name||'文件')+' · '+outboundState(item.delivery?.state||item.state,zh);return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={title} onPress={()=>{setHistoryOpen(false);setJobId(item.id);}} style={{padding:8,flexDirection:'row',alignItems:'center',gap:10}}>
+     {target?<OutboundRecipientAvatar recipient={target} project={project} revision={revision} sourceId={item.sourceId} size={34}/>:null}
+     <View style={{flex:1,minWidth:0}}>{label(title)}</View>
+    </Pressable>;})}
    </ScrollView>
   </>:<>
    <ScrollView style={{maxHeight:72,flexGrow:0}}>{label((zh?'已选文件：':'Selected files: ')+entries.map(e=>e.path.split('/').at(-1)).join('、'))}</ScrollView>
@@ -111,9 +120,14 @@ export function FilesOutboundDialog({project,entries,theme,onClose}:{project:str
     {recipients.data?.pages.some(p=>!p.complete)?label(zh?'目录读取不完整，可搜索目标或刷新。':'Directory is incomplete; search or refresh.',true):null}
     <ScrollView style={{maxHeight:290}}>
      {recipients.data?.pages.flatMap(page=>page.items.map(recipient=><Pressable key={page.snapshotId+recipient.id} accessibilityRole="button" accessibilityLabel={recipient.name} accessibilityState={{selected:selected?.recipient.id===recipient.id}} disabled={recipient.kind==='unknown'} onPress={()=>setSelected({snapshotId:page.snapshotId,recipient})} style={{padding:8,borderBottomWidth:1,borderColor:c.border,backgroundColor:selected?.recipient.id===recipient.id?c.surface2:undefined}}>
-      {label((selected?.recipient.id===recipient.id?'✓ ':'')+recipient.name+' · '+(recipient.kind==='group'?(zh?'群聊':'Group'):(zh?'单聊':'Direct')))}
-      {label(recipient.userId||recipient.openDingTalkId||recipient.conversationId||'',true)}
-      {label(recipient.lastActivityAt?new Date(recipient.lastActivityAt).toLocaleString():(zh?'最近活动时间未提供':'Recent activity unavailable'),true)}
+      <View style={{flexDirection:'row',alignItems:'center',gap:10}}>
+       <OutboundRecipientAvatar recipient={recipient} project={project} revision={revision} sourceId={sourceId}/>
+       <View style={{flex:1,minWidth:0}}>
+        {label((selected?.recipient.id===recipient.id?'✓ ':'')+recipient.name+' · '+(recipient.kind==='group'?(zh?'群聊':'Group'):(zh?'单聊':'Direct')))}
+        {label(recipient.userId||recipient.openDingTalkId||recipient.conversationId||'',true)}
+        {label(recipient.lastActivityAt?new Date(recipient.lastActivityAt).toLocaleString():(zh?'最近活动时间未提供':'Recent activity unavailable'),true)}
+       </View>
+      </View>
      </Pressable>))}
      {recipients.hasNextPage?button(zh?'加载更多':'Load more',()=>{void recipients.fetchNextPage();},recipients.isFetchingNextPage):null}
     </ScrollView>

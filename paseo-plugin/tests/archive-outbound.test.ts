@@ -66,6 +66,29 @@ async function prepared(client:ArchiveOutbound,id:string){
  }
  throw Error('preparation did not settle');
 }
+test('recipient avatars use the current source account and bounded image bytes',async()=>{
+ let account='corp:user',kind='avatar',mime='image/png',downloads=0;
+ const root=await mkdtemp(join(tmpdir(),'wb-outbound-avatar-'));
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+ const server=createServer((req,res)=>{
+  assert.equal(req.headers.authorization,'Bearer private-server-token');
+  let data:unknown;
+  if(req.url?.endsWith('/sources'))data={items:[{id:'dingtalk:fixture',provider:'dingtalk',enabled:true,status:{identity:{profile:'corp:user'}}}]};
+  else if(req.url?.endsWith('/info'))data={sourceId:'dingtalk:fixture',sourceAccountId:account,state:'ready',kind};
+  else {downloads++;res.setHeader('Content-Type',mime);res.end(png);return;}
+  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,message:'ok',data}));
+ });
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address==='object');
+ const connection=new CommunicationsConnection({endpoint:`http://127.0.0.1:${address.port}`,projectId:'fixture'},()=> 'private-server-token');
+ try{
+  const client=new ArchiveOutbound(connection,root,'scope',async()=>{throw Error('avatars never read workspace files');},()=>{});
+  const request={action:'avatar' as const,sourceId:'dingtalk:fixture',assetId:'photo'};
+  assert.deepEqual(await client.request(request),{mimeType:'image/png',base64:png.toString('base64')});
+  account='foreign:user';await assert.rejects(client.request(request),/avatar_scope/);assert.equal(downloads,1);
+  account='corp:user';kind='file';await assert.rejects(client.request(request),/avatar_scope/);assert.equal(downloads,1);
+  kind='avatar';mime='text/html';await assert.rejects(client.request(request),/avatar_content/);
+ }finally{connection.close();await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));await rm(root,{recursive:true,force:true});}
+});
 test('server connector uploads bounded workspace reads and retries a lost submit with its original identity',async()=>{
  const f=await fixture();try{
   const client=f.connector(),sources=await client.request({action:'sources'});

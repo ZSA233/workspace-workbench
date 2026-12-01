@@ -54,6 +54,18 @@ export class ArchiveOutbound {
   switch(input.action){
    case 'sources':return this.sources();
    case 'capabilities':return this.connection.archive(this.path(input.sourceId,'capabilities'));
+   case 'avatar':{
+    const library='libraries/'+encodeURIComponent(this.connection.config.libraryId||'default');
+    const sources=await this.connection.archive<{items:Array<{id:string;provider:string;enabled:boolean;status?:{identity?:{profile?:string}}}>}>(library+'/sources');
+    const source=sources.items.find(s=>s.id===input.sourceId&&s.provider==='dingtalk'&&s.enabled);
+    if(!source?.status?.identity?.profile)throw Error('outbound_avatar_scope');
+    const assetPath=library+'/assets/'+encodeURIComponent(input.assetId);
+    const asset=await this.connection.archive<{kind:string;state:string;sourceId:string;sourceAccountId:string}>(assetPath+'/info');
+    if(asset.kind!=='avatar'||asset.state!=='ready'||asset.sourceId!==source.id||asset.sourceAccountId!==source.status.identity.profile)throw Error('outbound_avatar_scope');
+    const data=await this.connection.bytes('/v2/archive/'+assetPath,'GET',undefined,256*1024);
+    if(!['image/png','image/jpeg','image/gif','image/webp'].includes(data.mimeType)||!data.bytes.length)throw Error('outbound_avatar_content');
+    return {mimeType:data.mimeType,base64:data.bytes.toString('base64')};
+   }
    case 'recipients':{
     const query=new URLSearchParams({query:input.query,kind:input.kind,limit:'50'});
     if(input.cursor)query.set('cursor',input.cursor);

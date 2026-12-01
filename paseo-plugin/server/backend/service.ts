@@ -1,4 +1,5 @@
 import { WORKSPACE_ACTIVITY_PROTOCOL } from "../../shared/workspace-activity.ts";
+import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { workspaceMaterials } from './production-coverage.ts';
 import {organizerVersions} from './organizer-versions.ts';
 import {ChangeNotes} from './change-notes.ts';
@@ -166,6 +167,11 @@ export class Service {
       }));
     switch (method) {
       case 'workflow.settings.get': return this.workspaces.workflow.settings();
+      case 'workspace.usage.get': {
+        const row=this.workspaces.get(String(params.workspaceId||''));
+        if(params.instanceKey!==undefined&&params.instanceKey!==workspaceInstanceKey(row as any))throw new WorkbenchError('workspace_identity_changed','工作区已被替换，请重新打开');
+        return {usage:row.usage||null,usageRevision:hash(stable(row.usage||null))};
+      }
       case 'workflow.settings.save': return this.workspaces.mutations.run(async () => this.workspaces.workflow.saveSettings(params));
       case 'workspace.usage.save': return this.workspaces.mutations.run(async () => {
         if (!this.config.managementEnabled) throw new WorkbenchError('capability_unavailable', 'workspace management disabled');

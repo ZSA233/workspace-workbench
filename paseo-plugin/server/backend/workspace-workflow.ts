@@ -23,6 +23,7 @@ export class WorkspaceWorkflow {
     const path = this.settingsPath(), raw = existsSync(path) ? readJson(path) : {};
     return { ...workflowSettingsSchema.parse(raw), revision: hash(stable(raw)), repositories:this.deps.config().repositories.map(r=>({id:r.id,path:r.path,name:r.name})) };
   }
+  guidanceEnabled() { try { return this.settings().enabled; } catch { return false; } }
   saveSettings(params: Json): WorkflowSettings {
     if (params.revision !== this.settings().revision) throw new WorkbenchError('workflow_settings_changed', '开发流程设置已更新，请重新打开');
     const next = workflowSettingsSchema.parse(params), path = this.settingsPath(), previous = existsSync(path) ? readJson(path) : {};
@@ -43,7 +44,7 @@ export class WorkspaceWorkflow {
     if (params.requirementWorkspaceIds === undefined && purpose === 'test-integration' && parent) {
       // Retain known source identities even if their worktrees disappeared.
       // Advisory metadata must not redirect a retry or bind a reused ID.
-      const requirements = inherited?.purpose === 'test-integration' ? inherited.requirements : [workspaceSource(parent as any)];
+      const requirements = inherited?.purpose === 'development' ? [workspaceSource(parent as any)] : inherited?.requirements || [];
       return { version:1, purpose, requirements, recordedAt:new Date().toISOString() };
     }
     const ids = params.requirementWorkspaceIds ?? (purpose === 'test-integration' && parent ? inherited?.purpose === 'test-integration' ? inherited.requirements.map(r => r.id) : [parent.id] : []);
@@ -69,12 +70,12 @@ export class WorkspaceWorkflow {
     const usage = params.purpose === null ? undefined : this.usage(params);
     if (usage?.requirements.some(r => r.instanceKey === workspaceInstanceKey(row as any))) throw new WorkbenchError('workspace_requirement_invalid', '工作区不能引用自身作为需求来源');
     row.usageHistory = [...(Array.isArray(row.usageHistory) ? row.usageHistory : []), { at: new Date().toISOString(), previous: row.usage || null, next: usage || null }];
-    if (usage) row.usage = usage; else delete row.usage;
+    if (usage) row.usage = { ...readWorkspaceUsage(row.usage), ...usage }; else delete row.usage;
     this.deps.records.save(row, false); this.checks.clear(); this.results.clear(); return row;
   }
   async defaultBase(repo: Repository, usage: WorkspaceUsage | undefined, production: Json = {}): Promise<string | null> {
+    if (!usage || usage.purpose === 'diagnostic' || !this.guidanceEnabled()) return null;
     const settings = this.settings();
-    if (!settings.enabled || !usage || usage.purpose === 'diagnostic') return null;
     const source = repositoryPath(this.deps.config(), repo), git = new Git(source, this.deps.config().gitTimeout);
     const refs = usage.purpose === 'test-integration'
       ? [settings.testBranches[source] || settings.testBranches[repo.path] || settings.testBranches[repo.id] || settings.testBranches['*'] || 'origin/test']
@@ -84,9 +85,9 @@ export class WorkspaceWorkflow {
   }
   /** No Git is needed for creation/status hints. A failed hint must not turn a completed creation into a failure. */
   advisories(row: Json): WorkflowAdvisory[] {
-    if (!this.settings().enabled) return [];
     const usage = readWorkspaceUsage(row.usage);
     if (!usage) return [];
+    if (!this.settings().enabled) return [];
     const fallback: WorkflowAdvisory[] = row.workflowDefaultFallbacks?.length ? [{ code:'workflow_default_unavailable', message:`${row.workflowDefaultFallbacks.join('、')}：引导所用引用不存在，已保留原创建默认值；请核对返回的 baseRef/baseSha。` }] : [];
     const ids = usage.requirements.map(r => r.id);
     if (usage.purpose === 'test-integration') return [...fallback,{ code: 'test_integration_carrier', message: ids.length ? `测试集成载体；继续需求开发请使用 ${ids.join('、')}。上线状态按需求来源核对。` : '测试集成载体；尚未指定需求来源，上线状态暂不能确认。', requirementWorkspaceIds: ids }];
@@ -106,13 +107,13 @@ export class WorkspaceWorkflow {
   }
   /** Read only on selected detail; coalesce by concrete heads/ref tips. Never scans the roster. */
   async inspect(row: Json, production: Json = {}, onReady?:()=>void): Promise<WorkflowAdvisory[]> {
-    if (!this.settings().enabled || readWorkspaceUsage(row.usage)?.purpose !== 'development') return [];
+    if (readWorkspaceUsage(row.usage)?.purpose !== 'development' || !this.guidanceEnabled()) return [];
     const facts = await Promise.all(row.repositories.map(async (repo: Json) => {
       const head = await readActivityHead(repo.worktreePath), testRef = this.settings().testBranches[repo.sourcePath] || this.settings().testBranches[repo.repoPath] || this.settings().testBranches[repo.id] || this.settings().testBranches['*'] || 'origin/test';
       const selectedProduction=production[repo.sourcePath] || production[repo.repoPath] || production[repo.id];
       return { repo, head: head.head, testRef, test: await readActivityReference(head.commonDir, testRef), production: await readActivityReference(head.commonDir, selectedProduction || 'origin/main') || (!selectedProduction ? await readActivityReference(head.commonDir, 'origin/master') : undefined) };
     }));
-    const key = hash(stable([workspaceInstanceKey(row as any), row.usage, facts]));
+    const key = hash(stable([workspaceInstanceKey(row as any), row.usage, await this.scopeKey(row), facts]));
     let result = this.checks.get(key);
     if (!result) {
       result = withBackgroundGit(async () => {
@@ -121,6 +122,17 @@ export class WorkspaceWorkflow {
         for (const { repo, head, test, testRef, production: prod } of facts) {
           if (!head || !test || !prod || !repo.baseSha) continue;
           const git = new Git(repo.worktreePath, this.deps.config().gitTimeout, deadline, this.abort.signal);
+          const knownHeads:string[]=[];
+          for(const ref of readWorkspaceUsage(row.usage)?.requirements||[]){
+            try {
+              const source=this.deps.directory.get(ref.id);
+              if(source.state!=='active'||workspaceInstanceKey(source as any)!==ref.instanceKey)continue;
+              const member=source.repositories.find((r:Json)=>r.id===repo.id&&canonical(r.sourcePath)===canonical(repo.sourcePath));
+              if(!member)continue;
+              const observed=await readActivityHead(member.worktreePath);
+              knownHeads.push(observed.head||await new Git(member.worktreePath,this.deps.config().gitTimeout,deadline,this.abort.signal).commit('HEAD'));
+            } catch { /* Missing sources cannot prove that extra commits belong to this requirement. */ }
+          }
           const merges = (await git.run(['log', '--first-parent', '--merges', '--format=%H %P', '--max-count=32', head, '--not', prod])).stdout.trim().split('\n').filter(Boolean);
           // Also cover a child inheriting an existing TEST aggregation at creation.
           if (repo.baseSha === test || row.workflowReferences?.some((r:Json)=>r.repositoryId===repo.id&&r.testSha===repo.baseSha)
@@ -129,7 +141,7 @@ export class WorkspaceWorkflow {
             const [merge, first, ...parents] = line.split(' ');
             for (const second of parents) {
               if ((await git.run(['merge-base', '--is-ancestor', second, test], false)).code) continue;
-              const extra = (await git.run(['rev-list', '--no-merges', '--max-count=12', second, '--not', first, prod])).stdout.trim().split('\n').filter(Boolean);
+              const extra = (await git.run(['rev-list', '--no-merges', '--max-count=12', second, '--not', first, prod, ...knownHeads])).stdout.trim().split('\n').filter(Boolean);
               if (extra.length && !warnings.some(w=>w.repositoryId===repo.id)) warnings.push({ code: 'test_changes_in_development', repositoryId: repo.id, commits: [merge, ...extra], message: `${repo.id}：开发分支合入了测试范围的额外提交，请核对是否属于当前需求；不会阻止继续操作。` });
             }
           }
@@ -142,7 +154,7 @@ export class WorkspaceWorkflow {
     }
     return onReady ? this.results.get(key)||[] : result;
   }
-  async contribution(row: Json, evidence: Array<{ kind: string; sha?: string; repository?: string }>): Promise<WorkspaceContribution | undefined> {
+  async contribution(row: Json, evidence: Array<{ kind: string; sha?: string; repository?: string }>, signal?:AbortSignal): Promise<WorkspaceContribution | undefined> {
     const usage = readWorkspaceUsage(row.usage);
     if (!usage || usage.purpose === 'development') return undefined;
     const result: WorkspaceContribution = { unattributed: [], issues: [] };
@@ -154,12 +166,12 @@ export class WorkspaceWorkflow {
     for (const repo of row.repositories as Json[]) {
       const own = evidence.filter(e => e.kind === 'commit' && e.sha && e.repository === repo.id).map(e => e.sha!);
       if (!own.length) continue;
-      const remaining = new Set(own), git = new Git(repo.worktreePath, this.deps.config().gitTimeout, Date.now() + 8000);
+      const remaining = new Set(own), git = new Git(repo.worktreePath, this.deps.config().gitTimeout, Date.now() + 8000, signal);
       for (const source of sources) {
         const sourceRepo = source.repositories.find((r: Json) => r.id === repo.id && canonical(r.sourcePath) === canonical(repo.sourcePath));
         if (!sourceRepo) continue;
         try {
-          const sourceGit = new Git(sourceRepo.worktreePath, this.deps.config().gitTimeout);
+          const sourceGit = new Git(sourceRepo.worktreePath, this.deps.config().gitTimeout, undefined, signal);
           if (canonical(await sourceGit.root()) !== canonical(sourceRepo.worktreePath)) throw Error();
           if ((await sourceGit.run(['rev-parse','--path-format=absolute','--git-common-dir'])).stdout.trim() !== (await git.run(['rev-parse','--path-format=absolute','--git-common-dir'])).stdout.trim()) throw Error();
           const sourceHead = await sourceGit.commit('HEAD');
@@ -167,7 +179,7 @@ export class WorkspaceWorkflow {
           const cherry = (await git.run(['cherry', sourceHead, 'HEAD', repo.baseSha])).stdout.trim().split('\n');
           const different = new Set(cherry.filter(s => s.startsWith('+ ')).map(s => s.slice(2)));
           for (const sha of remaining) if (!different.has(sha)) remaining.delete(sha);
-        } catch { result.issues.push(`无法核对需求来源：${source.displayName || source.id}/${repo.id}`); }
+        } catch(error) { if(signal?.aborted)throw error;result.issues.push(`无法核对需求来源：${source.displayName || source.id}/${repo.id}`); }
       }
       for (const sha of remaining) result.unattributed.push({ repositoryId: repo.id, sha });
     }
@@ -180,7 +192,7 @@ export class WorkspaceWorkflow {
       try {
         const source = this.deps.directory.get(ref.id);
         if (source.state !== 'active' || workspaceInstanceKey(source as any) !== ref.instanceKey) return [ref.instanceKey, 'unavailable'];
-        return [ref.instanceKey, await Promise.all(source.repositories.map(async (r: Json) => [r.id, (await readActivityHead(r.worktreePath)).head]))];
+        return [ref.instanceKey, await Promise.all(source.repositories.map(async (r: Json) => {const head=await readActivityHead(r.worktreePath);return [r.id,head.head||head.token];}))];
       } catch { return [ref.instanceKey, 'unavailable']; }
     }));
     return hash(stable([usage, sources]));

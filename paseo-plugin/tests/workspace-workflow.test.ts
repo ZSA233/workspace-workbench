@@ -27,6 +27,7 @@ const materials = (s:Service,w:any) => s.handle('organizer.materials',{workspace
 test('old calls retain HEAD, explicit bases win, purposes add optional defaults without touching the source checkout',()=>fixture(async(s,repo)=>{
   git(repo,'switch','-q','test-seed');writeFileSync(join(repo,'initial.txt'),'uncommitted source\n');
   const old=await s.handle('workspace.create',{name:'legacy'});assert.equal(old.repositories[0].baseSha,git(repo,'rev-parse','HEAD'));assert.equal(old.usage,undefined);
+  const unclassified=await s.handle('workspace.create',{name:'unclassified-parent',purpose:'test-integration',parentWorkspaceId:old.id});assert.deepEqual(unclassified.usage.requirements,[],'provenance alone does not classify a legacy parent as a requirement');
   const dev=await s.handle('workspace.create',{name:'feature',purpose:'development'});assert.equal(dev.repositories[0].baseSha,git(repo,'rev-parse','origin/main'));
   commit(dev.repositories[0].worktreePath,'requirement.txt');
   const continuation=await s.handle('workspace.create',{name:'continuation',purpose:'development',parentWorkspaceId:dev.id});assert.equal(continuation.repositories[0].baseSha,git(dev.repositories[0].worktreePath,'rev-parse','HEAD'));
@@ -35,6 +36,9 @@ test('old calls retain HEAD, explicit bases win, purposes add optional defaults 
   assert.equal(readFileSync(join(repo,'initial.txt'),'utf8'),'uncommitted source\n');assert.equal(git(repo,'branch','--show-current'),'test-seed');
   const settings=s.workspaces.workflow.settings();await s.handle('workflow.settings.save',{...settings,enabled:false});
   const disabled=await s.handle('workspace.create',{name:'disabled',purpose:'test-integration',parentWorkspaceId:dev.id});assert.equal(disabled.repositories[0].baseSha,git(dev.repositories[0].worktreePath,'rev-parse','HEAD'));assert.deepEqual(disabled.advisories,[]);assert.equal(disabled.usage.purpose,'test-integration');
+  writeFileSync(join(s.config.stateRoot,'workflow-settings.json'),'{invalid');
+  assert.equal((await s.handle('workspace.create',{name:'legacy-with-broken-guidance'})).state,'active');
+  const optional=await s.handle('workspace.create',{name:'purpose-with-broken-guidance',purpose:'development'});assert.equal(optional.state,'active');assert.equal(optional.advisories[0].code,'workflow_guidance_unavailable');
 }));
 
 test('a TEST carrier can include other requirements while production follows only its exact source once',()=>fixture(async(s,repo)=>{
@@ -60,6 +64,7 @@ test('carrier-only fixes stay visible until returned, including equivalent cherr
   git(devPath,'cherry-pick',fix);a=analysis(await materials(s,dev));t=analysis(await materials(s,carrier));assert.deepEqual(t.material.contribution?.unattributed,[]);assert.equal(sessionRequirementState({[a.key]:a,[t.key]:t},{workspaceKeys:[t.key]}),'pending');
   git(repo,'update-ref','refs/remotes/origin/main',git(devPath,'rev-parse','HEAD'));a=analysis(await materials(s,dev));assert.equal(sessionRequirementState({[a.key]:a,[t.key]:t},{workspaceKeys:[t.key]}),'deployed');
   const oldStamp=t.material.scopeKey;commit(devPath,'another-requirement-fix.txt');const facts=await s.handle('organizer.versions',{workspaceIds:[carrier.id],factsOnly:true});assert.notEqual(facts.facts[carrier.id].scopeKey,oldStamp,'source commits invalidate only dependent carrier attribution');
+  git(repo,'pack-refs','--all','--prune');const packed=await s.workspaces.workflow.scopeKey(carrier);commit(devPath,'packed-source-fix.txt');git(repo,'pack-refs','--all','--prune');assert.notEqual(await s.workspaces.workflow.scopeKey(carrier),packed,'packed source refs must invalidate attribution after a new commit');
 }));
 
 test('a continued development source retains its original requirement instead of declaring an isolated follow-up deployed',()=>fixture(async(s,repo)=>{
@@ -89,6 +94,8 @@ test('usage edits preserve unknown fields/history and reject replaced instances 
   const dev=await s.handle('workspace.create',{name:'feature'}),carrier=await s.handle('workspace.create',{name:'carrier'});carrier.future={keep:true};s.workspaces.records.save(carrier,false);
   const params={workspaceId:carrier.id,instanceKey:workspaceInstanceKey(carrier as any),revision:hash(stable(null)),purpose:'test-integration',requirementWorkspaceIds:[dev.id],requirementInstanceKeys:{[dev.id]:workspaceInstanceKey(dev as any)}};
   const saved=await s.handle('workspace.usage.save',params);assert.deepEqual(saved.future,{keep:true});assert.equal(saved.usageHistory.length,1);assert.equal(saved.usage.requirements[0].instanceKey,workspaceInstanceKey(dev as any));
+  const fresh=await s.handle('workspace.usage.get',{workspaceId:carrier.id,instanceKey:workspaceInstanceKey(carrier as any)});assert.equal(fresh.usageRevision,saved.usageRevision);assert.equal(fresh.usage.purpose,'test-integration');
+  await assert.rejects(s.handle('workspace.usage.get',{workspaceId:carrier.id,instanceKey:'reused-id'}),/替换/);
   await assert.rejects(s.handle('workspace.usage.save',params),/已更新/);
   await assert.rejects(s.handle('workspace.usage.save',{...params,instanceKey:'wrong'}),/已变化/);
   await assert.rejects(s.handle('workspace.usage.save',{...params,revision:saved.usageRevision,requirementInstanceKeys:{[dev.id]:'reused-id'}}),/替换/);
@@ -103,4 +110,10 @@ test('development detail gives non-blocking Git evidence; valid development-to-T
   assert.deepEqual(await s.workspaces.workflow.inspect(s.workspaces.get(dev.id)),warnings);
   const carrier=await s.handle('workspace.create',{name:'carrier',purpose:'test-integration',requirementWorkspaceIds:[dev.id]});git(carrier.repositories[0].worktreePath,'merge','--no-ff','-qm','receive requirement',dev.repositories[0].branch);assert.deepEqual(await s.workspaces.workflow.inspect(carrier),[]);
   const settings=s.workspaces.workflow.settings();s.workspaces.workflow.saveSettings({...settings,enabled:false});assert.deepEqual(await s.workspaces.workflow.inspect(s.workspaces.get(dev.id)),[]);
+}));
+
+test('commits already identified as this requirement are not warned as extra TEST work',()=>fixture(async(s,repo)=>{
+  const source=await s.handle('workspace.create',{name:'source',purpose:'development'});const own=commit(source.repositories[0].worktreePath,'own-requirement.txt');git(repo,'update-ref','refs/remotes/origin/test',own);
+  const derived=await s.handle('workspace.create',{name:'derived',purpose:'development',requirementWorkspaceIds:[source.id],baseRefs:{app:'origin/test'}});
+  assert.deepEqual(await s.workspaces.workflow.inspect(derived),[]);
 }));

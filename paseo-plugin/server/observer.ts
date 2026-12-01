@@ -51,6 +51,7 @@ versionedMethods.add('organizer.versions');
 versionedMethods.add('workflow.settings.get');
 versionedMethods.add('workflow.settings.save');
 versionedMethods.add('workspace.usage.save');
+versionedMethods.add('workspace.usage.get');
 const mutationMethods = new Set<string>([
   'workflow.settings.save', 'workspace.usage.save',
   'cache.cleanup',
@@ -62,7 +63,7 @@ const BRIDGE_CACHE_ENTRIES = 128;
 const BRIDGE_CACHE_BYTES = 8 * 1024 * 1024;
 const BRIDGE_IN_FLIGHT = 16;
 const READ_METHODS = new Set<string>([
-  'workflow.settings.get',
+  'workflow.settings.get', 'workspace.usage.get',
   'cache.list', 'cache.task',
   "notes.read",
   "organizer.versions", "organizer.materials",
@@ -82,7 +83,7 @@ const SERVER_BUILD_ID = "observer-bridge-v2";
 // Environment preparation uses a durable, declaration-scoped request identity.
 const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary", "review-set.compare", "review-set.brief"]);
 replayableMethods.add('cache.list'); replayableMethods.add('cache.task');
-replayableMethods.add('workflow.settings.get'); replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');
+replayableMethods.add('workflow.settings.get'); replayableMethods.add('workspace.usage.get'); replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');
 
 function configuredBridgeTimeoutMs(method?: string): number {
   // Organizer jobs run after their control RPC has returned. Their shared

@@ -24,6 +24,8 @@ Workspace 的创建来源、在会话中的关联和需求上线范围是三种�
 
 显式 `baseRefs`、`rootBaseRef` 与 Gitlink 固定提交始终优先。创建不会为引导额外 fetch、切分支、合并或修改源工作目录。
 
+父 Workspace 已明确用途、当前选择继续开发且未覆盖基线时，同时保留已知前置需求来源；旧父记录不会据名字或目录补猜。可通过显式 `requirementWorkspaceIds` 覆盖来源，包括用空数组明确开始独立需求。来源闭包参与上线核对，但不扩张执行／审核范围。
+
 ```json
 {
   "name": "cp-refund-test",

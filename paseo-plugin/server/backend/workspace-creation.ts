@@ -389,7 +389,7 @@ export class WorkspaceCreation {
                 const inherited = parent?.repositories.find((repo: Json) => repo.id === item.repo.id);
                 let parentHead: string | undefined;
                 const guidanceBase = !item.baseRef && (!parent || usage?.purpose === 'test-integration') ? await this.deps.workflow.defaultBase(item.repo, usage, params.workflowProductionBranches) : null;
-                if (usage && usage.purpose !== 'diagnostic' && !item.baseRef && (!parent || usage.purpose === 'test-integration') && !guidanceBase && this.deps.workflow.settings().enabled)
+                if (usage && usage.purpose !== 'diagnostic' && !item.baseRef && (!parent || usage.purpose === 'test-integration') && !guidanceBase && this.deps.workflow.guidanceEnabled())
                     workspace.workflowDefaultFallbacks = [...(workspace.workflowDefaultFallbacks || []), item.repo.id];
                 if (inherited && !item.baseRef && !guidanceBase) {
                     if (!this.deps.files.existsSync(inherited.worktreePath)) throw new WorkbenchError('workspace_source_missing', 'Parent repository worktree is missing');

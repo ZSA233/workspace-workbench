@@ -1,6 +1,8 @@
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { aggregateRepositoryCoverage, type OrganizerEvidence, type RepositoryCoverage, type WorkspaceMaterial } from '../../shared/organizer.ts';
 import type { Git } from './git.ts';
+import { withBackgroundGit } from './git.ts';
+import { readWorkspaceUsage } from '../../shared/workspace-usage.ts';
 import { hash, stable, type Json } from './storage.ts';
 import type { Observation } from './observation.ts';
 import {materialFile} from './material-files.ts';
@@ -194,7 +196,7 @@ export async function workspaceMaterials(observation: Observation, params: Json,
     complete &&= result.complete;
   }
   evidence.push({id:'hint:'+instance,kind:'hint',text:'工作区名称（仅作为弱线索）：'+(workspace.displayName||workspace.id)});
-  const usage = workspace.usage, contribution = await observation.workspaces.workflow.contribution(workspace, evidence), scopeKey = await observation.workspaces.workflow.scopeKey(workspace);
+  const usage = readWorkspaceUsage(workspace.usage), contribution = await withBackgroundGit(()=>observation.workspaces.workflow.contribution(workspace, evidence, signal)), scopeKey = await observation.workspaces.workflow.scopeKey(workspace);
   if (contribution && !complete) contribution.issues.push('载体提交材料未完整覆盖');
   return { workspaceId: workspace.id, instance, name: workspace.displayName || workspace.id, createdAt: workspace.createdAt || '', activityAt,
     ...(usage ? { usage, contribution } : {}), scopeKey,

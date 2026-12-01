@@ -72,3 +72,10 @@ delivery ID，未重新提交；accepted 不表示已读。没有向群或其他
 Browser plugin not available，使用现有 Playwright Chromium；截图位于 Git 外。
 无 pageerror，保留已有 Animated 回退警告；显式中断模拟头像请求产生的资源错误为预期。
 真实 DWS 原始最近目录与人员搜索未提供头像，因此不能承诺所有条目都有真人/自定义群图片。
+
+已发布并安装 v0.17.2，源码 `bf1ab32ec23448cd2d5ca365f9cb33db5816fc59`
+已进入 main/stable；Release 工作流及公开包摘要核验通过。
+生产验证发现部分头像大于 256 KiB，因此在 0.17.2 对齐原服务 1 MiB 上限，
+补充大图可读取及超限拒绝的契约。保持旧连接 revision，已安装插件通过真实 RPC
+读取 27 项目录，并成功核对 5 个已有头像的来源、账号、媒体类型及图片字节。
+后端报告 0.17.2，现有 Agent 的 MCP 连接及身份有效；此次没有新增消息发送。

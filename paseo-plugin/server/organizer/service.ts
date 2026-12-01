@@ -1,3 +1,4 @@
+import {requirementScope,sessionRequirementState,sessionRequirementDirty} from '../../shared/requirement-scope.ts';
 import {referenceRefreshFailed} from './reference-state.ts';
 import {ModelGateway,withModelContext,type ModelContext} from './model-gateway.ts';
 import { randomUUID } from 'node:crypto';
@@ -49,7 +50,7 @@ export class OrganizerService {
   }
   snapshot(route: ProjectRoute, hostWorkspaceId?: string): OrganizerSnapshot {
     const l = this.store(route).read(), targets = Object.values(l.targets).filter(t => !hostWorkspaceId || t.id === hostWorkspaceId);
-    const keys = new Set(targets.flatMap(t => t.workspaceKeys)), agents = new Set(targets.filter(t=>t.workspaceKeys.length).flatMap(t => t.agentIds));
+    const keys = new Set(targets.flatMap(t => requirementScope(l.workspaces,t.workspaceKeys).readRows.map(w=>w.key))), agents = new Set(targets.filter(t=>t.workspaceKeys.length).flatMap(t => t.agentIds));
     return { revision: l.revision, workspaces: Object.values(l.workspaces).filter(w => keys.has(w.key)||!hostWorkspaceId&&l.unlinked.includes(w.material.workspaceId)), targets,previewStates:this.sessions.previewStates(route,l,targets),
       conversations: Object.values(l.conversations).filter(c => agents.has(c.agentId)), jobs: l.jobs.slice(-15).reverse(), runs: l.runs.slice(-20).reverse(), unlinked: l.unlinked, error: l.error };
   }
@@ -190,8 +191,8 @@ export class OrganizerService {
   }
   private projectTargets(ledger: OrganizerLedger, policy: OrganizerPolicy) {
     for (const target of Object.values(ledger.targets)) {
-      const workspaces = target.workspaceKeys.flatMap(key => ledger.workspaces[key] ? [ledger.workspaces[key]] : []);
-      target.state = aggregateProduction(workspaces.map(w => w.material.state));target.hasUncommittedChanges=hasWorkingChanges(workspaces);
+      const workspaces = requirementScope(ledger.workspaces,target.workspaceKeys).modelRows;
+      target.state = sessionRequirementState(ledger.workspaces,target);target.hasUncommittedChanges=sessionRequirementDirty(ledger.workspaces,target);
       const representative = representativeWorkspace(workspaces);
       target.representative = representative?.key;
       const body = target.policy === 'symbols' && target.body ? target.body : representative?.proposedTitle || representative?.title || representative?.material.taskBrief || representative?.material.name;

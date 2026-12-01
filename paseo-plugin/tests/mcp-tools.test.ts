@@ -91,6 +91,11 @@ test("HTTP MCP exposes only the public Workbench tool names with compact schemas
   assert.match(create.inputSchema.properties.repositories.description ?? "", /Exact IDs take priority.*\/project\/h5\/compose/);
   assert.match(create.inputSchema.properties.baseRefs.description ?? "", /\{"\/project\/h5\/compose":"HEAD"\}/);
   assert.match(operationStatus.description, /rejected before journaling has no status/);
+  for (const name of ['workbench_workspace_create','workbench_workspace_submit','workbench_workspace_preview','workbench_workspace_execute']) {
+    const properties=response.result.tools.find(t=>t.name===name)!.inputSchema.properties;
+    assert.deepEqual((properties.purpose as any).enum,['development','test-integration','diagnostic']);
+    assert.equal((properties.requirementWorkspaceIds as any).maxItems,32);
+  }
   const notes = response.result.tools.find(tool => tool.name === 'workbench_change_notes_write')!;
   const anchor = (notes.inputSchema as any).properties.batch.properties.operations.items.properties.content.properties.anchors.items;
   const line = anchor.anyOf.find((branch: any) => branch.properties.side.enum.includes('new'));

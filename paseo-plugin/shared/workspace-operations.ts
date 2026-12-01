@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { workflowRequest } from "./orchestration.ts";
+import { workspaceUsageInput } from './workspace-usage.ts';
 
 const projectConfig = z.string().trim().min(1);
 const requestId = z.string().trim().min(1).max(200).optional();
@@ -22,6 +23,7 @@ export const workspaceCreate = defineRpc({
     name: z.string().trim().min(1),
     taskBrief: z.string().trim().max(4000).optional(),
     taskKind: z.enum(['requirement', 'bug', 'change', 'discussion']).optional(),
+    ...workspaceUsageInput,
     repositories: repositoryRefs,
     parentWorkspaceId: z.string().trim().min(1).optional(),
   sourceWorkspaceId: z.string().trim().min(1).optional(),
@@ -37,6 +39,8 @@ export const workspaceCreate = defineRpc({
     stage: z.string().optional(),
     reused: z.boolean().optional(),
     inProgress: z.boolean().optional(),
+    usage: z.unknown().optional(),
+    advisories: z.array(z.unknown()).optional(),
     result: z.unknown().optional(),
     error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }).optional(),
   }),
@@ -52,6 +56,8 @@ export const workspaceOperationStatus = defineRpc({
     treePath: z.string().optional(),
     stage: z.string().optional(),
     result: z.unknown().optional(),
+    usage: z.unknown().optional(),
+    advisories: z.array(z.unknown()).optional(),
     error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }).optional(),
   }),
 });

@@ -202,6 +202,9 @@ export type WorkspaceSummary = {
   creator?: WorkspaceCreator;
   instanceKey?: string;
   lineage?: WorkspaceLineage;
+  usage?: import('../shared/workspace-usage.ts').WorkspaceUsage;
+  usageRevision?: string;
+  advisories?: import('../shared/workspace-usage.ts').WorkflowAdvisory[];
   sourceWorkspaceId?: string;
   id: string;
   displayName?: string;

@@ -23,6 +23,8 @@ function operationResult(operationId: string | undefined, response: ObserverResp
     ...(typeof result.state === "string" ? { stage: result.state } : typeof result.stage === "string" ? { stage: result.stage } : {}),
     ...(result.reused === true ? { reused: true } : {}),
     ...(result.inProgress === true ? { inProgress: true } : {}),
+    ...(result.usage ? { usage: result.usage } : {}),
+    ...(Array.isArray(result.advisories) ? { advisories: result.advisories } : {}),
     result,
   };
 }
@@ -37,6 +39,8 @@ export async function handleWorkspaceCreate(input: WorkspaceCreateInput) {
         name: input.name,
         ...(input.taskBrief ? { taskBrief: input.taskBrief } : {}),
         ...(input.taskKind ? { taskKind: input.taskKind } : {}),
+        ...(input.purpose ? { purpose: input.purpose } : {}),
+        ...(input.requirementWorkspaceIds ? { requirementWorkspaceIds: input.requirementWorkspaceIds } : {}),
         creator: source,
         ...(input.repositories ? { repositories: input.repositories } : {}),
         ...(input.parentWorkspaceId ? { parentWorkspaceId: input.parentWorkspaceId } : {}),

@@ -20,6 +20,7 @@ type Progress = {
   identityVersion?: 2;
   submissionIdentity?: string;
   workspaceId?: string;
+  creation?: { usage?: unknown; advisories?: unknown[] };
   stage: string;
   previewedAt?: string;
   result?: Awaited<ReturnType<typeof handleAgentDelegate>> | { ok: false; action: "failed"; error: { code: string; message: string } };
@@ -255,6 +256,7 @@ export async function orchestrate(action: "preview" | "execute" | "status" | "su
       requestId, workspaceId: simple.workspaceId, name: simple.name, repositories: simple.repositories,
       parentWorkspaceId: simple.parentWorkspaceId, sourceWorkspaceId: simple.sourceWorkspaceId, branchName: simple.branchName, rootBaseRef: simple.rootBaseRef,
       baseRefs: simple.baseRefs,
+      purpose: simple.purpose, requirementWorkspaceIds: simple.requirementWorkspaceIds,
       contextMode: "paseo",
       handoff: {
         goal: simple.task,
@@ -424,10 +426,12 @@ export async function orchestrate(action: "preview" | "execute" | "status" | "su
     if (!progress.workspaceId) {
       await verifyExecution();
       const response = await query({ method: "workspace.create", params: { name: fullRequest.name, repositories: fullRequest.repositories, baseRefs: fullRequest.baseRefs,
+        ...(fullRequest.purpose ? { purpose: fullRequest.purpose } : {}), ...(fullRequest.requirementWorkspaceIds ? { requirementWorkspaceIds: fullRequest.requirementWorkspaceIds } : {}),
         creator: {agentId:parentAgentId,...(parent.title ? {name:parent.title} : {}),recordedAt:new Date().toISOString()},
         requestId: fullRequest.requestId, parentWorkspaceId: fullRequest.parentWorkspaceId, sourceWorkspaceId: fullRequest.sourceWorkspaceId, branchName: fullRequest.branchName, rootBaseRef: fullRequest.rootBaseRef } });
       if (!response.ok) return response;
-      progress = { ...progress, workspaceId: (response.result as { id: string }).id, stage: "created" };
+      const created=response.result as {id:string;usage?:unknown;advisories?:unknown[]};
+      progress = { ...progress, workspaceId: created.id, creation:{usage:created.usage,advisories:created.advisories}, stage: "created" };
       writeState(key, progress);
     }
     const runtime = await query({ method: "workspace.runtime", params: { workspaceId: progress.workspaceId } });
@@ -446,7 +450,7 @@ export async function orchestrate(action: "preview" | "execute" | "status" | "su
     const result = await handleAgentDelegate({ workspaceId: progress.workspaceId!, parentAgentId, handoff: fullRequest.handoff, bundle: progress.bundle, runtimeRepositories: fullRequest.repositories }, context);
     const material = progress.bundle ? readBundle(progress.bundle) : undefined;
     const transfer = material?.historyFile ? {history:'exported',historicalAttachments:'not_enumerated',sources:material.sources.map(source=>({id:source.id,title:source.title,mimeType:source.mimeType,status:source.status})),notice:'Chat text exported; historical attachments were not automatically enumerated.'} : undefined;
-    const published = transfer ? {...result,transfer} : result;
+    const published = {...result,...(transfer?{transfer}:{}),...(progress.creation?.usage?{usage:progress.creation.usage}:{}),...(progress.creation?.advisories?.length?{advisories:progress.creation.advisories}:{})};
     writeState(key, { ...progress, stage: result.ok ? "handed-off" : "handoff-blocked", result: published });
     return { ...handoffOutcome(published), requestId: fullRequest.requestId };
   })().finally(() => flights.delete(flightKey));

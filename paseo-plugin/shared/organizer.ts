@@ -1,5 +1,6 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import type {WorkspaceUsage,WorkspaceContribution} from './workspace-usage.ts';
 
 export const productionState = z.enum(['deployed', 'partial', 'pending', 'unknown', 'discussion']);
 export type ProductionState = z.infer<typeof productionState>;
@@ -72,7 +73,7 @@ export type OrganizerInput = z.infer<typeof organizerRpc.input>;
 export type OrganizerEvidence = { id: string; kind: 'goal' | 'commit' | 'note' | 'message' | 'diff' | 'hint'; text: string; repository?: string; sha?: string;working?:boolean };
 export type OrganizerItem = { id: string; text: string; state: 'todo' | 'done' | 'cancelled' | 'confirm'; evidenceIds: string[]; manual?: boolean };
 export type RepositoryCoverage = { repositoryId: string; repoPath: string; sourcePath?:string; productionRef: string; baseSha?: string; head?: string; productionSha?: string; referenceUnavailable?:boolean; refreshError?:string; publication?:{basis:'identical-tree'|'integrated'|'source-integrated'|'equivalent-patch'|'rollback';rollbackPaths?:string[]}; coverageComplete?:boolean; committedState?:Exclude<ProductionState,'partial'>; state: ProductionState; reason?: string; covered: number; pending: number; uncertain: number; dirty: boolean; observedAt: string };
-export type WorkspaceMaterial = { workspaceId: string; instance: string; name: string; createdAt: string; activityAt: string; latestCommitAt?:string|null; creatorAgentId?: string; taskBrief: string; taskKind?: string; fingerprint: string; committedFingerprint?:string; evidence: OrganizerEvidence[]; repositories: RepositoryCoverage[]; state: ProductionState; complete: boolean };
+export type WorkspaceMaterial = { usage?:WorkspaceUsage; contribution?:WorkspaceContribution; scopeKey?:string; sourceAvailable?:boolean; workspaceId: string; instance: string; name: string; createdAt: string; activityAt: string; latestCommitAt?:string|null; creatorAgentId?: string; taskBrief: string; taskKind?: string; fingerprint: string; committedFingerprint?:string; evidence: OrganizerEvidence[]; repositories: RepositoryCoverage[]; state: ProductionState; complete: boolean };
 export type WorkspaceDigest = { version:1; title:string; brief:string; fingerprint:string; at:string; evidenceIds:string[]; partial:boolean };
 export type SessionTitlePreview = { id:string; body:string; title:string; sourceFingerprint:string; configurationFingerprint:string; contentConfigurationFingerprint?:string; inputMode?:'committed'|'working';factsFingerprint?:string;needsReview?:boolean; at:string; runId?:string; evidenceIds:string[]; conversationComplete:boolean; reviewedWriteId?:string; messageHeads?:Record<string,{epoch:string;seq:number}> };
 export type SessionTitleMaintenance = { version:1; enabled:boolean; controlRevision?:number; autoStart?:{expectedTitle:string|null;requestedAt:string}; acceptedBody?:string; preview?:SessionTitlePreview; materialFingerprint?:string; configurationFingerprint?:string; paused?:string; error?:string; lastAttemptAt?:string; analyzedCommits?:string; retryAt?:string };

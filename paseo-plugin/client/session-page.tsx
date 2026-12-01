@@ -1,3 +1,5 @@
+import {isIntegrationCarrier,readWorkspaceUsage,purposeLabels} from '../shared/workspace-usage';
+import {requirementScope} from '../shared/requirement-scope';
 import {useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,Pressable,Text,View} from 'react-native';
 import type {PluginWorkspacePanelProps} from '@getpaseo/plugin/client';
@@ -49,6 +51,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
       finally{if(sequence===automaticSequence.current)void Promise.allSettled([cache.invalidateQueries({queryKey:['workbench-organizer',projectConfig,hostWorkspaceId]}),cache.invalidateQueries({queryKey:['workbench-organizer-status',projectConfig]})]);}
     });
   };
+  const scope=requirementScope(Object.fromEntries((data?.workspaces||[]).map(w=>[w.key,w])),target?.workspaceKeys||[]);
   const linked=new Map((data?.workspaces||[]).map(w=>[w.material.workspaceId,w]));
   const rows=sortWorkspacesByLatestCommit((target?.workspaceKeys||[]).flatMap(key=>{const w=data?.workspaces.find(w=>w.key===key);if(!w)return [];const roster=workspaces.find(r=>r.id===w.material.workspaceId);return [{...roster,id:w.material.workspaceId,displayName:w.material.name,latestCommitAt:roster?.latestCommitAt||w.material.latestCommitAt||null} as WorkspaceSummary];}));
   const failure=error||(!active?session?.error||(jobs[0]?.state!=='cancelled'?jobs[0]?.error:''):'')||organizer.snapshot.error?.message;
@@ -63,8 +66,8 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   return <View testID="workbench-session-tab" style={{flex:1,minWidth:0,minHeight:0}}>
     <ScrollView contentContainerStyle={{paddingBottom:16}}>
       <View style={{paddingHorizontal:12,paddingVertical:10,gap:7,...divider}}>
-        <View style={{flexDirection:'row',alignItems:'flex-start',gap:8}}><Text numberOfLines={2} style={{flex:1,minWidth:0,color:c.foreground,fontSize:13,lineHeight:21}}>{target?.currentTitle||'当前会话'}</Text><Button variant="link" disabled={!target?.workspaceKeys.length||busy} onPress={()=>{void preview();}}>预览标题</Button></View>
-        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Label>自动更新标题</Label><Toggle label="自动更新标题" hideLabel checked={automaticChoice??session?.enabled===true} disabled={!target?.workspaceKeys.length} onChange={toggle}/></View>
+        <View style={{flexDirection:'row',alignItems:'flex-start',gap:8}}><Text numberOfLines={2} style={{flex:1,minWidth:0,color:c.foreground,fontSize:13,lineHeight:21}}>{target?.currentTitle||'当前会话'}</Text><Button variant="link" disabled={!scope.modelRows.length||busy} onPress={()=>{void preview();}}>预览标题</Button></View>
+        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Label>自动更新标题</Label><Toggle label="自动更新标题" hideLabel checked={automaticChoice??session?.enabled===true} disabled={!scope.modelRows.length} onChange={toggle}/></View>
         {session?.retryAt&&!active?<Label muted>下次重试 {new Date(session.retryAt).toLocaleTimeString()}</Label>:null}
         {session?.enabled&&session.autoStart&&!active&&!failure?<Row><Icon name="Clock" size={13} color={c.foregroundMuted}/><Label muted>等待后台更新</Label></Row>:null}
         {session?.paused&&session.paused!=='当前会话暂无关联工作区'?<Row><Icon name="CircleAlert" size={13} color={c.statusWarning}/><Label warning>{session.paused}</Label></Row>:null}
@@ -72,13 +75,15 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
         <SessionProgress job={activity} foreground={foreground} error={failure||undefined} call={organizer.call} onRetry={()=>{void start(false,true);}} onCancel={()=>{if(active)void organizer.mutate({action:'cancel',jobId:active.id});}}/>
       </View>
       <View style={{paddingHorizontal:12,paddingVertical:6,gap:5,...divider}}><View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:7}}><Row><Label muted>关联工作区 {rows.length}</Label>{rows.length?<Button variant="link" onPress={()=>setProductionOpen(true)}>上线依据</Button>:null}</Row><Button variant="link" icon="Link" onPress={()=>setAssociationWorkspace({id:selectedWorkspaceId,instanceKey:workspaces.find(row=>row.id===selectedWorkspaceId)?.instanceKey})}>关联工作区</Button></View></View>
-      {rows.map(row=>{const w=linked.get(row.id)!,own=w.material.evidence.some(e=>e.kind==='commit'),digest=own?w.digest:undefined,title=w.manual?w.title:digest?.title||w.material.name,brief=w.manual?w.brief:digest?.brief,selected=row.id===selectedWorkspaceId,state=w.material.state==='discussion'?'discussion':requirementState(w.material.state),dirty=w.material.repositories.some(r=>r.dirty),color=state==='deployed'?c.statusSuccess:state==='discussion'?c.foregroundMuted:c.accent;
+      {rows.map(row=>{const w=linked.get(row.id)!,usage=readWorkspaceUsage(w.material.usage),carrier=isIntegrationCarrier(usage),own=w.material.evidence.some(e=>e.kind==='commit'),digest=own&&!carrier?w.digest:undefined,title=w.manual?w.title:digest?.title||w.material.name,brief=w.manual?w.brief:digest?.brief,selected=row.id===selectedWorkspaceId,state=w.material.state==='discussion'?'discussion':requirementState(w.material.state),dirty=w.material.repositories.some(r=>r.dirty),color=state==='deployed'?c.statusSuccess:state==='discussion'?c.foregroundMuted:c.accent;
         return <Pressable key={w.key} testID={'session-workspace-'+row.id} accessibilityRole="button" accessibilityLabel={'打开工作区：'+w.material.name} onPress={()=>onSelect(row.id)} style={({hovered,pressed}:any)=>({paddingVertical:11,paddingLeft:9,paddingRight:12,borderLeftWidth:3,borderLeftColor:selected?c.accent:'transparent',backgroundColor:selected||hovered||pressed?c.surface2:c.surface0,...divider})}>
-          <View style={{flexDirection:'row',alignItems:'center',gap:9}}><View style={{flex:1,minWidth:0,gap:4}}><View style={{flexDirection:'row',gap:8,alignItems:'center',flexWrap:'wrap'}}><Text numberOfLines={1} style={{color:c.foreground,fontSize:13,fontWeight:'600',flexShrink:1}}>{title}</Text><Text style={{fontSize:11,color}}>{state==='deployed'?'✓ ':''}{productionLabels[state]}</Text>{dirty?<Text style={{fontSize:11,color:c.statusWarning}}>✎ 有未提交改动</Text>:null}</View>
+          <View style={{flexDirection:'row',alignItems:'center',gap:9}}><View style={{flex:1,minWidth:0,gap:4}}><View style={{flexDirection:'row',gap:8,alignItems:'center',flexWrap:'wrap'}}><Text numberOfLines={1} style={{color:c.foreground,fontSize:13,fontWeight:'600',flexShrink:1}}>{title}</Text><Text style={{fontSize:11,color}}>{carrier?purposeLabels[usage!.purpose]:(state==='deployed'?'✓ ':'')+productionLabels[state]}</Text>{dirty?<Text style={{fontSize:11,color:c.statusWarning}}>✎ 有未提交改动</Text>:null}</View>
             <View style={{flexDirection:'row',gap:7,alignItems:'center'}}>{digest||w.manual?<Text numberOfLines={1} ellipsizeMode="middle" style={{color:c.foregroundMuted,fontSize:11,flex:1,minWidth:0}}>{w.material.name}</Text>:null}<Text style={{color:c.foregroundMuted,fontSize:11}}>{row.latestCommitAt?new Date(row.latestCommitAt).toLocaleDateString(undefined,{month:'numeric',day:'numeric'}):'—'}{!own?' · 0 个提交':''}</Text></View>
+            {carrier?<Text numberOfLines={2} style={{color:c.foregroundMuted,fontSize:12,lineHeight:19}}>{usage!.requirements.length?'需求来源：'+usage!.requirements.map(r=>r.displayName).join('、'):'未指定需求来源'}{w.material.contribution?.unattributed.length?' · '+w.material.contribution.unattributed.length+' 个提交待归属':''}</Text>:null}
             {brief?<Text numberOfLines={2} style={{color:c.foregroundMuted,fontSize:12,lineHeight:19}}>{brief}</Text>:null}
           </View><Icon name="ChevronRight" size={16} color={c.foregroundMuted}/></View>
         </Pressable>;})}
+      {scope.issues.length?<View style={{padding:12}}><Label warning>{scope.issues[0]}{scope.issues.length>1?` · 另 ${scope.issues.length-1} 项`:''}</Label></View>:null}
       {!rows.length&&!active?<View style={{padding:12}}><Label muted>{organizer.snapshot.isPending?'读取关联工作区…':'尚未关联工作区，请选择“关联工作区”'}</Label></View>:null}
     </ScrollView>
     {productionOpen?<SessionProductionDialog workspaces={data?.workspaces||[]} onClose={()=>setProductionOpen(false)}/>:null}

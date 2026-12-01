@@ -152,6 +152,8 @@ export class Observation {
       instanceKey: workspaceInstanceKey(workspace as any),
       ...(workspaceCreator(workspace.creator) ? { creator: workspaceCreator(workspace.creator) } : {}),
       ...(workspace.lineage !== undefined ? { lineage: workspace.lineage } : {}),
+      ...(workspace.usage !== undefined ? { usage: workspace.usage } : {}),
+      usageRevision: hash(stable(workspace.usage || null)),
       ...(workspace.sourceWorkspaceId ? { sourceWorkspaceId: workspace.sourceWorkspaceId } : {}),
       kind: workspace.kind || "managed",
       managed: workspace.managed !== false,

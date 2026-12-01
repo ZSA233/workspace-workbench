@@ -21,6 +21,6 @@ export async function organizerFacts(o:Observation,rows:Json[],branches:Record<s
    repositories.push({repositoryId:repo.id,repoPath:repo.repoPath||repo.id,sourcePath:repo.sourcePath,baseSha:repo.baseSha,head:current,productionRef,productionSha,dirty:status.rows.length>0,working:await Promise.all(status.rows.slice(0,80).map(async([code,name])=>{try{const stat=await lstat(join(path,name.split('\0')[0]));return[code,name,stat.size,stat.mtimeMs,stat.ctimeMs];}catch{return[code,name,'missing'];}})),statusVersion:status.version});
   }catch(error){repositories.push({repositoryId:repo.id,repoPath:repo.repoPath||repo.id,error:error instanceof Error?error.message:'git_facts_unavailable'});}}
   const ready=repositories.length>0&&repositories.every(r=>r.head&&r.baseSha&&!r.error);
-  facts[w.id]={ready,repositories,workingKey:hash(stable(repositories.map(r=>[r.repositoryId,r.working]))),commitKey:ready?hash(stable(repositories.map(r=>[r.repositoryId,r.baseSha,r.head]))):undefined,productionKey:hash(stable(repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha]))),observedAt:new Date().toISOString()};
+  facts[w.id]={ready,repositories,scopeKey:await o.workspaces.workflow.scopeKey(w),workingKey:hash(stable(repositories.map(r=>[r.repositoryId,r.working]))),commitKey:ready?hash(stable(repositories.map(r=>[r.repositoryId,r.baseSha,r.head]))):undefined,productionKey:hash(stable(repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha]))),observedAt:new Date().toISOString()};
  }}));return facts;
 }

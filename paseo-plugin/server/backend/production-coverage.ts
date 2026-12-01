@@ -194,7 +194,10 @@ export async function workspaceMaterials(observation: Observation, params: Json,
     complete &&= result.complete;
   }
   evidence.push({id:'hint:'+instance,kind:'hint',text:'工作区名称（仅作为弱线索）：'+(workspace.displayName||workspace.id)});
+  const usage = workspace.usage, contribution = await observation.workspaces.workflow.contribution(workspace, evidence), scopeKey = await observation.workspaces.workflow.scopeKey(workspace);
+  if (contribution && !complete) contribution.issues.push('载体提交材料未完整覆盖');
   return { workspaceId: workspace.id, instance, name: workspace.displayName || workspace.id, createdAt: workspace.createdAt || '', activityAt,
+    ...(usage ? { usage, contribution } : {}), scopeKey,
     ...(workspace.creator?.agentId ? { creatorAgentId: workspace.creator.agentId } : {}), taskBrief: brief, taskKind: workspace.taskKind,
-    evidence, repositories, fingerprint: hash(stable([brief, workspace.taskKind, fingerprints])),...(results.every(r=>r.committedFingerprint)?{committedFingerprint:hash(stable(results.map(r=>r.committedFingerprint)))}:{}), state: aggregateRepositoryCoverage(repositories), complete };
+    evidence, repositories, fingerprint: hash(stable(usage ? [brief, workspace.taskKind, fingerprints, usage, contribution] : [brief, workspace.taskKind, fingerprints])),...(results.every(r=>r.committedFingerprint)?{committedFingerprint:hash(stable(results.map(r=>r.committedFingerprint)))}:{}), state: aggregateRepositoryCoverage(repositories), complete };
 }

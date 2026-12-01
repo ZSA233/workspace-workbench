@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { currentProject, withProject } from "./projects.ts";
+import { OrganizerSettings } from './organizer/storage.ts';
 import { recordBackendFailure, recordBackendSuccess, startBackend } from "./backend-manager.ts";
 import { loadConfig } from "./backend/config.ts";
 import {
@@ -47,7 +48,11 @@ for (const method of ['cache.list', 'cache.scan', 'cache.task', 'cache.cleanup']
 versionedMethods.add('files.request');
 versionedMethods.add('organizer.materials');
 versionedMethods.add('organizer.versions');
+versionedMethods.add('workflow.settings.get');
+versionedMethods.add('workflow.settings.save');
+versionedMethods.add('workspace.usage.save');
 const mutationMethods = new Set<string>([
+  'workflow.settings.save', 'workspace.usage.save',
   'cache.cleanup',
   "observer.reload", "workspace.create", "workspace.orphan.adopt", "workspace.addRepositories",
   "workspace.prepare", "workspace.cleanup", "workspace.remove", "workspace.restore", "workspace.delete",
@@ -57,6 +62,7 @@ const BRIDGE_CACHE_ENTRIES = 128;
 const BRIDGE_CACHE_BYTES = 8 * 1024 * 1024;
 const BRIDGE_IN_FLIGHT = 16;
 const READ_METHODS = new Set<string>([
+  'workflow.settings.get',
   'cache.list', 'cache.task',
   "notes.read",
   "organizer.versions", "organizer.materials",
@@ -76,7 +82,7 @@ const SERVER_BUILD_ID = "observer-bridge-v2";
 // Environment preparation uses a durable, declaration-scoped request identity.
 const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary", "review-set.compare", "review-set.brief"]);
 replayableMethods.add('cache.list'); replayableMethods.add('cache.task');
-replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');
+replayableMethods.add('workflow.settings.get'); replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');
 
 function configuredBridgeTimeoutMs(method?: string): number {
   // Organizer jobs run after their control RPC has returned. Their shared
@@ -349,6 +355,10 @@ const eventLoop = new EventLoopMetrics();
 export async function handleObserver(input: QueryInput, context?: AgentContext): Promise<ObserverResponse> {
   try {
     const callWithRecovery = async (): Promise<ObserverResponse> => {
+      if (input.method === 'workspace.create' || input.method === 'workspace.detail') {
+        // Frozen journals remain authoritative if default configuration changes.
+        try { input = { ...input, params: { ...input.params, workflowProductionBranches: new OrganizerSettings().response(currentProject() || undefined).effective.productionBranches } }; } catch { /* Preserve the Git-only path if model settings are unavailable. */ }
+      }
       if (input.method === "workspace.addRepositories") {
         return withWorkspaceScope(String(input.params.workspaceId || ""), async () => {
           if (context) {

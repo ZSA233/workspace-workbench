@@ -15,6 +15,7 @@ export const observerMethods = [
   "workspace.runtime",
   "workspace.environment",
   "workspace.operation.status",
+  'workflow.settings.get', 'workflow.settings.save', 'workspace.usage.save',
   "workspace.reviewRuntime",
   "workspace.create",
   "workspace.orphan.preview",

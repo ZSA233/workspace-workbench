@@ -31,7 +31,7 @@ const publicTools = [
   { name: "workbench_workspace_execute", description: "Run the saved preview; requestId alone is enough after preview. Full input remains accepted. Report success and end this turn." },
   { name: "workbench_workspace_status", description: "Read an uncertain Workspace handoff using its request ID (requestId); use operation_status for a Git or preparation operationId." },
   { name: "workbench_workspace_submit", description: "Hand off to a new session using frozen chat text and supplied file/image references. Creates or reuses a Workspace. Historical attachments need explicit references." },
-  { name: "workbench_workspace_create", description: "Create or reuse a Git Workspace only. This does not require an Agent, handoff, Reviewer or parent session." },
+  { name: "workbench_workspace_create", description: "Create/reuse a Git Workspace; no Agent required. Optional purpose/source adds guidance in the same call. Existing calls and explicit bases keep their behavior." },
   { name: "workbench_workspace_delegate", description: "Explicitly delegate an already-created Workspace with the supplied handoff. Creating the Workspace and starting an Agent remain separate actions." },
   { name: "workbench_workspace_add_repositories", description: "Add repositories to an existing flat managed Workspace without creating a new Workspace or Agent session." },
   { name: "workbench_workspace_operation_status", description: "Read a journaled Workspace creation or runtime preparation by operationId. A create request rejected before journaling has no status." },
@@ -91,11 +91,17 @@ const repositoryBaseRefsSchema = {
   type: "object", additionalProperties: { type: "string" },
   description: 'Map selected repositories to Git refs. Use the same IDs or absolute source paths as in repositories, for example {"/project/h5/compose":"HEAD"}.',
 };
+// Optional metadata on existing calls; never adds a workflow round trip.
+const usageProperties = {
+  purpose: { enum: ["development", "test-integration", "diagnostic"], description: "Optional purpose. Guidance defaults new development to production, test-integration to TEST. Explicit refs/Gitlink pins win. Omit for legacy defaults. Merge development into TEST; inspect extra TEST commits before merging back." },
+  requirementWorkspaceIds: { type: "array", maxItems: 32, items: { type: "string", minLength: 1 }, description: "Requirement sources for test/diagnostic carriers, frozen to instances. Continue development there. Return independent carrier fixes to these sources; unrelated TEST work is excluded from production status." },
+};
 const schema = {
   type: "object",
   required: ["requestId", "handoff"],
   additionalProperties: false,
   properties: {
+    ...usageProperties,
     requestId: { type: "string", minLength: 1 },
     workspaceId: { type: "string", minLength: 1 },
     name: { type: "string", minLength: 1 },
@@ -167,6 +173,7 @@ const workspaceStatusSchema = {
 const workspaceCreateSchema = {
   type: "object", required: ["name"], additionalProperties: false,
   properties: {
+    ...usageProperties,
     requestId: { type: "string", minLength: 1, description: "Optional creation identity. After a timeout or lost response, query status using this ID and keep the same inputs for recovery." },
     name: { type: "string", minLength: 1 },
     taskBrief: { type: "string", maxLength: 4000, description: "Optional one-sentence requirement or bug goal for summaries and title previews. Does not change Workspace identity." },
@@ -202,6 +209,7 @@ const workspaceOperationStatusSchema = {
 const workspaceSubmitSchema = {
   type: "object", required: ["task"], additionalProperties: false,
   properties: {
+    ...usageProperties,
     requestId: { type: "string", minLength: 1 }, workspaceId: { type: "string", minLength: 1 },
     name: { type: "string", minLength: 1 }, repositories: repositorySelectorsSchema,
     parentWorkspaceId: { type: "string", minLength: 1, description: "Flat Workspace whose committed repository HEADs supply defaults for a derived Workspace. Does not copy uncommitted changes." },

@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto';
+import {requirementScope,sessionRequirementState,sessionRequirementDirty} from '../../shared/requirement-scope.ts';
+import {isIntegrationCarrier,readWorkspaceUsage} from '../../shared/workspace-usage.ts';
 import type {PaseoApi,PaseoAgent} from '@getpaseo/client';
-import {aggregateProduction,formatOrganizerTitle,hasWorkingChanges,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
+import {formatOrganizerTitle,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
 import {allAgentBindings} from '../agent-store.ts';
 import {withProject,type ProjectRoute} from '../projects.ts';
 import {conversationBatch} from './conversation.ts';
@@ -19,12 +21,14 @@ const at=()=>new Date().toISOString();
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
 const retryable=(error:unknown)=>['organizer_source_changed','organizer_preview_changed'].includes(errorText(error))||['observer_timeout','observation_timeout','observer_busy'].includes((error as {code?:string})?.code||'');
 const managedTitle=(target:OrganizerTarget)=>target.session?.autoStart?target.session.autoStart.expectedTitle:target.lastWritten;
-const productionState=(rows:WorkspaceAnalysis[])=>aggregateProduction(rows.filter(w=>w.material.state!=='discussion'||w.material.taskBrief||w.material.evidence.some(e=>e.kind==='goal')).map(w=>w.material.state));
+const scopeRows=(l:OrganizerLedger,t:OrganizerTarget)=>requirementScope(l.workspaces,t.workspaceKeys).readRows;
+const productionState=(l:OrganizerLedger,t:OrganizerTarget)=>sessionRequirementState(l.workspaces,t);
+const workingChanges=(l:OrganizerLedger,t:OrganizerTarget)=>sessionRequirementDirty(l.workspaces,t);
 type Active={project:string;targetId:string;abort:AbortController;promise:Promise<void>;preview:boolean;force:boolean;history:boolean;configuration:string};
 type Versions=Map<string,string|undefined>&{facts?:Record<string,any>};
 type Messages=SessionMessages&{batch?:ReturnType<typeof conversationBatch>};
-const sessionCommitIdentity=(l:OrganizerLedger,t:OrganizerTarget)=>organizerHash([...t.workspaceKeys].sort().map(key=>l.workspaces[key]?.material.committedFingerprint||l.workspaces[key]?.material.fingerprint));
-const sessionFingerprint=(l:OrganizerLedger,t:OrganizerTarget)=>organizerHash([[...t.workspaceKeys].sort().map(key=>[key,l.workspaces[key]?.material.fingerprint,l.workspaces[key]?.material.latestCommitAt]),[...t.agentIds].sort().map(id=>[id,l.conversations[id]?.fingerprint,l.conversations[id]?.cursor,l.conversations[id]?.pendingMessage])]);
+const sessionCommitIdentity=(l:OrganizerLedger,t:OrganizerTarget)=>!scopeRows(l,t).some(w=>w.material.usage)?organizerHash([...t.workspaceKeys].sort().map(key=>l.workspaces[key]?.material.committedFingerprint||l.workspaces[key]?.material.fingerprint)):organizerHash(requirementScope(l.workspaces,t.workspaceKeys).modelRows.sort((a,b)=>a.key.localeCompare(b.key)).map(w=>[w.key,w.material.committedFingerprint||w.material.fingerprint]));
+const sessionFingerprint=(l:OrganizerLedger,t:OrganizerTarget)=>organizerHash([scopeRows(l,t).some(w=>w.material.usage)?scopeRows(l,t).sort((a,b)=>a.key.localeCompare(b.key)).map(w=>[w.key,w.material.fingerprint,w.material.latestCommitAt,w.material.usage,w.material.contribution,w.material.sourceAvailable===false]):[...t.workspaceKeys].sort().map(key=>[key,l.workspaces[key]?.material.fingerprint,l.workspaces[key]?.material.latestCommitAt]),[...t.agentIds].sort().map(id=>[id,l.conversations[id]?.fingerprint,l.conversations[id]?.cursor,l.conversations[id]?.pendingMessage])]);
 export class SessionOrganizer {
   private active=new Map<string,Active>();private tails=new Map<string,Promise<void>>();private timers=new Map<string,ReturnType<typeof setTimeout>>();private closed=false;
   private writing=new Map<string,Promise<void>>();
@@ -43,11 +47,11 @@ export class SessionOrganizer {
   async checkSources(route:ProjectRoute,seen=this.sourceWatches.get(route.configPath)?.seen||new Map<string,string>()){
     if(this.closed)return;
     const ledger=this.deps.store(route).read(),targets=Object.values(ledger.targets).filter(t=>t.session?.enabled&&t.workspaceKeys.length);
-    const ids=[...new Set(targets.flatMap(t=>t.workspaceKeys.map(k=>ledger.workspaces[k]?.material.workspaceId).filter(Boolean)))];
+    const ids=[...new Set(targets.flatMap(t=>scopeRows(ledger,t).map(w=>w.material.workspaceId)))];
     if(!ids.length){seen.clear();return;}
     const policy=this.deps.settings.response(route).effective,versions=await this.versions(route,ids,policy,true);if(this.closed)return;
     for(const target of targets){
-      const rows=target.workspaceKeys.map(k=>ledger.workspaces[k]);if(rows.some(w=>!w))continue;
+      const rows=scopeRows(ledger,target);if(rows.some(w=>!w))continue;
       const stamps=rows.map(w=>versions.get(w.material.workspaceId));if(stamps.some(s=>!s))continue;
       const stamp=organizerHash(stamps),prior=seen.get(target.id);seen.set(target.id,stamp);const active=[...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id),behind=!!target.session?.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(ledger,target)&&!target.session.error&&!active&&!this.timers.has(route.configPath+':'+target.id);
       const pending=target.session?.autoStart&&!target.session.error&&![...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id);
@@ -70,6 +74,7 @@ export class SessionOrganizer {
       if(request.enabled){
         const store=this.deps.store(route),target=store.read().targets[request.targetId];
         if(!target?.workspaceKeys.length)throw Error('organizer_target_missing');
+        if(!requirementScope(store.read().workspaces,target.workspaceKeys).modelRows.length)throw Error('organizer_requirement_source_required');
         if(target.pendingWrite)throw Error('organizer_title_write_uncertain');
         if(!this.deps.settings.response(route).effective.profileId)throw Error('organizer_model_required');
         if(target.session?.enabled)return target;
@@ -137,10 +142,10 @@ export class SessionOrganizer {
       t.session={...t.session,version:1,enabled:false,autoStart:undefined,controlRevision:(t.session?.controlRevision||0)+1,preview:undefined,lastAttemptAt:undefined,error:undefined};
       if(wasEnabled)t.session.paused='关联已更新，自动更新标题已关闭';else if(t.session.paused==='当前会话暂无关联工作区')delete t.session.paused;
       syncSessionAssociations(l,t,context.rows,context.agents,context.bindings);
-      t.state=productionState(t.workspaceKeys.map(key=>l.workspaces[key]));t.hasUncommittedChanges=hasWorkingChanges(t.workspaceKeys.map(key=>l.workspaces[key]));
+      t.state=productionState(l,t);t.hasUncommittedChanges=workingChanges(l,t);
     });ledger=store.read();target=ledger.targets[request.targetId];return sessionAssociations(ledger,target,context.rows);
   }
-  private rows(store:OrganizerStore,targetId:string){const l=store.read();return l.targets[targetId].workspaceKeys.map(k=>l.workspaces[k]).filter(Boolean).sort((a,b)=>{
+  private rows(store:OrganizerStore,targetId:string){const l=store.read();return requirementScope(l.workspaces,l.targets[targetId].workspaceKeys).modelRows.sort((a,b)=>{
     const x=Date.parse(a.material.activityAt||a.material.latestCommitAt||''),y=Date.parse(b.material.activityAt||b.material.latestCommitAt||'');if(Number.isFinite(x)&&Number.isFinite(y)&&x!==y)return y-x;if(Number.isFinite(x)!==Number.isFinite(y))return Number.isFinite(x)?-1:1;return a.material.workspaceId.localeCompare(b.material.workspaceId);
   });}
   private fingerprint(store:OrganizerStore,targetId:string){const l=store.read();return sessionFingerprint(l,l.targets[targetId]);}
@@ -155,7 +160,7 @@ export class SessionOrganizer {
     for(let i=0;i<ids.length;i+=100){const group=ids.slice(i,i+100);let result:Record<string,any>|undefined;
       try{result=await this.deps.read(route,'organizer.versions',{workspaceIds:group,factsOnly:true,productionBranches:policy.productionBranches});}catch{/* Older or degraded backends retain the full verification path. */}
       if(result?.facts)stamps.facts={...stamps.facts,...result.facts};
-      for(const id of group)stamps.set(id,result?.facts?.[id]?.ready?organizerHash([result.facts[id].commitKey,result.facts[id].productionKey,result.facts[id].workingKey||result.facts[id].repositories.map((r:any)=>r.dirty)]):materialStamp(result,id,policy,bindings.filter(b=>b.workspaceId===id).map(b=>[b.handoffHash,b.handoff])));
+      for(const id of group)stamps.set(id,result?.facts?.[id]?.ready?organizerHash([result.facts[id].scopeKey,result.facts[id].commitKey,result.facts[id].productionKey,result.facts[id].workingKey||result.facts[id].repositories.map((r:any)=>r.dirty)]):materialStamp(result,id,policy,bindings.filter(b=>b.workspaceId===id).map(b=>[b.handoffHash,b.handoff])));
     }return stamps;
   }
   /** Revalidate source stamps in a batch. Missing/degraded proofs still take
@@ -165,7 +170,7 @@ export class SessionOrganizer {
     const store=this.deps.store(route),snapshot=store.read(),rows=keys.map(key=>snapshot.workspaces[key]),ids=rows.map(w=>w.material.workspaceId),before=await this.versions(route,ids,policy,committedOnly);assertCurrent();
     if(expected&&rows.some(w=>w.material.fingerprint!==expected.find(row=>row.key===w.key)?.material.fingerprint))throw Error('organizer_source_changed');
     for(const prior of rows){
-      const stamp=before.get(prior.material.workspaceId),fact=before.facts?.[prior.material.workspaceId];if(committedOnly&&fact?.ready&&!prior.material.fingerprint&&prior.factsKey===fact.commitKey)continue;if(committedOnly&&fact?.ready&&prior.material.repositories.length===fact.repositories.length&&prior.material.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha)))){
+      const stamp=before.get(prior.material.workspaceId),fact=before.facts?.[prior.material.workspaceId];if(prior.material.scopeKey&&fact?.scopeKey&&prior.material.scopeKey!==fact.scopeKey)throw Error('organizer_source_changed');if(committedOnly&&fact?.ready&&!prior.material.fingerprint&&prior.factsKey===fact.commitKey)continue;if(committedOnly&&fact?.ready&&prior.material.repositories.length===fact.repositories.length&&prior.material.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha)))){
         store.update(l=>{const w=l.workspaces[prior.key];for(const repo of w.material.repositories)repo.dirty=!!fact.repositories.find((r:any)=>r.repositoryId===repo.repositoryId)?.dirty;w.materialCache=stamp?{stamp,fingerprint:w.material.fingerprint,at:at()}:undefined;});continue;
       }if(reuseMaterial(prior,stamp,policy))continue;
       progress?.stage('verifying',{workspaceId:prior.material.workspaceId,name:prior.material.name});
@@ -209,7 +214,7 @@ export class SessionOrganizer {
     const store=this.deps.store(route),settings=this.deps.settings,policy=settings.response(route).effective,token=settings.fingerprint(route),configuration=this.config(route),contentConfiguration=this.config(route,true),api=await this.deps.api();
     const assertCurrent=()=>{if(signal.aborted||this.closed)throw Error('organizer_cancelled');if(settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');};
     const progress=organizerProgress(store,id);assertCurrent();progress.update(j=>{j.state='running';j.startedAt||=at();});progress.stage('discovering');
-    const {linked:roster}=await this.discover(route,targetId,api,assertCurrent);progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
+    const context=await this.discover(route,targetId,api,assertCurrent),needed=new Set(scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)),roster=context.rows.filter(row=>needed.has(row.instanceKey));progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
     let target=store.read().targets[targetId];
     if(!preview&&!target.session?.enabled){
       const facts=await this.versions(route,roster.map(row=>row.id),policy,true);assertCurrent();const fingerprint=organizerHash([...facts]);
@@ -233,7 +238,7 @@ export class SessionOrganizer {
       };
       const fact=versions.facts?.[row.id],prior=structuredClone(!preview?previous.committedMaterial||previous.material:previous.material);
       if(!preview&&prior.committedFingerprint){prior.evidence=prior.evidence.filter(e=>!e.working);prior.fingerprint=organizerHash([prior.committedFingerprint,prior.taskBrief,prior.taskKind,prior.evidence.filter(e=>e.kind==='note'||e.kind==='goal')]);}
-      const sameFacts=!!fact?.ready&&!!prior.fingerprint&&(!prior.repositories.some(r=>r.dirty)||!!prior.committedFingerprint)&&prior.repositories.length===fact.repositories.length&&prior.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha&&f.productionRef===r.productionRef)));
+      const sameFacts=!!fact?.ready&&prior.scopeKey===fact.scopeKey&&!!prior.fingerprint&&(!prior.repositories.some(r=>r.dirty)||!!prior.committedFingerprint)&&prior.repositories.length===fact.repositories.length&&prior.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha&&f.productionRef===r.productionRef)));
       const reused=!force&&!(preview&&prior.repositories.some(r=>r.dirty)&&prior.fingerprint===previous.committedMaterial?.fingerprint)&&(preview?reuseMaterial(previous,versions.get(row.id),policy):sameFacts||!versions.facts&&reuseMaterial(previous,versions.get(row.id),policy)),initial=reused?structuredClone(prior):await load();
       if(!reused)progress.update(j=>{j.diagnostic!.cacheMisses![row.id]=force?'explicit-retry':!fact?.ready?'facts-unavailable':prior.repositories.some(r=>!fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head))?'commit-changed':'production-or-first-read';});
       progress.update(j=>{j.input!.workspaces.push({id:row.id,name:row.displayName||row.id,repositories:initial.repositories.length,commits:initial.evidence.filter(e=>e.kind==='commit').length,notes:initial.evidence.filter(e=>e.kind==='note').length,diffs:initial.evidence.filter(e=>e.kind==='diff').length,materialCached:reused,cached:!!previous.manual||previous.digest?.fingerprint===initial.fingerprint});});
@@ -243,11 +248,11 @@ export class SessionOrganizer {
       assertCurrent();store.update(l=>{const w=l.workspaces[row.instanceKey];w.material=material;w.materialCache=reused&&versions.get(row.id)?{stamp:versions.get(row.id)!,fingerprint:material.fingerprint,at:at()}:proof;if(!preview){w.committedMaterial=structuredClone(material);if(!previous.material.committedFingerprint&&material.committedFingerprint&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))){w.autoObservedCommits=material.committedFingerprint;if(w.digest?.fingerprint===previous.material.fingerprint&&!previous.material.repositories.some(r=>r.dirty))w.committedDigest={...w.digest,fingerprint:material.fingerprint};}if(!w.autoObservedCommits&&target.session?.acceptedBody&&!target.session.autoStart&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id)))w.autoObservedCommits=material.committedFingerprint||material.fingerprint;w.factsKey=fact?.commitKey;if(w.committedDigest?.fingerprint===material.fingerprint)w.digest=w.committedDigest;}});progress.update(j=>{j.completed++;j.diagnostic!.materialsMs=(j.diagnostic!.materialsMs||0)+Date.now()-materialStarted;});
     };
     for(const [index,row]of ordered.entries()){
-      if(!preview&&target.session?.autoStart&&!target.session.preview&&policy.namingMode==='latest'&&index>=1&&this.rows(store,targetId).some(w=>w.material.evidence.some(e=>e.kind==='commit'))&&!store.read().workspaces[row.instanceKey].material.fingerprint&&versions.facts?.[row.id]?.ready){
+      if(!isIntegrationCarrier(readWorkspaceUsage(row.usage))&&!preview&&target.session?.autoStart&&!target.session.preview&&policy.namingMode==='latest'&&index>=1&&this.rows(store,targetId).some(w=>w.material.evidence.some(e=>e.kind==='commit'))&&!store.read().workspaces[row.instanceKey].material.fingerprint&&versions.facts?.[row.id]?.ready){
         deferred.push(row);store.update(l=>{l.workspaces[row.instanceKey].factsKey=versions.facts![row.id].commitKey;});
       }else await loadOne(row);
     }
-    store.update(l=>{const t=l.targets[targetId];t.state=productionState(t.workspaceKeys.map(k=>l.workspaces[k]));t.hasUncommittedChanges=hasWorkingChanges(t.workspaceKeys.map(k=>l.workspaces[k]));});
+    store.update(l=>{const t=l.targets[targetId];t.state=productionState(l,t);t.hasUncommittedChanges=workingChanges(l,t);});
     target=store.read().targets[targetId];if(!roster.length){progress.skip('no-material');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});return;}
     // State symbols describe current Git evidence, not the age of a model result.
     // Preserve the accepted body while a changed summary awaits its cooldown.
@@ -280,9 +285,9 @@ export class SessionOrganizer {
 
       assertCurrent();const keys=batches[index],title=needTitle&&(policy.namingMode==='latest'?index===0:index===batches.length-1),profile=settings.profile(policy.profileId),rows=this.rows(store,targetId).map(w=>preview?w:{...w,digest:w.committedDigest|| (w.digest?.fingerprint===w.material.fingerprint?w.digest:undefined)});
       const messages=index===0?conversation.rows:conversation.rows.map(row=>({...row,evidence:[],previous:store.read().conversations[row.agentId]}));
-      progress.update(j=>{j.intent={preview,title,summaries:keys.length};});progress.queued(profile);const modelStarted=Date.now(),result=await this.deps.model(async()=>{assertCurrent();return callSessionModel(profile,settings.secret(profile.id),policy,rows,keys,messages,title,target.currentTitle,target.session?.acceptedBody,targetId,signal,run=>store.addRun(run),(phase,run)=>{runId=run.id;if(phase==='requesting')store.update(l=>{l.targets[targetId].session!.lastAttemptAt=at();});progress.model(phase,run);});},{project:route.configPath,targetId,jobId:id,label:target.currentTitle||'会话标题',purpose:title?'标题和摘要':'工作区摘要',workspaceKeys:keys,trigger:preview?'preview':force?'retry':target.session?.autoStart?'enable':'automatic',inputVersion:organizerHash(rows.map(w=>[w.key,w.material.committedFingerprint||w.material.fingerprint])),assertCurrent,beforeStart:()=>this.verifyMaterials(route,keys,policy,assertCurrent,progress,rows,signal,!preview)});assertCurrent();
+      progress.update(j=>{j.intent={preview,title,summaries:keys.length};});progress.queued(profile);const modelStarted=Date.now(),result=await this.deps.model(async()=>{assertCurrent();return callSessionModel(profile,settings.secret(profile.id),policy,rows,keys,messages,title,target.currentTitle,target.session?.acceptedBody,targetId,signal,run=>store.addRun(run),(phase,run)=>{runId=run.id;if(phase==='requesting')store.update(l=>{l.targets[targetId].session!.lastAttemptAt=at();});progress.model(phase,run);});},{project:route.configPath,targetId,jobId:id,label:target.currentTitle||'会话标题',purpose:title?'标题和摘要':'工作区摘要',workspaceKeys:keys,trigger:preview?'preview':force?'retry':target.session?.autoStart?'enable':'automatic',inputVersion:organizerHash(rows.map(w=>[w.key,w.material.committedFingerprint||w.material.fingerprint])),assertCurrent,beforeStart:()=>this.verifyMaterials(route,[...new Set([...keys,...scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)])],policy,assertCurrent,progress,undefined,signal,!preview)});assertCurrent();
       progress.update(j=>{if(j.diagnostic)j.diagnostic.modelMs=(j.diagnostic.modelMs||0)+Date.now()-modelStarted;});
-      await this.verifyMaterials(route,keys,policy,assertCurrent,progress,rows,signal,!preview);
+      await this.verifyMaterials(route,[...new Set([...keys,...scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)])],policy,assertCurrent,progress,undefined,signal,!preview);
       store.update(l=>{
         if(keys.some(key=>l.workspaces[key].material.fingerprint!==rows.find(row=>row.key===key)?.material.fingerprint))throw Error('organizer_source_changed');
         for(const item of result.value.workspaces){const w=l.workspaces[item.key];if(!w.manual)w.digest={...w.digest,version:1,title:item.title,brief:item.brief,evidenceIds:item.evidenceIds,fingerprint:w.material.fingerprint,at:at(),partial:result.packed.workspaces.find(p=>p.key===item.key)?.coverage!=='complete'};if(!preview&&!w.manual){w.committedDigest=w.digest;w.autoObservedCommits=w.material.committedFingerprint||w.material.fingerprint;}}
@@ -290,12 +295,12 @@ export class SessionOrganizer {
           l.conversations[c.agentId]=source.batch?{...old,agentId:c.agentId,brief:c.brief,items:old?.items||[],evidence:[...(old?.evidence||[]),...packed.evidence].slice(-80),...checkpoint,startedAtBeginning:source.batch.startedAtBeginning||old?.startedAtBeginning||false,complete:source.complete&&packed.evidence.length===source.evidence.length,updatedAt:at(),fingerprint:organizerHash([old?.fingerprint,packed.evidence])}:{...old,agentId:c.agentId,brief:old?.brief||'',items:old?.items||[],evidence:old?.evidence||[],complete:old?.complete||false,updatedAt:old?.updatedAt||'',recentBrief:c.brief};}
       });progress.update(j=>{if(j.input){for(const row of result.value.workspaces){const entry=j.input.workspaces.find(w=>w.id===store.read().workspaces[row.key].material.workspaceId);if(entry)entry.updated=true;}j.input.history.sentFragments=(j.input.history.sentFragments||0)+result.packed.conversations.reduce((n,c)=>n+c.evidence.length,0);j.input.history.complete=store.read().targets[targetId].agentIds.every(id=>store.read().conversations[id]?.complete);}});for(const key of keys)progress.count('analyzed');for(const row of result.value.conversations)progress.count('conversations');generatedTitle=result.value.title||generatedTitle;
       if(!preview&&result.value.title&&policy.namingMode==='latest'&&(deferred.length||index<batches.length-1)){
-        const proposed=result.value.title;store.update(l=>{const t=l.targets[targetId];t.state=productionState(t.workspaceKeys.map(k=>l.workspaces[k]));t.hasUncommittedChanges=hasWorkingChanges(t.workspaceKeys.map(k=>l.workspaces[k]));t.session!.preview={id:randomUUID(),body:proposed.text,title:formatOrganizerTitle(proposed.text,t.state,policy,false,t.hasUncommittedChanges),sourceFingerprint:this.fingerprint(store,targetId),configurationFingerprint:configuration,contentConfigurationFingerprint:contentConfiguration,at:at(),runId,inputMode:'committed',evidenceIds:proposed.evidenceIds,conversationComplete:false,messageHeads:{}};});
+        const proposed=result.value.title;store.update(l=>{const t=l.targets[targetId];t.state=productionState(l,t);t.hasUncommittedChanges=workingChanges(l,t);t.session!.preview={id:randomUUID(),body:proposed.text,title:formatOrganizerTitle(proposed.text,t.state,policy,false,t.hasUncommittedChanges),sourceFingerprint:this.fingerprint(store,targetId),configurationFingerprint:configuration,contentConfigurationFingerprint:contentConfiguration,at:at(),runId,inputMode:'committed',evidenceIds:proposed.evidenceIds,conversationComplete:false,messageHeads:{}};});
         const current=store.read().targets[targetId];if(current.session?.enabled){progress.stage('titles');await this.write(route,targetId,current.session.preview!.id,false,false,signal);progress.count('titleWrites',current.history.length<store.read().targets[targetId].history.length?1:0);}
       }
 
     }
-    store.update(l=>{const t=l.targets[targetId];t.state=productionState(t.workspaceKeys.map(k=>l.workspaces[k]));t.hasUncommittedChanges=hasWorkingChanges(t.workspaceKeys.map(k=>l.workspaces[k]));});assertCurrent();const finalFingerprint=this.fingerprint(store,targetId);
+    store.update(l=>{const t=l.targets[targetId];t.state=productionState(l,t);t.hasUncommittedChanges=workingChanges(l,t);});assertCurrent();const finalFingerprint=this.fingerprint(store,targetId);
     store.update(l=>{const t=l.targets[targetId],session=t.session!;if(generatedTitle)session.preview={...session.preview,id:randomUUID(),body:generatedTitle.text,title:formatOrganizerTitle(generatedTitle.text,t.state,policy,false,t.hasUncommittedChanges),sourceFingerprint:finalFingerprint,configurationFingerprint:configuration,contentConfigurationFingerprint:contentConfiguration,at:at(),runId,factsFingerprint:organizerHash([...versions]),needsReview:false,inputMode:preview&&this.rows(store,targetId).some(w=>w.material.repositories.some(r=>r.dirty))?'working':'committed',evidenceIds:generatedTitle.evidenceIds,conversationComplete:t.agentIds.every(id=>l.conversations[id]?.complete),messageHeads:conversation.heads,reviewedWriteId:preview?t.pendingWrite?.id:undefined};else if(session.preview&&(session.preview.sourceFingerprint===finalFingerprint||!preview&&!changed.length&&sameContent)){if(!preview&&session.preview.inputMode==='working'){session.preview.needsReview=!!session.preview.needsReview||session.preview.factsFingerprint!==organizerHash([...versions]);}else{session.preview.factsFingerprint=organizerHash([...versions]);session.preview.needsReview=false;}if(!preview)session.preview.sourceFingerprint=finalFingerprint;if(policy.conversationSummary&&conversation.rows.length)session.preview.messageHeads=conversation.heads;session.preview.title=formatOrganizerTitle(session.preview.body,t.state,policy,false,t.hasUncommittedChanges);if(sameContent){if(session.preview.configurationFingerprint!==configuration)session.preview.id=randomUUID();session.preview.configurationFingerprint=configuration;session.preview.contentConfigurationFingerprint=contentConfiguration;}if(preview&&session.preview.reviewedWriteId!==t.pendingWrite?.id){session.preview.reviewedWriteId=t.pendingWrite?.id;session.preview.id=randomUUID();}}delete session.error;delete session.retryAt;if(!preview)session.analyzedCommits=sessionCommitIdentity(l,t);});
     if(!batches.length)progress.skip('cached');
     target=store.read().targets[targetId];if(!preview&&target.session!.enabled&&target.session!.preview&&(generatedTitle||target.session!.autoStart)&&(target.session!.autoStart||target.currentTitle!==target.session!.preview.title)&&target.session!.configurationFingerprint===configuration){progress.stage('titles');await this.write(route,targetId,target.session!.preview.id,false,false,signal);progress.count('titleWrites',target.history.length<store.read().targets[targetId].history.length?1:0);}
@@ -313,9 +318,9 @@ export class SessionOrganizer {
     const originalKeys=[...target.workspaceKeys],expected=target.currentTitle,control=target.session!.controlRevision||0;
     const assertCurrent=()=>{if(signal?.aborted)throw Error('organizer_cancelled');if(this.closed||settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');};
     const {linked:roster}=await this.discover(route,targetId,api,assertCurrent);if(organizerHash(roster.map(r=>r.instanceKey).sort())!==organizerHash([...originalKeys].sort()))throw Error('organizer_source_changed');
-    await this.verifyMaterials(route,originalKeys,policy,assertCurrent,undefined,undefined,signal,!explicit);
+    await this.verifyMaterials(route,scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key),policy,assertCurrent,undefined,undefined,signal,!explicit);
     for(const [id,head]of Object.entries(explicit?preview.messageHeads||{}:{})){const page=await api.agents.ref(id).timeline.refetch({limit:1,direction:'before'});assertCurrent();if(page.error||page.staleCursor||!(await samePublicConversation(api,id,head,{epoch:page.epoch,seq:page.entries.at(-1)?.seqEnd||0},assertCurrent)).same)throw Error('organizer_source_changed');}
-    target=store.read().targets[targetId];const rows=originalKeys.map(k=>store.read().workspaces[k]),state=productionState(rows),workingChanges=hasWorkingChanges(rows),title=formatOrganizerTitle(preview.body,state,policy,false,workingChanges);
+    target=store.read().targets[targetId];const current=store.read(),state=productionState(current,target),workingChanges=sessionRequirementDirty(current.workspaces,target),title=formatOrganizerTitle(preview.body,state,policy,false,workingChanges);
     if(!explicit&&preview.inputMode!=='working'&&target.session?.preview?.id===previewId){preview.title=title;store.update(l=>{l.targets[targetId].session!.preview!.title=title;});}
     if(title!==preview.title||target.session?.preview?.id!==previewId||statusOnly&&target.session.acceptedBody!==preview.body||preview.sourceFingerprint!==this.fingerprint(store,targetId))throw Error('organizer_preview_changed');
     const native=await api.workspaces.ref(targetId).refresh();assertCurrent();if(!native||(native as {archivedAt?:string}).archivedAt)throw Error('organizer_host_workspace_unavailable');

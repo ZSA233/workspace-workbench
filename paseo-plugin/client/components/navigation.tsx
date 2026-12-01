@@ -82,6 +82,8 @@ export function LayoutMenu({
   fullActivity,
   onOpenExtensions,
   onOpenModelSettings,
+  onOpenWorkflowSettings,
+  onOpenWorkspaceUsage,
   onOpenRuntimeSettings,
   onOpenExecution,
   runtimeNotice,
@@ -107,6 +109,8 @@ export function LayoutMenu({
   fullActivity?: { scan: WorkspaceActivityScan | null; busy: boolean; start(): void; cancel(): void };
   onOpenExtensions?: () => void;
   onOpenModelSettings?:()=>void;
+  onOpenWorkflowSettings?:()=>void;
+  onOpenWorkspaceUsage?:()=>void;
   onOpenRuntimeSettings?: () => void;
   runtimeNotice?: ReactNode;
   onOpenExecution?: ()=>void;
@@ -154,6 +158,8 @@ export function LayoutMenu({
     {onSwitchProject ? <LayoutMenuItem label={localizedCopy.switchProject} onPress={onSwitchProject} styles={styles} /> : null}
     {onOpenExtensions ? <LayoutMenuItem label="扩展管理" onPress={onOpenExtensions} styles={styles} /> : null}
     {onOpenModelSettings?<LayoutMenuItem label="模型设置" onPress={onOpenModelSettings} styles={styles}/>:null}
+    {onOpenWorkspaceUsage?<LayoutMenuItem label="工作区用途" onPress={onOpenWorkspaceUsage} styles={styles}/>:null}
+    {onOpenWorkflowSettings?<LayoutMenuItem label="开发流程设置" onPress={onOpenWorkflowSettings} styles={styles}/>:null}
     {onOpenStorage ? <LayoutMenuItem label={localizedCopy.storageMenu} onPress={onOpenStorage} styles={styles} /> : null}
     {onOpenFileDirectories ? <LayoutMenuItem label={zh ? '文件目录设置' : 'File directory settings'} onPress={onOpenFileDirectories} styles={styles} /> : null}
     {onOpenExecution?<LayoutMenuItem label={localizedCopy.executionMenu} onPress={onOpenExecution} styles={styles}/>:null}

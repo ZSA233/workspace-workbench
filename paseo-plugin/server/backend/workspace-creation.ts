@@ -11,8 +11,9 @@ import type { WorkspaceDirectory } from './workspace-directory.ts';
 import type { WorkspaceInfrastructure } from './workspace-infrastructure.ts';
 import { pythonJson } from './workspace-record-encoding.ts';
 import type { WorkspaceRecords } from './workspace-records.ts';
+import type { WorkspaceWorkflow } from './workspace-workflow.ts';
 function createRequestParams(params: Json): Json {
-    const { requestId: _requestId, operationId: _operationId, creator: _creator, ...stableParams } = params;
+    const { requestId: _requestId, operationId: _operationId, creator: _creator, workflowProductionBranches: _production, ...stableParams } = params;
     return stableParams;
 }
 type Dependencies = {
@@ -23,6 +24,7 @@ type Dependencies = {
     catalog: Pick<WorkspaceCatalog, "orphanPreview">;
     directory: Pick<WorkspaceDirectory, "get" | "roster">;
     lineages: WorkspaceLineages;
+    workflow: WorkspaceWorkflow;
     config: () => Config;
 };
 export class WorkspaceCreation {
@@ -261,6 +263,8 @@ export class WorkspaceCreation {
             if (await rootGit.root() !== root)
                 throw new WorkbenchError("repository_invalid", "Gitlink source is not an exact Git root");
             await rootGit.run(["check-ref-format", "--branch", branch]);
+            // Gitlink children stay pinned to the outer commit; guidance never changes that contract.
+            const usage = this.deps.workflow.usage(params);
             const rootBaseRef = String(params.rootBaseRef || "HEAD"), rootBaseSha = await rootGit.commit(rootBaseRef);
             const links = await commitGitlinks(root, rootBaseSha, this.deps.config().operationTimeout);
             if (!links.length)
@@ -294,6 +298,8 @@ export class WorkspaceCreation {
                 sourceRoot: root, treePath, branchName: branch, repositories: plans,
                 repositoryIds: plans.map(plan => plan.id), createdAt: this.deps.storage.now() };
             workspace.lineage = this.deps.lineages.snapshot(source, workspaceInstanceKey(workspace as any), "gitlink");
+            if (usage) workspace.usage = usage;
+            if (usage) try { workspace.workflowReferences = await this.deps.workflow.snapshot(workspace, params.workflowProductionBranches); } catch { /* Optional hints cannot prevent creation. */ }
             workspace.lineage.repositories = plans.map((repo: Json) => ({ repositoryId: repo.id, baseRef: repo.baseRef, baseSha: repo.baseSha }));
             this.deps.records.save(workspace, false);
         }
@@ -347,6 +353,7 @@ export class WorkspaceCreation {
         }
         else {
             const parent = params.parentWorkspaceId ? this.deps.directory.get(String(params.parentWorkspaceId)) : null;
+            const usage = this.deps.workflow.usage(params, parent);
             selected = this.deps.records.select(parent && params.repositories === undefined
                 ? { ...params, repositories: parent.repositoryIds || parent.repositories.map((repo: Json) => repo.id) }
                 : params);
@@ -372,6 +379,7 @@ export class WorkspaceCreation {
                 repositoryIds: selected.map((item) => item.repo.id),
                 repositories: [],
                 createdAt: this.deps.storage.now(),
+                ...(usage ? { usage } : {}),
             };
             if (parent && (parent.id === 'main' || parent.layout === 'gitlink' || !['active','removed'].includes(parent.state)))
                 throw new WorkbenchError('workspace_source_invalid', 'Select an available flat Workspace as the parent');
@@ -380,7 +388,10 @@ export class WorkspaceCreation {
             for (const item of selected) {
                 const inherited = parent?.repositories.find((repo: Json) => repo.id === item.repo.id);
                 let parentHead: string | undefined;
-                if (inherited && !item.baseRef) {
+                const guidanceBase = !item.baseRef && (!parent || usage?.purpose === 'test-integration') ? await this.deps.workflow.defaultBase(item.repo, usage, params.workflowProductionBranches) : null;
+                if (usage && usage.purpose !== 'diagnostic' && !item.baseRef && (!parent || usage.purpose === 'test-integration') && !guidanceBase && this.deps.workflow.settings().enabled)
+                    workspace.workflowDefaultFallbacks = [...(workspace.workflowDefaultFallbacks || []), item.repo.id];
+                if (inherited && !item.baseRef && !guidanceBase) {
                     if (!this.deps.files.existsSync(inherited.worktreePath)) throw new WorkbenchError('workspace_source_missing', 'Parent repository worktree is missing');
                     const parentGit = new this.deps.Git(inherited.worktreePath, this.deps.config().operationTimeout);
                     if (canonical(await parentGit.root()) !== canonical(inherited.worktreePath)) throw new WorkbenchError('workspace_source_invalid', 'Parent repository is not an exact Git root');
@@ -389,12 +400,13 @@ export class WorkspaceCreation {
                     const expected = (await sourceGit.run(['rev-parse','--path-format=absolute','--git-common-dir'])).stdout.trim();
                     if (canonical(common) !== canonical(expected)) throw new WorkbenchError('workspace_source_invalid', 'Parent repository belongs to another Git object store');
                     parentHead = await parentGit.commit('HEAD');
-                } else if (parent && !item.baseRef) throw new WorkbenchError('workspace_source_repository_missing', 'Specify a base ref for repositories absent from the parent');
-                const plan = await this.plan(item.repo, workspace, item.baseRef || parentHead || null, params.branchTemplate);
+                } else if (parent && !item.baseRef && !guidanceBase) throw new WorkbenchError('workspace_source_repository_missing', 'Specify a base ref for repositories absent from the parent');
+                const plan = await this.plan(item.repo, workspace, item.baseRef || guidanceBase || parentHead || null, params.branchTemplate);
                 workspace.repositories.push(plan);
-                if (parent) workspace.lineage.repositories.push({ repositoryId: item.repo.id, baseRef: plan.baseRef, baseSha: plan.baseSha, ...(parentHead ? { parentHead } : {}), overridden: !!item.baseRef });
+                if (parent) workspace.lineage.repositories.push({ repositoryId: item.repo.id, baseRef: plan.baseRef, baseSha: plan.baseSha, ...(parentHead ? { parentHead } : {}), overridden: !!item.baseRef || !!guidanceBase });
             }
             if (!parent) workspace.lineage = await this.deps.lineages.infer(workspace) || { version: 1, parent: null, ancestors: [], recordedBy: 'creation', repositories: workspace.repositories.map((repo: Json) => ({ repositoryId: repo.id, baseRef: repo.baseRef, baseSha: repo.baseSha })) };
+            if (usage) try { workspace.workflowReferences = await this.deps.workflow.snapshot(workspace, params.workflowProductionBranches); } catch { /* Keep normal creation available without advisory evidence. */ }
             this.deps.files.mkdirSync(treePath, { recursive: true, mode: 0o700 });
             this.deps.records.save(workspace, false);
         }

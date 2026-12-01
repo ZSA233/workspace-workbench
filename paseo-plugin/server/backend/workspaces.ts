@@ -1,4 +1,5 @@
 import { WorkspaceLineages } from './workspace-lineage.ts';
+import { WorkspaceWorkflow } from './workspace-workflow.ts';
 import { WorkspaceScope } from './workspace-scope.ts';
 import type { Config } from './config.ts';
 import { ObservationRecords } from './observation-records.ts';
@@ -24,6 +25,7 @@ export class Workspaces {
     readonly directory: WorkspaceDirectory;
     readonly activity: WorkspaceActivity;
     readonly lineages: WorkspaceLineages;
+    readonly workflow: WorkspaceWorkflow;
     readonly creation: WorkspaceCreation;
     readonly scope: WorkspaceScope;
     readonly removal: WorkspaceRemoval;
@@ -37,7 +39,8 @@ export class Workspaces {
         this.directory = new WorkspaceDirectory({ ...infrastructure, config: () => this.config, catalog: this.catalog, records: this.records });
         this.activity = new WorkspaceActivity({ ...infrastructure, preparationActive: id => this.preparationActive(id), config: () => this.config });
         this.lineages = new WorkspaceLineages({ directory: this.directory });
-        this.creation = new WorkspaceCreation({ ...infrastructure, records: this.records, config: () => this.config, catalog: this.catalog, directory: this.directory, lineages: this.lineages });
+        this.workflow = new WorkspaceWorkflow({ records: this.records, directory: this.directory, config: () => this.config });
+        this.creation = new WorkspaceCreation({ ...infrastructure, records: this.records, config: () => this.config, catalog: this.catalog, directory: this.directory, lineages: this.lineages, workflow: this.workflow });
         this.scope = new WorkspaceScope({ creation: this.creation, records: this.records, directory: this.directory, activity: this.activity });
         this.removal = new WorkspaceRemoval({ ...infrastructure, directory: this.directory, records: this.records });
         this.deletion = new WorkspaceDeletion({ ...infrastructure, config: () => this.config, records: this.records, activity: this.activity, directory: this.directory });

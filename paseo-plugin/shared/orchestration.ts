@@ -2,8 +2,10 @@ import { reviewArtifactReferenceSchema } from './review-packet.ts';
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { handoffSchema } from "./handoff.ts";
+import { workspaceUsageInput } from './workspace-usage.ts';
 
 export const workflowRequest = z.object({
+  ...workspaceUsageInput,
   requestId: z.string().min(1),
   workspaceId: z.string().min(1).optional(),
   name: z.string().trim().min(1).optional(),
@@ -21,6 +23,7 @@ export const workflowStatusRequest = z.object({
   workspaceId: z.string().min(1).optional(),
 });
 export const workflowSubmitRequest = z.object({
+  ...workspaceUsageInput,
   requestId: z.string().min(1).optional(),
   workspaceId: z.string().min(1).optional(),
   name: z.string().trim().min(1).optional(),

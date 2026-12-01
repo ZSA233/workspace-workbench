@@ -48,7 +48,7 @@ export class Service {
   startedAt = Date.now();
   eventLoop = new EventLoopMetrics();
   version: string;
-  build = buildId(["../server/backend/organizer-facts.ts", "../server/backend/organizer-versions.ts", "../server/backend/production-reads.ts", "../server/backend/production-publication.ts", "../server/backend/cache-schedule.ts", "../server/backend/cache-accounting.ts", "../server/backend/cache-coordination.ts", "../server/backend/cache-management.ts", "../server/backend/cache-provider.ts", "../server/backend/cache-go.ts", "../server/backend/cache-measure.ts", "../server/backend/cache-lease.ts", "../server/backend/cache-guards.ts", "../server/backend/activity-head.ts", "./cache-management.ts", "../server/backend/syntax-service.ts", "../server/backend/syntax-worker.ts", "../server/backend/documents.ts", "../server/backend/diff-syntax.ts", "./code-syntax.ts", "./document.ts", "../server/backend/process.ts", "../server/backend/file-decorations.ts", "../server/backend/repository-status.ts", "./file-decorations.ts", "../server/backend/file-stage-ignore.ts", "../server/backend/file-io.ts", "../server/backend/file-cleanup.ts", "../server/backend/files.ts", "../server/backend/file-roots.ts", "../server/backend/file-browser.ts", "./file-browser.ts", "../server/backend/file-journal.ts", "../server/backend/file-tasks.ts", "./files.ts","../server/backend/production-coverage.ts", "../shared/organizer.ts", "../server/backend/service.ts", "../server/backend/change-notes.ts", "../server/backend/change-note-catalog.ts", "./change-notes.ts", "../server/backend/repository-comparison.ts", "../server/backend/diff-content.ts", "../server/backend/diff-context.ts", "./diff-context.ts", "./comparison.ts", "../server/backend/observation.ts", "../server/backend/observation-scheduler.ts", "../server/backend/cache.ts", "../server/backend/git.ts", "../server/backend/workspace-activity.ts", "./workspace-activity.ts", "../server/backend/workspace-refs.ts", "../server/backend/review.ts", "./observation-policy.ts", "../server/backend/file-diff.ts", "../server/backend/diff-content.ts", "../server/backend/diff-read-tasks.ts", "../server/backend/repository-refresh.ts", "../server/backend/observation-records.ts", "../server/backend/observation-records-worker.ts", "../server/backend/derived-json.ts", "../server/backend/storage.ts", "../server/backend/file-statistics.ts", "../server/backend/git-scheduler.ts", "./diff-read.ts", "./task-state.ts", "../server/backend/basic-reads.ts", "../server/backend/prepare-tasks.ts", "../server/backend/prepare-worker.ts", "../server/backend/operation-storage.ts", "../server/backend/runtime-install-lock.ts", "../server/backend/runtime.ts", "../server/backend/session-environment.ts", "../server/backend/runtime-declarations.ts", "../server/backend/runtime-tools.ts", "../server/backend/runtime-layout.ts", "../server/backend/runtime-summary.ts", "../server/backend/runtime-observation.ts", "../server/backend/runtime-read-queue.ts", "../server/backend/environment-snapshots.ts", "../server/backend/workspaces.ts", "../server/backend/workspace-records.ts", "../server/backend/workspace-catalog.ts", "../server/backend/workspace-directory.ts", "../server/backend/workspace-creation.ts", "../server/backend/workspace-removal.ts", "../server/backend/workspace-deletion.ts", "../server/backend/workspace-activity-guard.ts", "../server/backend/workspace-record-encoding.ts", "../server/backend/workspace-infrastructure.ts", "../server/backend/workspace-scope.ts", "../server/backend/workspace-lineage.ts", "./workspace-lineage.ts"]);
+  build = buildId(["../server/backend/workspace-workflow.ts", "../shared/workspace-usage.ts", "../server/backend/organizer-facts.ts", "../server/backend/organizer-versions.ts", "../server/backend/production-reads.ts", "../server/backend/production-publication.ts", "../server/backend/cache-schedule.ts", "../server/backend/cache-accounting.ts", "../server/backend/cache-coordination.ts", "../server/backend/cache-management.ts", "../server/backend/cache-provider.ts", "../server/backend/cache-go.ts", "../server/backend/cache-measure.ts", "../server/backend/cache-lease.ts", "../server/backend/cache-guards.ts", "../server/backend/activity-head.ts", "./cache-management.ts", "../server/backend/syntax-service.ts", "../server/backend/syntax-worker.ts", "../server/backend/documents.ts", "../server/backend/diff-syntax.ts", "./code-syntax.ts", "./document.ts", "../server/backend/process.ts", "../server/backend/file-decorations.ts", "../server/backend/repository-status.ts", "./file-decorations.ts", "../server/backend/file-stage-ignore.ts", "../server/backend/file-io.ts", "../server/backend/file-cleanup.ts", "../server/backend/files.ts", "../server/backend/file-roots.ts", "../server/backend/file-browser.ts", "./file-browser.ts", "../server/backend/file-journal.ts", "../server/backend/file-tasks.ts", "./files.ts","../server/backend/production-coverage.ts", "../shared/organizer.ts", "../server/backend/service.ts", "../server/backend/change-notes.ts", "../server/backend/change-note-catalog.ts", "./change-notes.ts", "../server/backend/repository-comparison.ts", "../server/backend/diff-content.ts", "../server/backend/diff-context.ts", "./diff-context.ts", "./comparison.ts", "../server/backend/observation.ts", "../server/backend/observation-scheduler.ts", "../server/backend/cache.ts", "../server/backend/git.ts", "../server/backend/workspace-activity.ts", "./workspace-activity.ts", "../server/backend/workspace-refs.ts", "../server/backend/review.ts", "./observation-policy.ts", "../server/backend/file-diff.ts", "../server/backend/diff-content.ts", "../server/backend/diff-read-tasks.ts", "../server/backend/repository-refresh.ts", "../server/backend/observation-records.ts", "../server/backend/observation-records-worker.ts", "../server/backend/derived-json.ts", "../server/backend/storage.ts", "../server/backend/file-statistics.ts", "../server/backend/git-scheduler.ts", "./diff-read.ts", "./task-state.ts", "../server/backend/basic-reads.ts", "../server/backend/prepare-tasks.ts", "../server/backend/prepare-worker.ts", "../server/backend/operation-storage.ts", "../server/backend/runtime-install-lock.ts", "../server/backend/runtime.ts", "../server/backend/session-environment.ts", "../server/backend/runtime-declarations.ts", "../server/backend/runtime-tools.ts", "../server/backend/runtime-layout.ts", "../server/backend/runtime-summary.ts", "../server/backend/runtime-observation.ts", "../server/backend/runtime-read-queue.ts", "../server/backend/environment-snapshots.ts", "../server/backend/workspaces.ts", "../server/backend/workspace-records.ts", "../server/backend/workspace-catalog.ts", "../server/backend/workspace-directory.ts", "../server/backend/workspace-creation.ts", "../server/backend/workspace-removal.ts", "../server/backend/workspace-deletion.ts", "../server/backend/workspace-activity-guard.ts", "../server/backend/workspace-record-encoding.ts", "../server/backend/workspace-infrastructure.ts", "../server/backend/workspace-scope.ts", "../server/backend/workspace-lineage.ts", "./workspace-lineage.ts"]);
   constructor(config: Config, version = "0.1.3", dependencies:{scheduler?:ObservationScheduler;cacheClock?:()=>number}={}) {
     this.config = config;
     this.version = version;
@@ -165,6 +165,15 @@ export class Service {
         }
       }));
     switch (method) {
+      case 'workflow.settings.get': return this.workspaces.workflow.settings();
+      case 'workflow.settings.save': return this.workspaces.mutations.run(async () => this.workspaces.workflow.saveSettings(params));
+      case 'workspace.usage.save': return this.workspaces.mutations.run(async () => {
+        if (!this.config.managementEnabled) throw new WorkbenchError('capability_unavailable', 'workspace management disabled');
+        const row = this.workspaces.workflow.saveUsage(params);
+        this.workspaces.observationRecords.invalidate(); this.cache.invalidateWorkspace(row.id);
+        this.observation.scheduler.rosterChanged(); this.observation.scheduler.published({workspaceId:row.id});
+        return { ...row, usageRevision: hash(stable(row.usage || null)) };
+      });
       case "observer.versions":
         return {...await this.observation.scheduler.versions(Array.isArray(params.workspaceIds) ? params.workspaceIds.slice(0, 100).filter((id: unknown) => typeof id === "string") : []), notesRevision:this.notes.revision};
       case "observer.health":
@@ -174,14 +183,21 @@ export class Service {
         return this.observation.activityRequest(params);
       case "workspace.orphan.preview":
         return this.workspaces.orphanPreview(String(params.workspaceId || ""), signal);
-      case "workspace.detail":
-        return this.observation.detail(params, signal);
+      case "workspace.detail": {
+        const result = await this.observation.detail(params, signal);
+        try {
+          const record = this.workspaces.get(String(params.workspaceId));
+          result.workspace.advisories = [...this.workspaces.workflow.advisories(record), ...await this.workspaces.workflow.inspect(record, params.workflowProductionBranches, ()=>this.observation.scheduler.published({workspaceId:record.id}))];
+        } catch { /* Optional guidance cannot break a cached Git view. */ }
+        return result;
+      }
       case "workspace.identify":
         return this.workspaces.observationRecords.request('identify', { directory: String(params.directory || this.config.sourceRoot) });
       case "workspace.operation.status": {
         const preparation = await this.preparations.request({action:'status',operationId:String(params.operationId || '')});
         if(preparation.state !== 'idle') return {operationId:preparation.operationId,workspaceId:preparation.workspaceId,stage:preparation.state,result:preparation};
-        return this.workspaces.operationStatus(String(params.operationId || ""));
+        const status = this.workspaces.operationStatus(String(params.operationId || ""));
+        return { ...status, ...(status.result?.usage ? { usage: status.result.usage } : {}), advisories: this.creationAdvisories(status.result) };
       }
       case "main.repositories.list":
         return this.workspaces.mainCandidates();
@@ -313,7 +329,7 @@ export class Service {
         project: { id: next.projectId, displayName: next.displayName },
       };
     }
-    if (method === "workspace.create") return this.workspaces.create(params);
+    if (method === "workspace.create") { const result = await this.workspaces.create(params); return { ...result, advisories: this.creationAdvisories(result) }; }
     if (method === "workspace.orphan.adopt") return this.workspaces.adoptOrphan(params);
     if (method === "workspace.addRepositories") {
       const workspace: Json = await this.workspaces.add(params);
@@ -330,6 +346,10 @@ export class Service {
     if (result.deleted || result.removed) this.retireDerived(String(params.workspaceId), prior);
     return result;
   }
+  private creationAdvisories(row: Json) {
+    try { return this.workspaces.workflow.advisories(row); }
+    catch { return [{ code: 'workflow_guidance_unavailable', message: '工作区已创建，流程提示暂不可用；请勿重复创建。' }]; }
+  }
   private retireDerived(id: string, prior: Json) {
     this.files.retire(id);
     this.observation.diffTasks.retireWorkspace(id); this.observation.scheduler.retireWorkspace(id);
@@ -341,6 +361,7 @@ export class Service {
     }
   }
   async close() {
+    await this.workspaces.workflow.close();
     const activity = this.observation.activity.close();
     await this.cacheManagement.close();
     await this.files.close();

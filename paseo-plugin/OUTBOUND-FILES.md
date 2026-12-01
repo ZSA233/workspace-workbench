@@ -41,6 +41,7 @@ COMMUNICATIONS_TEST_BINARY=/path/to/isolated/communications node --experimental-
 
 UI 用例启动隔离 Paseo home、项目注册表、真实 Go HTTP 服务和本地 DWS 协议夹具，
 覆盖桌面多选、手机选择器、群/单聊机器人附件、关闭后恢复及不重复提交。
-不加载正常插件实例，不向真实联系人发送。真实目录时间字段和实际发送权限仍需
-使用明确指定的测试收件人验收。通讯服务在独立 PostgreSQL 18.7 与 SQLite 上的
-定向发送、恢复、改身份竞争及回收契约均已通过。
+该夹具不加载正常插件实例，不向真实联系人发送。通讯服务在独立 PostgreSQL 18.7
+与 SQLite 上的定向发送、恢复、改身份竞争及回收契约均已通过。
+后续经用户确认已完成本人单聊的生产文档/PNG 文件发送，逐项 accepted，未向群发送。
+真实目录与回执验证见仓库[生产验收记录](../docs/dingtalk-outbound-verification.md)。

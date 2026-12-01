@@ -20,6 +20,7 @@ export const fileRequest = z.discriminatedUnion('action', [
   z.object({ action: z.literal('document-syntax'), ...scope, path, requestId:id.optional(), version:z.string(), lineStart:z.number().int().min(1).default(1), count:z.number().int().min(1).max(200).default(200), markdown:z.boolean().default(false) }),
   z.object({ action:z.literal('document-cancel'), ...scope, requestId:id }),
   z.object({ action: z.literal('document-asset'), ...scope, path, offset:z.number().int().nonnegative().default(0), version:z.string().optional() }),
+  z.object({ action: z.literal('document-media'), ...scope, path, offset:z.number().int().nonnegative().default(0), version:z.string().min(1) }),
   z.object({ action: z.literal('mkdir'), ...scope, path, name: z.string().min(1), id, existOk: z.boolean().default(false) }),
   z.object({ action: z.literal('mutate'), id, batchId, operation: z.enum(['copy', 'move', 'rename', 'delete']), entries: z.array(entry).min(1).max(200), destination: entry.optional(), name: z.string().optional(), policy, confirm: z.boolean().default(false) }),
   z.object({ action: z.literal('upload'), id, batchId, ...scope, path, name: z.string().min(1), size: z.number().int().nonnegative(), modifiedAt: z.number().nonnegative(), policy }),

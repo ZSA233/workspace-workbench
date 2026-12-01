@@ -2,17 +2,12 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { FILE_CHUNK_BYTES } from '../shared/files.ts';
 import { tryAccessDownload } from './access-download.ts';
+export { decode, encode, newFileId } from './file-bytes.ts';
 
 // Browser capabilities stay in this adapter; the Workbench also runs in native renderers.
 const web = globalThis as any;
 export type LocalFile = { name: string; size: number; lastModified: number; slice(start: number, end: number): { arrayBuffer(): Promise<ArrayBuffer> }; webkitRelativePath?: string };
 export const checksum = (data: Uint8Array) => bytesToHex(sha256(data));
-export function encode(data: Uint8Array): string {
-  let binary = ''; for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192));
-  return web.btoa(binary);
-}
-export function decode(value: string): Uint8Array { const s = web.atob(value); return Uint8Array.from(s, (c: string) => c.charCodeAt(0)); }
-export const newFileId = () => web.crypto?.randomUUID?.() || `f_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 export function readPreference(key: string): any { try { return JSON.parse(web.localStorage?.getItem(key) || 'null'); } catch { return null; } }
 export function writePreference(key: string, value: unknown) { try { web.localStorage?.setItem(key, JSON.stringify(value)); } catch { /* preferences are disposable */ } }
 export function removePreference(key: string) { try { web.localStorage?.removeItem(key); } catch {} }

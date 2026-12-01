@@ -4,6 +4,7 @@ import type { DocumentPage, DocumentSyntax } from '../../shared/document.ts';
 import { FileRoots, fileVersion, type FileRoot } from './file-roots.ts';
 import { WorkbenchError } from './storage.ts';
 import { SyntaxService } from './syntax-service.ts';
+import { documentMedia, DOCUMENT_IMAGE_BYTES, DOCUMENT_VIDEO_BYTES, DOCUMENT_MEDIA_CHUNK_BYTES } from '../../shared/document-media.ts';
 const PAGE_BYTES=256*1024;
 async function bytes(handle:FileHandle,offset:number,length:number){const buffer=Buffer.alloc(Math.max(0,length));let count=0;while(count<buffer.length){const read=await handle.read(buffer,count,buffer.length-count,offset+count);if(!read.bytesRead)break;count+=read.bytesRead;}return buffer.subarray(0,count);}
 function encoding(data:Buffer){return data[0]===255&&data[1]===254?{name:'utf-16le',bom:2}:data[0]===254&&data[1]===255?{name:'utf-16be',bom:2}:data[0]===239&&data[1]===187&&data[2]===191?{name:'utf-8',bom:3}:{name:'utf-8',bom:0};}
@@ -34,7 +35,7 @@ export class Documents {
     return this.opened(context,path,version,async(handle,size,identity)=>{
       if(offset>size)throw new WorkbenchError('file_offset_invalid','Offset is past the end of the file');
       const prefix=await bytes(handle,0,Math.min(size,4096)),format=encoding(prefix);
-      const binary=format.name==='utf-8'&&prefix.includes(0);
+      const media=documentMedia(prefix,path),binary=!!media&&media.mime!=='image/svg+xml'||format.name==='utf-8'&&prefix.includes(0);
       const start=offset;
       if(format.name.startsWith('utf-16')&&start%2)throw new WorkbenchError('file_offset_invalid','Invalid UTF-16 boundary');
       const data=binary?Buffer.alloc(0):await bytes(handle,start,Math.min(PAGE_BYTES,size-start));
@@ -43,7 +44,7 @@ export class Documents {
       const step=format.name.startsWith('utf-16')?2:1;
       for(let i=0;i+step<=data.length;i+=step){const unit=step===1?data[i]:format.name==='utf-16le'?data.readUInt16LE(i):data.readUInt16BE(i);if((unit===13||unit===10&&previous!==13)&&++lines===4000){end=i+step;if(unit===13&&i+2*step<=data.length){const next=step===1?data[i+step]:format.name==='utf-16le'?data.readUInt16LE(i+step):data.readUInt16BE(i+step);if(next===10)end+=step;}break;}previous=unit;}
       const part=decode(data.subarray(0,end),format.name,start+end>=size);
-      return {protocol:SYNTAX_PROTOCOL,workspaceId:context.workspace.id,instance:context.instance,path,version:identity,size,offset,nextOffset:binary?size:start+part.length,text:part.text,encoding:format.name,binary,eof:binary||start+part.length>=size,...(this.roots.metadata(context,path)?{readOnly:true}:{})};
+      return {protocol:SYNTAX_PROTOCOL,workspaceId:context.workspace.id,instance:context.instance,path,version:identity,size,offset,nextOffset:binary?size:start+part.length,text:part.text,encoding:format.name,binary,eof:binary||start+part.length>=size,...(media?{media}:{}),...(this.roots.metadata(context,path)?{readOnly:true}:{})};
     });
   }
   async highlight(context:FileRoot,path:string,version:string,lineStart:number,count:number,markdown:boolean,signal?:AbortSignal,requestId?:string):Promise<DocumentSyntax>{
@@ -71,11 +72,21 @@ export class Documents {
     return this.opened(context,path,version,async(handle,size,identity)=>{
       if(size>4*1024*1024)throw new WorkbenchError('image_preview_limit','Image exceeds the 4 MiB inline preview budget; use Download');
       if(offset>size)throw new WorkbenchError('file_offset_invalid','Invalid image offset');
-      const prefix=await bytes(handle,0,16);
-      const mime=prefix.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'image/png':prefix[0]===255&&prefix[1]===216?'image/jpeg':/^GIF8[79]a/.test(prefix.toString('ascii'))?'image/gif':prefix.toString('ascii',0,4)==='RIFF'&&prefix.toString('ascii',8,12)==='WEBP'?'image/webp':null;
-      if(!mime)throw new WorkbenchError('image_preview_unsupported','Inline preview supports PNG, JPEG, GIF and WebP');
+      const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path),mime=media?.kind==='image'?media.mime:undefined;
+      if(!mime)throw new WorkbenchError('image_preview_unsupported','File is not a supported image');
       const data=await bytes(handle,offset,Math.min(PAGE_BYTES,size-offset));
       return {version:identity,mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};
+    });
+  }
+  media(context:FileRoot,path:string,offset:number,version:string){
+    return this.opened(context,path,version,async(handle,size,identity)=>{
+      const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path);
+      if(!media)throw new WorkbenchError('media_preview_unsupported','This file has no supported image or video signature');
+      const limit=media.kind==='image'?DOCUMENT_IMAGE_BYTES:DOCUMENT_VIDEO_BYTES;
+      if(size>limit)throw new WorkbenchError('media_preview_limit',`${media.kind==='image'?'Image':'Video'} exceeds the ${limit/1024/1024} MiB preview budget; use Download`);
+      if(offset>size)throw new WorkbenchError('file_offset_invalid','Offset is past the end of the file');
+      const data=await bytes(handle,offset,Math.min(DOCUMENT_MEDIA_CHUNK_BYTES,size-offset));
+      return {version:identity,mime:media.mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};
     });
   }
 }

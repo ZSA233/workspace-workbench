@@ -112,6 +112,7 @@ export class WorkspaceFiles {
     if(input.action==='document-syntax')return this.documents.highlight(context,input.path,input.version,input.lineStart,input.count,input.markdown,signal,input.requestId);
     if(input.action==='document-cancel')return this.documents.cancel(context,input.requestId);
     if(input.action==='document-asset')return this.documents.asset(context,input.path,input.offset,input.version);
+    if(input.action==='document-media')return this.documents.media(context,input.path,input.offset,input.version);
     if (input.action === 'decorations') return this.decorations.query(context, input.paths, input.force);
     if (input.action === 'versions') {
       const versions: Record<string, string> = Object.create(null), orders:Record<string,string>=Object.create(null);

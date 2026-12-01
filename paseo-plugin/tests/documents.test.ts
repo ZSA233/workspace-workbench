@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm,symlink,readFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,rm,symlink,readFile,truncate} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -8,6 +8,7 @@ import {loadConfig} from '../server/backend/config.ts';
 import {Service} from '../server/backend/service.ts';
 import {documentLink} from '../shared/document.ts';
 import {createDocumentReader,clearDocumentCache} from '../client/document-reader.ts';
+import {documentMedia,DOCUMENT_IMAGE_BYTES,DOCUMENT_VIDEO_BYTES} from '../shared/document-media.ts';
 async function fixture(){
   const root=await mkdtemp(join(tmpdir(),'wb-documents-')),repo=join(root,'repo');await mkdir(repo);
   const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:'pipe'}).trim();
@@ -55,6 +56,31 @@ test('document links stay rooted at the actual file directory',()=>{
   assert.equal(documentLink('readme.md','../outside'),null);assert.equal(documentLink('readme.md','javascript:alert(1)'),null);assert.equal(documentLink('readme.md','//elsewhere'),null);
   assert.equal(documentLink('readme.md','%2fetc/passwd'),null);assert.equal(documentLink('readme.md','%2e%2e/outside'),null);
   assert.deepEqual(documentLink('docs/readme.md','next.md#part'),{path:'docs/next.md',fragment:'part'});
+});
+
+test('direct image/video metadata and chunks preserve the selected version without creating download tasks',async()=>{
+ const f=await fixture();try{
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=','base64');
+  const video=Buffer.alloc(640*1024+19);Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex').copy(video);
+  for(const [name,data,mime]of [['photo.bin',png,'image/png'],['clip.mp4',video,'video/mp4']] as const){
+    await writeFile(join(f.root,name),data);const page=await f.call({action:'document',path:name});assert.equal(page.media.mime,mime);assert.equal(page.binary,true);assert.equal(page.text,'');
+    let offset=0;const chunks:Buffer[]=[];while(offset<data.length){const part=await f.call({action:'document-media',path:name,instance:page.instance,version:page.version,offset});assert.equal(part.version,page.version);assert.equal(part.mime,mime);assert.equal(part.offset,offset);assert.ok(part.nextOffset>offset);chunks.push(Buffer.from(part.data,'base64'));offset=part.nextOffset;}
+    assert.deepEqual(Buffer.concat(chunks),data);await writeFile(join(f.root,name),Buffer.concat([data,Buffer.from('changed')]));await assert.rejects(f.call({action:'document-media',path:name,version:page.version}),e=>(e as any).code==='file_source_changed');
+  }
+  await writeFile(join(f.root,'vector.svg'),'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>');const svg=await f.call({action:'document',path:'vector.svg'});assert.equal(svg.media.mime,'image/svg+xml');assert.equal(svg.binary,false);assert.match(svg.text,/<svg/);assert.equal((await f.call({action:'document-asset',path:'vector.svg',version:svg.version})).mime,'image/svg+xml');
+  assert.equal((await f.call({action:'tasks'})).tasks.length,0);
+ }finally{await f.close();}
+});
+test('media reads reject traversal, symlinks, replaced instances, unknown formats and oversized previews',async()=>{
+ const f=await fixture();try{
+  const image=Buffer.from('89504e470d0a1a0a0000000000000000','hex');await writeFile(join(f.root,'large.png'),image);await truncate(join(f.root,'large.png'),DOCUMENT_IMAGE_BYTES+1);
+  const page=await f.call({action:'document',path:'large.png'});await assert.rejects(f.call({action:'document-media',path:'large.png',version:page.version}),e=>(e as any).code==='media_preview_limit');
+  await writeFile(join(f.root,'large.mp4'),Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex'));await truncate(join(f.root,'large.mp4'),DOCUMENT_VIDEO_BYTES+1);const movie=await f.call({action:'document',path:'large.mp4'});assert.equal(movie.media.kind,'video');await assert.rejects(f.call({action:'document-media',path:'large.mp4',version:movie.version}),e=>(e as any).code==='media_preview_limit');
+  await writeFile(join(f.root,'fake.png'),'ordinary text');const fake=await f.call({action:'document',path:'fake.png'});assert.equal(fake.media,undefined);assert.equal(fake.binary,false);await assert.rejects(f.call({action:'document-media',path:'fake.png',version:fake.version}),e=>(e as any).code==='media_preview_unsupported');
+  await assert.rejects(f.call({action:'document-media',path:'../outside',version:'old'}),/path|component/i);await symlink(tmpdir(),join(f.root,'escape'));await assert.rejects(f.call({action:'document-media',path:'escape/any',version:'old'}),/symbolic/);
+  await assert.rejects(f.call({action:'document-media',path:'fake.png',instance:'replaced',version:fake.version}),e=>(e as any).code==='workspace_instance_changed');
+  assert.equal(documentMedia(Buffer.from('BM is a normal text heading with enough characters'),'note.txt'),undefined);
+ }finally{await f.close();}
 });
 test('CRLF byte boundaries, embedded BOMs and CR-only paging preserve original source',async()=>{
   const f=await fixture();try{

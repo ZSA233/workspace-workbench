@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+const value=async surface=>surface.evaluate(e=>({scale:Number(e.dataset.mediaScale),x:Number(e.dataset.mediaX),y:Number(e.dataset.mediaY)}));
+const changed=async(page,scale)=>page.waitForFunction(min=>Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaScale)>min,scale);
+export async function verifyDesktopMediaGestures({page,doc,kind,output,check}){
+ const surface=doc.getByTestId('document-media-surface'),media=doc.getByTestId(kind==='image'?'document-image':'document-video'),box=await surface.boundingBox(),pivot={x:box.x+box.width*.55,y:box.y+box.height*.5},start=await value(surface),before=await media.boundingBox(),pageScale=await page.evaluate(()=>visualViewport.scale);
+ if(kind==='video')await media.evaluate(async v=>{v.muted=true;await v.play();});
+ await page.mouse.move(pivot.x,pivot.y);await page.mouse.wheel(0,-300);await changed(page,start.scale*1.5);const after=await media.boundingBox();assert.ok(after.width>before.width*1.5);assert.equal(await page.evaluate(()=>visualViewport.scale),pageScale);
+ if(kind==='image'){
+  const oldPixel=(pivot.x-before.x)/before.width,newPixel=(pivot.x-after.x)/after.width;assert.ok(Math.abs(oldPixel-newPixel)<.005);
+  const state=await value(surface);await page.mouse.down();await page.mouse.move(pivot.x+70,pivot.y,{steps:5});await page.mouse.up();await page.waitForFunction(x=>Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaX)>x+50,state.x);check('Image wheel zoom keeps the pixel under the cursor fixed; mouse drag pans without zooming the page');
+  await doc.getByRole('button',{name:'Fit',exact:true}).click();await page.waitForFunction(scale=>Math.abs(Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaScale)-scale)<.001,start.scale);
+  await page.mouse.dblclick(pivot.x,pivot.y);await changed(page,start.scale*1.5);await page.mouse.dblclick(pivot.x,pivot.y);await page.waitForFunction(scale=>Math.abs(Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaScale)-scale)<.001,start.scale);check('Image double-click toggles zoom and fit, and floating controls remain clickable');
+ }else{
+  const controls=doc.getByTestId('document-video-controls');await controls.waitFor();assert.equal(await media.evaluate(v=>v.paused),false);await media.evaluate(v=>v.pause());check('Wheel zoom keeps the same video playing without reloading its source');assert.equal(await media.evaluate(v=>v.controls),false);
+  const beforePan=await value(surface);await page.mouse.down();await page.mouse.move(pivot.x+55,pivot.y,{steps:4});await page.mouse.up();await page.waitForFunction(x=>Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaX)>x+30,beforePan.x);
+  await controls.getByRole('button',{name:'Play',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-testid="document-video"]').paused);await controls.getByRole('button',{name:'Pause',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="document-video"]').paused);
+  const seek=await controls.getByRole('slider',{name:'Seek',exact:true}).boundingBox();await page.mouse.move(seek.x+seek.width*.25,seek.y+seek.height/2);await page.mouse.down();await page.mouse.move(seek.x+seek.width*.65,seek.y+seek.height/2,{steps:8});await page.mouse.up();await page.waitForFunction(()=>document.querySelector('[data-testid="document-video"]').currentTime>1.6);
+  const volume=await controls.getByRole('slider',{name:'Volume',exact:true}).boundingBox();await page.mouse.click(volume.x+volume.width*.4,volume.y+volume.height/2);await page.waitForFunction(()=>{const v=document.querySelector('[data-testid="document-video"]');return !v.muted&&v.volume>.15&&v.volume<.7;});await controls.getByRole('button',{name:'Mute',exact:true}).click();assert.equal(await media.evaluate(v=>v.muted),true);await controls.getByRole('button',{name:'Unmute',exact:true}).click();
+  await page.screenshot({path:output+'/video-zoom-desktop.png'});check('Zoomed video pans while fixed-size play, pause, seek, volume and mute controls still work');
+  await media.evaluate(v=>{v.currentTime=.3;});await controls.getByRole('button',{name:'Play',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-testid="document-video"]').paused);await controls.getByRole('button',{name:'Full screen',exact:true}).click();await page.waitForFunction(()=>document.fullscreenElement===document.querySelector('[data-testid="document-video"]'));assert.equal(await media.evaluate(v=>v.controls),true);await page.waitForFunction(()=>{const v=document.querySelector('[data-testid="document-video"]');return !v.paused&&v.currentTime>.45;});await page.evaluate(()=>document.exitFullscreen());await page.waitForFunction(()=>!document.fullscreenElement);await page.waitForFunction(()=>!document.querySelector('[data-testid="document-video-controls"]'));await media.evaluate(v=>v.pause());check('Fullscreen keeps playback running with native controls, then exits to a fitted video');
+ }
+}
+export async function verifyTouchMediaGestures({page,doc,kind,output,check}){
+ const surface=doc.getByTestId('document-media-surface'),media=doc.getByTestId(kind==='image'?'document-image':'document-video'),box=await surface.boundingBox(),cx=box.x+box.width/2,cy=box.y+box.height/2,base=await value(surface),pageScale=await page.evaluate(()=>visualViewport.scale),cdp=await page.context().newCDPSession(page);
+ const touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([id,x,y])=>({id,x,y,radiusX:2,radiusY:2,force:1}))});
+ try{
+  await touch('touchStart',[[1,cx-35,cy],[2,cx+35,cy]]);await touch('touchMove',[[1,cx-70,cy],[2,cx+70,cy]]);await touch('touchMove',[[1,cx-90,cy],[2,cx+90,cy]]);await touch('touchEnd',[]);await changed(page,base.scale*1.8);assert.equal(await page.evaluate(()=>visualViewport.scale),pageScale);
+  const prior=await value(surface);await touch('touchStart',[[3,cx,cy]]);await touch('touchMove',[[3,cx+25,cy]]);await touch('touchMove',[[3,cx+50,cy]]);await touch('touchEnd',[]);await page.waitForFunction(x=>Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaX)>x+30,prior.x);
+  await touch('touchStart',[[4,cx,cy]]);await touch('touchCancel',[]);await page.screenshot({path:output+'/'+kind+'-pinch-mobile.png'});check(kind+': actual browser touch events pinch and pan the media; page scale stays unchanged and cancellation releases the gesture');
+  if(kind==='video'){
+   const controls=doc.getByTestId('document-video-controls');await controls.getByRole('button',{name:'Play',exact:true}).tap();await page.waitForFunction(()=>!document.querySelector('[data-testid="document-video"]').paused);await controls.getByRole('button',{name:'Pause',exact:true}).tap();await page.waitForFunction(()=>document.querySelector('[data-testid="document-video"]').paused);check('Mobile zoomed player buttons remain tappable after a pinch and cancellation');
+  }
+  await doc.getByRole('button',{name:'Fit',exact:true}).tap();await page.waitForFunction(scale=>Math.abs(Number(document.querySelector('[data-testid="document-media-surface"]').dataset.mediaScale)-scale)<.001,base.scale);
+  if(kind==='image'){
+   await page.touchscreen.tap(cx,cy);await page.touchscreen.tap(cx,cy);await changed(page,base.scale*1.5);await doc.getByRole('button',{name:'Fit',exact:true}).tap();check('Touch double-tap zooms an image and Fit restores its original viewport');
+  }else{assert.equal(await media.evaluate(v=>v.controls),true);assert.equal(await doc.getByTestId('document-video-controls').count(),0);}
+ }finally{await cdp.detach();}
+}

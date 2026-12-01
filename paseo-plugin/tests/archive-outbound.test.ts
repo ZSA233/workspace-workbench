@@ -70,12 +70,13 @@ test('recipient avatars use the current source account and bounded image bytes',
  let account='corp:user',kind='avatar',mime='image/png',downloads=0;
  const root=await mkdtemp(join(tmpdir(),'wb-outbound-avatar-'));
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+ let image=png;
  const server=createServer((req,res)=>{
   assert.equal(req.headers.authorization,'Bearer private-server-token');
   let data:unknown;
   if(req.url?.endsWith('/sources'))data={items:[{id:'dingtalk:fixture',provider:'dingtalk',enabled:true,status:{identity:{profile:'corp:user'}}}]};
   else if(req.url?.endsWith('/info'))data={sourceId:'dingtalk:fixture',sourceAccountId:account,state:'ready',kind};
-  else {downloads++;res.setHeader('Content-Type',mime);res.end(png);return;}
+  else {downloads++;res.setHeader('Content-Type',mime);res.end(image);return;}
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,message:'ok',data}));
  });
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address==='object');
@@ -87,6 +88,9 @@ test('recipient avatars use the current source account and bounded image bytes',
   account='foreign:user';await assert.rejects(client.request(request),/avatar_scope/);assert.equal(downloads,1);
   account='corp:user';kind='file';await assert.rejects(client.request(request),/avatar_scope/);assert.equal(downloads,1);
   kind='avatar';mime='text/html';await assert.rejects(client.request(request),/avatar_content/);
+  mime='image/png';image=Buffer.concat([png,Buffer.alloc(300*1024)]);
+  assert.deepEqual(await client.request(request),{mimeType:'image/png',base64:image.toString('base64')});
+  image=Buffer.alloc(1024*1024+1);await assert.rejects(client.request(request),/response_too_large/);
  }finally{connection.close();await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));await rm(root,{recursive:true,force:true});}
 });
 test('server connector uploads bounded workspace reads and retries a lost submit with its original identity',async()=>{

@@ -158,5 +158,6 @@ export function useToast() {
 }
 
 export async function copyText(text: string): Promise<void> {
-  if (typeof hostCopyText === "function") await hostCopyText(text);
+  if (typeof hostCopyText !== "function") throw new Error("Clipboard is unavailable on this client");
+  await hostCopyText(text);
 }

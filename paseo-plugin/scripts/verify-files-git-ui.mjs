@@ -73,7 +73,7 @@ try {
   assert.equal(await row('one/src').getAttribute('data-git-mark'),'M');assert.equal(await row('one/dist').getAttribute('data-git-ignored'),'true');
   assert.equal(await row('one/dist').getAttribute('data-git-mark'),'');assert.match(await row('one/dist').getAttribute('title'),/\.gitignore:1.*dist\//);
   await row('one/dist').hover();assert.match(await row('one/dist').getAttribute('title'),/ignored/);
-  await row('one/dist').click({button:'right'});await page.getByText(/Git: ignored; untracked content/).waitFor();await page.getByText('Copy',{exact:true}).last().click();
+  await row('one/dist').click({button:'right'});await page.getByText(/Git: ignored; untracked content/).waitFor();await page.getByText('Copy files',{exact:true}).last().click();
   check('actual Git colors reach collapsed directories; ignored folders show their source rule in hover and context menu and remain copyable');
   await row('one/moved').click();await wait(async()=>await row('one/moved/renamed.ts').getAttribute('data-git-mark')==='R');assert.match(await row('one/moved/renamed.ts').getAttribute('title'),/From：one\/old\/rename.ts/);
   await row('one/moved').click();await row('one/src').click();await row('one/src/changed.ts').waitFor({timeout:15000});
@@ -104,8 +104,8 @@ try {
   const ignoredTouch=mobile.locator('[data-file-path="one/dist"]');await ignoredTouch.waitFor({timeout:15000});await wait(async()=>await ignoredTouch.getAttribute('data-git-ignored')==='true');
   const touchBox=await ignoredTouch.boundingBox();assert.equal(touchBox.height,30);report.touchRowHeight=touchBox.height;
   const cdp=await mobileContext.newCDPSession(mobile);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:touchBox.x+60,y:touchBox.y+15}]});await pause(850);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await mobile.getByText(/Git: ignored; untracked content/).waitFor({timeout:10000});await mobile.getByText('Copy',{exact:true}).last().waitFor();await pause(350);assert.equal(await mobile.getByText('Confirm',{exact:true}).count(),0,'long-press release must not activate a newly mounted menu item');await mobile.screenshot({path:join(output,'git-touch-long-press.png')});report.screenshots.push('git-touch-long-press.png');
-  await mobile.getByText('Copy',{exact:true}).last().tap();await mobile.getByText(/1 copied$/).waitFor({timeout:5000});check('actual Chromium touch events open the existing file menu, suppress release click-through and allow the next menu tap; coarse-pointer rows are 30px');await mobileContext.close();
+  await mobile.getByText(/Git: ignored; untracked content/).waitFor({timeout:10000});await mobile.getByText('Copy files',{exact:true}).last().waitFor();await pause(350);assert.equal(await mobile.getByText('Confirm',{exact:true}).count(),0,'long-press release must not activate a newly mounted menu item');await mobile.screenshot({path:join(output,'git-touch-long-press.png')});report.screenshots.push('git-touch-long-press.png');
+  await mobile.getByText('Copy files',{exact:true}).last().tap();await mobile.getByText(/1 copied$/).waitFor({timeout:5000});check('actual Chromium touch events open the existing file menu, suppress release click-through and allow the next menu tap; coarse-pointer rows are 30px');await mobileContext.close();
   report.page={url:page.url(),title:await page.title(),nonBlank:(await page.locator('body').innerText()).includes('Workspace Workbench'),frameworkOverlay:await page.locator('vite-error-overlay,nextjs-portal').count()};
   assert.ok(report.page.nonBlank);assert.equal(report.page.frameworkOverlay,0);
 

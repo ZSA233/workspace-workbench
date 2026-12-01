@@ -13,12 +13,14 @@ import { GeometricIcon } from './geometric-icon';
 import { fileGitColor, fileGitDescription, fileGitPalette, fileTreeIcon } from './files-decoration-display';
 import { destinationInsideSource, unchangedFileMove, type FileLocation } from '../shared/file-operations';
 import type { NativeFileTarget } from './native-file-state';
+import { filePathTarget } from './file-paths';
+import { FilePathActions } from './files-path-actions';
 
 const noSubscription = () => () => {};
 const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, toolbarStart, nativeFile, nativeRelativePath, onDismissNativeFile, onDownloadNativeFile }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; onDismissNativeFile?(): void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
+export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, height } = useWindowDimensions();
   const dense = Platform.OS === 'web' && !(globalThis as any).matchMedia?.('(pointer: coarse)').matches;
   const rowHeight = Math.max(dense ? 22 : 30, Math.ceil(16 * fontScale) + 6), indent = dense ? 12 : 15;
   const clipboard = useSyncExternalStore(subscribeFileClipboard, getFileClipboard);
@@ -60,6 +62,9 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   const gitPending = decorationsEnabled && decorationPaths.some(path => tree.decorations.entries.get(path)?.freshness !== 'fresh');
   const entries = useMemo(() => new Map([...tree.pages.values()].flatMap(p => p.entries).map(e => [e.path, e])), [tree, tree.structureRevision]);
   const selected = [...tree.selected].map(p => entries.get(p)).filter(Boolean) as FileEntry[];
+  const selectedPaths = nativeFile ? [nativeFile.path] : selected.map(entry => entry.path);
+  const pathDirectory = nativeFile ? nativeDirectory || '' : workspace.fileRoot || workspace.treePath || workspace.sourceRoot || '';
+  const menuPaths = (selectedPaths.length ? selectedPaths : [menu ?? tree.root]).map(path => filePathTarget(path, pathDirectory));
   const topLevel = (values: FileEntry[]) => { const paths = new Set(values.map(entry => entry.path)); return values.filter(entry => { for (let value = parent(entry.path); value; value = parent(value)) if (paths.has(value)) return false; return true; }); };
   const targetPath = menu !== null ? menu !== tree.root && entries.get(menu)?.kind !== 'directory' ? parent(menu) : menu : selected.length === 1 && selected[0].kind === 'directory' ? selected[0].path : selected.length ? parent(selected[0].path) : tree.root;
   const readOnly = workspace.kind === 'linked-live' || tree.pages.get(tree.root)?.readOnly === true;
@@ -194,13 +199,16 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     {button(zh ? '上传文件到此目录' : 'Upload here', () => { const path = targetPath; pickFiles(false, files => run(() => upload(files, path))); setMenu(null); }, targetReadOnly)}
     {button(zh ? '新建文件夹' : 'New folder', () => showDialog('mkdir'), targetReadOnly)}
     {button(zh ? '下载 / ZIP' : 'Download / ZIP', download, nativeFile ? nativeSaving : !selected.length || selected.some(e => e.readOnly || e.protected && !e.repository))}
-    {button(zh ? '复制' : 'Copy', () => copy('copy'), !selected.length || selected.some(e => e.readOnly || e.protected && !e.repository))}
+    {button(zh ? '复制文件' : 'Copy files', () => copy('copy'), !selected.length || selected.some(e => e.readOnly || e.protected && !e.repository))}
     {button(zh ? '剪切' : 'Cut', () => copy('move'), readOnly || !selected.length || selected.some(e => e.protected))}
     {button(zh ? '粘贴到此目录' : 'Paste here', () => paste(targetPath), targetReadOnly || !clipboard || clipboard.scope !== scope)}
     {button(zh ? '重命名' : 'Rename', () => showDialog('rename'), readOnly || selected.length !== 1 || selected.some(e => e.protected))}
     {button(zh ? '永久删除…' : 'Delete permanently…', () => showDialog('delete'), readOnly || !selected.length || selected.some(e => e.protected))}
   </>;
   const keyDown = (event: any) => {
+    // React portal events still reach this tree. Let text selections in dialogs
+    // use the system clipboard instead of triggering file Copy and closing them.
+    if (menu !== null || dialog !== null || preview !== null) return;
     if (event.target?.closest?.('[data-testid="files-status-bar"], [data-testid="files-notice-dialog"]')) return;
     if (/input|textarea/i.test(event.target?.tagName || '')) return;
     if ((event.ctrlKey || event.metaKey) && ['c','x','v','a'].includes(event.key.toLowerCase())) {
@@ -283,15 +291,17 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
       {nativeStatus || (nativeFile ? zh ? '会话文件已选中' : 'Chat file selected' : '')}{nativeStatus || nativeFile ? ' · ' : ''}
       {drop !== null ? `${zh ? '放到' : 'Drop into'} ${workspace.displayName || workspace.id}:/${drop}` : <>{readOnly ? workspace.kind === 'linked-live' ? (zh ? '聚合工作区只读' : 'Aggregate workspace · read only') : (zh ? '内部数据 · 只读查看' : 'Internal data · read only') : targetReadOnly ? (zh ? '所选目录只读' : 'Selected folder · read only') : zh ? `${entries.size} 项 · 拖入上传 · 右键操作` : `${entries.size} loaded · Drop to upload · Right click for actions`}{gitPending ? zh ? ' · Git 状态待更新' : ' · Git status pending update' : ''}{selected.length ? ` · ${selected.length} ${zh ? '项已选' : 'selected'}` : ''}{clipboard?.scope === scope ? ` · ${clipboard.entries.length} ${clipboard.operation === 'copy' ? zh ? '项已复制' : 'copied' : zh ? '项已剪切' : 'cut'}` : ''}</>}
     </FilesStatusBar>
-    <Modal open={menu !== null && dialog === null} title={zh ? '文件操作' : 'File actions'} onOpenChange={open => { if (!open) setMenu(null); }}><Modal.Content contentContainerStyle={{ padding: 10 }}>
+    <Modal open={menu !== null && dialog === null} title={zh ? '文件操作' : 'File actions'} onOpenChange={open => { if (!open) setMenu(null); }}><Modal.Content scrollable style={{ maxHeight: height * 0.75 }} contentContainerStyle={{ padding: 10 }}>
       <View testID="files-menu-selection" style={{ padding: 9, gap: 5 }}>
-        <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '600' }}>{workspace.displayName || workspace.id} · {selected.length ? zh ? `已选 ${selected.length} 项` : `${selected.length} selected` : zh ? '未选择文件' : 'No files selected'}</Text>
-        {selected.length ? <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 4 }}>{selected.map(entry => <View key={entry.path} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
-          <GeometricIcon name={fileTreeIcon(entry.name, entry.kind, false)} size={14} color={c.foregroundMuted}/>
-          <Text selectable style={{ color: c.foreground, fontSize: 12, flex: 1, minWidth: 0 }}>{entry.path}</Text>
+        <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '600' }}>{workspace.displayName || workspace.id} · {selectedPaths.length ? zh ? `已选 ${selectedPaths.length} 项` : `${selectedPaths.length} selected` : zh ? '当前目录' : 'Current folder'}</Text>
+        {selectedPaths.length ? <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 4 }}>{selectedPaths.map(path => <View key={path} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+          <GeometricIcon name={fileTreeIcon(path.split('/').at(-1) || path, entries.get(path)?.kind || 'file', false)} size={14} color={c.foregroundMuted}/>
+          <Text selectable style={{ color: c.foreground, fontSize: 12, flex: 1, minWidth: 0 }}>{path}</Text>
         </View>)}</ScrollView> : null}
+        <Text selectable numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 11 }}>{pathDirectory}</Text>
         <Text selectable style={{ color: c.foregroundMuted, fontSize: 11 }}>{zh ? '上传／新建／粘贴到：' : 'Upload / new folder / paste into: '}/{targetPath}</Text>
       </View>
+      <FilePathActions key={JSON.stringify(menuPaths)} paths={menuPaths} theme={theme} zh={zh} />
       {decorationsEnabled && selected.length <= 1 && menu !== null ? (() => { const path = selected[0]?.path ?? menu, record = tree.decorations.entries.get(path); return <Text selectable style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 16, paddingHorizontal: 9, paddingBottom: 9 }}>{fileGitDescription(record?.entry, zh, record?.freshness !== 'fresh')}</Text>; })() : null}
       {menuItems}
     </Modal.Content></Modal>

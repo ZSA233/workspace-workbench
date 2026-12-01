@@ -14,6 +14,9 @@ import type { AgentContext } from './agent-provider.ts';
 import { CommunicationsConnection, defaultServiceConnection, localServiceToken } from './communications-connection.ts';
 import { ArchiveTopics } from './archive-topics.ts';
 import { ArchiveIssues } from './archive-issues.ts';
+import { ArchiveOutbound } from './archive-outbound.ts';
+import type { OutboundRequest } from '../shared/outbound.ts';
+import { queryObserver } from './observer.ts';
 import { TopicMaterials } from './topic-materials.ts';
 import { assertTopicSession, deliverTopicSession, topicSessionReceipt, topicTargets } from './topic-targets.ts';
 import { assertTopicModel, createTopicSession, newTopicSessionReceipt, topicModels } from './topic-sessions.ts';
@@ -186,6 +189,24 @@ export class WorkbenchExtensions {
       }catch{return client.delivery(request.id,'finish',{delivery:'uncertain'});}
     }
     return client.action(request);
+  }
+  async outbound(projectConfig:string,revision:number|undefined,request:OutboundRequest):Promise<unknown>{
+    const route=resolveProject({projectConfig}),id='project-communications',settings=this.connectionSettings(route,id);
+    if(revision!==undefined&&revision!==settings.revision)throw Error('project_connection_changed');
+    const current=()=>{
+      if(this.closed||this.connectionSettings(route,id).revision!==settings.revision)throw Error('project_connection_changed');
+      if(request.action!=='sources'&&!this.settings(route).enabled[id])throw Error('请先在设置中启用档案话题扩展');
+    };
+    current();
+    const connection=await this.archiveClient(route,id);
+    const scope=JSON.stringify([route.configPath,settings.revision,archiveApiConfig(settings.config)]);
+    const outbound=new ArchiveOutbound(connection,route.stateRoot,scope,async(entry,offset)=>{
+      current();
+      const result=await withProject({projectConfig},()=>queryObserver({method:'files.request',params:{action:'outbound-read',...entry,offset}}));
+      if(!result.ok)throw Error(result.error?.message||'outbound_file_unavailable');
+      return result.result as {data:string;sha256:string;size:number;offset:number};
+    },current);
+    return outbound.request(request);
   }
   async close(){this.closed=true;for(const owned of [...this.clients.values(),...this.archives.values()])owned.connection.close();this.clients.clear();this.archives.clear();}
 }

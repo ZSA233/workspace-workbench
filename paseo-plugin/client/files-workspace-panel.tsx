@@ -14,6 +14,8 @@ import { nativeFileSelections } from './native-file-state';
 import { nativeFileRelativePath } from './native-file-location';
 import { nativeFileRpc } from '../shared/native-file';
 import { saveNativeFile } from './save-native-file';
+import { FilesOutboundDialog } from './files-outbound-dialog';
+import type { OutboundEntry } from '../shared/outbound';
 
 export default function FilesWorkspacePanel({ project, scope, workspace, selectedWorkspace, mainWorkspace, workspaces, serverId, onSelect, store, theme, foreground, sortedListing, decorationsEnabled, documentPreview, hostWorkspaceId, agentId, sessionDirectory }: {
   project: string; scope: string; workspace: WorkspaceSummary; selectedWorkspace: WorkspaceSummary; mainWorkspace?: WorkspaceSummary;
@@ -24,6 +26,7 @@ export default function FilesWorkspacePanel({ project, scope, workspace, selecte
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors, client = useQueryClient();
   const [menu, setMenu] = useState(false), [settings, setSettings] = useState(false);
   const nativeRpc = useRpc(nativeFileRpc);
+  const [outboundEntries,setOutboundEntries]=useState<OutboundEntry[]>();
   const nativeFile = useSyncExternalStore(nativeFileSelections.subscribe, () => nativeFileSelections.get(serverId, hostWorkspaceId));
   const nativeAvailability = useSyncExternalStore(nativeFileSelections.subscribe, nativeFileSelections.availability);
   const directory = useQuery({ queryKey: ['workspace-workbench', project, 'file-browser-settings'],
@@ -43,7 +46,7 @@ export default function FilesWorkspacePanel({ project, scope, workspace, selecte
   const button = (text: string, onPress: () => void, selected = false) => <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={{ paddingVertical: 10, paddingHorizontal: 8 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{selected ? '✓ ' : ''}{text}</Text></Pressable>;
   return <View style={{ flex: 1, minHeight: 0 }}>
     {nativeAvailability === 'unavailable' ? <Text style={{ color: c.foregroundMuted, fontSize: 11, padding: 7 }}>{zh ? '此客户端暂不支持自动选择会话文件' : 'Automatic chat file selection is unavailable on this client'}</Text> : null}
-    <FilesManager key={`${scope}:${workspace.id}:${display.fileRoot || ''}`} scope={scope} workspace={display} store={store} theme={theme} toolbarStart={toolbar} foreground={foreground} sortedListing={sortedListing} decorationsEnabled={decorationsEnabled}
+    <FilesManager key={`${scope}:${workspace.id}:${display.fileRoot || ''}`} scope={scope} workspace={display} store={store} theme={theme} toolbarStart={<>{toolbar}<Pressable accessibilityRole="button" accessibilityLabel={zh?'钉钉发送记录':'DingTalk send history'} onPress={()=>setOutboundEntries([])} style={{padding:7}}><Text style={{color:c.foreground,fontSize:12}}>{zh?'发送记录':'Send history'}</Text></Pressable></>} onSendFiles={setOutboundEntries} foreground={foreground} sortedListing={sortedListing} decorationsEnabled={decorationsEnabled}
       nativeFile={nativeFile} nativeRelativePath={match?.id === workspace.id ? match.path : undefined}
       onDismissNativeFile={() => { if (nativeFile) nativeFileSelections.dismiss(nativeFile); }}
       onDownloadNativeFile={(target, progress) => saveNativeFile(target, nativeRpc, progress)}
@@ -55,6 +58,7 @@ export default function FilesWorkspacePanel({ project, scope, workspace, selecte
       <Text selectable style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 8 }}>{display.fileRoot || display.treePath || display.sourceRoot}</Text>
       {button(zh ? '文件目录设置…' : 'File directory settings…', () => { setMenu(false); setSettings(true); })}
     </Modal.Content></Modal>
+    {outboundEntries ? <FilesOutboundDialog project={project} entries={outboundEntries} theme={theme} onClose={()=>setOutboundEntries(undefined)} /> : null}
     {settings ? <FileDirectorySettings project={project} store={store} theme={theme} sessionDirectory={sessionDirectory} onClose={() => setSettings(false)} onSaved={result => { client.setQueryData(['workspace-workbench', project, 'file-browser-settings'], result); }} /> : null}
   </View>;
 }

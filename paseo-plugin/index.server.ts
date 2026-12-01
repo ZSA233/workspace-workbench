@@ -1,6 +1,7 @@
 import { OrganizerService, registerOrganizer } from './server/organizer/service';
 import {changeNotesRpc} from './shared/change-notes-rpc';
 import { filesRpc } from './shared/file-rpc';
+import { outboundRpc } from './shared/outbound';
 import { nativeFileRpc } from './shared/native-file';
 import { handleNativeFile } from './server/native-file';
 import { queryObserver } from './server/observer';
@@ -162,6 +163,10 @@ export default function contribute(server: PluginServerContext) {
   measured.handle(extensionsRpc, input => input.action === 'status' ? extensions.state(input.projectConfig,input.extensionId) : extensions.setEnabled(input.projectConfig,input.extensionId,input.action==='enable'));
   measured.handle(communicationsRpc, input => extensions.request(input.projectConfig,input.extensionId,input.request));
   measured.handle(archiveTopicsRpc,input=>extensions.topics(input.projectConfig,input.extensionId,input.connectionRevision,input.request));
+  measured.handle(outboundRpc,async input=>{
+    try{return {ok:true,result:await extensions.outbound(input.projectConfig,input.connectionRevision,input.request)};}
+    catch(error){return {ok:false,error:error instanceof Error?error.message:String(error)};}
+  });
   measured.handle(topicChatMediaRpc,async input=>{
     const route=resolveProject(input);
     if(input.action==='read')return readTopicChatMedia(route,input);

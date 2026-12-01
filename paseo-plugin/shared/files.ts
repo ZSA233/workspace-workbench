@@ -10,6 +10,7 @@ const batchId = z.string().max(128).optional();
 const policy = z.enum(['ask', 'replace', 'keep']).default('ask');
 export const fileRequest = z.discriminatedUnion('action', [
   ...fileBrowserRequests,
+  z.object({ action:z.literal('outbound-read'), ...scope, instance:z.string().min(1), path:z.string().min(1).max(32768), version:z.string().min(1), offset:z.number().int().nonnegative() }),
   z.object({ action: z.literal('list'), ...scope, path, listingProtocol:z.literal(2).optional(), order:z.enum(['native','sorted']).optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(200).default(200), fresh: z.boolean().default(false) }),
   z.object({ action: z.literal('versions'), ...scope, listingProtocol:z.literal(2).optional(), paths: z.array(z.string()).max(200).default([]) }),
   z.object({ action: z.literal('decorations'), ...scope, paths: z.array(z.string().max(32768)).max(200), force: z.boolean().default(false) }),

@@ -36,7 +36,8 @@ export class CommunicationsConnection {
     const token=this.token();if(!token)throw Error('独立沟通服务尚未配置 API Token；请先启动服务并配置连接');
     const controller=new AbortController(),cancel=()=>controller.abort();this.controller.signal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,40000);
     try {
-      const response=await fetch(this.config.endpoint.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:controller.signal,redirect:'error'});
+      const multipart=body instanceof FormData;
+      const response=await fetch(this.config.endpoint.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${token}`,...(multipart?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)}),signal:controller.signal,redirect:'error'});
       const reader=response.body?.getReader();if(!reader)throw Error('service_empty_response');let bytes=0;const chunks:Uint8Array[]=[];
       try{while(true){const next=await reader.read();if(next.done)break;bytes+=next.value.length;if(bytes>limit)throw Error('service_response_too_large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
       const result=Buffer.concat(chunks);

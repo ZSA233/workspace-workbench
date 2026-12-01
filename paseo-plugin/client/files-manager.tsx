@@ -6,6 +6,7 @@ import { filesTreeState, type TreeRow } from './files-tree-store';
 import { droppedFiles, pickFiles, newFileId, decode, type LocalFile } from './files-platform';
 import type { FileTransferStore } from './files-store';
 import type { FileEntry } from '../shared/files';
+import type { OutboundEntry } from '../shared/outbound';
 import { getFileClipboard, setFileClipboard, subscribeFileClipboard } from './files-clipboard';
 import { fileBytes } from './files-transfer-panel';
 import { FilesStatusBar } from './files-status-bar';
@@ -16,7 +17,7 @@ import type { NativeFileTarget } from './native-file-state';
 
 const noSubscription = () => () => {};
 const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, toolbarStart, nativeFile, nativeRelativePath, onDismissNativeFile, onDownloadNativeFile }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; onDismissNativeFile?(): void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
+export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, onSendFiles, toolbarStart, nativeFile, nativeRelativePath, onDismissNativeFile, onDownloadNativeFile }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; onDismissNativeFile?(): void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
   const { fontScale } = useWindowDimensions();
   const dense = Platform.OS === 'web' && !(globalThis as any).matchMedia?.('(pointer: coarse)').matches;
@@ -188,7 +189,10 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     else run(async () => { const data = await call({ action: 'preview', ...destination(row.path), offset: 0 }); const bytes = decode(data.data); const text = bytes.includes(0) ? (row.entry?.readOnly ? (zh ? '内部二进制文件，不提供文本预览。' : 'Internal binary file; text preview is unavailable.') : (zh ? '二进制文件，请使用下载。' : 'Binary file. Use Download.')) : new TextDecoder().decode(bytes); setPreview({ name: row.path, text, size: data.size }); });
   };
   const button = (label: string, press: () => void, disabled = false, toolbar = false, accessibilityLabel = label) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={press} style={{ paddingVertical: toolbar && dense ? 4 : 7, paddingHorizontal: toolbar && dense ? 7 : 9, opacity: disabled ? 0.4 : 1 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{label}</Text></Pressable>;
+  const sendDisabled = !tree.instance || selected.length === 0 || selected.length > 20 || selected.some(e => e.kind !== 'file' || e.protected || e.readOnly || e.size <= 0 || e.size > 20 * 1024 * 1024);
+  const sendFiles = () => { if (sendDisabled) return; onSendFiles?.(selected.map(e => ({ workspaceId:workspace.id,instance:tree.instance,path:e.path,version:e.version }))); setMenu(null); };
   const menuItems = <>
+    {onSendFiles?button(zh?'发送到钉钉…':'Send to DingTalk…',sendFiles,sendDisabled):null}
     {onOpenDocument&&selected.length===1&&selected[0].kind==='file'?button(zh?'打开':'Open',()=>{setMenu(null);onOpenDocument(selected[0].path,tree.instance);}):null}
     {selected.length===1&&selected[0].kind==='directory'&&(!selected[0].protected||selected[0].repository||selected[0].readOnly)?button(zh?'进入目录浏览':'Browse this folder',()=>navigate(selected[0].path)):null}
     {button(zh ? '上传文件到此目录' : 'Upload here', () => { const path = targetPath; pickFiles(false, files => run(() => upload(files, path))); setMenu(null); }, targetReadOnly)}
@@ -259,6 +263,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   const body = <View style={{ flex: 1, minHeight: 0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', paddingHorizontal: 3, borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18' }}>
       {toolbarStart}
+      {onSendFiles?button(zh?'发送到钉钉':'Send to DingTalk',sendFiles,sendDisabled,true):null}
       {button(zh ? '↓ 下载' : '↓ Download', download, nativeFile ? nativeSaving : !selected.length || selected.some(e => e.readOnly || e.protected && !e.repository), true, zh ? '下载选中文件' : 'Download selected files')}
       {button(zh ? '↑ 上传' : '↑ Upload', () => pickFiles(false, files => run(() => upload(files, targetPath))), targetReadOnly || !tree.instance, true)}
       {Platform.OS === 'web' ? button(zh ? '上传目录' : 'Upload folder', () => pickFiles(true, files => run(() => upload(files, targetPath))), targetReadOnly || !tree.instance, true) : null}

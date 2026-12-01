@@ -16,6 +16,7 @@
     "tsconfig.json",
     "README.md",
     "FILES.md",
+    "OUTBOUND-FILES.md",
     "SESSION-WORKFLOW.md",
     "HANDOFF-MATERIALS.md",
     "CHANGE-NOTES.md",

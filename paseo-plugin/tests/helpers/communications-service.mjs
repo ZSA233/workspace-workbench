@@ -22,7 +22,7 @@ export function serviceBinary() {
   process.once('exit', () => rmSync(directory, { recursive: true, force: true }));
   return path;
 }
-export async function startService(home) {
+export async function startService(home, { startupTimeoutMs = 15000 } = {}) {
   const port = await new Promise((resolvePort, reject) => {
     const server = createServer(); server.on('error', reject); server.listen(0, '127.0.0.1', () => {
       const port = server.address().port; server.close(error => error ? reject(error) : resolvePort(port));
@@ -34,7 +34,7 @@ export async function startService(home) {
   const started = Date.now();
   try {
     while (true) {
-      if (child.exitCode !== null || Date.now() - started > 15000) throw Error('Go service did not become ready: ' + stderr);
+      if (child.exitCode !== null || Date.now() - started > startupTimeoutMs) throw Error('Go service did not become ready: ' + stderr);
       const tokenFile = join(home, 'api-token');
       if (existsSync(tokenFile)) {
         try {

@@ -1,4 +1,5 @@
 import { DirectoryOrder, type DirectoryName } from './directory-order.ts';
+import { readOutboundFile } from './outbound-file.ts';
 import { watch, type FSWatcher } from 'node:fs';
 import { opendir, lstat, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -76,6 +77,7 @@ export class WorkspaceFiles {
     const parsed = fileRequest.safeParse(raw);
     if (!parsed.success) throw new WorkbenchError('file_request_invalid', 'Invalid file request', parsed.error.issues.map(i => ({ path: i.path, message: i.message })));
     const input = parsed.data;
+    if(input.action==='outbound-read')return readOutboundFile(this.roots,input);
     if (input.action === 'browser-settings') return fileBrowserSettings(this.workspaces.config);
     if (input.action === 'browse-directories') return browseDirectories(input.directory, input.cursor);
     if (input.action === 'browser-configure') return this.workspaces.mutations.run(async () => {

@@ -69,6 +69,8 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   const [source, setSource] = useState<TopicSource>('chat');
   const [query, setQuery] = useState(''), [group, setGroup] = useState<WatchedGroup>();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [linkedTopics, setLinkedTopics] = useState<Record<string, ArchiveTopic>>({});
+  useEffect(() => { setLinkedTopics({}); }, [client.scopeKey]);
   const [selection,setSelection]=useState<{basket:TopicBasket;issues:IssueBasket;aliases:TopicContentAlias[];registry:TopicContentAlias[]}>({basket:{},issues:{},aliases:[],registry:[]});
   const {basket,issues}=selection;
   const [loading, setLoading] = useState<Set<string>>(new Set());
@@ -107,10 +109,10 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     const failed = () => setError('会话暂未打开，请重试');
     try { void Promise.resolve(onOpenSession(deliveredAgentId)).catch(failed); } catch { failed(); }
   } : undefined;
-  const indexed = new Map<string, ArchiveTopic>();
+  const indexed = new Map<string, ArchiveTopic>(Object.entries(linkedTopics));
   useEffect(()=>{if(!lockedRef.current)setPreview(current=>current?.state==='accepted'?current:undefined);},[deliveryScope]);
   const openDelivery=()=>{if(!lockedRef.current&&!preview)setDeliveryChoice({scope:deliveryScope});setPreviewOpen(true);void targets.refetch();};
-  for (const item of list.data?.pages.flatMap(page => page.items) || []) if (!indexed.has(item.id)) indexed.set(item.id, item);
+  for (const item of list.data?.pages.flatMap(page => page.items) || []) if (!indexed.has(item.id) || item.revision >= indexed.get(item.id)!.revision) indexed.set(item.id, item);
   const items = [...indexed.values()], counts = materialCounts(basket, issues);
   useEffect(() => { if (!counts.records) setNote(''); }, [counts.records]);
   const watched = client.connection?.connection.watchedGroups || [];
@@ -211,6 +213,10 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
         {client.connection?.hasToken && !watched.length ? <Button onPress={onSettings}>选择关注群</Button> : null}
       </View> : null}
       {items.map(topic => <TopicRow key={topic.id} {...{ topic, client, narrow }} busy={locked} groupName={groupName(topic)}
+        onNavigate={id => ignoreFailure(client.call<ArchiveTopicDetail>({ action: 'read', topicId: id }).then(detail => {
+          setLinkedTopics(current => ({ ...current, [detail.id]: detail }));
+          setExpanded(current => new Set([...current, detail.id]));
+        }).catch(failure => setError(topicError(failure instanceof Error ? failure.message : String(failure)))))}
         selected={basket[topic.id]} expanded={expanded.has(topic.id)} loading={loading.has(topic.id)}
         onExpand={() => setExpanded(current => { const next = new Set(current); if (next.has(topic.id)) next.delete(topic.id); else next.add(topic.id); return next; })}
         onSelect={() => ignoreFailure(select(topic))} onReload={() => removeTopic(topic.id)}

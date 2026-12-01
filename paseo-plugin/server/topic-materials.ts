@@ -117,7 +117,8 @@ export class TopicMaterials {
     };
     for (const selection of selections) {
       const topic = await archive.read(selection.topicId);
-      if (topic.revision !== selection.revision || topic.inputRevision !== selection.inputRevision) throw Error('topic_material_version_changed');
+      const mergedOriginals = (topic.mergedIntoTopicId || topic.canonicalTopicId && topic.canonicalTopicId !== topic.id) && (selection.messages.length > 0 || selection.assets.length > 0);
+      if (mergedOriginals || topic.revision !== selection.revision || topic.inputRevision !== selection.inputRevision) throw Error('topic_material_version_changed');
       const messages = new Map<string, Promise<ArchiveMessage>>();
       const message = (id: string, contextOf?: string) => {
         const key = JSON.stringify([id, contextOf]); let result = messages.get(key);

@@ -14,8 +14,12 @@ export type ArchiveAsset = { id: string; name: string; kind?: string; state: str
 export type ArchiveMessage = { id: string; text: string; displayText?: string; sender: string | { name?: string; displayName?: string; id?: string }; senderId?:string;
   mentions?:Array<string|{id?:string;userId?:string;senderId?:string;name?:string;displayName?:string}>;replyTo?:string;externalMessageId?:string;ingestSequence?:number;timestampKnown?:boolean;
   createdAt: number; version: string; sourceId: string; channelId: string; sourceAccountId?: string; archiveId?: string; assets: ArchiveAsset[]; quote?: unknown };
-export type ArchiveTopic = { id: string; title: string; issueSummary?: string; question?: string; preview?: string; sourceId: string; channelId: string; sourceAccountId?: string; revision: number; inputRevision: number; status: string; category?: string; updatedAt: number; messageCount?: number; summary?: string; lastAnswer?: string; rootMessageId?: string };
-export type ArchiveTopicDetail = ArchiveTopic & { messages: ArchiveMessage[]; messageCount: number; hasMoreMessages: boolean };
+export type ArchiveTopic = TopicAssociation & { id: string; title: string; issueSummary?: string; question?: string; preview?: string; sourceId: string; channelId: string; sourceAccountId?: string; revision: number; inputRevision: number; status: string; category?: string; updatedAt: number; messageCount?: number; summary?: string; lastAnswer?: string; rootMessageId?: string };
+export type TopicAssociation = { associationState?: 'provisional' | 'confirmed'; associationConfirmation?: { source?: string; action?: string; at?: number; [key: string]: unknown };
+  associationObservation?: { state?: string; until?: number; endedAt?: number; [key: string]: unknown };
+  provisionalReason?: { code?: string; detail?: string; [key: string]: unknown }; pendingMerge?: { targetTopicId: string; waitReason?: string; [key: string]: unknown };
+  mergedIntoTopicId?: string; canonicalTopicId?: string; runtimeState?: string; mergedHistory?: Array<{ id: string; title?: string; mergedIntoTopicId?: string }>; hasMoreMergedHistory?: boolean };
+export type ArchiveTopicDetail = ArchiveTopic & TopicAssociation & { messages: ArchiveMessage[]; messageCount: number; hasMoreMessages: boolean };
 export type TopicPage = { items: ArchiveTopic[]; hasMore: boolean; next?: { beforeUpdated: number; beforeId: string } };
 export type ArchiveDirectory = { libraries: ArchiveLibrary[]; channels: ArchiveChannel[]; groups: ArchiveGroup[]; tools: ArchiveTool[] };
 export type TopicContext = { items: ArchiveMessage[]; hasBefore?: boolean; hasAfter?: boolean };

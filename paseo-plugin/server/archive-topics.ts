@@ -1,4 +1,4 @@
-import type { ArchiveAsset, ArchiveChannel, ArchiveDirectory, ArchiveGroup, ArchiveMessage, ArchiveTopic, ArchiveTopicDetail, ArchiveTool, TopicContext, TopicPage, WatchedGroup } from '../shared/extensions/project-communications/topics.ts';
+import type { ArchiveAsset, ArchiveChannel, ArchiveDirectory, ArchiveGroup, ArchiveMessage, ArchiveTopic, ArchiveTopicDetail, ArchiveTool, TopicAssociation, TopicContext, TopicPage, WatchedGroup } from '../shared/extensions/project-communications/topics.ts';
 import { assetIsImage, assetIsVideo, groupKey } from '../shared/extensions/project-communications/topics.ts';
 import type { CommunicationsConnection } from './communications-connection.ts';
 import { MAX_REGISTERED_BYTES, artifactByteLimit } from '../shared/artifact-limits.ts';
@@ -7,9 +7,14 @@ import {MAX_INLINE_VIDEO_BYTES} from '../shared/topic-video.ts';
 
 const segment = (value: string) => encodeURIComponent(value);
 type OriginalMessage = ArchiveMessage & { nativeConversationId?: string; attachments?: Array<{ id: string; resourceMessageId?: string; resourceConversationId?: string }> };
-function topicHeader(topic: ArchiveTopic): ArchiveTopic {
+function topicHeader(topic: ArchiveTopic & TopicAssociation): ArchiveTopic & TopicAssociation {
   const answer: unknown = topic.lastAnswer;
   return { id: topic.id, title: topic.title, question: topic.question, issueSummary: topic.issueSummary, preview: topic.preview,
+    associationState: topic.associationState || 'confirmed', associationConfirmation: topic.associationConfirmation,
+    associationObservation: topic.associationObservation,
+    provisionalReason: topic.provisionalReason, pendingMerge: topic.pendingMerge, mergedIntoTopicId: topic.mergedIntoTopicId,
+    canonicalTopicId: topic.canonicalTopicId, runtimeState: topic.runtimeState,
+    mergedHistory: topic.mergedHistory?.map(({id,title,mergedIntoTopicId}) => ({id,title,mergedIntoTopicId})), hasMoreMergedHistory: topic.hasMoreMergedHistory,
     sourceId: topic.sourceId, channelId: topic.channelId, sourceAccountId: topic.sourceAccountId,
     revision: topic.revision, inputRevision: topic.inputRevision, status: topic.status, category: topic.category,
     updatedAt: topic.updatedAt, rootMessageId: topic.rootMessageId, summary: topic.summary, messageCount: topic.messageCount,

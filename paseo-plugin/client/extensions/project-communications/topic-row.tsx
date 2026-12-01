@@ -15,6 +15,7 @@ export type TopicRowProps = {
   topic: ArchiveTopic; client: TopicsClient; groupName: string; selected?: SelectedTopic;
   expanded: boolean; busy: boolean; loading: boolean; narrow: boolean;
   onExpand(): void; onSelect(): void; onReload(): void;
+  onNavigate(topicId: string): void;
   onMessage(detail: ArchiveTopicDetail, message: ArchiveMessage, anchor?: string): void;
   onAsset(detail: ArchiveTopicDetail, message: ArchiveMessage, asset: ArchiveAsset, anchor?: string): void;
   onAnalysis(detail: ArchiveTopicDetail): void;
@@ -33,7 +34,8 @@ export function TopicRow(p: TopicRowProps) {
   });
   const data = p.selected?.topic || detail.data;
   const changed = Boolean(data && (data.inputRevision !== p.topic.inputRevision || data.revision !== p.topic.revision));
-  const status = topicStates.get(p.topic.status) || p.topic.status;
+  const association = (p.topic as ArchiveTopicDetail).associationState === 'provisional' ? '归属暂定' : '已确认';
+  const status = association + ' · ' + (topicStates.get(p.topic.status) || p.topic.status);
   const more = async () => {
     const page = await p.client.call<{ items: ArchiveMessage[]; hasMore: boolean }>({
       action: 'messages', topicId: p.topic.id, offset: detail.data?.messages.length || 0,
@@ -57,6 +59,11 @@ export function TopicRow(p: TopicRowProps) {
       {detail.isLoading && !data ? <ActivityIndicator style={{ padding: 15 }} /> : null}
       {detail.error ? <Label warning>{topicError(detail.error.message)}</Label> : null}
       {data ? <>
+        {data.provisionalReason && <Label muted>{data.provisionalReason.detail || '归属继续观察，材料可以使用'}</Label>}
+        {data.associationState === 'provisional' && data.associationObservation?.state === 'ended' && <Label muted>自动观察已结束，话题和材料继续保留</Label>}
+        {data.pendingMerge && <Label warning>待归并 · 等待当前任务及投递回执结束</Label>}
+        {(data.canonicalTopicId && data.canonicalTopicId !== data.id || data.mergedIntoTopicId) && <Button variant="link" onPress={() => p.onNavigate(data.canonicalTopicId || data.mergedIntoTopicId!)}>前往归并后的话题</Button>}
+        {data.mergedHistory?.map(item => <Button key={item.id} variant="link" onPress={() => p.onNavigate(item.id)}>归并历史 · {item.title || '原话题'}</Button>)}
         {messages.map(message => <OriginalMessage key={message.id} client={p.client} topicId={data.id} message={message}
           disabled={p.busy || changed} selected={p.selected?.messages.some(item => item.id === message.id) || false}
           selectedAssets={p.selected?.assetIds || []}

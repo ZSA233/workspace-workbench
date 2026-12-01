@@ -15,6 +15,8 @@ import {DocumentMarkdown} from './document-markdown';
 import {HighlightedCode,editorCodeFontFamily} from './syntax';
 import {activateDocument,backToFiles,closeDocument,documentKey,openDocument,useActiveDocument,useDocuments,type DocumentSelection} from './document-store';
 import {EditorTab,TabContextMenu,type TabMenuTarget} from './components/editor-tab';
+import {filePathTarget} from './file-paths';
+import {FilePathActions} from './files-path-actions';
 type Props=PluginWorkspacePanelProps|PluginAgentPanelProps;
 export function DocumentPanel(props:Props){
   const selections=useDocuments(props.workspaceId),key=useActiveDocument(props.workspaceId),selection=selections.find(s=>documentKey(s)===key)||selections.at(-1),c=props.theme.colors;
@@ -63,9 +65,9 @@ function DocumentBody({selection:s,...props}:Props&{selection:DocumentSelection}
       {button('A−',()=>display.update({fontSize:Math.max(12,display.fontSize-2)}),display.fontSize<=12)}
       {button('A+',()=>display.update({fontSize:Math.min(18,display.fontSize+2)}),display.fontSize>=18)}
       {button(zh?'复制已加载源码':'Copy loaded source',()=>run(()=>copyText(state.text)),!state.page||state.page.binary)}
-      {button(zh?'复制路径':'Copy path',()=>run(()=>copyText(s.path)))}
       {button(zh?'下载':'Download',()=>run(()=>transfers.download(s.workspaceId,s.instance,[s.path],s.path.split('/').at(-1)!,state.page?{[s.path]:state.page.version}:undefined)),!ready||!state.page||state.changed||state.page.readOnly===true)}
     </View>
+    <FilePathActions paths={[filePathTarget(s.path,s.directory)]} theme={props.theme} zh={zh}/>
     {mode==='source'?<View style={{flexDirection:'row',alignItems:'center',gap:8,padding:6}}><TextInput value={search} onChangeText={value=>{setSearch(value);setMatch(0);}} placeholder={zh?'搜索已加载源码':'Find in loaded source'} style={{flex:1,color:c.foreground,fontSize:12,borderWidth:1,borderColor:c.border,padding:5}}/>{button(`${matches.length?match%matches.length+1:0}/${matches.length} ↓`,()=>{if(matches.length){list.current?.scrollToIndex?.({index:matches[match%matches.length],animated:false});setMatch(v=>v+1);}},!matches.length)}</View>:null}
     {error||state.error||state.changed?<Text selectable style={{padding:8,color:c.statusWarning,fontSize:12}}>{state.changed?(zh?'文件已变化，请刷新查看新版本。':'File changed. Refresh to read the new version.'):error||state.error}</Text>:null}
     {!ready||!capable?<Text style={{padding:12,color:c.foregroundMuted}}>{status.data?.message||(!capable&&ready?'Update the backend to enable the file viewer.':'Loading…')}</Text>:!state.page?<Text style={{padding:12,color:c.foregroundMuted}}>{state.error?(zh?'暂时无法读取文件，请重试。':'Unable to read this file. Refresh to retry.'):'Loading…'}</Text>:state.page.binary?<Text style={{padding:16,color:c.foregroundMuted}}>{state.page.readOnly?(zh?'内部二进制文件，不提供文本预览。':'Internal binary file; text preview is unavailable.'):(zh?'二进制文件，请使用下载。':'Binary file. Use Download.')}</Text>:mode==='preview'&&state.markdown?<ScrollView style={{flex:1}}><DocumentMarkdown nodes={state.markdown} path={s.path} theme={props.theme} fontSize={display.fontSize} asset={asset} open={path=>openDocument({...s,path})}/></ScrollView>:<>

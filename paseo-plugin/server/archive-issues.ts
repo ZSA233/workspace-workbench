@@ -3,7 +3,7 @@ import { issueAssets, issueAssetSelectable, type IssueAsset } from '../shared/ex
 import { archivePublicUrl, serviceConnectionSchema } from '../shared/extensions.ts';
 import {
   issueDetailSchema, issuePageSchema, issueSourceSchema, tapdSourceUrl,
-  type IssueConnection, type IssueDetail, type IssueSelection, type IssueVersion,
+  type IssueConnection, type IssueDetail, type IssueSelection,
 } from '../shared/extensions/project-communications/issues.ts';
 import type { CommunicationsConnection } from './communications-connection.ts';
 import { topicVideoPreview } from './topic-video.ts';
@@ -53,23 +53,30 @@ export class ArchiveIssues {
     return result;
   }
 
-  async read(issueId: string, version?: string): Promise<IssueDetail> {
+  private async record(issueId: string, version?: string): Promise<IssueDetail> {
     const query = version ? '?' + new URLSearchParams({ version }) : '';
     const issue = issueDetailSchema.parse(await this.connection.archive(this.path(`issues/${encodeURIComponent(issueId)}${query}`)));
-    if (issue.id !== issueId || !issue.inTodo) throw Error('issue_outside_todo');
+    if (issue.id !== issueId) throw Error('issue_record_missing');
     if (version && issue.version !== version) throw Error('issue_selection_changed');
     return { ...issue, sourceUrl: tapdSourceUrl(issue.sourceUrl) };
   }
 
-  async current(ref: IssueVersion) {
-    // Read the head so new revisions and changes to the user's todo are visible.
-    const issue = await this.read(ref.issueId);
-    if (issue.version !== ref.version) throw Error('issue_selection_changed');
+  async read(issueId: string, version?: string): Promise<IssueDetail> {
+    const issue = await this.record(issueId, version);
+    if (!issue.inTodo) throw Error('issue_outside_todo');
     return issue;
   }
 
+  async assertReadable(issueId: string) {
+    // Todo membership is a discovery filter, not permission to send a frozen
+    // selection. The service still enforces account and project authorization.
+    await this.record(issueId);
+  }
+
   async selection(selection: IssueSelection) {
-    const issue = await this.current(selection);
+    // Read the version the user chose, not today's head. Later comments and
+    // status updates do not replace the body or attachments already selected.
+    const issue = await this.read(selection.issueId, selection.version);
     if (selection.body && (issue.bodyState !== 'ready' || !issue.body.trim())) throw Error('issue_material_unavailable');
     if (selection.comments.length && (issue.commentsState !== 'ready' || new Set(selection.comments.map(item => item.id)).size !== selection.comments.length
       || selection.comments.some(ref => !issue.comments.some(comment => comment.id === ref.id && comment.version === ref.version && comment.text.trim()))))

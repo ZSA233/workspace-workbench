@@ -14,7 +14,7 @@ const topicStates = new Map([['open', '跟进中'], ['closed', '已关闭'], ['p
 export type TopicRowProps = {
   topic: ArchiveTopic; client: TopicsClient; groupName: string; selected?: SelectedTopic;
   expanded: boolean; busy: boolean; loading: boolean; narrow: boolean;
-  onExpand(): void; onSelect(): void; onReload(): void;
+  onExpand(): void; onSelect(): void;
   onNavigate(topicId: string): void;
   onMessage(detail: ArchiveTopicDetail, message: ArchiveMessage, anchor?: string): void;
   onAsset(detail: ArchiveTopicDetail, message: ArchiveMessage, asset: ArchiveAsset, anchor?: string): void;
@@ -32,8 +32,11 @@ export function TopicRow(p: TopicRowProps) {
     refetchInterval: query => p.expanded && p.client.active && pendingTopicAssets(query.state.data) ? TOPIC_ASSET_REFRESH_MS : false,
     refetchIntervalInBackground: false,
   });
-  const data = p.selected?.topic || detail.data;
+  const data = detail.data || p.selected?.topic;
   const changed = Boolean(data && (data.inputRevision !== p.topic.inputRevision || data.revision !== p.topic.revision));
+  const analysisText = p.selected?.includeAnalysis
+    ? p.selected.analysisText ?? (p.selected.topic.lastAnswer || p.selected.topic.summary || '')
+    : data?.lastAnswer || data?.summary || '';
   const association = (p.topic as ArchiveTopicDetail).associationState === 'provisional' ? '归属暂定' : '已确认';
   const status = association + ' · ' + (topicStates.get(p.topic.status) || p.topic.status);
   const more = async () => {
@@ -51,7 +54,7 @@ export function TopicRow(p: TopicRowProps) {
     status={status}
     selected={Boolean(p.selected)} expanded={p.expanded} disabled={p.busy} loading={p.loading}
     onSelect={p.onSelect} onExpand={p.onExpand}
-    onReload={changed ? () => { p.onReload(); void detail.refetch(); } : undefined}
+    onReload={changed ? () => { void detail.refetch(); } : undefined} reloadLabel="读取话题更新"
     extra={!p.narrow ? <>
       <MediaCount icon="MessageSquare" count={data?.messageCount || p.topic.messageCount} label="原文" />
       <MediaCount icon="Image" count={data ? messages.reduce((n, m) => n + m.assets.filter(assetIsMessageAttachment).length, 0) : undefined} label="附件" />
@@ -65,27 +68,27 @@ export function TopicRow(p: TopicRowProps) {
         {(data.canonicalTopicId && data.canonicalTopicId !== data.id || data.mergedIntoTopicId) && <Button variant="link" onPress={() => p.onNavigate(data.canonicalTopicId || data.mergedIntoTopicId!)}>前往归并后的话题</Button>}
         {data.mergedHistory?.map(item => <Button key={item.id} variant="link" onPress={() => p.onNavigate(item.id)}>归并历史 · {item.title || '原话题'}</Button>)}
         {messages.map(message => <OriginalMessage key={message.id} client={p.client} topicId={data.id} message={message}
-          disabled={p.busy || changed} selected={p.selected?.messages.some(item => item.id === message.id) || false}
+          disabled={p.busy} selected={p.selected?.messages.some(item => item.id === message.id) || false}
           selectedAssets={p.selected?.assetIds || []}
           onMessage={() => p.onMessage(data, message, p.selected?.contexts[message.id])}
           onAsset={asset => p.onAsset(data, message, asset, p.selected?.contexts[message.id])}
           onContext={() => setContext(p.selected?.contexts[message.id] || message.id)} />)}
-        {detail.data?.hasMoreMessages ? <Button variant="link" disabled={changed} onPress={() => ignoreFailure(more())}>更多原文</Button> : null}
-        {data.lastAnswer || data.summary ? <View style={{ paddingVertical: 8, gap: 6 }}>
+        {detail.data?.hasMoreMessages ? <Button variant="link" disabled={p.busy} onPress={() => ignoreFailure(more())}>更多原文</Button> : null}
+        {analysisText ? <View style={{ paddingVertical: 8, gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <TopicIcon icon={analysis ? 'ChevronDown' : 'ChevronRight'} label="查看已有分析" onPress={() => setAnalysis(value => !value)} />
             <Text style={[topicTypography.detailLabel, { color: c.foregroundMuted }]}>分析</Text>
           </View>
           {analysis ? <View style={{ gap: 6 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Check checked={p.selected?.includeAnalysis || false} disabled={p.busy || changed}
+              <Check checked={p.selected?.includeAnalysis || false} disabled={p.busy}
                 label="选择已有分析" onPress={() => p.onAnalysis(data)} /><Label muted>带入分析</Label>
             </View>
-            <Text selectable style={[topicTypography.body, { color: c.foreground }]}>{data.lastAnswer || data.summary}</Text>
+            <Text selectable style={[topicTypography.body, { color: c.foreground }]}>{analysisText}</Text>
           </View> : null}
         </View> : null}
       </> : null}
-      {context && data ? <ContextDialog client={p.client} topicId={data.id} anchor={context} disabled={p.busy || changed}
+      {context && data ? <ContextDialog client={p.client} topicId={data.id} anchor={context} disabled={p.busy}
         selected={p.selected?.messages.map(message => message.id) || []} selectedAssets={p.selected?.assetIds || []}
         onClose={() => setContext('')} onMessage={message => p.onMessage(data, message, context)}
         onAsset={(message, asset) => p.onAsset(data, message, asset, context)} /> : null}

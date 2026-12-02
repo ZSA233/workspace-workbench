@@ -117,8 +117,9 @@ export class TopicMaterials {
     };
     for (const selection of selections) {
       const topic = await archive.read(selection.topicId);
-      const mergedOriginals = (topic.mergedIntoTopicId || topic.canonicalTopicId && topic.canonicalTopicId !== topic.id) && (selection.messages.length > 0 || selection.assets.length > 0);
-      if (mergedOriginals || topic.revision !== selection.revision || topic.inputRevision !== selection.inputRevision) throw Error('topic_material_version_changed');
+      // Topic revisions describe discovery and analysis, not the user's chosen
+      // originals. New chat, reclassification and merges must not invalidate a
+      // selection. Check only the exact messages and attachment bytes below.
       const messages = new Map<string, Promise<ArchiveMessage>>();
       const message = (id: string, contextOf?: string) => {
         const key = JSON.stringify([id, contextOf]); let result = messages.get(key);
@@ -145,12 +146,11 @@ export class TopicMaterials {
           assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
         await freezeAsset(JSON.stringify([archive.libraryId, asset.id]), asset, () => archive.original(asset), original);
       }
-      if (selection.includeAnalysis) sections.push(topic.lastAnswer || topic.summary || '');
+      if (selection.includeAnalysis) {
+        if (selection.analysisText === undefined && (topic.revision !== selection.revision || topic.inputRevision !== selection.inputRevision)) throw Error('topic_analysis_version_changed');
+        sections.push(selection.analysisText ?? (topic.lastAnswer || topic.summary || ''));
+      }
       value.topics.push({ id: topic.id, title: topicTitle(topic), revision: topic.revision, inputRevision: topic.inputRevision, messageCount: selection.messages.length, assetCount: selection.assets.length });
-      // An attachment can finish or the topic can receive a correction during
-      // retrieval. Reject the mixed snapshot instead of silently expanding it.
-      const current = await archive.read(topic.id);
-      if (current.revision !== topic.revision || current.inputRevision !== topic.inputRevision) throw Error('topic_material_version_changed');
     }
     const issues = new ArchiveIssues(archive.connection);
     let issueTextLength = 0;
@@ -162,7 +162,6 @@ export class TopicMaterials {
       for (const attachment of attachments) {
         await freezeAsset(JSON.stringify(['tapd', issues.libraryId, issue.id, issue.version, attachment.id]), attachment, () => issues.original(issue, attachment));
       }
-      if (attachments.length) await issues.current(selection);
       sections.push(text);
       (value.issueVersions ||= []).push({ issueId: issue.id, version: issue.version });
       (value.issues ||= []).push({ id: issue.id, title: issue.title, number: issue.number, version: issue.version,
@@ -214,6 +213,8 @@ export class TopicMaterials {
     if (value.agentId !== agentId) throw Error('topic_target_changed');
     if (value.state !== 'preview') return this.public(value);
     if (value.issueVersions?.length) {
+      // Source authorization can be revoked; newer record revisions do not
+      // invalidate the original text and bytes frozen in this preview.
       if (!checkIssues) throw Error('issue_material_unavailable');
       try { await checkIssues(value.issueVersions); }
       catch (error) {

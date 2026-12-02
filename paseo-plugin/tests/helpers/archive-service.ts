@@ -51,6 +51,7 @@ export function archiveFixture() {
     issues: [issue, { ...issue, id: id('tapd-1812'), projectId: '10200002', number: '1010200002100001812', title: '移动端图片预览跳回顶部',
       sourceUrl: undefined, status: '待处理', bodyState: 'empty', body: '', commentsState: 'empty', comments: [], attachmentsState: 'empty', attachments: [] }],
     failLists: false,
+    issueHistory: new Map<string,IssueDetail>(),
     unavailableAssets: new Set<string>(),
     originalMessages: new Map<string,ArchiveMessage>(),
     assetInfo: new Map<string,Record<string,unknown>>(),
@@ -91,10 +92,12 @@ export async function startArchiveFixture() {
           ...(items.length > cursor + 1 ? { next: String(cursor + 1) } : {}) });
       }
       const match = /^issues\/([^/]+)(?:\/versions\/([^/]+)\/attachments\/([^/]+))?$/.exec(route);
-      const issue = match && state.issues.find(item => item.id === match[1]);
-      if (!match || !issue) return send('issue_record_missing', 404);
-      if (!validProject(issue.projectId)) return send('issue_project_not_authorized', 403);
+      const head = match && state.issues.find(item => item.id === match[1]);
+      if (!match || !head) return send('issue_record_missing', 404);
+      if (!validProject(head.projectId)) return send('issue_project_not_authorized', 403);
       const version = match[2] || url.searchParams.get('version');
+      const issue = version && version !== head.version ? state.issueHistory.get(head.id + ':' + version) : head;
+      if (!issue) return send('issue_record_missing', 404);
       if (version && version !== issue.version) return send('issue_record_missing', 404);
       if (!match[3]) return send({ ...issue, versions: [{ version: issue.version, observedAt: issue.updatedAt }], privatePayload: 'not-for-workbench' });
       const asset = [...issue.attachments, ...(issue.inlineImages || [])].find(item => item.id === match[3] && item.state === 'ready');

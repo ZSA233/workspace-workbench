@@ -12,6 +12,17 @@ test('late messages and originals never expand an already selected topic', () =>
   assert.equal(basketSelections(basket)[0].messages.some(message => message.id === 'late-message'), false);
   assert.equal(basketSelections(basket)[0].includeAnalysis, false);
 });
+test('selected analysis is frozen alongside messages and is excluded when unchecked', () => {
+  const topic = archiveFixture().topics[0];
+  const selected = { ...selectTopic({}, topic)[topic.id], includeAnalysis: true };
+  const basket = { [topic.id]: selected };
+  const request = basketSelections(basket)[0];
+  assert.equal(request.analysisText, topic.lastAnswer);
+  const updated = { ...topic, lastAnswer: 'a newer analysis not selected' };
+  const explicit = { [topic.id]: { ...selected, topic: updated, analysisText: request.analysisText } };
+  assert.equal(basketSelections(explicit)[0].analysisText, request.analysisText);
+  assert.equal(basketSelections({ [topic.id]: { ...selected, includeAnalysis: false } })[0].analysisText, undefined);
+});
 test('message and original-image selection are independent and context keeps its anchor', () => {
   const { topics, context } = archiveFixture(), topic = topics[0];
   let basket = selectTopic({}, topic);

@@ -137,7 +137,8 @@ export class WorkbenchExtensions {
         };
         const current=()=>{if(this.closed||this.connectionSettings(route,id).revision!==revision||!this.settings(route).enabled[id])throw Error('project_connection_changed');};
         const checkIssues=async (refs:IssueVersion[])=>{
-          for(let offset=0;offset<refs.length;offset+=4) await Promise.all(refs.slice(offset,offset+4).map(ref=>issues.current(ref)));
+          // Recheck access, not freshness: the dispatch uses frozen materials.
+          for(let offset=0;offset<refs.length;offset+=4) await Promise.all(refs.slice(offset,offset+4).map(ref=>issues.assertReadable(ref.issueId)));
           current();
         };
         if(preview.newSession){

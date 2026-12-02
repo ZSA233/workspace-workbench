@@ -47,10 +47,10 @@ export function Check({ checked, onPress, label, disabled = false, id }: { check
 }
 
 export function TopicRecord({ id, selectId, expandId, detailId, title, metadata, updatedAt, status, selected, expanded,
-  disabled, loading, onSelect, onExpand, onReload, extra, warning, recordLabel, children }: {
+  disabled, loading, onSelect, onExpand, onReload, reloadLabel, extra, warning, recordLabel, children }: {
   id: string; selectId: string; expandId: string; detailId: string; title: string; metadata: string; updatedAt: number;
   status: string; selected: boolean; expanded: boolean;
-  disabled: boolean; loading?: boolean; onSelect(): void; onExpand(): void; onReload?(): void;
+  disabled: boolean; loading?: boolean; onSelect(): void; onExpand(): void; onReload?(): void; reloadLabel?:string;
   extra?: ReactNode; warning?: string; recordLabel: string; children: ReactNode;
 }) {
   const c = useColors(), changed = Boolean(onReload), updated = topicTime(updatedAt);
@@ -70,7 +70,7 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
           {changed ? '有更新' : '更新于 ' + updated}
         </Text> : null}
       </View>
-      {onReload ? <TopicIcon icon="RefreshCw" label={'重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} /> : null}
+      {onReload ? <TopicIcon icon="RefreshCw" label={reloadLabel || '重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} /> : null}
       <TopicIcon icon={expanded ? 'ChevronUp' : 'ChevronDown'} label={(expanded ? '收起' : '展开') + recordLabel} onPress={onExpand} busy={loading} />
     </View>
     {warning ? <View style={{ paddingLeft: 37, paddingRight: 12, paddingVertical: 4 }}><Label warning>{warning}</Label></View> : null}
@@ -107,7 +107,8 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
 }
 export function topicError(error: string) {
   const messages: Record<string, string> = {
-    topic_material_version_changed: '话题有更新，请重新选材', topic_message_version_changed: '原文有更新，请重新选材',
+    topic_material_version_changed: '所选材料版本不可用，请重新选择该材料', topic_message_version_changed: '所选原文已变化，请重新选择该条原文',
+    topic_analysis_version_changed: '所选分析已变化，请重新选择分析',
     topic_asset_version_changed: '原件有更新，请重新选材', topic_asset_not_ready: '附件尚未就绪',
     topic_media_display_unavailable: '材料已发送，附件显示暂不可用；请查回执重试显示',
     topic_target_unavailable: '请选择目标会话', topic_target_changed: '目标会话已变化', topic_targets_incomplete: '会话列表未完整加载，请重试',

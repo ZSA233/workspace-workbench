@@ -39,9 +39,10 @@ const assetRef = z.object({ id, messageId: id, messageVersion: z.string().min(1)
 export const topicSelectionSchema = z.object({
   topicId: id, revision: z.number().int().nonnegative(), inputRevision: z.number().int().nonnegative(),
   messages: z.array(messageRef).max(100), assets: z.array(assetRef).max(20), includeAnalysis: z.boolean().default(false),
+  analysisText: z.string().max(120000).optional(),
 });
 export type TopicSelection = z.infer<typeof topicSelectionSchema>;
-export type SelectedTopic = { topic: ArchiveTopicDetail; messages: ArchiveMessage[]; assetIds: string[]; includeAnalysis: boolean; contexts: Record<string, string>;editedTexts?:Record<string,string> };
+export type SelectedTopic = { topic: ArchiveTopicDetail; messages: ArchiveMessage[]; assetIds: string[]; includeAnalysis: boolean; analysisText?:string; contexts: Record<string, string>;editedTexts?:Record<string,string> };
 export type TopicMaterialPreview = {
   id: string; workspaceId: string; text: string; createdAt: number; state: 'preview' | 'sending' | 'accepted' | 'uncertain';
   topics: Array<{ id: string; title: string; revision: number; inputRevision: number; messageCount: number; assetCount: number }>;

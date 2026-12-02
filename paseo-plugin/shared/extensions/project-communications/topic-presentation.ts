@@ -18,7 +18,7 @@ const activeStates = new Set([
 
 /** Both sources share visual attention levels while retaining their original status labels. */
 export function recordAttention(status?: string): RecordAttention {
-  const key = (status || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const key = (status || '').trim().replace(/^(?:归属暂定|已确认)\s*·\s*/, '').toLowerCase().replace(/[\s_-]+/g, '');
   if (settledStates.has(key)) return 'settled';
   if (activeStates.has(key)) return 'active';
   // Unknown project workflow labels remain visible until their meaning is known.

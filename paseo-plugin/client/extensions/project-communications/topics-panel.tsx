@@ -184,7 +184,6 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   const overLimit = materialLimitExceeded(counts);
   const shownError = error || preferences.error || client.error || (source === 'chat' ? list.error?.message : '') || (overLimit ? 'topic_material_limit' : '');
   const state = preview?.state === 'accepted' ? '已交接' : preview?.state === 'uncertain' || preview?.state === 'sending' ? '回执待确认' : '';
-  const removeTopic = (id: string) => edit(current => { const next = { ...current }; delete next[id]; return next; });
   const selectPage = async () => {
     if (items.every(item => basket[item.id])) { edit(current => Object.fromEntries(Object.entries(current).filter(([id]) => !indexed.has(id)))); return; }
     for (const topic of items.filter(item => !basket[item.id]).slice(0, Math.max(0, 20 - counts.records))) await select(topic);
@@ -219,12 +218,13 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
         }).catch(failure => setError(topicError(failure instanceof Error ? failure.message : String(failure)))))}
         selected={basket[topic.id]} expanded={expanded.has(topic.id)} loading={loading.has(topic.id)}
         onExpand={() => setExpanded(current => { const next = new Set(current); if (next.has(topic.id)) next.delete(topic.id); else next.add(topic.id); return next; })}
-        onSelect={() => ignoreFailure(select(topic))} onReload={() => removeTopic(topic.id)}
+        onSelect={() => ignoreFailure(select(topic))}
         onMessage={(detail, message, anchor) => edit(current => changeMessage(current, detail, message, anchor))}
         onAsset={(detail, message, asset, anchor) => edit(current => changeAsset(current, detail, message, asset, anchor))}
         onAnalysis={detail => edit(current => {
           const selected = current[detail.id] || { topic: detail, messages: [], assetIds: [], contexts: {}, includeAnalysis: false };
-          return compact({ ...current, [detail.id]: { ...selected, includeAnalysis: !selected.includeAnalysis } });
+          return compact({ ...current, [detail.id]: { ...selected, includeAnalysis: !selected.includeAnalysis,
+            analysisText: selected.includeAnalysis ? undefined : detail.lastAnswer || detail.summary || '' } });
         })} />)}
       {list.hasNextPage ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多话题</Button></View> : null}
     </ScrollView>

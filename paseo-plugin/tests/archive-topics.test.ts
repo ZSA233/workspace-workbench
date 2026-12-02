@@ -224,8 +224,9 @@ test('TAPD inline body and comment images remain versioned originals through pre
     assert.deepEqual(Buffer.from(host.state.sent[0].options.images[0].data, 'base64'), s.image);
     assert.equal(host.state.sent[0].options.attachments?.length || 0, 0);
     const stale = await prepare(); issue.version = 'revision-2';
-    await assert.rejects(send(stale.id), /issue_selection_changed/);
-    assert.equal(host.state.sent.length, 1);
+    assert.equal((await send(stale.id)).state, 'accepted');
+    assert.equal(host.state.sent.length, 2);
+    assert.equal(host.state.sent[1].text, stale.text);
     issue.body = ''; issue.bodyState = 'empty'; comment.text = ''; comment.version = 'empty-comment';
     const imageOnly = await s.call({ action: 'issues.read', issueId: issue.id, version: issue.version }) as IssueDetail;
     basket = selectIssue({}, imageOnly);
@@ -233,8 +234,8 @@ test('TAPD inline body and comment images remain versioned originals through pre
     assert.deepEqual(basket[issue.id].selection.comments, []);
     const imageOnlyPreview = await prepare();
     assert.equal((await send(imageOnlyPreview.id)).state, 'accepted');
-    assert.equal(host.state.sent.length, 2);
-    assert.deepEqual(Buffer.from(host.state.sent[1].options.images[0].data, 'base64'), s.image);
+    assert.equal(host.state.sent.length, 3);
+    assert.deepEqual(Buffer.from(host.state.sent[2].options.images[0].data, 'base64'), s.image);
     assert.ok(s.state.requests.filter(request => request.url.includes('/attachments/' + bodyId)).every(request => request.url.endsWith('?view=preview')));
     s.state.assetBytes.set(bodyId, { bytes: Buffer.from('<svg/>'), mimeType: 'image/svg+xml' });
     assert.equal((await asset() as {mimeType:string}).mimeType,'image/svg+xml');
@@ -270,14 +271,14 @@ test('mixed TAPD and DingTalk material freezes only selected parts and rechecks 
     assert.equal((await receipt(preview.id)).state, 'preview');
     s.state.issueSource.projects[0].authorization = 'authorized';
     issue.version = 'revision-2';
-    await assert.rejects(send(preview.id), /issue_selection_changed/);
-    selected.version = issue.version;
-    const next = await prepare();
+    issue.body = 'a later body must not replace the confirmed materials';
     host.state.uncertain = true;
-    assert.equal((await send(next.id)).state, 'uncertain');
+    assert.equal((await send(preview.id)).state, 'uncertain');
+    assert.equal(host.state.sent[0].text, preview.text);
+    assert.equal(host.state.sent[0].text.includes(issue.body), false);
     assert.equal(host.state.sent[0].options.attachments?.[0].fileName, '复现报告.pdf');
     s.state.issueSource.projects[0].authorization = 'expired';
-    assert.equal((await receipt(next.id)).state, 'accepted');
+    assert.equal((await receipt(preview.id)).state, 'accepted');
     assert.equal(host.state.sent.length, 1);
   } finally { await s.close(); }
 });
@@ -320,6 +321,63 @@ test('only chosen originals are frozen; repeated previews reuse verified image b
     s.inProject(() => assert.deepEqual(readStoredArtifact(id).bytes, s.image));
   } finally { await s.close(); }
 });
+test('chat activity, association changes and newer analysis do not invalidate selected originals or context', async () => {
+  const s = await setup();
+  try {
+    const host = nativeSession(s.root), topic = await s.archive.read('topic-1'), selected = selection(topic);
+    const context = await s.archive.context(topic.id, topic.messages[0].id), before = context.items.find(item => item.id === 'context-1')!;
+    selected.messages.push({ id: before.id, version: before.version, contextOf: topic.messages[0].id });
+    selected.includeAnalysis = true; selected.analysisText = topic.lastAnswer;
+    Object.assign(s.state.topics[0], { revision: topic.revision + 1, inputRevision: topic.inputRevision + 1,
+      lastAnswer: 'new analysis was not selected', mergedIntoTopicId: 'topic-2', canonicalTopicId: 'topic-2' });
+    s.state.topics[0].messages.push({ ...s.state.topics[0].messages[1], id: 'unselected', text: 'new chat was not selected', assets: [] });
+    const preview = await s.host.topics(s.config, 'project-communications', 2,
+      { action: 'preview', targetId: 'session:' + host.agent.id, selections: [selected] }, host.context) as TopicMaterialPreview;
+    assert.ok(preview.text.includes(topic.messages[0].text));
+    assert.ok(preview.text.includes(before.text));
+    assert.ok(preview.text.includes(topic.lastAnswer!));
+    assert.equal(preview.text.includes('was not selected'), false);
+    const archiveReads = s.state.requests.length;
+    s.state.topics[0].messages[0].text = 'even a later edit cannot replace a frozen preview';
+    s.state.failLists = true;
+    const send = () => s.host.topics(s.config, 'project-communications', 2, { action: 'send', id: preview.id }, host.context) as Promise<TopicMaterialPreview>;
+    assert.equal((await send()).state, 'accepted');
+    assert.equal((await send()).state, 'accepted');
+    assert.equal(host.state.sent.length, 1);
+    assert.equal(host.state.sent[0].text, preview.text);
+    assert.equal(s.state.requests.length, archiveReads, 'sending frozen chat does not read the live topic again');
+    const legacy = { ...selected }; delete legacy.analysisText;
+    await assert.rejects(s.inProject(() => new TopicMaterials(join(s.root, 'state'), 'scope').preview(s.archive, 'workspace', 'agent-a', [legacy])), /topic_analysis_version_changed/);
+  } finally { await s.close(); }
+});
+
+test('selected TAPD versions survive new comments and leaving todo, but revoked access still blocks dispatch', async () => {
+  const s = await setup();
+  try {
+    const host = nativeSession(s.root), issue = structuredClone(s.state.issues[0]);
+    s.state.issueHistory.set(issue.id + ':' + issue.version, issue);
+    const selected: IssueSelection = { issueId: issue.id, version: issue.version, body: true,
+      comments: [{ id: issue.comments[0].id, version: issue.comments[0].version }], attachments: [{ id: issue.attachments[1].id, version: issue.attachments[1].version }] };
+    Object.assign(s.state.issues[0], { version: 'revision-2', body: 'new body not selected', comments: [] });
+    const preview = await s.host.topics(s.config, 'project-communications', 2,
+      { action: 'preview', targetId: 'session:' + host.agent.id, selections: [], issueSelections: [selected] }, host.context) as TopicMaterialPreview;
+    assert.ok(preview.text.includes(issue.body));
+    assert.ok(preview.text.includes(issue.comments[0].text));
+    assert.equal(preview.text.includes('new body not selected'), false);
+    assert.equal(preview.assets[0].name, issue.attachments[1].name);
+    s.state.issues[0].inTodo = false;
+    s.state.issueSource.projects[0].authorization = 'expired';
+    const send = () => s.host.topics(s.config, 'project-communications', 2, { action: 'send', id: preview.id }, host.context) as Promise<TopicMaterialPreview>;
+    await assert.rejects(send(), /issue_project_not_authorized/);
+    assert.equal(host.state.sent.length, 0);
+    s.state.issueSource.projects[0].authorization = 'authorized';
+    assert.equal((await send()).state, 'accepted');
+    assert.equal((await send()).state, 'accepted');
+    assert.equal(host.state.sent.length, 1);
+    assert.equal(host.state.sent[0].text, preview.text);
+    assert.ok(s.state.requests.some(item => item.url.includes('/issues/' + issue.id + '?version=' + issue.version)));
+  } finally { await s.close(); }
+});
 test('source revisions, asset membership and changing connections are checked at the boundary', async () => {
   const s = await setup();
   try {
@@ -336,14 +394,24 @@ test('source revisions, asset membership and changing connections are checked at
     await assert.rejects(s.host.topics(s.config,'project-communications',3,{ action: 'receipt', id: preview.id },{} as never), /scope_changed/);
   } finally { await s.close(); }
 });
-test('a topic correction during image retrieval rejects a mixed snapshot', async () => {
+test('unrelated topic updates during image retrieval do not block or expand chosen material', async () => {
   const s = await setup();
   try {
     const topic = await s.archive.read('topic-1'), selected = selection(topic);
     selected.assets = [{ id: 'image-1', messageId: 'message-1', messageVersion: topic.messages[0].version }];
     const original = s.archive.original.bind(s.archive);
-    s.archive.original = async asset => { const data = await original(asset); s.state.topics[0].inputRevision++; return data; };
-    await assert.rejects(s.inProject(() => new TopicMaterials(join(s.root, 'state'), 'scope').preview(s.archive, 'workspace', 'agent-a', [selected])), /material_version_changed/);
+    s.archive.original = async asset => {
+      const data = await original(asset); s.state.topics[0].inputRevision++;
+      s.state.topics[0].messages.push({ ...s.state.topics[0].messages[0], id: 'late-message', text: 'unselected later chat', assets: [] });
+      return data;
+    };
+    const materials = new TopicMaterials(join(s.root, 'state'), 'scope');
+    const preview = await s.inProject(() => materials.preview(s.archive, 'workspace', 'agent-a', [selected]));
+    assert.ok(preview.text.includes(topic.messages[0].text));
+    assert.equal(preview.text.includes('unselected later chat'), false);
+    assert.equal(preview.topics[0].messageCount, 1);
+    assert.equal(preview.assets.length, 1);
+    assert.equal(preview.assets[0].sha256, s.imageHash);
   } finally { await s.close(); }
 });
 test('uncertain delivery is never replayed across restart or concurrent calls; only receipts advance it', async () => {

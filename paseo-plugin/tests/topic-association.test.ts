@@ -28,8 +28,10 @@ test('topic association and merge identity survive the connector without grantin
     Object.assign(original, { mergedIntoTopicId: 'topic-2', canonicalTopicId: 'topic-2', revision: original.revision + 1 });
     const alias = await archive.read(original.id);
     assert.equal(alias.canonicalTopicId, 'topic-2');
-    await assert.rejects(materials.preview(archive, 'workspace', 'agent', [selected]), /topic_material_version_changed/);
-    await assert.rejects(materials.preview(archive, 'workspace', 'agent', [{ ...selected, revision: original.revision }]), /topic_material_version_changed/);
+    const afterMerge = await materials.preview(archive, 'workspace', 'agent', [selected]);
+    assert.equal(afterMerge.text, preview.text);
+    assert.deepEqual(afterMerge.assets, preview.assets);
+    assert.equal((await materials.preview(archive, 'workspace', 'agent', [{ ...selected, revision: original.revision }])).text, preview.text);
     const historicalAnalysis = await materials.preview(archive, 'workspace', 'agent', [{ ...selected, revision: original.revision, messages: [], includeAnalysis: true }]);
     assert.ok(historicalAnalysis.text.includes(alias.lastAnswer || alias.summary || ''));
     assert.equal(fixture.state.requests.filter(request => request.method !== 'GET').length, 0);

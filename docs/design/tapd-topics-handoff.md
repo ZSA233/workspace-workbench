@@ -57,7 +57,7 @@ Communication-Service 0.2.132 已提供缺陷接口。Workbench 后端沿用项�
 | --- | --- |
 | `issue-source` | 读取账号授权、项目、插件和同步状态。 |
 | `issues?view=todo` | 通过 `projectId`、`query` 和 `cursor` 查询分配给已授权账号的缺陷。缺陷编号和 ID 保持字符串。 |
-| `issues/{id}?version={version}` | 展开时读取列表上对应的版本，核对选择时读取当前版本。 |
+| `issues/{id}?version={version}` | 展开及选材读取用户选择的版本；当前记录只用于复核读取授权。 |
 | `issues/{id}/versions/{version}/attachments/{attachmentId}` | 读取所选版本的原件。栅格图片使用 `view=preview` 取得原图和检查后的媒体类型。 |
 
 列表用 `status` 显示 TAPD 原状态，用 `updatedAt` 标出更新时间。`inTodo` 表示记录仍在该账号的待办范围，改派也可能让记录移出待办。线上待办可以包含「已解决」。若后续需要跨项目准确识别已结束记录，可由 Communication-Service 根据项目工作流提供可选的 `isTerminal` 字段，和现有 `status` 一起返回。
@@ -70,7 +70,7 @@ Communication-Service 0.2.132 已提供缺陷接口。Workbench 后端沿用项�
 
 勾选后，钉钉话题和 TAPD 缺陷都进入「已选材料」。用户在同一个「发送到会话」窗口预览材料、填写本次说明，并选择当前会话、项目已有会话或新建会话。显式确认后由 Workbench 通过 Paseo 发送。新会话继续使用现有模型、推理强度和权限选择。
 
-实现时将 TAPD 所选材料接入 `TopicMaterials` 的预览与冻结过程，复用 `TopicSendDialog`、`topic-targets.ts` 和 `topic-sessions.ts` 的目标及投递逻辑。列表同步只更新展示，勾选固定到用户已看到的内容版本。发送前发现改派、撤权或材料版本变动时，提示核对并重新选择。投递结果未知时通过原回执核对。
+实现时将 TAPD 所选材料接入 `TopicMaterials` 的预览与冻结过程，复用 `TopicSendDialog`、`topic-targets.ts` 和 `topic-sessions.ts` 的目标及投递逻辑。列表同步只更新展示，勾选固定到用户已看到的内容版本。新增评论、状态变化及冻结后移出待办不使选材失效；读取当前记录只复核账号、项目及记录的读取授权。已选历史版本确实无法读取时，仅重新选择缺失材料。投递结果未知时通过原回执核对。
 
 ## 联调验收
 

@@ -31,6 +31,7 @@ fixture.state.topics[0].messages[0].createdAt = fixture.state.topics[0].updatedA
 fixture.state.context.displayText = fixture.state.context.text;
 fixture.state.context.text = '[图片消息](mediaId=$context-image)' + fixture.state.context.text;
 fixture.state.context.assets = [{ id: 'context-image', kind: 'image', mimeType: 'image/png', state: 'ready', name: 'context.png' }];
+fixture.state.assetBytes.set('context-image', { bytes: fixture.image, mimeType: 'image/png' });
 fixture.state.issues[0].title = '【后台-附件管理】下载报告后，保存弹窗的文件名显示为空，无法区分不同版本';
 fixture.state.issues[1].status = '已解决';
 fixture.state.topics[1].status = 'closed';
@@ -45,6 +46,7 @@ const host = spawn(process.execPath, [join(plugin, 'scripts/verify-live.mjs')], 
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let logs = '', ui, browser, page, client;
+const pendingTopicReads = new Set();
 const exited = new Promise(resolveExit => host.once('exit', resolveExit));
 host.stderr.on('data', bytes => { logs += bytes; });
 const ready = new Promise((yes, no) => {
@@ -72,6 +74,16 @@ async function shot(name) {
   const file = join(output, name + '.png');
   await page.getByTestId('workbench-topics-panel').screenshot({ path: file });
   report.screenshots.push(file);
+}
+async function settleTopicReads() {
+  for (const deadline = Date.now() + 10000; Date.now() < deadline;) {
+    if (!pendingTopicReads.size) {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (!pendingTopicReads.size) return;
+    }
+    await page.waitForTimeout(25);
+  }
+  throw Error('topic reads did not settle');
 }
 const renderedText = locator => locator.evaluate(element => {
   const style = getComputedStyle(element);
@@ -101,6 +113,7 @@ try {
     socket.onMessage(message => {
       try {
         const envelope = JSON.parse(String(message)), value = envelope.type === 'session' ? envelope.message : envelope;
+        if (value.type === 'plugin.rpc.invoke.request' && value.method === 'workspace.workbench.archive-topics' && ['list', 'read'].includes(value.input?.request?.action)) pendingTopicReads.add(value.requestId);
         if (loseNextTopicSend && value.type === 'plugin.rpc.invoke.request' && value.method === 'workspace.workbench.archive-topics-delivery' && value.input?.request?.action === 'send') {
           pending.add(value.requestId); loseNextTopicSend = false;
         }
@@ -110,6 +123,7 @@ try {
     server.onMessage(message => {
       try {
         const envelope = JSON.parse(String(message)), value = envelope.type === 'session' ? envelope.message : envelope;
+        if (value.payload?.requestId) pendingTopicReads.delete(value.payload.requestId);
         if (value.type === 'plugin.rpc.invoke.response' && pending.delete(value.payload.requestId)) {
           lostTopicResponses++;
           const response = {type:'rpc_error',payload:{requestId:value.payload.requestId,requestType:'plugin.rpc.invoke.request',code:'handler_error',error:'fixture_acknowledgement_lost_after_dispatch'}};
@@ -256,7 +270,9 @@ try {
   await page.setViewportSize({ width: 1448, height: 1120 });
   issue.version = 'revision-2';
   await page.getByTestId('tapd-refresh').click();
-  await issueRow.getByText('缺陷有更新，请重新选材', { exact: true }).waitFor();
+  await issueRow.getByText('有更新', { exact: true }).waitFor();
+  assert.equal(await issueRow.getByRole('checkbox', { name: '选择缺陷描述', exact: true }).isEnabled(), true);
+  assert.equal(await issueRow.getByText('缺陷有更新，请重新选材', { exact: true }).count(), 0);
   await chatTab.click();
   await page.getByTestId('tapd-basket-' + issue.id).waitFor();
   await panel.getByRole('button', { name: '清空材料', exact: true }).click();
@@ -276,25 +292,25 @@ try {
   assert.deepEqual(await chatRow.getByTestId('topic-detail-content').evaluate(element => {
     const css = getComputedStyle(element); return { border: css.borderLeftWidth, padding: css.paddingLeft };
   }), detailFrame);
-  await chatRow.getByText('跟进中', { exact: true }).waitFor();
+  await chatRow.getByText('已确认 · 跟进中', { exact: true }).waitFor();
   const finishedTopic = fixture.state.topics[1], finishedRow = page.getByTestId('topic-row-topic-2');
   const finishedTitle = finishedRow.getByText(finishedTopic.title, { exact: true });
   for (const [status, label] of [['closed', '已关闭'], ['resolved', '已解决'], ['completed', '已完成']]) {
     finishedTopic.status = status;
     await page.getByTestId('topics-refresh').click();
-    await finishedRow.getByText(label, { exact: true }).waitFor();
+    await finishedRow.getByText('已确认 · ' + label, { exact: true }).waitFor();
     assert.equal((await renderedText(finishedTitle)).color, settledTitle.color);
     assert.equal((await renderedText(finishedTitle)).weight, settledTitle.weight);
-    assert.equal((await renderedText(finishedRow.getByText(label, { exact: true }))).color, settledTitle.color);
+    assert.equal((await renderedText(finishedRow.getByText('已确认 · ' + label, { exact: true }))).color, settledTitle.color);
   }
   finishedTopic.status = 'open';
   await page.getByTestId('topics-refresh').click();
-  await finishedRow.getByText('跟进中', { exact: true }).waitFor();
+  await finishedRow.getByText('已确认 · 跟进中', { exact: true }).waitFor();
   assert.equal((await renderedText(finishedTitle)).color, tapdTitle.color);
   assert.equal((await renderedText(finishedTitle)).weight, tapdTitle.weight);
   finishedTopic.status = 'closed';
   await page.getByTestId('topics-refresh').click();
-  await finishedRow.getByText('已关闭', { exact: true }).waitFor();
+  await finishedRow.getByText('已确认 · 已关闭', { exact: true }).waitFor();
   await shot('dingtalk-topic-hierarchy-desktop');
   check('DingTalk and TAPD share hierarchy and attention: resolved, closed and completed work is muted and lighter; new and reopened work regains attention without changing original status labels');
   assert.equal((await panel.innerText()).includes('mediaId='), false);
@@ -432,25 +448,63 @@ try {
   await page.getByTestId('topics-refresh').click();
   await page.getByTestId('topics-status').getByText('AI 助手暂不可用', { exact: true }).waitFor({ state: 'hidden' });
   check('background connection failure preserves selected materials, footer geometry and input focus');
+  await settleTopicReads();
   const selectedBefore = await page.getByTestId('topics-basket-items').innerText();
   fixture.state.topics[0].inputRevision++; fixture.state.topics[0].revision++;
   fixture.state.topics[0].messages.push({ ...fixture.state.topics[0].messages[0], id: 'late-original', text: 'late original must not be selected' });
-  await page.getByTestId('topics-refresh').click();
-  await page.getByRole('button', { name: '重新读取并清除此话题选择', exact: true }).waitFor();
+  // Requery the list without refetching the expanded detail, matching a passive
+  // list update. The ordinary refresh already updates both queries together.
+  await search.fill(fixture.state.topics[0].title);
+  await page.getByRole('button', { name: '读取话题更新', exact: true }).waitFor();
   assert.equal(await page.getByTestId('topics-basket-items').innerText(), selectedBefore);
-  // Editing invalidates the earlier frozen preview; preparing this stale
-  // selection again must now fail instead of mixing in the new message.
+  assert.equal(await page.getByTestId('topic-message-message-1').isEnabled(), true);
+  await page.getByTestId('topic-detail-topic-1').getByRole('button', { name: '查看上下文', exact: true }).first().click();
+  await context.getByTestId('topic-message-context-1').click();
+  await context.getByRole('button', { name: '完成', exact: true }).click();
+  const selectedWithContext = await page.getByTestId('topics-basket-items').innerText();
+  await page.getByRole('button', { name: '读取话题更新', exact: true }).click();
+  await page.getByRole('button', { name: '读取话题更新', exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(await page.getByTestId('topics-basket-items').innerText(), selectedWithContext);
+  assert.equal(selectedWithContext.includes('late original must not be selected'), false);
+  await search.fill('');
+  // A draft can be edited and sent while chat keeps advancing. Only the chosen
+  // originals/context are frozen; refreshing is never a destructive reset.
   await page.getByTestId('topic-basket-topic-1').getByTestId('topic-remove-message-message-2').click();
   await page.getByTestId('topics-send').click();
+  await page.getByTestId('topics-target').click();
+  await targetPicker.getByRole('button', { name: '档案材料验收会话', exact: true }).click();
+  const activityNote = '发送已选原文与上下文，后续聊天不加入本次材料。';
+  await page.getByTestId('topics-send-note').fill(activityNote);
+  fixture.state.topics[0].inputRevision++; fixture.state.topics[0].revision++;
+  assert.equal((await preview.innerText()).includes('late original must not be selected'), false);
+  await preview.screenshot({ path: join(output, 'topics-active-chat-confirmation.png') });
   await page.getByTestId('topics-confirm').click();
-  await page.getByTestId('topics-send-status').getByText('话题有更新，请重新选材', { exact: true }).waitFor();
-  await preview.getByRole('button', { name: '返回', exact: true }).click();
-  const footerAfter = await page.getByTestId('topics-basket').boundingBox();
-  assert.equal(await page.getByText('late original must not be selected', { exact: true }).count(), 0);
-  await shot('topics-c-update-notice');
-  check('polling preserves selection; a stale snapshot is rejected in a fixed status row without adding a banner');
-  await page.getByRole('button', { name: '重新读取并清除此话题选择', exact: true }).click();
+  await preview.waitFor({ state: 'hidden' });
+  await page.getByTestId('topics-send').getByText('打开会话', { exact: true }).waitFor();
+  const frozen = readdirSync(frozenRoot).filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(join(frozenRoot, name), 'utf8')))
+    .find(value => value.note === activityNote);
+  assert.equal(frozen.state, 'accepted');
+  assert.ok(frozen.text.includes(fixture.state.context.displayText));
+  assert.equal(frozen.text.includes('late original must not be selected'), false);
+  assert.equal(frozen.originalTexts.some(item => item.messageId === 'late-original'), false);
+  assert.equal(frozen.originalTexts.some(item => item.messageId === 'message-2'), false);
+  let actualInput;
+  for (const deadline = Date.now() + 20000; Date.now() < deadline;) {
+    const records = existsSync(ui.topicsFixtureRoot) ? readdirSync(ui.topicsFixtureRoot).filter(name => name.endsWith('.json')) : [];
+    actualInput = records.flatMap(name => JSON.parse(readFileSync(join(ui.topicsFixtureRoot, name), 'utf8')).inputs || []).flat()
+      .find(item => item.type === 'text' && item.text.includes(activityNote));
+    if (actualInput) break;
+    await page.waitForTimeout(50);
+  }
+  assert.ok(actualInput, 'the actual host provider must receive the selected material');
+  assert.ok(actualInput.text.includes(fixture.state.context.displayText));
+  assert.equal(actualInput.text.includes('late original must not be selected'), false);
+  await shot('topics-active-chat-send-accepted');
+  check('live topic activity leaves selection/context controls usable; refresh preserves the basket and an actual native session accepts exactly the selected originals');
+  await panel.getByRole('button', { name: '清空材料', exact: true }).click();
   await page.getByTestId('topic-basket-topic-1').waitFor({ state: 'detached' });
+  await search.fill('');
+  await page.getByTestId('topic-select-topic-3').click();
   writeFileSync(join(ui.project, 'state', 'agent-bindings.json'), JSON.stringify(fixtureBindings));
   await page.getByTestId('topics-send').click();
   await page.getByTestId('topics-target').click();

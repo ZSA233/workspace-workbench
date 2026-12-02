@@ -125,14 +125,14 @@ function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, exp
     finally { setSelecting(false); }
   };
   const value = selected?.issue || detail.data;
-  const disabled = locked || selecting || changed;
+  const disabled = locked || selecting;
   return <TopicRecord id={'tapd-issue-' + issue.id} selectId={'tapd-select-' + issue.id}
     expandId={'tapd-expand-' + issue.id} detailId={'tapd-detail-' + issue.id}
     title={issue.title} metadata={[issue.number, projectLabel].filter(Boolean).join(' · ')} updatedAt={issue.updatedAt}
     {...{ status, expanded }} recordLabel="缺陷" selected={Boolean(selected)} disabled={locked} loading={selecting}
     onSelect={() => ignoreFailure(toggle())} onExpand={onExpand}
     onReload={changed ? () => { edit(current => removeIssue(current, issue.id)); ignoreFailure(detail.refetch()); } : undefined}
-    warning={changed ? '缺陷有更新，请重新选材' : error ? topicError(error) : undefined}>
+    warning={error ? topicError(error) : undefined}>
     {detail.error ? <Label warning>{topicError(detail.error.message)}</Label> : value ? <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
         <Text style={[topicTypography.metadata, { flex: 1, minWidth: 110, color: c.foregroundMuted }]}>

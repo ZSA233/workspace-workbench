@@ -59,6 +59,7 @@ export function basketSelections(basket: TopicBasket): TopicSelection[] {
       ...(item.editedTexts?.[message.id]===undefined?{}:{editedText:item.editedTexts[message.id]}) })),
     assets: selectedAssets(item).map(({ message, asset }) => ({ id: asset.id, messageId: message.id, messageVersion: message.version, ...(item.contexts[message.id] ? { contextOf: item.contexts[message.id] } : {}) })),
     includeAnalysis: item.includeAnalysis,
+    ...(item.includeAnalysis ? {analysisText:item.analysisText ?? (item.topic.lastAnswer || item.topic.summary || '')} : {}),
   }));
 }
 export function editSelectedMessage(basket:TopicBasket,message:ArchiveMessage,text:string|undefined):TopicBasket{

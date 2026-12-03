@@ -11,9 +11,11 @@ export function selectTopic(basket: TopicBasket, topic: ArchiveTopicDetail): Top
 export function changeMessage(basket: TopicBasket, topic: ArchiveTopicDetail, message: ArchiveMessage, contextOf?: string): TopicBasket {
   const current = basket[topic.id] || { topic, messages: [], assetIds: [], includeAnalysis: false, contexts: {} };
   const selected = current.messages.some(item => item.id === message.id);
+  const assetMessages=Object.fromEntries(selectedAssets(current).map(item=>[item.asset.id,item.message]));
+  if(!selected)for(const asset of message.assets)if(!current.assetIds.includes(asset.id))assetMessages[asset.id]=message;
   const editedTexts={...current.editedTexts};if(selected)delete editedTexts[message.id];
   return compact({ ...basket, [topic.id]: { ...current, messages: selected ? current.messages.filter(item => item.id !== message.id) : uniqueMessages([...current.messages, message]),
-    editedTexts,
+    editedTexts,assetMessages,
     assetIds: selected ? current.assetIds : [...new Set([...current.assetIds, ...message.assets.filter(asset => assetIsMessageAttachment(asset) && asset.state === 'ready' && selectableArchiveArtifact(asset.mimeType || '', asset.size)).map(asset => asset.id)])],
     contexts: contextOf ? { ...current.contexts, [message.id]: contextOf } : current.contexts,
     topic: { ...current.topic, messages: uniqueMessages([...current.topic.messages, message]) } } });
@@ -22,7 +24,10 @@ export function changeAsset(basket: TopicBasket, topic: ArchiveTopicDetail, mess
   if (asset.state !== 'ready' || !selectableArchiveArtifact(asset.mimeType || '', asset.size)) return basket;
   const current = basket[topic.id] || { topic, messages: [], assetIds: [], includeAnalysis: false, contexts: {} };
   if(!assetIsMessageAttachment(asset)&&!current.assetIds.includes(asset.id))return basket;
+  const assetMessages=Object.fromEntries(selectedAssets(current).map(item=>[item.asset.id,item.message]));
+  if(current.assetIds.includes(asset.id))delete assetMessages[asset.id];else assetMessages[asset.id]=message;
   return compact({ ...basket, [topic.id]: { ...current,
+    assetMessages,
     assetIds: current.assetIds.includes(asset.id) ? current.assetIds.filter(id => id !== asset.id) : [...current.assetIds, asset.id],
     contexts: contextOf ? { ...current.contexts, [message.id]: contextOf } : current.contexts,
     topic: { ...current.topic, messages: uniqueMessages([...current.topic.messages, message]) } } });
@@ -34,7 +39,11 @@ export function uniqueMessages(messages: ArchiveMessage[]) {
   return [...new Map(messages.map(message => [message.id, message])).values()].sort((a,b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 export function selectedAssets(item: SelectedTopic) {
-  return uniqueMessages(item.topic.messages).flatMap(message => message.assets.filter(asset => item.assetIds.includes(asset.id)).map(asset => ({ message, asset })));
+  return item.assetIds.flatMap(id=>{
+    const message=item.assetMessages?.[id]||item.topic.messages.find(value=>value.assets.some(asset=>asset.id===id));
+    const asset=message?.assets.find(value=>value.id===id);
+    return message&&asset?[{message,asset}]:[];
+  }).sort((a,b)=>a.message.createdAt-b.message.createdAt||a.message.id.localeCompare(b.message.id)||a.message.assets.indexOf(a.asset)-b.message.assets.indexOf(b.asset));
 }
 export function basketCounts(basket: TopicBasket) {
   const items = Object.values(basket);
@@ -55,9 +64,10 @@ export function materialLimitExceeded(counts: ReturnType<typeof materialCounts>)
 export function basketSelections(basket: TopicBasket): TopicSelection[] {
   return Object.values(basket).map(item => ({
     topicId: item.topic.id, revision: item.topic.revision, inputRevision: item.topic.inputRevision,
-    messages: item.messages.map(message => ({ id: message.id, version: message.version, ...(item.contexts[message.id] ? { contextOf: item.contexts[message.id] } : {}),
+    source:{sourceId:item.topic.sourceId,channelId:item.topic.channelId},title:item.topic.title,
+    messages: item.messages.map(message => ({ id: message.id, version: message.version, ...(message.materialId?{materialId:message.materialId}:{}), ...(item.contexts[message.id] ? { contextOf: item.contexts[message.id] } : {}),
       ...(item.editedTexts?.[message.id]===undefined?{}:{editedText:item.editedTexts[message.id]}) })),
-    assets: selectedAssets(item).map(({ message, asset }) => ({ id: asset.id, messageId: message.id, messageVersion: message.version, ...(item.contexts[message.id] ? { contextOf: item.contexts[message.id] } : {}) })),
+    assets: selectedAssets(item).map(({ message, asset }) => ({ id: asset.id, messageId: message.id, messageVersion: message.version, ...(message.materialId?{materialId:message.materialId}:{}), ...(item.contexts[message.id] ? { contextOf: item.contexts[message.id] } : {}) })),
     includeAnalysis: item.includeAnalysis,
     ...(item.includeAnalysis ? {analysisText:item.analysisText ?? (item.topic.lastAnswer || item.topic.summary || '')} : {}),
   }));
@@ -72,8 +82,11 @@ export function editSelectedMessage(basket:TopicBasket,message:ArchiveMessage,te
 }
 export function basketContentEntries(basket:TopicBasket):TopicContentEntry[]{
   return Object.values(basket).flatMap(selected=>{
-    const assets=selectedAssets(selected),messages=uniqueMessages([...selected.messages,...assets.map(item=>item.message)]);
-    return messages.map(message=>({topicId:selected.topic.id,message,includeText:selected.messages.some(item=>item.id===message.id),
-      editedText:selected.editedTexts?.[message.id],assetIds:message.assets.filter(asset=>selected.assetIds.includes(asset.id)).map(asset=>asset.id)}));
+    const assets=selectedAssets(selected),messages=uniqueMessages([...assets.map(item=>item.message),...selected.messages]);
+    return messages.map(message=>{
+      const originals=assets.filter(item=>item.message.id===message.id);
+      return {topicId:selected.topic.id,message:{...message,assets:originals.map(item=>({...item.asset,materialId:item.message.materialId}))},
+        includeText:selected.messages.some(item=>item.id===message.id),editedText:selected.editedTexts?.[message.id],assetIds:originals.map(item=>item.asset.id)};
+    });
   });
 }

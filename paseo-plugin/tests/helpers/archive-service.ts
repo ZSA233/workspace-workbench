@@ -51,6 +51,7 @@ export function archiveFixture() {
     issues: [issue, { ...issue, id: id('tapd-1812'), projectId: '10200002', number: '1010200002100001812', title: '移动端图片预览跳回顶部',
       sourceUrl: undefined, status: '待处理', bodyState: 'empty', body: '', commentsState: 'empty', comments: [], attachmentsState: 'empty', attachments: [] }],
     failLists: false,
+    chatMessages: [] as ArchiveMessage[],
     issueHistory: new Map<string,IssueDetail>(),
     unavailableAssets: new Set<string>(),
     originalMessages: new Map<string,ArchiveMessage>(),
@@ -132,6 +133,17 @@ export async function startArchiveFixture() {
       const limit = Math.min(Number(url.searchParams.get('limit') || 30), 2), page = items.slice(0, limit), hasMore = items.length > limit;
       return send({ items: page.map(({ messages, ...topic }) => topic), hasMore, ...(hasMore ? { next: { beforeUpdated: page.at(-1)!.updatedAt, beforeId: page.at(-1)!.id } } : {}) });
     }
+    if(path==='libraries/default/messages') {
+      let items=[...new Map([...state.topics.flatMap(topic=>topic.messages),...state.chatMessages].map(message=>[message.id,message])).values()]
+        .filter(message=>(!url.searchParams.get('sourceId')||message.sourceId===url.searchParams.get('sourceId'))&&
+          (!url.searchParams.get('channelId')||message.channelId===url.searchParams.get('channelId'))&&
+          (!url.searchParams.get('query')||(message.displayText||message.text).includes(url.searchParams.get('query')!)))
+        .sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id));
+      const cursor=url.searchParams.get('cursor');
+      if(cursor)items=items.slice(items.findIndex(message=>message.id===cursor)+1);
+      const limit=Math.min(2,Number(url.searchParams.get('limit')||40)),page=items.slice(0,limit),hasMore=items.length>limit;
+      return send({items:page,hasMore,...(hasMore?{next:page.at(-1)!.id}:{})});
+    }
     const topicMatch = /^libraries\/default\/topics\/([^/]+)(?:\/(messages))?$/.exec(path);
     if (topicMatch) {
       const topic = state.topics.find(item => item.id === decodeURIComponent(topicMatch[1]));
@@ -140,12 +152,12 @@ export async function startArchiveFixture() {
     }
     const original = /^libraries\/default\/messages\/([^/]+)$/.exec(path);
     if (original) {
-      const message = state.originalMessages.get(original[1]) || state.topics.flatMap(topic => topic.messages).find(message => message.id === original[1]);
+      const message = state.originalMessages.get(original[1]) || [...state.topics.flatMap(topic => topic.messages),...state.chatMessages].find(message => message.id === original[1]);
       return message ? send(message) : send('message_missing',404);
     }
     const context = /^libraries\/default\/messages\/([^/]+)\/context$/.exec(path);
     if (context) {
-      const anchor = state.topics.flatMap(topic => topic.messages).find(message => message.id === context[1]);
+      const anchor = [...state.topics.flatMap(topic => topic.messages),...state.chatMessages].find(message => message.id === context[1]);
       return send({ items: [state.context, ...(anchor ? [anchor] : [])], hasBefore: false, hasAfter: false });
     }
     const info = /^libraries\/default\/assets\/([^/]+)\/info$/.exec(path);

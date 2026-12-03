@@ -107,8 +107,8 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
 }
 export function topicError(error: string) {
   const messages: Record<string, string> = {
-    topic_material_version_changed: '所选材料版本不可用，请重新选择该材料', topic_message_version_changed: '所选原文已变化，请重新选择该条原文',
-    topic_analysis_version_changed: '所选分析已变化，请重新选择分析',
+    topic_material_reference_invalid:'所选材料副本不可读取，请重新打开该材料',
+    topic_material_copy_missing:'所选附件副本缺失，请重新加载该附件',
     topic_asset_version_changed: '原件有更新，请重新选材', topic_asset_not_ready: '附件尚未就绪',
     topic_media_display_unavailable: '材料已发送，附件显示暂不可用；请查回执重试显示',
     topic_target_unavailable: '请选择目标会话', topic_target_changed: '目标会话已变化', topic_targets_incomplete: '会话列表未完整加载，请重试',
@@ -153,10 +153,11 @@ export function TopicAsset({ client, topicId, message, issue, asset, contextOf, 
   const c = useColors(), [open, setOpen] = useState(false), [imageFailed, setImageFailed] = useState(false), image = assetIsImage(asset), video = assetIsVideo(asset);
   const canSelect = selectableArchiveArtifact(asset.mimeType || '', asset.size);
   const ready = client.active && asset.state === 'ready' && canSelect;
-  const source = issue ? [issue.id, issue.version] : [topicId, message.id, message.version];
+  const materialId=asset.materialId||message?.materialId;
+  const source = issue ? [issue.id, issue.version] : [topicId, message.id, materialId || message.version];
   const read = <T,>(part: 'original' | 'video-preview') => issue
     ? client.call<T>({ action: 'issues.asset', issueId: issue.id, version: issue.version, attachmentId: asset.id, part })
-    : client.call<T>({ action: 'asset', topicId, messageId: message.id, assetId: asset.id, contextOf, part });
+    : client.call<T>({ action: 'asset', topicId, messageId: message.id, assetId: asset.id, ...(materialId?{materialId}:{}), contextOf, part });
   const frames = useQuery({
     queryKey: [issue ? 'archive-issue-video' : 'archive-video', client.scopeKey, ...source, asset.id],
     queryFn: () => read<TopicVideoPreview>('video-preview'), enabled: ready && video,
@@ -235,10 +236,10 @@ export function OriginalMessage({ client, topicId, message, contextOf, selected,
     {text ? <Text selectable style={[topicTypography.body, { color: c.foreground }]}>{text}</Text> : null}
   </TopicMaterial>;
 }
-export function ContextDialog({ client, topicId, anchor, selected, selectedAssets, onMessage, onAsset, onClose, disabled }: {
-  client: TopicsClient; topicId: string; anchor: string; selected: string[]; selectedAssets: string[]; onMessage: (message: ArchiveMessage) => void; onAsset: (message: ArchiveMessage, asset: ArchiveAsset) => void; onClose: () => void; disabled?: boolean;
+export function ContextDialog({ client, topicId, group, anchor, selected, selectedAssets, onMessage, onAsset, onClose, disabled }: {
+  client: TopicsClient; topicId: string; group?:import('../../../shared/extensions/project-communications/topics').WatchedGroup; anchor: string; selected: string[]; selectedAssets: string[]; onMessage: (message: ArchiveMessage) => void; onAsset: (message: ArchiveMessage, asset: ArchiveAsset) => void; onClose: () => void; disabled?: boolean;
 }) {
-  const query = useQuery({ queryKey: ['archive-context', client.scopeKey, topicId, anchor], queryFn: () => client.call<{ items: ArchiveMessage[] }>({ action: 'context', topicId, messageId: anchor }),
+  const query = useQuery({ queryKey: ['archive-context', client.scopeKey, topicId, anchor, group], queryFn: () => client.call<{ items: ArchiveMessage[] }>(group?{action:'group.context',group,messageId:anchor}:{ action: 'context', topicId, messageId: anchor }),
     enabled: client.active, retry: false, refetchOnWindowFocus: false,
     staleTime: query => pendingTopicAssets(query.state.data) ? TOPIC_ASSET_REFRESH_MS : 0,
     refetchInterval: query => client.active && pendingTopicAssets(query.state.data) ? TOPIC_ASSET_REFRESH_MS : false,

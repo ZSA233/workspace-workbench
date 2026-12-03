@@ -12,6 +12,7 @@ import { TopicRow } from './topic-row';
 import { TopicMaterialBasket } from './topic-basket';
 import { TopicSendDialog } from './topic-send-dialog';
 import { TapdIssuesPanel } from './tapd-issues-panel';
+import { GroupChatPanel } from './group-chat-panel';
 import { useTopicSessionPreferences } from '../../use-topic-session-preferences';
 import {defaultTopicMaterialSettings,topicContentPeople,type TopicContentAlias} from '../../../shared/extensions/project-communications/topic-content';
 import {useTopicMaterialDraft} from './topic-material-editor';
@@ -21,13 +22,13 @@ type TopicsPanelProps = {
   client: TopicsClient; width: number; onSettings(page?: '连接'): void; workspaceNames: Record<string, string>; currentWorkspaceId?: string;
   currentAgentId?: string; currentHostWorkspaceId?:string; onOpenSession?(agentId: string): void | Promise<void>;
 };
-type TopicSource = 'chat' | 'tapd';
+type TopicSource = 'chat' | 'group' | 'tapd';
 
 function SourceTabs({ source, chatLabel, onChange }: { source: TopicSource; chatLabel: string; onChange(value: TopicSource): void }) {
   const c = useColors(), touch = useTouch();
   return <View testID="topics-source-tabs" accessibilityRole="tablist" accessibilityLabel="材料来源"
     style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 12, gap: 20, borderBottomWidth: 1, borderBottomColor: c.border }}>
-    {([['chat', chatLabel], ['tapd', 'TAPD 缺陷']] as const).map(([key, label]) => <Pressable key={key} testID={'topics-source-' + key}
+    {([['chat', chatLabel], ['group', '群聊记录'], ['tapd', 'TAPD 缺陷']] as const).map(([key, label]) => <Pressable key={key} testID={'topics-source-' + key}
       accessibilityRole="tab" aria-selected={source === key} accessibilityState={{ selected: source === key }} accessibilityLabel={label} onPress={() => onChange(key)}
       style={{ minHeight: touch ? 44 : 33, justifyContent: 'center', paddingHorizontal: 2, borderBottomWidth: 2, borderBottomColor: source === key ? c.accent : 'transparent' }}>
       <Text style={[topicTypography.title, { color: source === key ? c.accent : c.foregroundMuted, fontWeight: source === key ? '600' : '400' }]}>{label}</Text>
@@ -190,7 +191,9 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   };
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
     <SourceTabs {...{source,chatLabel}} onChange={value => { setSource(value); client.clearError(); }} />
-    {source === 'tapd' ? <TapdIssuesPanel {...{client,locked}} onSettings={() => onSettings('连接')} basket={issues} edit={editIssues} /> : <>
+    {source === 'tapd' ? <TapdIssuesPanel {...{client,locked}} onSettings={() => onSettings('连接')} basket={issues} edit={editIssues} />
+      : source === 'group' ? <GroupChatPanel {...{client,group,basket,edit,locked}} onSettings={onSettings} onGroup={setGroup}
+        groups={watched.map(value=>({...value,name:groupName(value)}))}/> : <>
     <View style={{ padding: 10, gap: 6, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flex: 1, minWidth: 80 }}><Search value={query} onChange={setQuery} placeholder="搜索话题" /></View>
       <Button icon="Users" label={!watched.length ? '选择关注群' : group ? groupName(group) : '全部关注群'}

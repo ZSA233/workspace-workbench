@@ -17,7 +17,7 @@ export function useTopicMaterialDraft(basket:TopicBasket,issues:IssueBasket,sett
   const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai';
   const options=useMemo(()=>({...topicContentOptions(settings,timeZone),aliases}),[settings,timeZone,aliases]);
   const draft=useMemo(()=>{
-    const analysis=Object.values(basket).filter(item=>item.includeAnalysis).map(item=>item.topic.lastAnswer||item.topic.summary||'');
+    const analysis=Object.values(basket).filter(item=>item.includeAnalysis).map(item=>item.analysisText??(item.topic.lastAnswer||item.topic.summary||''));
     try{return {...prepareTopicContent(basketContentEntries(basket),options,note,[...analysis,...Object.values(issues).map(issueMaterialText)]),error:''};}
     catch(error){return {text:'',rows:[],people:[],conversation:false,unresolved:[],error:error instanceof Error?error.message:String(error)};}
   },[basket,issues,options,note]);
@@ -127,7 +127,7 @@ export function TopicMaterialRows({client,basket,issues,settings,locked,onEdit,d
           topicId={row.topicId} contextOf={basket[row.topicId]?.contexts[row.message.id]} checked disabled onToggle={()=>undefined}/>)}
       </View>
     </View>)}
-    {Object.values(basket).filter(item=>item.includeAnalysis).map(item=><View key={item.topic.id} style={{gap:6}}><Label muted>所选分析</Label><Label>{item.topic.lastAnswer||item.topic.summary}</Label></View>)}
+    {Object.values(basket).filter(item=>item.includeAnalysis).map(item=><View key={item.topic.id} style={{gap:6}}><Label muted>所选分析</Label><Label>{item.analysisText??(item.topic.lastAnswer||item.topic.summary)}</Label></View>)}
     {Object.values(issues).map(item=><View key={item.issue.id} testID={'tapd-material-'+item.issue.id} style={{gap:7,paddingLeft:12,borderLeftWidth:2,borderLeftColor:c.accent}}>
       <Label>{issueMaterialText(item)}</Label><IssueOriginals {...{client,item}} />
     </View>)}

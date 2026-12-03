@@ -1,9 +1,11 @@
-import type { ArchiveAsset, ArchiveChannel, ArchiveDirectory, ArchiveGroup, ArchiveMessage, ArchiveTopic, ArchiveTopicDetail, ArchiveTool, TopicAssociation, TopicContext, TopicPage, WatchedGroup } from '../shared/extensions/project-communications/topics.ts';
+import { createHash } from 'node:crypto';
+import type { ArchiveAsset, ArchiveChannel, ArchiveDirectory, ArchiveGroup, ArchiveMessage, ArchiveTopic, ArchiveTopicDetail, ArchiveTool, GroupChatPage, TopicAssociation, TopicContext, TopicPage, WatchedGroup } from '../shared/extensions/project-communications/topics.ts';
 import { assetIsImage, assetIsVideo, groupKey } from '../shared/extensions/project-communications/topics.ts';
 import type { CommunicationsConnection } from './communications-connection.ts';
 import { MAX_REGISTERED_BYTES, artifactByteLimit } from '../shared/artifact-limits.ts';
 import {topicVideoPreview} from './topic-video.ts';
 import {MAX_INLINE_VIDEO_BYTES} from '../shared/topic-video.ts';
+import { TopicMaterialSnapshots } from './topic-material-snapshots.ts';
 
 const segment = (value: string) => encodeURIComponent(value);
 type OriginalMessage = ArchiveMessage & { nativeConversationId?: string; attachments?: Array<{ id: string; resourceMessageId?: string; resourceConversationId?: string }> };
@@ -22,10 +24,11 @@ function topicHeader(topic: ArchiveTopic & TopicAssociation): ArchiveTopic & Top
 }
 export class ArchiveTopics {
   readonly connection: CommunicationsConnection;
+  readonly snapshots?:TopicMaterialSnapshots;
   private contexts = new Map<string, Promise<TopicContext>>();
   private members = new Map<string, Map<string, ArchiveMessage>>();
   private assetMetadata = new Map<string, Promise<ArchiveAsset>>();
-  constructor(connection: CommunicationsConnection) { this.connection = connection; }
+  constructor(connection: CommunicationsConnection, snapshots?:TopicMaterialSnapshots) { this.connection = connection; this.snapshots=snapshots; }
   get libraryId() { return this.connection.config.libraryId || 'default'; }
   path(suffix: string, libraryId = this.libraryId) { return 'libraries/' + segment(libraryId) + '/' + suffix; }
   async directory(libraryId = this.libraryId): Promise<ArchiveDirectory> {
@@ -142,7 +145,7 @@ export class ArchiveTopics {
         message.assets[index]=await pending;
       }
     }));
-    return result;
+    return this.snapshots ? result.map(message => this.snapshots!.capture(message)) : result;
   }
 
   async messages(id: string, offset: number) {
@@ -151,7 +154,7 @@ export class ArchiveTopics {
     for (const message of page.items) this.sameScope(topic, message);
     return {...page,items:await this.hydrate(page.items)};
   }
-  sameScope(topic: ArchiveTopicDetail, message: ArchiveMessage) {
+  sameScope(topic: WatchedGroup & {sourceAccountId?:string}, message: ArchiveMessage) {
     if (message.sourceId !== topic.sourceId || message.channelId !== topic.channelId ||
       topic.sourceAccountId && message.sourceAccountId !== topic.sourceAccountId) throw Error('topic_message_outside_scope');
   }
@@ -208,11 +211,44 @@ export class ArchiveTopics {
     if (!message) throw Error('topic_context_outside_scope');
     return message;
   }
-  async asset(topicId: string, messageId: string, assetId: string, contextOf?: string, part?: 'original'|'video-preview'|'thumbnail') {
-    const topic = await this.read(topicId), message = await this.message(topic, messageId, contextOf);
+  materialMessage(materialId:string, messageId:string) {
+    if(!this.snapshots) throw Error('topic_material_reference_invalid');
+    let message:ArchiveMessage;
+    try{message=this.snapshots.read(materialId);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')throw Error('topic_material_reference_invalid');throw error;}
+    if(message.id!==messageId)throw Error('topic_material_reference_invalid');
+    this.scope(message);
+    return message;
+  }
+  async groupMessage(group:WatchedGroup, messageId:string) {
+    this.scope(group);
+    const message = await this.connection.archive<ArchiveMessage>(this.path('messages/'+segment(messageId)));
+    if(message.id!==messageId)throw Error('topic_material_reference_invalid');
+    this.sameScope(group,message);
+    return (await this.hydrate([message]))[0];
+  }
+  async groupMessages(group:WatchedGroup, query:string, cursor?:string):Promise<GroupChatPage> {
+    this.scope(group);
+    const params = new URLSearchParams({sourceId:group.sourceId,channelId:group.channelId,limit:'40',query});
+    if(cursor)params.set('cursor',cursor);
+    const page = await this.connection.archive<{items:ArchiveMessage[];hasMore:boolean;next?:string}>(this.path('messages?'+params));
+    for(const message of page.items)this.sameScope(group,message);
+    return {selectionId:'group-'+createHash('sha256').update(groupKey(group)).digest('hex'),
+      items:await this.hydrate(page.items),hasMore:page.hasMore,...(page.next?{next:page.next}:{})};
+  }
+  async groupContext(group:WatchedGroup, messageId:string):Promise<TopicContext> {
+    const anchor=await this.groupMessage(group,messageId);
+    const context=await this.connection.archive<TopicContext>(this.path('messages/'+segment(messageId)+'/context'));
+    const items=(context.items||[]).filter(message=>{try{this.sameScope(anchor,message);return true;}catch{return false;}});
+    return {...context,items:await this.hydrate(items.slice(0,41))};
+  }
+  materialOriginal(message:ArchiveMessage,asset:ArchiveAsset) {
+    return message.materialId && this.snapshots ? this.snapshots.original(message.materialId,asset,()=>this.original(asset)) : this.original(asset);
+  }
+  async asset(topicId: string, messageId: string, assetId: string, contextOf?: string, part?: 'original'|'video-preview'|'thumbnail', materialId?:string) {
+    const message=materialId?this.materialMessage(materialId,messageId):await this.message(await this.read(topicId),messageId,contextOf);
     const asset = message.assets.find(item => item.id === assetId);
     if (!asset || asset.state !== 'ready') throw Error('topic_asset_not_ready');
-    const data = part==='thumbnail' ? await this.connection.bytes(this.originalPath(asset.id)+'?view=thumbnail','GET',undefined,MAX_REGISTERED_BYTES) : await this.original(asset);
+    const data = part==='thumbnail' ? await this.connection.bytes(this.originalPath(asset.id)+'?view=thumbnail','GET',undefined,MAX_REGISTERED_BYTES) : await this.materialOriginal(message,asset);
     if(part==='thumbnail'&&!data.mimeType.startsWith('image/'))throw Error('topic_video_thumbnail_unavailable');
     if(part==='video-preview') {
       if(!assetIsVideo(asset)||!data.mimeType.startsWith('video/'))throw Error('topic_video_not_video');

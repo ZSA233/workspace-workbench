@@ -18,6 +18,7 @@ import { ArchiveOutbound } from './archive-outbound.ts';
 import type { OutboundRequest } from '../shared/outbound.ts';
 import { queryObserver } from './observer.ts';
 import { TopicMaterials } from './topic-materials.ts';
+import { TopicMaterialSnapshots } from './topic-material-snapshots.ts';
 import { assertTopicSession, deliverTopicSession, topicSessionReceipt, topicTargets } from './topic-targets.ts';
 import { assertTopicModel, createTopicSession, newTopicSessionReceipt, topicModels } from './topic-sessions.ts';
 import { appendTopicImages } from './topic-chat-media.ts';
@@ -89,9 +90,10 @@ export class WorkbenchExtensions {
     if(request.action!=='directory'&&!this.settings(route).enabled[id])throw Error('extension_disabled');
     if(request.action==='preferences')return topicSessionPreferences(route,request.value);
     const connection=await this.archiveClient(route,id);
-    const archive=new ArchiveTopics(connection), issues=new ArchiveIssues(connection);
     const materialScope = [route.configPath, settings.materialsRevision ?? settings.revision, archiveApiConfig(settings.config)];
-    const materials=new TopicMaterials(route.stateRoot,createHash('sha256').update(JSON.stringify(materialScope)).digest('hex'));
+    const scope=createHash('sha256').update(JSON.stringify(materialScope)).digest('hex');
+    const archive=new ArchiveTopics(connection,new TopicMaterialSnapshots(route.stateRoot,scope)), issues=new ArchiveIssues(connection);
+    const materials=new TopicMaterials(route.stateRoot,scope);
     const targets=()=>topicTargets(route,context);
     switch(request.action){
       case 'directory':return archive.directory(request.libraryId);
@@ -99,7 +101,9 @@ export class WorkbenchExtensions {
       case 'read':return archive.read(request.topicId);
       case 'messages':return archive.messages(request.topicId,request.offset);
       case 'context':return archive.context(request.topicId,request.messageId);
-      case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view);
+      case 'group.messages':return archive.groupMessages(request.group,request.query,request.cursor);
+      case 'group.context':return archive.groupContext(request.group,request.messageId);
+      case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view,request.materialId);
       case 'issues.status':return issues.status();
       case 'issues.list':return issues.list(request);
       case 'issues.read':return issues.read(request.issueId,request.version);

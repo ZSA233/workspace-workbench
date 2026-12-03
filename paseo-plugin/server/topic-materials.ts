@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { TopicMaterialPreview, TopicSelection, ArchiveMessage, ArchiveAsset } from '../shared/extensions/project-communications/topics.ts';
+import type { TopicMaterialPreview, TopicSelection, ArchiveMessage, ArchiveAsset, ArchiveTopicDetail } from '../shared/extensions/project-communications/topics.ts';
 import { messageText, topicTitle, topicNoteSchema, type TopicTarget, type TopicNewSession } from '../shared/extensions/project-communications/topics.ts';
 import type { TopicSessionIdentity } from './topic-targets.ts';
 import type { ReviewArtifactReference } from '../shared/review-packet.ts';
@@ -116,21 +116,31 @@ export class TopicMaterials {
       }
     };
     for (const selection of selections) {
-      const topic = await archive.read(selection.topicId);
-      // Topic revisions describe discovery and analysis, not the user's chosen
-      // originals. New chat, reclassification and merges must not invalidate a
-      // selection. Check only the exact messages and attachment bytes below.
+      const references = [...selection.messages.map(ref=>({id:ref.id,materialId:ref.materialId})),
+        ...selection.assets.map(ref=>({id:ref.messageId,materialId:ref.materialId}))];
+      const first = references.find(ref=>ref.materialId);
+      const saved = first ? archive.materialMessage(first.materialId!,first.id) : undefined;
+      const source = selection.source || saved;
+      if(source)archive.scope(source);
+      // Modern selections carry copies from the read that populated the UI.
+      // Topic membership and current message versions no longer govern them.
+      const topic = source ? {id:selection.topicId,title:selection.title||'所选聊天',sourceId:source.sourceId,channelId:source.channelId,
+        revision:selection.revision,inputRevision:selection.inputRevision,lastAnswer:'',summary:''} : await archive.read(selection.topicId);
       const messages = new Map<string, Promise<ArchiveMessage>>();
-      const message = (id: string, contextOf?: string) => {
-        const key = JSON.stringify([id, contextOf]); let result = messages.get(key);
-        if (!result) { result = archive.message(topic, id, contextOf); messages.set(key, result); }
+      const message = (id: string, materialId?:string, contextOf?: string) => {
+        const key = JSON.stringify([id, materialId, contextOf]); let result = messages.get(key);
+        if (!result) {
+          result = materialId ? Promise.resolve(archive.materialMessage(materialId,id))
+            : source ? archive.groupMessage(source,id) : archive.message(topic as ArchiveTopicDetail,id,contextOf);
+          result = result.then(original=>{archive.sameScope(topic,original);return original;});
+          messages.set(key, result);
+        }
         return result;
       };
       const seen = new Set<string>();
       for (const reference of selection.messages) {
         if (seen.has(reference.id)) throw Error('duplicate_message_selection'); seen.add(reference.id);
-        const original = await message(reference.id, reference.contextOf);
-        if (original.version !== reference.version) throw Error('topic_message_version_changed');
+        const original = await message(reference.id, reference.materialId, reference.contextOf);
         const text = messageText(original),editedText=reference.editedText;
         value.originalTexts!.push({ topicId: topic.id, messageId: original.id, version: original.version, text: original.text, displayText: text,
           sender:original.sender,createdAt:original.createdAt,...(editedText===undefined?{}:{editedText}),
@@ -138,16 +148,14 @@ export class TopicMaterials {
         entries.push({topicId:topic.id,message:original,editedText,includeText:true,assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
       }
       for (const reference of selection.assets) {
-        const original = await message(reference.messageId, reference.contextOf);
-        if (original.version !== reference.messageVersion) throw Error('topic_message_version_changed');
+        const original = await message(reference.messageId, reference.materialId, reference.contextOf);
         const asset = original.assets?.find(item => item.id === reference.id);
         if (!asset || asset.state !== 'ready') throw Error('topic_asset_not_ready');
         if(!selection.messages.some(message=>message.id===original.id))entries.push({topicId:topic.id,message:original,includeText:false,
           assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
-        await freezeAsset(JSON.stringify([archive.libraryId, asset.id]), asset, () => archive.original(asset), original);
+        await freezeAsset(JSON.stringify([archive.libraryId, asset.id,...(original.materialId?[original.materialId]:[])]), asset, () => archive.materialOriginal(original,asset), original);
       }
       if (selection.includeAnalysis) {
-        if (selection.analysisText === undefined && (topic.revision !== selection.revision || topic.inputRevision !== selection.inputRevision)) throw Error('topic_analysis_version_changed');
         sections.push(selection.analysisText ?? (topic.lastAnswer || topic.summary || ''));
       }
       value.topics.push({ id: topic.id, title: topicTitle(topic), revision: topic.revision, inputRevision: topic.inputRevision, messageCount: selection.messages.length, assetCount: selection.assets.length });

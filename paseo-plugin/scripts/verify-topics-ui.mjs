@@ -32,6 +32,11 @@ fixture.state.context.displayText = fixture.state.context.text;
 fixture.state.context.text = '[图片消息](mediaId=$context-image)' + fixture.state.context.text;
 fixture.state.context.assets = [{ id: 'context-image', kind: 'image', mimeType: 'image/png', state: 'ready', name: 'context.png' }];
 fixture.state.assetBytes.set('context-image', { bytes: fixture.image, mimeType: 'image/png' });
+const unformedChat={...structuredClone(fixture.state.context),id:'unformed-chat',version:'unformed-v1',text:'群里新提出的翻译问题，还没有形成话题。',displayText:undefined,
+  createdAt:Math.max(...fixture.state.topics.flatMap(topic=>topic.messages.map(message=>message.createdAt)))+3600000,
+  assets:[{id:'group-original',name:'群聊截图.png',mimeType:'image/png',state:'ready'}]};
+fixture.state.chatMessages.push(unformedChat);
+fixture.state.assetBytes.set('group-original',{bytes:fixture.image,mimeType:'image/png'});
 fixture.state.issues[0].title = '【后台-附件管理】下载报告后，保存弹窗的文件名显示为空，无法区分不同版本';
 fixture.state.issues[1].status = '已解决';
 fixture.state.topics[1].status = 'closed';
@@ -475,6 +480,12 @@ try {
   await targetPicker.getByRole('button', { name: '档案材料验收会话', exact: true }).click();
   const activityNote = '发送已选原文与上下文，后续聊天不加入本次材料。';
   await page.getByTestId('topics-send-note').fill(activityNote);
+  await preview.getByRole('img',{name:'context.png',exact:true}).waitFor();
+  const approvedContext=structuredClone(fixture.state.context),approvedMessage=structuredClone(fixture.state.topics[0].messages[0]);
+  const originalReads=fixture.state.requests.filter(item=>item.url.includes('/assets/context-image')).length;
+  Object.assign(fixture.state.context,{version:'edited-after-selection',text:'原文已经被修改，这段新内容没有选中。',displayText:'原文已经被修改，这段新内容没有选中。'});
+  Object.assign(fixture.state.topics[0].messages[0],{version:'root-edited-after-selection',text:'root message changed after selection'});
+  fixture.state.assetBytes.delete('context-image');
   fixture.state.topics[0].inputRevision++; fixture.state.topics[0].revision++;
   assert.equal((await preview.innerText()).includes('late original must not be selected'), false);
   await preview.screenshot({ path: join(output, 'topics-active-chat-confirmation.png') });
@@ -484,7 +495,8 @@ try {
   const frozen = readdirSync(frozenRoot).filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(join(frozenRoot, name), 'utf8')))
     .find(value => value.note === activityNote);
   assert.equal(frozen.state, 'accepted');
-  assert.ok(frozen.text.includes(fixture.state.context.displayText));
+  assert.ok(frozen.text.includes(approvedContext.displayText));
+  assert.equal(frozen.text.includes('原文已经被修改'),false);
   assert.equal(frozen.text.includes('late original must not be selected'), false);
   assert.equal(frozen.originalTexts.some(item => item.messageId === 'late-original'), false);
   assert.equal(frozen.originalTexts.some(item => item.messageId === 'message-2'), false);
@@ -497,12 +509,44 @@ try {
     await page.waitForTimeout(50);
   }
   assert.ok(actualInput, 'the actual host provider must receive the selected material');
-  assert.ok(actualInput.text.includes(fixture.state.context.displayText));
+  assert.ok(actualInput.text.includes(approvedContext.displayText));
   assert.equal(actualInput.text.includes('late original must not be selected'), false);
+  assert.equal(fixture.state.requests.filter(item=>item.url.includes('/assets/context-image')).length,originalReads);
+  Object.assign(fixture.state.context,approvedContext);Object.assign(fixture.state.topics[0].messages[0],approvedMessage);
+  fixture.state.assetBytes.set('context-image',{bytes:fixture.image,mimeType:'image/png'});
   await shot('topics-active-chat-send-accepted');
-  check('live topic activity leaves selection/context controls usable; refresh preserves the basket and an actual native session accepts exactly the selected originals');
+  check('after selection, upstream text/version changes and an unavailable original do not block delivery; the actual native provider receives the approved context and cached image without rereading it');
   await panel.getByRole('button', { name: '清空材料', exact: true }).click();
   await page.getByTestId('topic-basket-topic-1').waitFor({ state: 'detached' });
+  await page.getByTestId('topics-source-group').click();
+  const groupPanel=page.getByTestId('group-chat-panel');
+  await groupPanel.getByTestId('topic-message-unformed-chat').click();
+  await groupPanel.getByRole('img',{name:'群聊截图.png',exact:true}).waitFor();
+  await groupPanel.getByRole('button',{name:'更早聊天',exact:true}).click();
+  await page.setViewportSize({width:390,height:900});
+  await page.waitForFunction(()=>{
+    const panel=document.querySelector('[data-testid="group-chat-panel"]')?.getBoundingClientRect(),choice=document.querySelector('[data-testid="group-chat-choice"]')?.getBoundingClientRect();
+    return panel&&choice&&panel.left>=-1&&panel.right<=innerWidth+1&&choice.left>=panel.left&&choice.right<=panel.right+1;
+  });
+  await shot('group-chat-selection-phone');
+  await page.getByTestId('topics-source-chat').click();await page.getByTestId('topics-source-group').click();
+  await page.getByTestId('topics-send').click();
+  await page.getByTestId('topics-target').click();
+  await targetPicker.getByRole('button',{name:'档案材料验收会话',exact:true}).click();
+  const groupNote='群聊选材验收：无需等待话题形成';
+  await page.getByTestId('topics-send-note').fill(groupNote);
+  const chosenGroupText=unformedChat.text;
+  unformedChat.version='changed';unformedChat.text='later group text must not replace the approved copy';
+  fixture.state.assetBytes.delete('group-original');
+  await page.getByTestId('topics-confirm').click();await preview.waitFor({state:'hidden'});
+  const groupFrozen=readdirSync(frozenRoot).filter(name=>name.endsWith('.json')).map(name=>JSON.parse(readFileSync(join(frozenRoot,name),'utf8'))).find(value=>value.note===groupNote);
+  assert.equal(groupFrozen.state,'accepted');assert.ok(groupFrozen.text.includes(chosenGroupText));
+  assert.equal(groupFrozen.text.includes('later group text'),false);assert.equal(groupFrozen.assets[0].sha256,fixture.imageHash);
+  assert.equal(fixture.state.requests.some(item=>/\/topics\/group-/.test(item.url)),false);
+  check('the group-chat source pages and selects raw chat before a topic exists; desktop/phone use the same basket and an actual native session receives the immutable text and loaded image after upstream edits');
+  await panel.getByRole('button',{name:'清空材料',exact:true}).click();
+  await page.getByTestId('topics-source-chat').click();
+  await page.setViewportSize({width:760,height:900});
   await search.fill('');
   await page.getByTestId('topic-select-topic-3').click();
   writeFileSync(join(ui.project, 'state', 'agent-bindings.json'), JSON.stringify(fixtureBindings));

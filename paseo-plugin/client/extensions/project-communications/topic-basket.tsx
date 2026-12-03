@@ -15,13 +15,14 @@ export function TopicMaterialBasket({ client, basket, issues, edit, busy, narrow
   onSend(): void; onOpenSession?(): void;onEdit():void; onClear(): void; onRemoveIssue(id: string): void;
 }) {
   const c = useColors(), counts = materialCounts(basket, issues), [collapsed, setCollapsed] = useState(false);
+  const hasGroup=Object.values(basket).some(item=>item.topic.selectionKind==='group');
   const overLimit = materialLimitExceeded(counts);
   const uncertain = preview?.state === 'sending' || preview?.state === 'uncertain';
   const locked = busy || uncertain;
   return <View testID="topics-basket" style={{ borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface2, maxHeight: 310 }}>
     <View style={{ paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
       <Text style={[topicTypography.title, { color: c.foreground }]}>已选</Text>
-      {counts.topics || !counts.issues ? <MediaCount icon="Layers" count={counts.topics} label="话题" /> : null}
+      {counts.topics || !counts.issues ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
       {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
       <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
       <View style={{ flex: 1 }} /><TopicIcon icon={collapsed ? 'ChevronUp' : 'ChevronDown'} label={collapsed ? '展开材料' : '收起材料'} disabled={!counts.records} onPress={() => setCollapsed(value => !value)} />
@@ -31,9 +32,9 @@ export function TopicMaterialBasket({ client, basket, issues, edit, busy, narrow
       {Object.values(basket).map(selected => <View key={selected.topic.id} testID={'topic-basket-' + selected.topic.id}
         style={{ paddingVertical: 7, gap: 8, flexDirection: narrow ? 'column' : 'row', alignItems: narrow ? undefined : 'center', borderTopWidth: 1, borderTopColor: c.border }}>
         <View style={{ flexDirection: 'row', gap: 7, alignItems: 'center', flexBasis: narrow ? undefined : '30%', maxWidth: narrow ? undefined : 300 }}>
-          <Icon name="Layers" size={13} color={c.accent} />
+          <Icon name={selected.topic.selectionKind==='group'?'MessagesSquare':'Layers'} size={13} color={c.accent} />
           <Text selectable numberOfLines={1} style={[topicTypography.title, { flex: 1, minWidth: 0, color: c.foreground }]}>{topicTitle(selected.topic)}</Text>
-          <TopicIcon compact icon="X" label={'移除话题 ' + topicTitle(selected.topic)} disabled={locked}
+          <TopicIcon compact icon="X" label={(selected.topic.selectionKind==='group'?'移除群聊 ':'移除话题 ') + topicTitle(selected.topic)} disabled={locked}
             onPress={() => edit(current => { const next = { ...current }; delete next[selected.topic.id]; return next; })} />
         </View>
         <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center', flex: narrow ? undefined : 1 }}>

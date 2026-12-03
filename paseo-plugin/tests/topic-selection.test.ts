@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { archiveFixture } from './helpers/archive-service.ts';
-import { basketCounts, basketSelections, changeAsset, changeMessage, editSelectedMessage,selectTopic } from '../client/topic-selection.ts';
+import { basketContentEntries, basketCounts, basketSelections, changeAsset, changeMessage, editSelectedMessage,selectedAssets,selectTopic } from '../client/topic-selection.ts';
 
 test('late messages and originals never expand an already selected topic', () => {
   const { topics } = archiveFixture(), topic = topics[0];
@@ -22,6 +22,20 @@ test('selected analysis is frozen alongside messages and is excluded when unchec
   const explicit = { [topic.id]: { ...selected, topic: updated, analysisText: request.analysisText } };
   assert.equal(basketSelections(explicit)[0].analysisText, request.analysisText);
   assert.equal(basketSelections({ [topic.id]: { ...selected, includeAnalysis: false } })[0].analysisText, undefined);
+});
+test('selecting another attachment after a message edit preserves each approved text and image copy',()=>{
+  const topic=archiveFixture().topics[0],message={...topic.messages[0],materialId:'first-copy'};
+  let basket=changeMessage({},topic,message);
+  const later={...message,materialId:'later-copy',version:'new-version',text:'new text not approved',
+    assets:[...message.assets,{id:'second-image',state:'ready',name:'new.png',mimeType:'image/png'}]};
+  basket=changeAsset(basket,topic,later,later.assets[1]);
+  const chosen=basketSelections(basket)[0];
+  assert.equal(chosen.messages[0].materialId,'first-copy');
+  assert.deepEqual(chosen.assets.map(item=>item.materialId),['first-copy','later-copy']);
+  assert.deepEqual(selectedAssets(basket[topic.id]).map(item=>item.message.materialId),['first-copy','later-copy']);
+  const row=basketContentEntries(basket)[0];
+  assert.equal(row.message.text,message.text);assert.equal(row.message.materialId,'first-copy');
+  assert.deepEqual(row.message.assets.map(item=>item.materialId),['first-copy','later-copy']);
 });
 test('message and original-image selection are independent and context keeps its anchor', () => {
   const { topics, context } = archiveFixture(), topic = topics[0];

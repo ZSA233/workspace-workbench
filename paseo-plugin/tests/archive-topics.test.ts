@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -20,6 +20,8 @@ import { startArchiveFixture } from './helpers/archive-service.ts';
 import type { IssueConnection, IssueDetail, IssuePage, IssueSelection } from '../shared/extensions/project-communications/issues.ts';
 import { changeIssuePart, selectIssue } from '../client/issue-selection.ts';
 import { supportedArtifact, MAX_VIDEO_BYTES } from '../shared/artifact-limits.ts';
+import { basketSelections, changeMessage } from '../client/topic-selection.ts';
+import type { GroupChatPage, TopicContext } from '../shared/extensions/project-communications/topics.ts';
 
 async function setup() {
   const fixture = await startArchiveFixture(), root = mkdtempSync(join(tmpdir(), 'wb-archive-topics-'));
@@ -73,6 +75,82 @@ function nativeSession(root: string) {
   } } } as unknown as AgentContext;
   return { agent, workspace, state, context };
 }
+
+test('chosen context and loaded originals survive edits, lost membership and plugin restart without rereading live material',async()=>{
+  const s=await setup(), restarted=new WorkbenchExtensions();
+  try{
+    const host=nativeSession(s.root),topic=await s.call({action:'read',topicId:'topic-1'}) as ArchiveTopicDetail;
+    s.state.context.assets=[{id:'context-frozen',name:'已核实截图.png',mimeType:'image/png',state:'ready'}];
+    s.state.assetBytes.set('context-frozen',{bytes:s.image,mimeType:'image/png'});
+    const context=await s.call({action:'context',topicId:topic.id,messageId:topic.messages[0].id}) as TopicContext;
+    const message=context.items.find(item=>item.id===s.state.context.id)!, selected=basketSelections(changeMessage({},topic,message,topic.messages[0].id));
+    assert.ok(message.materialId);
+    const assetRequest={action:'asset' as const,topicId:topic.id,messageId:message.id,materialId:message.materialId,assetId:'context-frozen',contextOf:topic.messages[0].id};
+    const loaded=await s.call(assetRequest) as {base64:string};
+    assert.deepEqual(Buffer.from(loaded.base64,'base64'),s.image);
+    s.state.context.text='新的原文，不是已经选择的文字';s.state.context.version='edited-version';s.state.context.assets=[];
+    s.state.topics.splice(0);s.state.assetBytes.delete('context-frozen');
+    const dataReads=()=>s.state.requests.filter(item=>/\/(?:topics|messages|assets)(?:[/?]|$)/.test(item.url)).length;
+    const before=dataReads();
+    const preview=await restarted.topics(s.config,'project-communications',2,{action:'preview',targetId:'session:'+host.agent.id,selections:selected},host.context) as TopicMaterialPreview;
+    assert.ok(preview.text.includes(message.text));assert.equal(preview.text.includes(s.state.context.text),false);
+    assert.equal(preview.assets[0].sha256,s.imageHash);
+    const result=await restarted.topics(s.config,'project-communications',2,{action:'send',id:preview.id},host.context) as TopicMaterialPreview;
+    assert.equal(result.state,'accepted');assert.equal(host.state.sent[0].text,preview.text);
+    assert.deepEqual(Buffer.from(host.state.sent[0].options.images[0].data,'base64'),s.image);
+    assert.equal(dataReads(),before,'no live topic, message or original request is required');
+    const copied=await restarted.topics(s.config,'project-communications',2,assetRequest) as {base64:string};
+    assert.equal(copied.base64,loaded.base64);assert.equal(dataReads(),before);
+    const bytes=join(s.root,'state','extensions','topic-selections','bytes');
+    writeFileSync(join(bytes,readdirSync(bytes)[0]),Buffer.from('corrupt local copy'));
+    await assert.rejects(restarted.topics(s.config,'project-communications',2,assetRequest),/artifact_integrity_failed/);
+    assert.equal(dataReads(),before,'corruption must not silently fetch a replacement');
+  }finally{await restarted.close();await s.close();}
+});
+
+test('group chat can be paged, searched and selected before any topic exists',async()=>{
+  const s=await setup();
+  try{
+    const host=nativeSession(s.root),original=structuredClone(s.state.context),group={sourceId:original.sourceId,channelId:original.channelId};
+    s.state.topics.splice(0);
+    s.state.chatMessages.push(...Array.from({length:4},(_,index)=>({...original,id:'unformed-'+index,text:'尚未形成话题 '+index,version:'v'+index,createdAt:original.createdAt+index*1000})),
+      {...original,id:'private-message',channelId:'unfollowed',text:'not authorized'});
+    const page=await s.call({action:'group.messages',group,query:''}) as GroupChatPage;
+    assert.equal(page.items.length,2);assert.equal(page.hasMore,true);assert.ok(page.next);
+    const next=await s.call({action:'group.messages',group,query:'',cursor:page.next}) as GroupChatPage;
+    assert.equal(new Set([...page.items,...next.items].map(item=>item.id)).size,4);assert.equal(next.hasMore,false);
+    const found=await s.call({action:'group.messages',group,query:'话题 0'}) as GroupChatPage;
+    assert.deepEqual(found.items.map(item=>item.id),['unformed-0']);
+    const context=await s.call({action:'group.context',group,messageId:page.items[0].id}) as TopicContext;
+    assert.ok(context.items.some(item=>item.id===page.items[0].id));
+    const chosen=page.items[0];s.state.chatMessages.find(item=>item.id===chosen.id)!.version='new-version';
+    s.state.chatMessages.find(item=>item.id===chosen.id)!.text='后来的修改';
+    const preview=await s.host.topics(s.config,'project-communications',2,{action:'preview',targetId:'session:'+host.agent.id,selections:[{
+      topicId:page.selectionId,title:'产研反馈群',source:group,revision:0,inputRevision:0,
+      messages:[{id:chosen.id,version:chosen.version,materialId:chosen.materialId}],assets:[],includeAnalysis:false,
+    }]},host.context) as TopicMaterialPreview;
+    assert.ok(preview.text.includes(chosen.text));assert.equal(preview.text.includes('后来的修改'),false);
+    assert.equal((await s.host.topics(s.config,'project-communications',2,{action:'send',id:preview.id},host.context) as TopicMaterialPreview).state,'accepted');
+    const before=s.state.requests.length;
+    await assert.rejects(s.call({action:'group.messages',group:{...group,channelId:'unfollowed'},query:''}),/outside_project_scope/);
+    assert.equal(s.state.requests.length,before);
+    assert.equal(s.state.requests.some(item=>/\/topics(?:[/?]|$)/.test(item.url)),false);
+    assert.equal(s.state.requests.some(item=>item.method!=='GET'),false);
+  }finally{await s.close();}
+});
+
+test('a material reference must match its captured message and current project source scope',async()=>{
+  const s=await setup();
+  try{
+    const topic=await s.call({action:'read',topicId:'topic-1'}) as ArchiveTopicDetail;
+    const selected=basketSelections(changeMessage({},topic,topic.messages[0]));
+    selected[0].messages[0].materialId=topic.messages[1].materialId;
+    await assert.rejects(s.call({action:'preview',workspaceId:'workspace',selections:selected}),/material_reference_invalid/);
+    selected[0].messages[0].materialId=topic.messages[0].materialId;
+    selected[0].source={sourceId:topic.sourceId,channelId:'unfollowed'};
+    await assert.rejects(s.call({action:'preview',workspaceId:'workspace',selections:selected}),/outside_project_scope/);
+  }finally{await s.close();}
+});
 
 function nativeCreation(root: string) {
   const native = nativeSession(root);
@@ -317,7 +395,9 @@ test('only chosen originals are frozen; repeated previews reuse verified image b
     assert.equal(preview.assets.length, 1);
     const next = await s.call({ action: 'preview', workspaceId: 'workspace', selections: [selected] }) as TopicMaterialPreview;
     assert.notEqual(preview.id, next.id);
-    const key = JSON.stringify(['default', 'image-1']), id = 'topic-' + createHash('sha256').update(key + ':' + s.imageHash).digest('hex');
+    const files=readdirSync(join(s.root,'state','artifacts')).filter(name=>name.endsWith('.json'));
+    assert.equal(files.length,1,'the same original is reused across both previews');
+    const id=files[0].slice(0,-5);
     s.inProject(() => assert.deepEqual(readStoredArtifact(id).bytes, s.image));
   } finally { await s.close(); }
 });
@@ -347,7 +427,8 @@ test('chat activity, association changes and newer analysis do not invalidate se
     assert.equal(host.state.sent[0].text, preview.text);
     assert.equal(s.state.requests.length, archiveReads, 'sending frozen chat does not read the live topic again');
     const legacy = { ...selected }; delete legacy.analysisText;
-    await assert.rejects(s.inProject(() => new TopicMaterials(join(s.root, 'state'), 'scope').preview(s.archive, 'workspace', 'agent-a', [legacy])), /topic_analysis_version_changed/);
+    const legacyPreview=await s.inProject(() => new TopicMaterials(join(s.root, 'state'), 'scope').preview(s.archive, 'workspace', 'agent-a', [legacy]));
+    assert.ok(legacyPreview.text.includes('new analysis was not selected'));
   } finally { await s.close(); }
 });
 
@@ -378,12 +459,12 @@ test('selected TAPD versions survive new comments and leaving todo, but revoked 
     assert.ok(s.state.requests.some(item => item.url.includes('/issues/' + issue.id + '?version=' + issue.version)));
   } finally { await s.close(); }
 });
-test('source revisions, asset membership and changing connections are checked at the boundary', async () => {
+test('legacy version fields do not block sending while asset membership and connection scope stay checked', async () => {
   const s = await setup();
   try {
     const topic = await s.archive.read('topic-1'), selected = selection(topic);
     selected.messages[0].version = 'stale';
-    await assert.rejects(s.call({ action: 'preview', workspaceId: 'workspace', selections: [selected] }), /message_version_changed/);
+    assert.ok((await s.call({ action: 'preview', workspaceId: 'workspace', selections: [selected] }) as TopicMaterialPreview).text.includes(topic.messages[0].text));
     selected.messages[0].version = topic.messages[0].version;
     selected.assets = [{ id: 'image-3', messageId: 'message-1', messageVersion: topic.messages[0].version }];
     await assert.rejects(s.call({ action: 'preview', workspaceId: 'workspace', selections: [selected] }), /asset_not_ready/);
@@ -848,12 +929,13 @@ test('edited originals are frozen separately; formatted text, alias relationship
   }finally{await s.close();}
 });
 
-test('an edited message still must match the selected archive version and template changes preserve unrelated preferences',async()=>{
+test('an edited selection is not blocked by live archive versions and preferences stay independent',async()=>{
   const s=await setup();
   try{
     const host=nativeCreation(s.root),topic=await s.archive.read('topic-1'),selected=selection(topic);
     selected.messages[0].editedText='修改稿';selected.messages[0].version='old-version';
-    await assert.rejects(s.host.topics(s.config,'project-communications',2,{action:'preview',newSession:{provider:'codex',model:'analysis-model'},selections:[selected]},host.context),/topic_message_version_changed/);
+    const edited=await s.host.topics(s.config,'project-communications',2,{action:'preview',newSession:{provider:'codex',model:'analysis-model'},selections:[selected]},host.context) as TopicMaterialPreview;
+    assert.ok(edited.text.includes('修改稿'));
     const value={destination:'new' as const,newSession:{provider:'codex',model:'analysis-model',modeId:'full-access'},material:{layout:'auto' as const,identity:'alias' as const,presetId:'custom',presets:[{id:'custom',name:'排查',body:'任务：{{note}}\n\n材料：{{materials}}'}]}};
     await s.host.topics(s.config,'project-communications',2,{action:'preferences',value});
     const restarted=new WorkbenchExtensions();

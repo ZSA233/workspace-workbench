@@ -14,7 +14,9 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
   const connection = useQuery({ queryKey: ['communications-connection', projectConfig], queryFn: () => connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'read' }),
     enabled: foreground && visible, retry: false, refetchOnWindowFocus: false });
   const enabled = extension.data?.enabled === true, revision = connection.data?.revision || 0;
-  const scopeKey = projectConfig + ':' + revision, current = useRef(scopeKey); current.current = scopeKey;
+  // Old cached reads contain IDs only, not the material copies needed to send
+  // exactly what was displayed. Keep them out of the new selection protocol.
+  const scopeKey = projectConfig + ':' + revision + ':material-copies-v1', current = useRef(scopeKey); current.current = scopeKey;
   const call = useCallback(async <T = unknown,>(request: TopicAction): Promise<T> => {
     const captured = scopeKey;
     const issues = request.action.startsWith('issues.');

@@ -28,6 +28,7 @@ export function TopicSendDialog({ client, basket, issues, note, destination, new
   onTarget(target: TopicTarget): void; onModel(model: TopicNewSession): void; onConfirm(): void;
 }) {
   const c = useColors(), counts = materialCounts(basket, issues);
+  const hasGroup=Object.values(basket).some(item=>item.topic.selectionKind==='group');
   const [picker, setPicker] = useState(false), [query, setQuery] = useState('');
   const matchingTargets = targets.data?.filter(item => topicTargetMatches(item, query, workspaceNames)) || [];
   const pending = preview?.state === 'sending' || preview?.state === 'uncertain', accepted = preview?.state === 'accepted';
@@ -79,7 +80,7 @@ export function TopicSendDialog({ client, basket, issues, note, destination, new
             fontSize: 13, lineHeight: 21, padding: 10, minHeight: 100, maxHeight: 170, textAlignVertical: 'top' }} />
       </View>
       <View style={{ flexDirection: 'row',flexWrap:'wrap', alignItems: 'center', gap: 8 }}>
-        <Label strong>所选材料</Label>{counts.topics ? <MediaCount icon="Layers" count={counts.topics} label="话题" /> : null}
+        <Label strong>所选材料</Label>{counts.topics ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
         {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
         <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
         <TopicMaterialActions {...{client,basket,issues,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>

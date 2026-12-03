@@ -31,7 +31,7 @@ import type { Json } from "./backend/storage.ts";
 type QueryInput = {
   projectConfig?: string;
   directory?: string;
-  method: (typeof observerMethods)[number];
+  method: (typeof observerMethods)[number] | 'integration.request';
   params: Record<string, unknown>;
 };
 
@@ -43,7 +43,10 @@ type SocketRequest = {
 };
 
 const allowedMethods = new Set<string>(observerMethods);
+// Private bridge only: deliberately absent from the public observer RPC enum.
+allowedMethods.add('integration.request');
 const versionedMethods = new Set<string>(["notes.read", "notes.write", "notes.feedback", "notes.manage", "workspace.environment", "workspace.prepare.task", "observer.versions", "workspace.activity", "workspace.detail", "workspace.operation.status", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
+versionedMethods.add('integration.request');
 for (const method of ['cache.list', 'cache.scan', 'cache.task', 'cache.cleanup']) versionedMethods.add(method);
 versionedMethods.add('files.request');
 versionedMethods.add('html.preview');
@@ -54,6 +57,7 @@ versionedMethods.add('workflow.settings.save');
 versionedMethods.add('workspace.usage.save');
 versionedMethods.add('workspace.usage.get');
 const mutationMethods = new Set<string>([
+  'integration.request',
   'workflow.settings.save', 'workspace.usage.save',
   'cache.cleanup',
   "observer.reload", "workspace.create", "workspace.orphan.adopt", "workspace.addRepositories",

@@ -84,6 +84,7 @@ export function LayoutMenu({
   onOpenModelSettings,
   onOpenWorkflowSettings,
   onOpenWorkspaceUsage,
+  onOpenIntegration,
   onOpenRuntimeSettings,
   onOpenExecution,
   runtimeNotice,
@@ -111,6 +112,7 @@ export function LayoutMenu({
   onOpenModelSettings?:()=>void;
   onOpenWorkflowSettings?:()=>void;
   onOpenWorkspaceUsage?:()=>void;
+  onOpenIntegration?:()=>void;
   onOpenRuntimeSettings?: () => void;
   runtimeNotice?: ReactNode;
   onOpenExecution?: ()=>void;
@@ -159,6 +161,7 @@ export function LayoutMenu({
     {onOpenExtensions ? <LayoutMenuItem label="扩展管理" onPress={onOpenExtensions} styles={styles} /> : null}
     {onOpenModelSettings?<LayoutMenuItem label="模型设置" onPress={onOpenModelSettings} styles={styles}/>:null}
     {onOpenWorkspaceUsage?<LayoutMenuItem label="工作区用途" onPress={onOpenWorkspaceUsage} styles={styles}/>:null}
+    {onOpenIntegration?<LayoutMenuItem label="合并与来源记录（实验）" onPress={onOpenIntegration} styles={styles}/>:null}
     {onOpenWorkflowSettings?<LayoutMenuItem label="开发流程设置" onPress={onOpenWorkflowSettings} styles={styles}/>:null}
     {onOpenStorage ? <LayoutMenuItem label={localizedCopy.storageMenu} onPress={onOpenStorage} styles={styles} /> : null}
     {onOpenFileDirectories ? <LayoutMenuItem label={zh ? '文件目录设置' : 'File directory settings'} onPress={onOpenFileDirectories} styles={styles} /> : null}

@@ -10,6 +10,7 @@ import { FileTransfers, useFileConnection } from './files-transfer-panel';
 import { reconcileFilesTrees } from './files-tree-store';
 import { reconcileFileReviews } from './file-review-store';
 const FilesWorkspacePanel = lazy(() => import('./files-workspace-panel'));
+const WorkspaceIntegrationDialog = lazy(() => import('./workspace-integration-dialog'));
 const FileDirectorySettings = lazy(() => import('./file-directory-settings').then(module => ({ default: module.FileDirectorySettings })));
 const SessionPage=lazy(()=>import('./session-page').then(m=>({default:m.SessionPage})));
 const SessionModelDialog=lazy(()=>import('./session-model-dialog').then(m=>({default:m.SessionModelDialog})));
@@ -370,6 +371,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     [queryClient, projectConfig, selectedWorkspaceId, selectedRepoPath]);
   const [tab,setTab]=useState<WorkbenchTab>(()=>projectTab(navigationKey));
   const [workflowDialog,setWorkflowDialog]=useState<{mode:'settings'|'usage';workspace?:WorkspaceSummary}|null>(null);
+  const [integrationOpen, setIntegrationOpen] = useState(false);
   const [modelSettingsOpen,setModelSettingsOpen]=useState(false),[sessionRefreshNonce,setSessionRefreshNonce]=useState(0);
   useEffect(()=>{rememberProjectTab(navigationKey,tab);},[navigationKey,tab]);
   const [reviewTab, setReviewTab] = useState<"set" | "agent">("set");
@@ -913,7 +915,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
             <View style={{flex:1,minHeight:0}}>
             {selectedRepository ? <View style={comparisonOpen ? {flex:1,minHeight:0}:{display:'none'}}><RepositoryCompare key={`${projectConfig}:${selectedWorkspaceId}:${selectedRepoPath}:${comparisonStart}:${comparisonEnd}`} project={projectConfig} workspaceId={selectedWorkspaceId} hostWorkspaceId={hostWorkspaceId} agentId={agentId} directory={selectedWorkspace?.treePath || selectedWorkspace?.sourceRoot} repo={selectedRepository} repositories={displayDetail?.repositories||[]} onRepository={path=>{setComparisonStart("");setComparisonEnd("HEAD");onRepo(path);}} foreground={foreground && comparisonOpen} styles={styles} theme={theme} initialFrom={comparisonStart} initialTo={comparisonEnd} onClose={()=>setComparisonOpen(false)} rpc={rpc}/></View> : null}
             <View style={comparisonOpen ? {display:'none'} : {flex:1,minHeight:0}}>
-            {displayDetail?.workspace.advisories?.some(a=>a.code==='test_changes_in_development')?<Pressable accessibilityRole="button" accessibilityLabel="核对测试分支额外提交" onPress={()=>setWorkflowDialog({mode:'usage',workspace:selectedWorkspace?{...selectedWorkspace,advisories:displayDetail?.workspace.id===selectedWorkspace.id?displayDetail.workspace.advisories:undefined}:undefined})} style={{paddingHorizontal:12,paddingVertical:8,borderBottomWidth:1,borderBottomColor:theme.colors.border}}><Text style={{fontSize:12,color:theme.colors.statusWarning}}>⚠ 开发分支包含测试范围的额外提交 · 查看依据</Text></Pressable>:null}
             <WorkspaceView
               noteScope={selectedRepository?{projectConfig,workspaceId:selectedWorkspaceId,repoPath:selectedRepoPath,scope:selectedCommit?"commit":changesScope,commitSha:selectedCommit||undefined,baseSha:selectedRepository.baseSha||undefined,head:selectedRepository.head||undefined}:undefined}
               observationTimes={{ detail: detailState.lastSuccessfulAt, graph: graphState.lastSuccessfulAt, changes: changesState.lastSuccessfulAt }}
@@ -1056,7 +1057,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       {modelSettingsOpen?<Suspense fallback={null}><SessionModelDialog projectConfig={projectConfig} theme={theme} onClose={()=>setModelSettingsOpen(false)}/></Suspense>:null}
       {fileDirectorySettingsOpen ? <Suspense fallback={null}><FileDirectorySettings project={projectConfig} store={fileStore} theme={theme} sessionDirectory={workspaceDirectory} onClose={()=>setFileDirectorySettingsOpen(false)} onSaved={()=>{void refreshArea('workspace-list');}} /></Suspense> : null}
       {workflowDialog?<WorkspaceWorkflowDialog projectConfig={projectConfig} mode={workflowDialog.mode} workspace={workflowDialog.workspace} workspaces={observedWorkspaces} theme={theme} onClose={()=>setWorkflowDialog(null)} onSaved={async()=>{await Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);setSessionRefreshNonce(n=>n+1);}}/>:null}
+      {integrationOpen && selectedWorkspace ? <Suspense fallback={null}><WorkspaceIntegrationDialog key={projectConfig + ':' + hostWorkspaceId + ':' + selectedWorkspace.instanceKey} projectConfig={projectConfig} workspace={selectedWorkspace} workspaces={observedWorkspaces} enabled={backendQuery.data?.readCapabilities?.workspaceIntegrationProtocol === 1} agentId={agentId} hostWorkspaceId={hostWorkspaceId} theme={theme} onClose={()=>setIntegrationOpen(false)} onApplied={()=>{void Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);}} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined}/></Suspense> : null}
       <LayoutMenu
+        onOpenIntegration={selectedWorkspace?.managed && selectedWorkspace.id !== 'main' && (backendQuery.data?.readCapabilities?.workspaceIntegrationProtocol === 1 || backendQuery.data?.readCapabilities?.workspaceIntegrationRecords) ? ()=>{setLayoutMenuOpen(false);setIntegrationOpen(true);} : undefined}
         onOpenWorkflowSettings={()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'settings'});}}
         onOpenWorkspaceUsage={selectedWorkspace?.managed&&selectedWorkspace.state==='active'?()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'usage',workspace:selectedWorkspace?{...selectedWorkspace,advisories:displayDetail?.workspace.id===selectedWorkspace.id?displayDetail.workspace.advisories:undefined}:undefined});}:undefined}
         onOpenFileDirectories={()=>{setLayoutMenuOpen(false);setFileDirectorySettingsOpen(true);}}

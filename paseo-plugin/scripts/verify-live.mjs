@@ -112,10 +112,10 @@ writeFileSync(
     daemon: { listen: `0.0.0.0:${port}`, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false } },
     features: { webUi: { enabled: process.env.WORKBENCH_LIVE_UI === "1",
       ...(process.env.WORKBENCH_LIVE_UI === "1" && process.env.WORKBENCH_LIVE_WEB_DIST ? {distDir:resolve(process.env.WORKBENCH_LIVE_WEB_DIST)} : {}) } },
-    ...(process.env.WORKBENCH_LIVE_RECOVERY === "1" || process.env.WORKBENCH_LIVE_TOPICS === '1' || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' ? { agents: { providers: { codex: {
+    ...(process.env.WORKBENCH_LIVE_RECOVERY === "1" || process.env.WORKBENCH_LIVE_TOPICS === '1' || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' || process.env.WORKBENCH_LIVE_INTEGRATION === '1' ? { agents: { providers: { codex: {
       command: [process.execPath, join(plugin, "scripts/fixtures/recovery-codex.mjs")],
       env: { WORKBENCH_RECOVERY_FIXTURE_ROOT: join(root, "recovery-codex"),
-        ...(process.env.WORKBENCH_LIVE_TOPICS === '1' || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' ? { WORKBENCH_RECOVERY_FIXTURE_SUCCEED: '1' } : {}),
+        ...(process.env.WORKBENCH_LIVE_TOPICS === '1' || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' || process.env.WORKBENCH_LIVE_INTEGRATION === '1' ? { WORKBENCH_RECOVERY_FIXTURE_SUCCEED: '1' } : {}),
         ...(process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' ? { WORKBENCH_MCP_IDENTITY_FIXTURE: '1' } : {}) },
     } } } } : {}),
     plugins: {
@@ -245,6 +245,14 @@ try {
     await assert.rejects(client.invokePluginRpc("workspace-workbench-paseo", method, { projectConfig: configs[0], ...input }), /workspace_session_missing|review_caller_context_invalid/);
   }
   report.checks.push("session and coordinator review RPC authorization boundaries");
+  if (process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION !== '1') {
+    const capability = await client.invokePluginRpc('workspace-workbench-paseo', 'workspace.workbench.integration', { projectConfig: configs[0], action: 'capabilities' });
+    assert.equal(capability.ok, true); assert.equal(capability.result.enabled, false);
+    const denied = await client.invokePluginRpc('workspace-workbench-paseo', 'workspace.workbench.integration', { projectConfig: configs[0], action: 'start' });
+    assert.equal(denied.ok, false); assert.equal(denied.error.code, 'integration_disabled');
+    assert.equal(existsSync(join(resolve(configs[0], '..'), 'state', 'experimental-integrations')), false);
+    report.checks.push('default-off integration rejects writes without creating experimental state; all original live flows remain enabled');
+  }
   for (const config of configs)
     health.push(
       await wait(async () => {
@@ -276,6 +284,11 @@ try {
   assert.equal(gatewayStatus.state, "ready");
   const gatewayState = JSON.parse(readFileSync(join(home, "workspace-workbench", "gateway.json"), "utf8"));
   const gatewayUrl = `http://127.0.0.1:${gatewayState.port}/mcp`;
+  if (process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION !== '1') {
+    const response = await fetch(gatewayUrl, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Workbench-Gateway-Key': gatewayState.key }, body: JSON.stringify({ jsonrpc: '2.0', id: 'integration-off-catalog', method: 'tools/list' }) });
+    const catalog = await response.json(); assert.ok(catalog.result.tools.every(t => t.name !== 'workbench_workspace_integrate'));
+    report.checks.push('actual default-off HTTP MCP catalog contains no experimental merge tool');
+  }
   const mcpHeaders = { "content-type": "application/json", "X-Workbench-Gateway-Key": gatewayState.key,
     "X-Workbench-Project": configs[0], "X-Workbench-Role": "interactive" };
   const mcpCall = async (id, name, args) => {

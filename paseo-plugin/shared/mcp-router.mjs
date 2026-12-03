@@ -7,6 +7,7 @@ import { coordinatorGuidance } from "./handoff-guidance.mjs";
 import { localPaseoEndpoint } from "../server/paseo-endpoint.mjs";
 import { isMutation, stableRequestId } from "./mcp-policy.mjs";
 import { probePaseo } from "./mcp-readiness.mjs";
+import { integrationExperimentEnabled } from '../server/integration-experiment.mjs';
 
 const require = createRequire(import.meta.url);
 const packageMetadata = require("../package.json");
@@ -75,14 +76,16 @@ function runtimeContext(overrides = {}) {
 }
 
 function toolsFor(runtime) {
-  return runtime.reviewOnly
+  const existing = runtime.reviewOnly
   ? [...roleTools.filter((tool) => tool.name === "workbench_reviewer_read" || tool.name === "workbench_reviewer_result"), ...materialTools, connectionTool]
   : runtime.executionReportOnly
   ? [...roleTools.filter((tool) => tool.name === "workbench_execution_report"), ...materialTools, ...noteTools, connectionTool]
   : runtime.executionReport
   ? independentWorkerTools
   : publicTools;
+  return integrationExperimentEnabled() && !runtime.reviewOnly && !runtime.executionReportOnly ? [...existing, integrationTool] : existing;
 }
+const integrationTool = { name: 'workbench_workspace_integrate', description: 'Experimental merge and source-session links. Keep operationId; resolve in staging, continue, verify, then apply one repo per call. No config copying.' };
 const repositorySelectorsSchema = {
   type: "array", minItems: 1, items: { type: "string", minLength: 1 },
   description: "Select repositories by configured ID, path, or unique display name. Exact IDs take priority. Use an absolute source checkout path such as /project/h5/compose to disambiguate.",
@@ -278,6 +281,19 @@ const sessionSchema = { type: "object", required: ["workspaceId"], additionalPro
   limit: { type: "integer", minimum: 1, maximum: 100 }, timeoutMs: { type: "integer", minimum: 0, maximum: 30000 },
   cursor: { type: "object", required: ["epoch", "seq"], properties: { epoch: { type: "string" }, seq: { type: "integer" } } },
 } };
+const integrationSchema = {
+  type: 'object', required: ['action'], additionalProperties: false,
+  properties: {
+    action: { enum: ['capabilities','list','start','status','continue','apply','cancel','cleanup','read-file','write-file','history'] },
+    requestId: { type: 'string', description: 'Required for start. Retry the same ID and inputs after an uncertain response; inspect status before continuing.' },
+    operationId: { type: 'string', pattern: '^[a-f0-9]{64}$' }, workspaceId: { type: 'string' }, instanceKey: { type: 'string' },
+    sources: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object', required: ['id','instanceKey'], properties: { id: { type: 'string' }, instanceKey: { type: 'string' } }, additionalProperties: false } },
+    repositories: { type: 'array', minItems: 1, maxItems: 32, items: { type: 'string' } },
+    registerOnly: { type: 'boolean', description: 'Verify already-merged source HEAD ancestry and record links only; never re-merge.' },
+    repositoryId: { type: 'string' }, path: { type: 'string' }, content: { type: 'string', maxLength: 524288 }, revision: { type: 'string' },
+    sourceAgentId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 }, cursor: sessionSchema.properties.cursor,
+  },
+};
 function extraSchema(name) {
   if (name.startsWith("workbench_handoff_")) return { type: "object", additionalProperties: false, required: name.endsWith("_search") ? ["query"] : name.endsWith("_asset") ? ["sourceId"] : [], properties: {
     workspaceId: { type: "string" }, bundle: { type: "object", required: ["id", "version"], properties: { id: { type: "string" }, version: { type: "integer", minimum: 1 } } },
@@ -312,6 +328,7 @@ function callArguments(message) {
   return direct;
 }
 function toolInputSchema(name) {
+  if (name === 'workbench_workspace_integrate') return integrationSchema;
   if(name.startsWith("workbench_change_notes_")) return changeNotesSchema(name.endsWith("write"));
   if (name === "workbench_connection_status") return { type: "object", additionalProperties: false, properties: {} };
   return extraSchema(name) || (name === "workbench_artifact_register" ? artifactRegisterSchema
@@ -368,8 +385,9 @@ export async function handle(message, lifecycle = {}, overrides = {}) {
   if (message.method === "ping") return {};
   if (message.method === "tools/list") return { tools: tools.map(toolDescriptor) };
   if (message.method !== "tools/call") throw new Error("method_not_found");
-  const tool = tools.find((value) => message.params?.name === value.name);
   let args = callArguments(message);
+  const recoveryRead = message.params?.name === integrationTool.name && !runtime.reviewOnly && !runtime.executionReportOnly && ['list','status','cancel','cleanup','read-file','history'].includes(args.action);
+  const tool = tools.find((value) => message.params?.name === value.name) || (recoveryRead ? integrationTool : undefined);
   if (tool?.name === "workbench_connection_status") {
     const status = await probePaseo(lifecycle, { ...(runtime.projectConfig ? {projectConfig:runtime.projectConfig} : {}), ...(runtime.token ? {token:runtime.token} : {}) });
     const context = { projectConfigured: Boolean(runtime.projectConfig), agentTokenPresent: Boolean(runtime.token), identityValidated: status.context?.identityValidated === true,
@@ -418,7 +436,9 @@ export async function handle(message, lifecycle = {}, overrides = {}) {
   const context = callContext(runtime, args);
   let result;
   try { result = await withMcpConnection(client, () => (
-        tool.name.startsWith("workbench_change_notes_")
+        tool.name === 'workbench_workspace_integrate'
+        ? client.invokePluginRpc('workspace-workbench-paseo', 'workspace.workbench.integration', { ...args, projectConfig: runtime.projectConfig, token: runtime.token })
+        : tool.name.startsWith("workbench_change_notes_")
         ? client.invokePluginRpc("workspace-workbench-paseo","workspace.workbench.change-notes",{...args,projectConfig:runtime.projectConfig,token:runtime.token,workspaceId:args.workspaceId||runtime.workerWorkspace,action:tool.name.endsWith("write")?"write":args.list?"list":"read"})
         : directWorkspaceAction
         ? client.invokePluginRpc("workspace-workbench-paseo", tool.name === "workbench_workspace_create"

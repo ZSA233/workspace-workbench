@@ -1,4 +1,5 @@
 import {htmlPreviewRpc} from './shared/html-preview-rpc';
+import { registerWorkspaceIntegration } from './server/workspace-integration';
 import {createHtmlPreviewHandler} from './server/html-preview';
 import { OrganizerService, registerOrganizer } from './server/organizer/service';
 import {changeNotesRpc} from './shared/change-notes-rpc';
@@ -120,6 +121,7 @@ export default function contribute(server: PluginServerContext) {
     "workspace.workbench.agent-review.sessions", "workspace.workbench.agent-review.events",
     "workspace.workbench.handoff-materials", "workspace.workbench.agent-review.reviewer-read",
   ]);
+  registerWorkspaceIntegration(measured, host);
   const withHost: PluginServerContext = {
     ...measured,
     handle: (contract, handler) => measured.handle(contract, (input, context) => host.run(

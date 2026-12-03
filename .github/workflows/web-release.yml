@@ -6,7 +6,8 @@ on:
       - .github/workflows/web-release.yml
       - web-assets/**
   schedule:
-    - cron: '23 */6 * * *'
+    # Check frequently away from the top of the hour; complete releases skip builds.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       version:
@@ -21,6 +22,7 @@ concurrency:
 jobs:
   resolve:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       needed: ${{ steps.resolve.outputs.needed }}
       tag: ${{ steps.resolve.outputs.tag }}
@@ -38,6 +40,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_VERSION: ${{ inputs.version }}
         run: node web-assets/src/release.mjs resolve --recipe paseo --output .local/web-release/lock.json --version "$UPSTREAM_VERSION"
+      - name: Summarize the upstream check
+        env:
+          UPSTREAM_VERSION: ${{ steps.resolve.outputs.upstream_version }}
+          WEB_TAG: ${{ steps.resolve.outputs.tag }}
+          BUILD_NEEDED: ${{ steps.resolve.outputs.needed }}
+        run: |
+          {
+            printf '### Paseo web release check\n\n'
+            printf 'Official version: `%s`\n\n' "$UPSTREAM_VERSION"
+            printf 'Release tag: `%s`\n\n' "$WEB_TAG"
+            if [ "$BUILD_NEEDED" = 'true' ]; then
+              printf 'Build required. Publication still requires successful build and verification.\n'
+            else
+              printf 'This complete release is already published. Build and publication are skipped.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: steps.resolve.outputs.needed == 'true'
         with:
@@ -93,6 +111,7 @@ jobs:
   publish:
     needs: [resolve, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     env:

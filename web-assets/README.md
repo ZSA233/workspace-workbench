@@ -2,8 +2,14 @@
 
 ## 独立服务器网页发布
 
-`Managed web release` Actions 每六小时检查官方稳定版本；发布流程或构建模板更新后
-也会自动检查，另支持手动指定版本。
+`Managed web release` Actions 每 15 分钟检查官方稳定版本（每小时第 7、22、37、52 分钟）；
+发布流程或构建模板更新后也会自动检查，另支持手动指定版本。
+GitHub 定时任务可能延迟或漏触发，此频率不是准点保证；需要立即检查时可运行
+`Run workflow`，留空版本跟随最新稳定版，也可填写指定的官方版本。
+每轮只在发现尚未发布的版本时启动构建，完整的已有版本直接跳过。
+运行摘要会显示本轮发现的官方版本、目标发布标签，以及是否需要构建。
+检查和发布使用公开仓库的标准 Ubuntu runner，计算用量免费；
+规则见 [GitHub Actions 计费说明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。
 构建模板位于 `recipes/`，固定上游提交后接入下载适配、验证并生成标准网页包。
 Paseo 模板保留同源 Access HTTP 下载交接，不读取正常 Paseo home。
 稳定版不设大小版本白名单。新版本自动尝试构建，只有源码适配、下载测试和页面加载检查

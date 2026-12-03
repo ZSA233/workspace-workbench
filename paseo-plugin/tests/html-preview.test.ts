@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm,symlink,truncate} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
+import {parse,defaultTreeAdapter as tree} from 'parse5';
+import {loadConfig} from '../server/backend/config.ts';
+import {Service} from '../server/backend/service.ts';
+import {HtmlPreviews} from '../server/backend/html-preview.ts';
+import {buildHtml,HTML_POLICY} from '../server/backend/html-preview-builder.ts';
+import {nativeHtmlFiles} from '../server/html-preview.ts';
+import {HTML_CHUNK_BYTES,HTML_RESOURCE_BYTES,HTML_SOURCE_BYTES,type HtmlSnapshot,type HtmlOperation} from '../shared/html-preview.ts';
+async function fixture(){
+ const root=await mkdtemp(join(tmpdir(),'wb-html-')),repo=join(root,'repo');await mkdir(repo);execFileSync('git',['-C',repo,'init','-q']);
+ const config=join(root,'project.json');await writeFile(config,JSON.stringify({schemaVersion:1,sourceRoot:root,repositories:[{id:'repo',path:'repo'}],management:{enabled:true}}));
+ const service=new Service(loadConfig(config)),workspaceId=service.workspaces.list()[0].id;
+ const instance=(await service.files.roots.context(workspaceId)).instance;
+ const call=(path:string,operation:HtmlOperation)=>service.handle('html.preview',{workspaceId,instance,path,operation});
+ async function create(path='page.html'){return await call(path,{action:'create',requestId:Math.random().toString(36).slice(2)}) as HtmlSnapshot;}
+ async function content(path:string,snapshot:HtmlSnapshot){const parts:Buffer[]=[];for(let offset=0;offset<snapshot.size;offset+=HTML_CHUNK_BYTES){const part=await call(path,{action:'read',snapshotId:snapshot.snapshotId,offset});parts.push(Buffer.from(part.data,'base64'));}return Buffer.concat(parts).toString();}
+ return {root,repo,service,call,create,content,workspaceId,instance,async close(){await service.close();await rm(root,{recursive:true,force:true});}};
+}
+function elements(html:string){const nodes:any[]=[];const visit=(n:any)=>{if(tree.isElementNode(n))nodes.push(n);for(const child of n.childNodes||[])visit(child);};visit(parse(html));return nodes;}
+const attr=(n:any,name:string)=>n.attrs.find((a:any)=>a.name===name)?.value;
+const decoded=(uri:string)=>Buffer.from(uri.split(',').slice(1).join(',').split('#')[0],'base64').toString();
+test('real workspace packages relative/root paths, nested imports, srcset, fonts, styles and classic scripts',async()=>{
+ const f=await fixture();try{
+  await mkdir(join(f.root,'页面 assets/css'),{recursive:true});
+  await writeFile(join(f.root,'pixel.png'),Buffer.from('89504e470d0a1a0a','hex'));
+  await writeFile(join(f.root,'font.woff2'),'font-bytes');
+  await writeFile(join(f.root,'页面 assets/css/theme.css'),'@import "nested.css" screen; .box{background:url("/pixel.png?v=2")}');
+  await writeFile(join(f.root,'页面 assets/css/nested.css'),'@font-face{font-family:Test;src:url(../../font.woff2)}');
+  await writeFile(join(f.root,'页面 assets/app.js'),'document.body.dataset.classic="yes"; const tricky="</script>";');
+  await writeFile(join(f.root,'页面 assets/page.html'),'<link rel="stylesheet" href="css/theme.css"><style>.inline{background:url(../pixel.png)}</style><div style="background:url(/pixel.png)"></div><img src="/pixel.png" srcset="/pixel.png 1x, ../pixel.png 2x"><script src="app.js"></script><script>window.inline=true</script>');
+  const snapshot=await f.create('页面 assets/page.html'),html=await f.content('页面 assets/page.html',snapshot),nodes=elements(html);
+  assert.deepEqual(snapshot.warnings,[]);assert.equal(snapshot.protocol,1);assert.match(attr(nodes.find(n=>n.tagName==='meta'),'content'),/connect-src 'none'/);
+  const css=decoded(attr(nodes.find(n=>n.tagName==='link'),'href'));assert.match(css,/data:image\/png/);assert.match(decoded(css.match(/@import "([^"]+)/)![1]),/data:font\/woff2/);
+  const img=nodes.find(n=>n.tagName==='img');assert.equal((attr(img,'srcset').match(/data:image\/png/g)||[]).length,2);
+  const scripts=nodes.filter(n=>n.tagName==='script');assert.match(decoded(attr(scripts.find(n=>attr(n,'src')),'src')),/<\/script>/);assert.equal(scripts.length,3);
+  assert.equal((await f.service.handle('files.request',{action:'tasks'})).tasks.length,0);
+  assert.equal(f.service.health().htmlPreviewProtocol,1);
+ }finally{await f.close();}
+});
+test('HTML UTF-8/UTF-16 and CSS UTF-16 are decoded before serialization',async()=>{
+ const f=await fixture();try{
+  const source='<meta charset="utf-16"><link rel="stylesheet" href="theme.css"><p>中文😀</p>';
+  await writeFile(join(f.root,'theme.css'),Buffer.concat([Buffer.from([254,255]),Buffer.from('p{color:red}','utf16le').swap16()]));
+  for(const [name,bytes]of [['utf8.html',Buffer.from(source)],['le.html',Buffer.concat([Buffer.from([255,254]),Buffer.from(source,'utf16le')])],['be.html',Buffer.concat([Buffer.from([254,255]),Buffer.from(source,'utf16le').swap16()])]] as const){await writeFile(join(f.root,name),bytes);const html=await f.content(name,await f.create(name));assert.match(html,/中文😀/);assert.match(html,/charset="utf-8"/);assert.ok(!html.includes('charset="utf-16"'));}
+ }finally{await f.close();}
+});
+test('missing, circular, external and module resources leave a readable page with warnings',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),'<base href="https://external.invalid/"><meta http-equiv="refresh" content="0;url=https://external.invalid/"><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="missing.css"><img src="https://external.invalid/x.png"><script src="https://external.invalid/lib.js"></script><script type="module" src="app.js"></script><iframe src="https://external.invalid/"></iframe><p>still readable</p>');
+  await writeFile(join(f.root,'a.css'),'@import "b.css";p{color:red}');await writeFile(join(f.root,'b.css'),'@import "a.css";');
+  const snapshot=await f.create(),html=await f.content('page.html',snapshot);assert.match(html,/still readable/);assert.ok(snapshot.warnings.some(w=>w.includes('Circular')));assert.ok(snapshot.warnings.some(w=>w.includes('missing.css')));assert.ok(snapshot.warnings.some(w=>w.includes('modules')));assert.ok(!html.includes('https://external.invalid'));assert.ok(!html.includes('<iframe'));
+  await writeFile(join(f.root,'missing.css'),'p{color:blue}');await assert.rejects(f.call('page.html',{action:'validate',snapshotId:snapshot.snapshotId}),e=>(e as any).code==='file_source_changed');
+ }finally{await f.close();}
+});
+test('dependency changes invalidate every read and validation, even when HTML itself is unchanged',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),'<link rel="stylesheet" href="theme.css"><p>unchanged</p>');await writeFile(join(f.root,'theme.css'),'p{color:red}');
+  const snapshot=await f.create();await writeFile(join(f.root,'theme.css'),'p{color:blue}');
+  await assert.rejects(f.call('page.html',{action:'read',snapshotId:snapshot.snapshotId,offset:0}),e=>(e as any).code==='file_source_changed');
+  const refreshed=await f.create();assert.notEqual(refreshed.snapshotId,snapshot.snapshotId);assert.match(decoded(attr(elements(await f.content('page.html',refreshed)).find(n=>n.tagName==='link'),'href')),/blue/);
+  await f.call('page.html',{action:'release',snapshotId:refreshed.snapshotId});await assert.rejects(f.call('page.html',{action:'read',snapshotId:refreshed.snapshotId,offset:0}),/expired/);
+ }finally{await f.close();}
+});
+test('preview source versions and Workspace instances must match the selection',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),'<p>one</p>');const page=await f.service.handle('files.request',{action:'document',workspaceId:f.workspaceId,path:'page.html'});await writeFile(join(f.root,'page.html'),'<p>two</p>');
+  await assert.rejects(f.call('page.html',{action:'create',requestId:'old',version:page.version}),e=>(e as any).code==='file_source_changed');
+  await assert.rejects(f.service.handle('html.preview',{workspaceId:f.workspaceId,instance:'replaced',path:'page.html',operation:{action:'create',requestId:'instance'}}),e=>(e as any).code==='workspace_instance_changed');
+ }finally{await f.close();}
+});
+test('path traversal, internal metadata and symlink resources are never embedded',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'secret.css'),'SECRET_MUST_NOT_APPEAR');await symlink(join(f.root,'secret.css'),join(f.root,'alias.css'));await symlink(f.repo,join(f.root,'aliasdir'));
+  await writeFile(join(f.root,'page.html'),'<link rel="stylesheet" href="../secret.css"><link rel="stylesheet" href="alias.css"><link rel="stylesheet" href="aliasdir/style.css"><link rel="stylesheet" href=".git/config"><link rel="stylesheet" href="%2e%2e/secret.css">');
+  const snapshot=await f.create(),html=await f.content('page.html',snapshot);assert.equal(snapshot.warnings.length,5);assert.ok(!html.includes('SECRET_MUST_NOT_APPEAR'));
+  await assert.rejects(f.create('../page.html'));await assert.rejects(f.create('aliasdir/page.html'));await assert.rejects(f.create('repo/.git/config'));
+ }finally{await f.close();}
+});
+test('file, expanded snapshot and dependency-count budgets fail without creating transfer tasks',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),'');await truncate(join(f.root,'page.html'),HTML_SOURCE_BYTES+1);await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
+  await writeFile(join(f.root,'page.html'),'<img src="large.png">');await writeFile(join(f.root,'large.png'),'');await truncate(join(f.root,'large.png'),HTML_RESOURCE_BYTES+1);await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
+  let html='';for(let i=0;i<129;i++){const path=`r${i}.png`;await writeFile(join(f.root,path),'x');html+=`<img src="${path}">`;}await writeFile(join(f.root,'page.html'),html);await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
+  await writeFile(join(f.root,'page.html'),'<img src="full.png">'.repeat(5));await writeFile(join(f.root,'full.png'),Buffer.alloc(3*1024*1024));await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
+ }finally{await f.close();}
+});
+test('snapshot ownership, offsets, prior cancellation and retirement are enforced',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),'<p>owned</p>');await writeFile(join(f.root,'other.html'),'<p>other</p>');
+  const snapshot=await f.create();await assert.rejects(f.call('other.html',{action:'read',snapshotId:snapshot.snapshotId,offset:0}),/expired/);await assert.rejects(f.call('page.html',{action:'read',snapshotId:snapshot.snapshotId,offset:1}),/offset/);
+  await f.call('page.html',{action:'cancel',requestId:'prior'});await assert.rejects(f.call('page.html',{action:'create',requestId:'prior'}),/cancelled/);
+  f.service.files.retire(f.workspaceId);await assert.rejects(f.call('page.html',{action:'validate',snapshotId:snapshot.snapshotId}),/expired/);
+ }finally{await f.close();}
+});
+test('packaging cancellation and depth bounds work inside dependency reads',async()=>{
+ const previews=new HtmlPreviews(),controller=new AbortController();let reads=0;
+ const files={key:'one',read:async(path:string)=>{if(++reads===3)controller.abort();return {bytes:Buffer.from(path==='page.html'?'<link rel="stylesheet" href="0.css">':`@import "${Number(path.split('.')[0])+1}.css";`),version:'v'};},stat:async()=> 'v'};
+ try{await assert.rejects(buildHtml(files,'page.html',controller.signal),/cancelled/);reads=0;const result=await buildHtml({...files,read:async(path:string)=>({bytes:Buffer.from(path==='page.html'?'<link rel="stylesheet" href="0.css">':`@import "${Number(path.split('.')[0])+1}.css";`),version:'v'})},'page.html',new AbortController().signal);assert.ok(result.warnings.some(w=>w.includes('depth')));assert.equal(result.versions.size,9);}finally{previews.close();}
+});
+test('native files use the host Workspace root, refuse symlinks/internal files and detect a changed root',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'wb-native-html-'));let directory=root;const host:any={run:async(fn:any)=>fn({workspaces:{ref:()=>({refresh:async()=>({workspaceDirectory:directory})})}})};
+ try{
+  await writeFile(join(root,'page.html'),'<p>native</p>');await symlink(join(root,'page.html'),join(root,'link.html'));await mkdir(join(root,'.git'));await writeFile(join(root,'.git','config'),'secret');
+  const selected=await nativeHtmlFiles(host,'session','page.html');assert.match((await selected.files.read(selected.path,HTML_SOURCE_BYTES)).bytes.toString(),/native/);await assert.rejects(selected.files.read('link.html',100),/symbolic/);await assert.rejects(selected.files.read('.git/config',100),/Internal/);await assert.rejects(nativeHtmlFiles(host,'session','../outside.html'),/outside/);
+  const previews=new HtmlPreviews();try{const snapshot=await previews.request(selected.files,selected.path,{action:'create',requestId:'native'}) as HtmlSnapshot;directory=join(root,'different');await mkdir(directory);const next=await nativeHtmlFiles(host,'session','page.html');await assert.rejects(previews.request(next.files,next.path,{action:'validate',snapshotId:snapshot.snapshotId}),/expired/);}finally{previews.close();}
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('idle snapshot expiry releases ownership and closing cancels an in-flight create',async()=>{
+ const previews=new HtmlPreviews();let now=Date.now();const original=Date.now;Date.now=()=>now;
+ const files={key:'expiry',read:async()=>({bytes:Buffer.from('<p>expire</p>'),version:'v1'}),stat:async()=> 'v1'};
+ try{const snapshot=await previews.request(files,'page.html',{action:'create',requestId:'idle'}) as HtmlSnapshot;now+=5*60_000+1;await assert.rejects(previews.request(files,'page.html',{action:'read',snapshotId:snapshot.snapshotId,offset:0}),/expired/);
+  let release!:(value:{bytes:Buffer;version:string})=>void;const pending=previews.request({...files,read:()=>new Promise(r=>{release=r;})},'page.html',{action:'create',requestId:'pending'});previews.close();release({bytes:Buffer.from('<p>late</p>'),version:'v1'});await assert.rejects(pending,/cancelled/);
+ }finally{Date.now=original;previews.close();}
+});

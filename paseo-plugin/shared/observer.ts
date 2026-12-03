@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const observerMethods = [
   'cache.list', 'cache.scan', 'cache.task', 'cache.cleanup',
-  "files.request",
+  "files.request", "html.preview",
   "notes.read", "notes.write", "notes.feedback", "notes.manage",
   "observer.health",
   "observer.versions",

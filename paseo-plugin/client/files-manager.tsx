@@ -1,3 +1,4 @@
+import {isHtmlPath} from '../shared/html-preview';
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { View, Text, Pressable, Platform, useWindowDimensions } from 'react-native';
 import { Modal, FlatList, TextInput, ScrollView } from './native-components';
@@ -19,7 +20,7 @@ import { FilePathActions } from './files-path-actions';
 
 const noSubscription = () => () => {};
 const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, onSendFiles, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
+export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, onSendFiles, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativeHtml }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativeHtml?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
   const { fontScale, height } = useWindowDimensions();
   const dense = Platform.OS === 'web' && !(globalThis as any).matchMedia?.('(pointer: coarse)').matches;
@@ -283,6 +284,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     {nativeFile ? <View testID="files-native-selection" accessibilityLabel={zh ? `会话打开的文件：${nativeName}` : `File opened in chat: ${nativeName}`} style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 8, paddingVertical: 7, paddingHorizontal: 8, borderLeftWidth: 2, borderLeftColor: c.accent || '#78a9ff', borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18', backgroundColor: c.surface2 || '#ffffff14' }}>
       <GeometricIcon name="FileText" size={16} color={c.accent || '#78a9ff'} />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ fontSize: 12, color: c.foreground, fontWeight: '600' }}>{nativeName}</Text><Text numberOfLines={1} ellipsizeMode="middle" selectable style={{ fontSize: 10, color: c.foregroundMuted }}>{nativeFile.path}</Text></View>
+      {onOpenNativeHtml&&isHtmlPath(nativeFile.path)?button(zh?'打开页面':'Open page',onOpenNativeHtml):null}
       {button('×', () => { selectionGeneration.current++; tree.nativeSelection = false; onDismissNativeFile?.(); tree.selected.clear(); tree.save(); tree.emit('view'); }, false, true, zh ? '取消会话文件选择' : 'Clear chat file selection')}
     </View> : null}
     {tree.root || tree.canGoBack ? <View testID="files-navigation" style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 3, borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18' }}>

@@ -77,3 +77,7 @@ function NativePanelLoadFailure({ name, error }: { name: string; error: string }
   reportNativeDiagnostic("component-resolution-failed", { componentName: name, phase: "component_resolution", error: error.slice(0, 1000), generation: CLIENT_GENERATION });
   return <View style={{ flex: 1, padding: 12, gap: 6,backgroundColor:colors.surface0 }}><Text style={{color:colors.foreground}}>{copy.openFailed}</Text><Text selectable style={{color:colors.foregroundMuted}}>{`${name} · ${CLIENT_GENERATION}`}</Text><Text selectable style={{color:colors.foreground}}>{error.slice(0, 1200)}</Text></View>;
 }
+
+export function NativeHtmlPanel(props:PanelProps){return <DeferredPanel name="NativeHtmlPanel" loader={loadNativeHtmlPanel} exportName="NativeHtmlPanel" props={props}/>;}
+const loadNativeHtmlPanel=()=>import('./native-html-panel');
+export function HtmlFilePanel(props:object){return <DeferredPanel name="HtmlFilePanel" loader={loadNativeHtmlPanel} exportName="HtmlFilePanel" props={props}/>;}

@@ -1,3 +1,5 @@
+import {htmlPreviewRpc} from './shared/html-preview-rpc';
+import {createHtmlPreviewHandler} from './server/html-preview';
 import { OrganizerService, registerOrganizer } from './server/organizer/service';
 import {changeNotesRpc} from './shared/change-notes-rpc';
 import { filesRpc } from './shared/file-rpc';
@@ -90,6 +92,7 @@ export default function contribute(server: PluginServerContext) {
   const extensions = new WorkbenchExtensions();
   extensions.restore();
   const host = new HostConnection();
+  const htmlPreviews=createHtmlPreviewHandler(host);
   const organizer = new OrganizerService({ api: () => host.api(),legacyBranches:async()=>{if(!displaySettings?.read)return{};const state=await displaySettings.read();if(state.status!=='ready')throw Error('organizer_production_settings_unavailable');return state.values.productionBranches;} });
   const cleanupOrganizer = registerOrganizer(server, organizer);
   const metrics = new RpcMetrics();
@@ -144,6 +147,13 @@ export default function contribute(server: PluginServerContext) {
   };
   withHost.handle(changeNotesRpc,(input,context)=>withProject(input,()=>handleChangeNotes(input,context)));
   measured.handle(nativeFileRpc, input => handleNativeFile(host, input));
+  measured.handle(htmlPreviewRpc,async input=>{
+    try{
+      if(input.source.kind==='native')return {ok:true,result:await htmlPreviews.native(input.source,input.operation)};
+      const source=input.source;
+      return await withProject(source,()=>queryObserver({method:'html.preview',params:{...source,operation:input.operation}}));
+    }catch(error){return {ok:false,error:{code:(error as any).code||'html_preview_failed',message:error instanceof Error?error.message:String(error)}};}
+  });
   measured.handle(filesRpc, input => withProject(input, async () => {
     const response = await queryObserver({ method: 'files.request', params: input.request });
     if (input.request.action !== 'delegate' || !response.ok || (response.result as any)?.pending) return response;
@@ -306,5 +316,5 @@ export default function contribute(server: PluginServerContext) {
     catch (error) { return { ok: false, action: "blocked" as const, workspaceId: input.workspaceId, error: { code: "handoff_blocked", message: (error as Error).message } }; }
   }));
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { await cleanupOrganizer(); await extensions.close(); await cleanupRecovery(); cleanupAgents(); cleanupReviewLifecycle(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); };
+  return async () => { htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); await cleanupRecovery(); cleanupAgents(); cleanupReviewLifecycle(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); };
 }

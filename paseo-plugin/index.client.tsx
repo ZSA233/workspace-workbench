@@ -1,3 +1,5 @@
+import {configureNativeHtmlOpener} from './client/native-html-state';
+import {clearHtmlPreviews} from './client/html-preview-reader';
 import {configureDocumentOpener,clearDocuments,openDocument} from "./client/document-store";
 import type { PluginAgentPanelProps, PluginClientContext, PluginSurfaceProps, PluginWorkspacePanelProps, PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { ActivityIndicator, Platform, Text, View } from "react-native";
@@ -6,7 +8,7 @@ import { contextSurfacePrefix, createOpenGuard, workbenchDestination } from "./c
 
 import { clearFileReviews, configureFileReviewOpener, openFileReview } from "./client/file-review-store";
 import { copy, getWorkbenchCopy } from "./shared/copy";
-import { DocumentPanel, FileReviewPanel, WorkbenchPanel, WorkbenchSurfacePanel } from "./client/entry-panels";
+import { NativeHtmlPanel, HtmlFilePanel, DocumentPanel, FileReviewPanel, WorkbenchPanel, WorkbenchSurfacePanel } from "./client/entry-panels";
 import { atInitializationStage, createRegistrationScope, INITIALIZATION_REVISION, type RegistrationScope } from "./client/initialization";
 import { localeFromHostProps } from "./client/i18n";
 import { configureNativeDiagnosticReporter, installNativeRenderErrorHook, reportNativeDiagnostic } from "./client/native-diagnostics";
@@ -206,6 +208,11 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
 
   registerOptionalPanel({id:'workspace-workbench-document',title:'File Viewer',icon:'GitBranch',context:'workspace',locations:['workspace'],Component:DocumentPanel});
   registerOptionalPanel({id:'workspace-workbench-document-agent',title:'File Viewer',icon:'GitBranch',context:'agent',locations:['workspace'],Component:DocumentPanel});
+  registerOptionalPanel({id:'workspace-workbench-html',title:'HTML Viewer',icon:'FileText',context:'workspace',locations:['workspace'],Component:NativeHtmlPanel});
+  scope.register('native-html-opener',()=>configureNativeHtmlOpener(target=>client.openPanel('workspace-workbench-html',{workspaceId:target.workspaceId,location:'workspace'})));
+  scope.own('html-preview-resources',clearHtmlPreviews);
+  const filePanels=client as unknown as {addFilePanel?:(contribution:{id:string;title:string;icon:string;files:{extensions:string[]};Component:typeof HtmlFilePanel})=>()=>void};
+  if(typeof filePanels.addFilePanel==='function')scope.optional('html-file-panel',()=>filePanels.addFilePanel!({id:'html-page',title:'Workbench HTML',icon:'FileText',files:{extensions:['html','htm']},Component:HtmlFilePanel}));
   scope.register('document-opener',()=>configureDocumentOpener((selection,back)=>{
     if(!selection.hostWorkspaceId&&selection.directory&&workspaceApi?.open){void workspaceApi.open(selection.directory).then(workspace=>{if(!disposed)openDocument({...selection,hostWorkspaceId:workspace.id});}).catch(error=>console.error('document_open_failed',error));return;}
     client.openPanel(back?(selection.agentId?'workspace-workbench-agent':'workspace-workbench-workspace'):(selection.agentId?'workspace-workbench-document-agent':'workspace-workbench-document'),{workspaceId:selection.hostWorkspaceId,agentId:selection.agentId,location:back?'explorer':'workspace'});

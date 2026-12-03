@@ -15,6 +15,8 @@ import { FileDecorationsService } from './file-decorations.ts';
 import { RepositoryStatus } from './repository-status.ts';
 import { ObservationScheduler } from './observation-scheduler.ts';
 import { Documents } from './documents.ts';
+import { HtmlPreviews } from './html-preview.ts';
+import type { HtmlOperation } from '../../shared/html-preview.ts';
 import { SyntaxService } from './syntax-service.ts';
 import { browseDirectories, configureFileBrowser, fileBrowserSettings } from './file-browser.ts';
 
@@ -24,6 +26,7 @@ export class WorkspaceFiles {
   readonly tasks: FileTasks;
   readonly decorations: FileDecorationsService;
   readonly documents:Documents;
+  readonly html=new HtmlPreviews();
   private ownSyntax?:SyntaxService;
   private ownScheduler?: ObservationScheduler;
   private directories = new Map<string, { watcher?: FSWatcher; revision: number; used: number; owners: Set<string>; timer?: ReturnType<typeof setTimeout> }>();
@@ -44,6 +47,23 @@ export class WorkspaceFiles {
     void this.tasks.maintain().catch(() => {});
     this.timer = setInterval(() => { void this.tasks.maintain().catch(() => {}); for (const [path, entry] of this.directories) if (Date.now() - entry.used > 30_000) { entry.watcher?.close(); clearTimeout(entry.timer); this.directories.delete(path); } }, 10_000); this.timer.unref();
   }
+  async htmlPreview(workspaceId:string,instance:string,path:string,operation:HtmlOperation){
+    const context=await this.roots.context(workspaceId,instance);
+    const access=async(value:string,limit?:number)=>{
+      const current=await this.roots.context(workspaceId,context.instance);
+      if(this.roots.metadata(current,value))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
+      const handle=await this.roots.read(current,value);
+      try{const before=await handle.stat(),version=fileVersion(before);
+        if(limit!==undefined&&before.size>limit)throw new WorkbenchError('html_preview_limit','HTML file or resource exceeds its preview budget');
+        const bytes=Buffer.alloc(limit===undefined?0:before.size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}
+        if(fileVersion(await handle.stat())!==version)throw new WorkbenchError('file_source_changed','File changed while reading');
+        await this.roots.context(workspaceId,context.instance);
+        const actual=await this.roots.read(current,value);try{if(fileVersion(await actual.stat())!==version)throw new WorkbenchError('file_source_changed','File changed while reading');}finally{await actual.close();}
+        return {bytes,version};
+      }finally{await handle.close();}
+    };
+    return this.html.request({key:workspaceId+':'+context.instance,read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version},path,operation);
+  }
   private changed(id: string, paths: string[]) {
     if (this.closed) return;
     let workspace: Json; try { workspace = this.workspaces.get(id); } catch { return; }
@@ -55,6 +75,7 @@ export class WorkspaceFiles {
     fullPaths.forEach(path => batch!.paths.add(path));
   }
   retire(id: string) {
+    this.html.retire(id+':');
     this.order.retire(id);
     this.documents.syntax.retire(id);
     this.ownScheduler?.retireWorkspace(id);
@@ -187,5 +208,6 @@ export class WorkspaceFiles {
     return result;
   }
   assertIdle(id: string) { this.tasks.assertIdle(id); }
-  async close() { this.closed = true; for (const entry of this.changes.values()) clearTimeout(entry.timer); this.changes.clear(); clearInterval(this.timer); for (const value of this.directories.values()) { value.watcher?.close(); clearTimeout(value.timer); } this.directories.clear(); await this.order.close(); await this.tasks.close(); if (this.ownScheduler) this.decorations.status.close(); await this.ownScheduler?.close(); await this.ownSyntax?.close(); }
+  async close() {
+    this.html.close(); this.closed = true; for (const entry of this.changes.values()) clearTimeout(entry.timer); this.changes.clear(); clearInterval(this.timer); for (const value of this.directories.values()) { value.watcher?.close(); clearTimeout(value.timer); } this.directories.clear(); await this.order.close(); await this.tasks.close(); if (this.ownScheduler) this.decorations.status.close(); await this.ownScheduler?.close(); await this.ownSyntax?.close(); }
 }

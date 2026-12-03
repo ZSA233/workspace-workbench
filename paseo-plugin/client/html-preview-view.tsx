@@ -1,0 +1,35 @@
+import {createElement,useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {ActivityIndicator,Platform,Pressable,Text,View} from 'react-native';
+import {useRpc} from '@getpaseo/plugin/client';
+import {htmlPreviewRpc} from '../shared/html-preview-rpc';
+import type {HtmlSource} from '../shared/html-preview';
+import {readHtmlPreview,type HtmlCall} from './html-preview-reader';
+import {useWorkbenchLocale} from './i18n';
+
+type Props={source:HtmlSource;version?:string;revision?:number;foreground:boolean;theme:any;onRefresh?():void};
+export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRefresh}:Props){
+  const zh=useWorkbenchLocale()==='zh-CN',c=theme.colors,rpc=useRpc(htmlPreviewRpc),rpcRef=useRef(rpc);rpcRef.current=rpc;
+  const key=JSON.stringify(source),target=useMemo(()=>JSON.parse(key) as HtmlSource,[key]);
+  const call=useCallback<HtmlCall>(async operation=>{const response=await rpcRef.current({source:target,operation});if(!response.ok)throw Object.assign(Error(response.error?.message||'HTML preview unavailable'),{code:response.error?.code});return response.result;},[target]);
+  const [state,setState]=useState<{uri?:string;srcDoc?:string;warnings?:string[];error?:string;changed?:boolean;progress?:number}>({}),[retry,setRetry]=useState(0),[details,setDetails]=useState(false);
+  const handle=useRef<ReturnType<typeof readHtmlPreview>|undefined>(undefined);
+  useEffect(()=>{
+    if(Platform.OS!=='web')return;let live=true;setState({});setDetails(false);const reading=readHtmlPreview(call,progress=>{if(live)setState({progress});},globalThis,version);handle.current=reading;
+    void reading.result.then(value=>{if(live)setState(value);}).catch(error=>{if(live&&error.name!=='AbortError')setState({error:String(error.message),changed:['file_source_changed','workspace_instance_changed'].includes(error.code)});});
+    const hide=()=>{reading.release();if(live)setState({error:zh?'页面已暂停，请刷新预览。':'Preview stopped. Refresh to resume.'});};
+    const restore=(event:any)=>{if(event.persisted&&live)setRetry(v=>v+1);};
+    const web=globalThis as any;web.addEventListener?.('pagehide',hide);web.addEventListener?.('pageshow',restore);
+    return()=>{live=false;reading.release();if(handle.current===reading)handle.current=undefined;web.removeEventListener?.('pagehide',hide);web.removeEventListener?.('pageshow',restore);};
+  },[call,version,revision,retry,zh]);
+  useEffect(()=>{
+    if(!foreground||!state.uri)return;let live=true;const timer=setInterval(()=>{void handle.current?.validate().catch(error=>{if(!live)return;handle.current?.release();setState({error:String(error.message),changed:['file_source_changed','workspace_instance_changed','workspace_not_found'].includes(error.code)});});},5000);
+    return()=>{live=false;clearInterval(timer);};
+  },[foreground,state.uri]);
+  const button=(label:string,press:()=>void)=><Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} style={{padding:9}}><Text style={{fontSize:12,color:c.foreground}}>{label}</Text></Pressable>;
+  return <View testID="html-page-preview" style={{flex:1,minHeight:0}}>
+    {Platform.OS!=='web'?<Text style={{padding:12,color:c.foregroundMuted}}>{zh?'请在电脑、手机 Web UI 或 Pocket 中预览页面；此客户端可查看源码。':'Use desktop/mobile Web UI or Pocket for page preview. Source remains available here.'}</Text>:state.error?<View testID="html-preview-error" style={{padding:12,gap:8}}><Text selectable style={{color:c.statusWarning,fontSize:12}}>{state.changed?(zh?'HTML 或关联资源已变化，请刷新查看新版本。':'HTML or a linked resource changed. Refresh to preview the new version.'):state.error}</Text>{button(zh?'重新加载页面':'Reload page preview',()=>onRefresh?onRefresh():setRetry(v=>v+1))}</View>:!state.uri?<View style={{padding:16,gap:8}}><ActivityIndicator color={c.accent}/><Text style={{color:c.foregroundMuted,fontSize:12}}>{zh?'正在加载页面':'Loading page'}{state.progress?` · ${Math.ceil(state.progress/1024)} KiB`:''}</Text>{button(zh?'取消加载':'Cancel loading',()=>{handle.current?.release();setState({error:zh?'已取消页面加载。':'Page loading cancelled.'});})}</View>:<>
+      {state.warnings?.length?<View style={{borderBottomWidth:1,borderColor:c.border}}>{button(zh?`部分资源未加载（${state.warnings.length}）`:`Some resources unavailable (${state.warnings.length})`,()=>setDetails(v=>!v))}{details?<Text testID="html-preview-warnings" selectable style={{color:c.foregroundMuted,fontSize:11,padding:8,maxHeight:130,overflow:'scroll'}}>{state.warnings.join('\n')}</Text>:null}</View>:null}
+      {createElement('iframe',{'data-testid':'html-preview-frame',title:zh?'HTML 页面预览':'HTML page preview',src:state.srcDoc?undefined:state.uri,srcDoc:state.srcDoc,sandbox:'allow-scripts',referrerPolicy:'no-referrer',style:{flex:'1 1 0%',width:'100%',height:'100%',minHeight:0,border:0,background:'#fff'}},null)}
+    </>}
+  </View>;
+}

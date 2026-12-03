@@ -20,7 +20,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const policy = recoveryPolicySchema.parse({});
 const response = (sessions: any[] = []) => ({ sessions, policy, available: true, nativeAvailable: false, loaded: true });
 
-function fixture(options: { fail?: string; missing?: string; cleanupFailure?: string; throwRpc?: boolean; platform?: string; stateFailure?: boolean } = {}) {
+function fixture(options: { fail?: string; missing?: string; cleanupFailure?: string; throwRpc?: boolean; platform?: string; stateFailure?: boolean; filePanels?:boolean } = {}) {
   const registered = new Map<string, unknown>(), removed: string[] = [], calls: string[] = [], diagnostics: any[] = [], intervals = new Map<number, () => void>();
   const requires: string[] = [], panels: any[] = [];
   const frames = new Map<number, () => void>();
@@ -49,6 +49,7 @@ function fixture(options: { fail?: string; missing?: string; cleanupFailure?: st
       return Promise.resolve(response(sessions));
     },
   };
+  if(options.filePanels)client.addFilePanel=(item:any)=>add('file-panel:'+item.id,item);
   if (options.missing) delete client[options.missing];
   const component = () => null;
   const context: any = { module: { exports: {} }, console: { error() {}, info() {}, warn() {}, log() {} }, setTimeout(fn: () => void) { const id = nextTimer++; frames.set(id, fn); return id; }, clearTimeout(id: number) { frames.delete(id); },
@@ -276,3 +277,9 @@ test("web Explorer panels use the official host registration without accessing a
   ]);
   cleanup(); assert.equal(f.registered.size, 0);
 });
+
+ test('modern HTML file-panel registration is optional, generation-owned and removable',async()=>{
+   const modern=fixture({filePanels:true});const cleanup=modern.contribute();await tick();
+   const panel=modern.registered.get('file-panel:html-page') as any;assert.ok(panel);assert.deepEqual(Array.from(panel.files.extensions),['html','htm']);cleanup();assert.equal(modern.registered.size,0);
+   const failing=fixture({filePanels:true,fail:'file-panel:html-page'});const close=failing.contribute();assert.ok(failing.registered.has('panel:workspace-workbench-html'));assert.ok(failing.registered.has('surface:workbench'));close();assert.equal(failing.registered.size,0);
+ });

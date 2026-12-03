@@ -1,0 +1,34 @@
+import { constants } from 'node:fs';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { resolve, relative, isAbsolute, join, sep } from 'node:path';
+import type { HostConnection } from './host-connection.ts';
+import type { HtmlSource, HtmlOperation } from '../shared/html-preview.ts';
+import type { HtmlFiles } from './backend/html-preview-builder.ts';
+import { HtmlPreviews } from './backend/html-preview.ts';
+import { fileVersion } from './backend/file-roots.ts';
+import { WorkbenchError } from './backend/storage.ts';
+const inside=(root:string,path:string)=>{const p=relative(root,path);return !isAbsolute(p)&&p!=='..'&&!p.startsWith('..'+sep);};
+/** Native file selection is scoped by the host's current Workspace, never a client root. */
+export async function nativeHtmlFiles(host:HostConnection,workspaceId:string,requested:string):Promise<{files:HtmlFiles;path:string}>{
+  const directory=async()=>host.run(async api=>{const workspace=await api.workspaces.ref(workspaceId).refresh();if(!workspace?.workspaceDirectory)throw new WorkbenchError('workspace_not_found','Session Workspace is unavailable');return workspace.workspaceDirectory;},true);
+  const original=await directory(),root=await realpath(original),full=resolve(original,requested);
+  if(requested.includes('\0')||/^[a-z][a-z\d+.-]*:\/\//i.test(requested)||!inside(resolve(original),full))throw new WorkbenchError('path_outside_root','File is outside the session Workspace');
+  const path=relative(resolve(original),full).split(sep).join('/');
+  const access=async(value:string,limit?:number)=>{
+    if(await realpath(original)!==root||await realpath(root)!==root)throw new WorkbenchError('workspace_instance_changed','Session Workspace changed; reopen the file');
+    const parts=value.split('/');
+    if(!value||isAbsolute(value)||value.includes('\\')||parts.some(p=>!p||p==='.'||p==='..'||p.includes('\0')||/^(?:\.git|\.workspace|\.workspace-workbench|\.paseo)$/i.test(p)||p.toLowerCase().startsWith('.workbench-transfer-'))||root.split(sep).some(p=>/^(?:\.git|\.workspace|\.workspace-workbench|\.paseo)$/i.test(p)))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
+    let selected=root;for(const part of parts){selected=join(selected,part);if((await lstat(selected)).isSymbolicLink())throw new WorkbenchError('path_symlink','Page previews cannot follow symbolic links');}
+    const handle=await open(selected,constants.O_RDONLY|constants.O_NOFOLLOW);
+    try{const before=await handle.stat();if(!before.isFile())throw new WorkbenchError('file_not_regular','Expected a regular file');if(limit!==undefined&&before.size>limit)throw new WorkbenchError('html_preview_limit','HTML file or resource exceeds its preview budget');
+      const bytes=Buffer.alloc(limit===undefined?0:before.size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}const version=fileVersion(before);
+      if(fileVersion(await handle.stat())!==version||await realpath(selected)!==selected||fileVersion(await lstat(selected))!==version||await realpath(original)!==root)throw new WorkbenchError('file_source_changed','File changed while reading');
+      return {bytes,version};
+    }finally{await handle.close();}
+  };
+  return {path,files:{key:JSON.stringify([workspaceId,root]),read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version}};
+}
+export function createHtmlPreviewHandler(host:HostConnection){
+  const previews=new HtmlPreviews();
+  return {close:()=>previews.close(),async native(source:Extract<HtmlSource,{kind:'native'}>,operation:HtmlOperation){const {files,path}=await nativeHtmlFiles(host,source.workspaceId,source.path);const result=await previews.request(files,path,operation);const current=await nativeHtmlFiles(host,source.workspaceId,source.path);if(current.files.key!==files.key){previews.retire(files.key);throw new WorkbenchError('workspace_instance_changed','Session Workspace changed; reopen the file');}return result;}};
+}

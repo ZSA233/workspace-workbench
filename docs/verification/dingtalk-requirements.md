@@ -1,13 +1,13 @@
 # 钉钉需求接入验证
 
-实现位于受管 Workspace `dingtalk-requirements` 的 Workbench 分支，基线 `b1fb2fdc99d9fb7d8853be6f5ede1493789e4a35`。配套服务位于通过已安装 Workbench 正式入口创建/复用的 `dingtalk-requirements-adapter`，基线 `774beb4c2856598eff41b68e405720d44bce18d0`。没有创建额外实施会话、改主检出、合并或发布。
+实现位于受管 Workspace `dingtalk-requirements` 的 Workbench 分支，基线 `b1fb2fdc99d9fb7d8853be6f5ede1493789e4a35`。配套服务位于通过已安装 Workbench 正式入口创建/复用的 `dingtalk-requirements-adapter`，基线 `774beb4c2856598eff41b68e405720d44bce18d0`。没有创建额外实施会话或改动主检出。用户随后授权合并发布；发布结果另行登记。
 
 ## 已通过
 
 | 层次 | 检查与范围 |
 | --- | --- |
 | Workbench 类型 | `npm --prefix paseo-plugin run typecheck` |
-| Node 协议与回归 | archive-requirements、archive-topics、topic-selection、topic-content、topic-session-choice、topic-target-choice、topic-material-snapshots，95 项；包含需求 6 项，其余为共用链路及旧话题/TAPD 回归 |
+| Node 协议与回归 | archive-requirements、archive-topics、topic-selection、topic-content、topic-session-choice、topic-target-choice、topic-material-snapshots、message-parts，106 项；包含需求 6 项，其余为共用链路及旧话题/TAPD 回归 |
 | 服务契约 | API Blueprint check/generate，生成产物已纳入改动；受影响 capability/archive/API Router 的 Go vet |
 | 服务 Go 定向 | Requirement 投影、模板映射、空标题、优先级、原始 richText 保留及 Unicode 图片位置；Capability 原字段、账号及资料库隔离、未知写入核对、取消/重启、工具授权；既有 DWS 固定命令/账号和 HTTP 鉴权路由用例 |
 | 服务 Web | 类型、结构检查和 capabilityPresentation 的 2 项用例 |
@@ -22,7 +22,7 @@ Node 的需求用例额外验证：连接范围和账号变化；原文及原件
 
 - 用户私有「小修改清单 / 需求池」当前模板的正式绑定，以及实际 DWS 返回结构、正文内图片原件、钉钉端状态写入/读回。这些未执行，不能用协议夹具代替真实平台验收。
 - 原生手机设备；本轮是 390px Chromium 视口。
-- 两仓库的正式部署、升级及线上现有会话核验；本轮未授权发布，因此未执行。
+- 两仓库的正式部署、升级及线上现有会话核验由后续已授权发布过程补充；这里区分实施验收与发布验收。
 
 没有向真实群发送消息、修改真实需求记录、扩大分享或应用权限，也未切换正常部署。旧需求原字段与 API、扩展 ID、会话发送和投递回执继续保留。
 

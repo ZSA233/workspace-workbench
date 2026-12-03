@@ -106,6 +106,11 @@ try {
   page = await browser.newPage({ viewport: { width: 1440, height: 1080 }, locale: 'zh-CN', colorScheme: 'dark' });
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => report.pageErrors.push(error.message));
+  await page.addLocatorHandler(page.getByTestId('plugin-execution-approval'), async (approval) => {
+    assert.equal(new URL(page.url()).origin, new URL(ui.url).origin);
+    assert.ok((await approval.innerText()).includes('workspace-workbench-paseo'));
+    await approval.getByRole('button', {name: /^(Allow|允许)$/, exact: true}).click();
+  });
   await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByText('话题', { exact: true }).filter({ visible: true }).first().click();
   await page.getByTestId('topics-source-requirements').click();

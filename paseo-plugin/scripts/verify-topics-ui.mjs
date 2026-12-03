@@ -14,6 +14,7 @@ import { backendRequest } from '../server/backend-supervisor.ts';
 import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 import { fixturePng } from '../tests/helpers/raster.ts';
 import { openIsolatedWorkbench, selectGlobalWorkbenchProject } from './ui-project-selection.mjs';
+import {verifyMessageParts} from './verify-topic-message-parts.mjs';
 
 const plugin = resolve(import.meta.dirname, '..');
 const output = process.env.WORKBENCH_VERIFY_OUTPUT || mkdtempSync(join(tmpdir(), 'wb-topics-ui-'));
@@ -158,6 +159,11 @@ try {
   check('a disabled project keeps its topic tab and followed groups; activation opens existing topics without changing scope');
   assert.equal(await panel.getByText(/DWS|模型与预算|需求台账|自动回复/).count(), 0);
   check('actual plugin renders the topics entry with no collection/model/requirements UI');
+  if(process.env.WORKBENCH_VERIFY_MESSAGE_PARTS_ONLY==='1'){
+    await createPaseoApi(client).agents.create({cwd:ui.project,config:{provider:'codex/recovery-fixture'},title:'档案材料验收会话'});
+    await verifyMessageParts({page,fixture,ui,report,check,shot});
+    assert.equal(report.pageErrors.length,0,JSON.stringify(report.pageErrors));report.ok=true;
+  }else{
   const chatTab = panel.getByRole('tab', { name: '钉钉话题', exact: true });
   const tapdTab = panel.getByRole('tab', { name: 'TAPD 缺陷', exact: true });
   assert.equal(await chatTab.getAttribute('aria-selected'), 'true');
@@ -1106,6 +1112,12 @@ try {
     assets:[{id:'quoted-resource-3',name:'attachment',mimeType:'application/octet-stream',state:'pending'}]};
   const realPending={...baseMessage,id:'actual-pending-picture',externalMessageId:'native-pending-picture',text:'等待归档的真实截图',displayText:'等待归档的真实截图',createdAt:at+240000,
     assets:[{id:'actual-pending-original',name:'归档中的截图.png',kind:'image',mimeType:'image/png',state:'pending'}]};
+  for(const [message,target]of [[currentPicture,quotedSource],[quotedReply,currentPicture],[quotedFollowup,quotedSource]]){
+    const asset=target.assets[0];
+    message.replyPreview={state:'ready',captured:true,messageId:target.id,archiveId:'quote-ui-archive',sourceId:target.sourceId,sourceAccountId:target.sourceAccountId,
+      channelId:target.channelId,sender:target.sender,textPreview:target.displayText,textTruncated:false,
+      asset:{...asset,messageId:target.id,archiveId:'quote-ui-archive'}};
+  }
   quoteTopic.messages=[quotedSource,currentPicture,quotedReply,quotedFollowup,realPending];quoteTopic.messageCount=5;
   fixture.state.topics.push(quoteTopic);fixture.state.context=structuredClone(quotedSource);
   for(const message of [currentPicture,quotedReply,quotedFollowup])fixture.state.originalMessages.set(message.id,{...structuredClone(message),nativeConversationId:'native-fixture-group',
@@ -1116,21 +1128,21 @@ try {
   await panel.getByRole('textbox',{name:'搜索话题',exact:true}).fill(quoteTopic.title);
   await page.getByTestId('topic-expand-'+quoteTopic.id).click();
   const quoteRow=page.getByTestId('topic-row-'+quoteTopic.id);
-  await quoteRow.getByTestId('topic-quoted-assets-'+quotedReply.id).waitFor();
-  assert.equal(await quoteRow.getByTestId(/^topic-quoted-assets-/).count(),3);
+  await quoteRow.getByTestId('topic-original-message-'+quotedReply.id).getByTestId('topic-quote-content').waitFor();
+  assert.equal(await quoteRow.getByTestId('topic-quote-content').count(),3);
   const ownPicture=quoteRow.getByTestId('topic-original-message-'+currentPicture.id);
   await ownPicture.getByRole('img',{name:'本条截图.png',exact:true}).waitFor();
   for(const message of [currentPicture,quotedReply,quotedFollowup])assert.equal((await quoteRow.getByTestId('topic-original-message-'+message.id).innerText()).includes('等待原件'),false);
   assert.equal(await quoteRow.getByTestId('topic-original-message-'+quotedReply.id).locator('img').count(),0);
-  await quoteRow.getByTestId('topic-quoted-assets-'+quotedFollowup.id).click();
-  const quoteContext=page.getByRole('dialog',{name:'上下文',exact:true});
-  await quoteContext.getByRole('img',{name:'被引用的原图.png',exact:true}).waitFor();
-  await quoteContext.getByRole('button',{name:'查看 被引用的原图.png',exact:true}).click();
+  const quoteReference=quoteRow.getByTestId('topic-original-message-'+quotedFollowup.id).getByTestId('topic-quote-content');
+  await quoteReference.getByRole('button',{name:'展开引用',exact:true}).click();
+  await quoteReference.getByRole('img',{name:'被引用的原图.png',exact:true}).waitFor();
+  await quoteReference.getByRole('button',{name:'查看 被引用的原图.png',exact:true}).click();
   const quotedImage=page.getByRole('dialog',{name:'被引用的原图.png',exact:true});
   await quotedImage.getByRole('img',{name:'被引用的原图.png',exact:true}).waitFor();
-  await quotedImage.getByRole('button',{name:'关闭',exact:true}).click();await quoteContext.getByRole('button',{name:'完成',exact:true}).click();
+  await quotedImage.getByRole('button',{name:'关闭',exact:true}).click();
   await shot('quoted-attachments-desktop');
-  check('reply-only attachment descriptors render as quoted references, not endless pending-upload tiles; the current screenshot remains visible and the quoted original opens through context');
+  check('reply-only descriptors render as captured quotation blocks instead of pending uploads; the current screenshot stays visible and expanding the quote opens its exact original');
 
   const pendingMessage=quoteRow.getByTestId('topic-original-message-'+realPending.id);
   await pendingMessage.getByText('等待原件',{exact:true}).waitFor();
@@ -1144,10 +1156,11 @@ try {
   const settledReads=detailReads();await page.waitForTimeout(11500);
   assert.equal(detailReads(),settledReads,'only quoted placeholders remain; readiness polling must stop');
   await page.setViewportSize({width:390,height:900});
-  await quoteRow.getByTestId('topic-quoted-assets-'+quotedReply.id).waitFor();
+  await quoteRow.getByTestId('topic-original-message-'+quotedReply.id).getByTestId('topic-quote-content').waitFor();
   await quoteRow.getByTestId('topic-original-message-'+quotedReply.id).scrollIntoViewIfNeeded();
   await shot('quoted-attachments-phone');
   check('a genuine pending original automatically becomes an image in the foreground without a manual refresh, preserves chosen materials, and stops readiness polling after completion on desktop and phone');
+  await verifyMessageParts({page,fixture,ui,report,check,shot});
   assert.equal(fixture.state.requests.some(request => request.url.startsWith('/v1/projects')), false);
   assert.equal(report.pageErrors.length, 0, JSON.stringify(report.pageErrors));
   report.fidelity.push('same flat topic-list + bottom-basket architecture as refined C',
@@ -1155,6 +1168,7 @@ try {
     'original media is shown as thumbnails with individual selection', 'one footer action opens material confirmation, per-send notes and existing/new session choices',
     'narrow layout keeps the toolbar compact; source and basket retain separate scrolling');
   report.ok = true;
+  }
 } catch (error) {
   report.ok = false; report.error = error.stack || String(error);
   if (page) await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {});

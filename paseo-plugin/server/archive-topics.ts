@@ -6,6 +6,8 @@ import { MAX_REGISTERED_BYTES, artifactByteLimit } from '../shared/artifact-limi
 import {topicVideoPreview} from './topic-video.ts';
 import {MAX_INLINE_VIDEO_BYTES} from '../shared/topic-video.ts';
 import { TopicMaterialSnapshots } from './topic-material-snapshots.ts';
+import {enrichMessageContent,quoteAssets} from './archive-message-content.ts';
+import {deriveMessageContent} from '../shared/extensions/project-communications/message-parts.ts';
 
 const segment = (value: string) => encodeURIComponent(value);
 type OriginalMessage = ArchiveMessage & { nativeConversationId?: string; attachments?: Array<{ id: string; resourceMessageId?: string; resourceConversationId?: string }> };
@@ -94,6 +96,7 @@ export class ArchiveTopics {
     const result:ArchiveMessage[]=[];
     for(let offset=0;offset<messages.length;offset+=4) {
       result.push(...await Promise.all(messages.slice(offset,offset+4).map(async message=>{
+        message=await enrichMessageContent(message,suffix=>this.connection.archive(this.path(suffix)));
         let assets=(message.assets||[]).filter(asset=>asset.kind!=='avatar');
         // Legacy topic snapshots can omit attachments. Borrow only the exact
         // original's asset metadata; never a newer body or another speaker's file.
@@ -116,6 +119,10 @@ export class ArchiveTopics {
             }
           }
         } catch { /* Keep the historical message when its original is unavailable. */ }
+        for(const asset of quoteAssets(message)){
+          const index=assets.findIndex(item=>item.id===asset.id);
+          if(index<0)assets.push(asset);else assets[index]={...assets[index],role:'quote'};
+        }
         // Read metadata for these exact IDs only. A saved original can become
         // ready without rewriting the immutable topic/message snapshot.
         for (let index=0;index<assets.length;index++) if(assets[index].role!=='quote') assets[index]=await this.assetInfo(assets[index]);
@@ -145,7 +152,8 @@ export class ArchiveTopics {
         message.assets[index]=await pending;
       }
     }));
-    return this.snapshots ? result.map(message => this.snapshots!.capture(message)) : result;
+    const presented=result.map(message=>({...message,workbenchContent:deriveMessageContent(message)}));
+    return this.snapshots ? presented.map(message => this.snapshots!.capture(message)) : presented;
   }
 
   async messages(id: string, offset: number) {

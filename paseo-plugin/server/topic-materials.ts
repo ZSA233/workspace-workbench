@@ -7,19 +7,20 @@ import type { TopicSessionIdentity } from './topic-targets.ts';
 import type { ReviewArtifactReference } from '../shared/review-packet.ts';
 import { readStoredArtifact, storeArtifactBytes } from './artifacts.ts';
 import type { ArchiveTopics } from './archive-topics.ts';
-import {prepareTopicContent,topicMessageKey,type TopicContentEntry,type TopicContentOptions} from '../shared/extensions/project-communications/topic-content.ts';
+import {chronologicalMessages,prepareTopicContent,topicMessageKey,type TopicContentEntry,type TopicContentOptions} from '../shared/extensions/project-communications/topic-content.ts';
 import {topicVideoPreview} from './topic-video.ts';
 import {videoTime,type TopicStoredVideo} from '../shared/topic-video.ts';
 import { ArchiveIssues } from './archive-issues.ts';
 import { issueMaterialText, type IssueSelection, type IssueVersion } from '../shared/extensions/project-communications/issues.ts';
 import { canonicalArtifactMimeType, supportedArtifact } from '../shared/artifact-limits.ts';
+import {messageContent,messagePartKeys,type MessageContent} from '../shared/extensions/project-communications/message-parts.ts';
 
 import { ArchiveRequirements } from './archive-requirements.ts';
 import { requirementMaterialText, requirementRef, requirementKey, type RequirementSelection, type RequirementRef, type SelectedRequirement } from '../shared/extensions/project-communications/requirements.ts';
 
 type StoredPreview = TopicMaterialPreview & { scope: string; agentId: string; references: ReviewArtifactReference[]; dispatchText?: string;
   issueVersions?: IssueVersion[]; requirementMaterials?: SelectedRequirement[];
-  session?: TopicSessionIdentity;content?:TopicContentOptions;sessionTitle?:string;videoMaterials?:TopicStoredVideo[]; originalTexts?: Array<{ topicId: string; messageId: string; version: string; text: string; displayText?: string;editedText?:string;sender?:ArchiveMessage['sender'];createdAt?:number; quote?: unknown }> };
+  session?: TopicSessionIdentity;content?:TopicContentOptions;sessionTitle?:string;videoMaterials?:TopicStoredVideo[]; originalTexts?: Array<{ topicId: string; messageId: string; version: string; text: string; displayText?: string;editedText?:string;sender?:ArchiveMessage['sender'];createdAt?:number; quote?: unknown;parts?:string[];messageContent?:MessageContent }> };
 type DeliveryResult = { delivery: string; messageId?: string; session?: TopicSessionIdentity };
 const maxMaterialText = 120_000;
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -70,7 +71,7 @@ export class TopicMaterials {
       ...(target?.kind === 'session' ? { session: { agentId, cwd: target.cwd!, hostWorkspaceId: target.hostWorkspaceId || '' } } : {}) };
     const sections: string[] = [],entries:TopicContentEntry[]=[];
     const videoPreviewDeadline = Date.now() + 8000;
-    const files = new Map<string,string>(),contents=new Map<string,string>(),parents=new Map<string,Set<string>>(); let bytes = 0, videoFrameBytes = 0;
+    const files = new Map<string,string>(),contents=new Map<string,string>(),parents=new Map<string,Set<string>>(),assetBindings=new Map<string,string>(); let bytes = 0, videoFrameBytes = 0;
     const associate=(referenceId:string,message:ArchiveMessage)=>{const keys=parents.get(referenceId)||new Set<string>();keys.add(topicMessageKey(message));parents.set(referenceId,keys);};
     const freezeAsset = async (key: string, asset: Pick<ArchiveAsset, 'id' | 'name' | 'mimeType' | 'sha256'>,
       load: () => Promise<{ bytes: Buffer; mimeType: string }>, original?: ArchiveMessage) => {
@@ -115,6 +116,7 @@ export class TopicMaterials {
         value.assets.push({ id: asset.id, name: asset.name || '附件', mimeType, sha256, size: data.bytes.length });
       }
       if (original) {
+        assetBindings.set(JSON.stringify([topicMessageKey(original),asset.id]),referenceId);
         associate(referenceId, original);
         for (const frame of value.videoMaterials?.find(item => item.assetId === referenceId)?.frames || []) associate(frame.assetId, original);
       }
@@ -145,11 +147,12 @@ export class TopicMaterials {
       for (const reference of selection.messages) {
         if (seen.has(reference.id)) throw Error('duplicate_message_selection'); seen.add(reference.id);
         const original = await message(reference.id, reference.materialId, reference.contextOf);
+        if(reference.parts?.some(key=>!messagePartKeys(original).includes(key)&&!(key==='body'&&reference.editedText!==undefined)))throw Error('topic_material_reference_invalid');
         const text = messageText(original),editedText=reference.editedText;
         value.originalTexts!.push({ topicId: topic.id, messageId: original.id, version: original.version, text: original.text, displayText: text,
           sender:original.sender,createdAt:original.createdAt,...(editedText===undefined?{}:{editedText}),
-          ...(original.quote ? {quote:original.quote} : {}) });
-        entries.push({topicId:topic.id,message:original,editedText,includeText:true,assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
+          ...(original.quote ? {quote:original.quote} : {}),parts:reference.parts,messageContent:messageContent(original) });
+        entries.push({topicId:topic.id,message:original,editedText,parts:reference.parts,includeText:true,assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
       }
       for (const reference of selection.assets) {
         const original = await message(reference.messageId, reference.materialId, reference.contextOf);
@@ -200,11 +203,17 @@ export class TopicMaterials {
       for (const video of value.videoMaterials || []) video.frames = [];
     }
     const instruction = value.note ? value.note + '\n\n' : '';
-    const rendered=prepareTopicContent(entries,options.content||{layout:'text',identity:'name'},value.note||'',sections);
-    value.text=rendered.text;if(options.content)value.content={...rendered.options,aliases:rendered.people.map(({key,label})=>({key,label}))};
-    const order=new Map(rendered.rows.map((row,index)=>[row.key,index]));
+    const order=new Map(chronologicalMessages(entries).map((entry,index)=>[topicMessageKey(entry.message),index]));
     const position=(reference:ReviewArtifactReference)=>Math.min(...[...(parents.get(reference.id)||[])].map(key=>order.get(key)??Infinity));
     value.references.sort((left,right)=>position(left)-position(right));
+    const images=value.references.filter(reference=>reference.mimeType?.startsWith('image/')),attachmentLabels=new Map<string,string>();
+    for(const [key,id]of assetBindings){
+      const reference=value.references.find(item=>item.id===id)!;
+      const image=images.findIndex(item=>item.id===id);
+      attachmentLabels.set(key,(image>=0?'附图 '+(image+1):'附件')+'：'+reference.title);
+    }
+    const rendered=prepareTopicContent(entries,options.content||{layout:'text',identity:'name'},value.note||'',sections,attachmentLabels);
+    value.text=rendered.text;if(options.content)value.content={...rendered.options,aliases:rendered.people.map(({key,label})=>({key,label}))};
     if(value.videoMaterials?.length) {
       const referenceOrder=new Map(value.references.map((reference,index)=>[reference.assetId,index]));
       const imageOrder=new Map(value.references.filter(reference=>reference.mimeType?.startsWith('image/')).map((reference,index)=>[reference.assetId,index+1]));

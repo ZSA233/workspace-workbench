@@ -56,6 +56,7 @@ export function archiveFixture() {
     issueHistory: new Map<string,IssueDetail>(),
     unavailableAssets: new Set<string>(),
     originalMessages: new Map<string,ArchiveMessage>(),
+    messageHistory: new Map<string,ArchiveMessage>(),
     assetInfo: new Map<string,Record<string,unknown>>(),
     assetBytes: new Map<string,{bytes: Buffer; mimeType: string}>(),
     requests: [] as Array<{ method: string; url: string }>,
@@ -157,6 +158,13 @@ export async function startArchiveFixture() {
     if (original) {
       const message = state.originalMessages.get(original[1]) || [...state.topics.flatMap(topic => topic.messages),...state.chatMessages].find(message => message.id === original[1]);
       return message ? send(message) : send('message_missing',404);
+    }
+    const versions=/^libraries\/default\/messages\/([^/]+)\/versions(?:\/([^/]+))?$/.exec(path);
+    if(versions){
+      const saved=[...state.messageHistory.values()].filter(message=>message.id===versions[1]);
+      if(!versions[2])return send({items:saved.map(message=>({version:message.version,revisionId:message.version})),hasMore:false});
+      const message=saved.find(message=>message.version===decodeURIComponent(versions[2]));
+      return message?send({message}):send('message_missing',404);
     }
     const context = /^libraries\/default\/messages\/([^/]+)\/context$/.exec(path);
     if (context) {

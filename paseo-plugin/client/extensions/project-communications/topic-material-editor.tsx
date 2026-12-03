@@ -14,6 +14,9 @@ import {prepareTopicContent,topicBuiltInTemplates,topicContentOptions,topicTempl
   type TopicContentAlias,type TopicMaterialSettings,type TopicTemplate} from '../../../shared/extensions/project-communications/topic-content';
 import {Badge,Button,Dialog,Field,Label,useColors} from './ui';
 import {TopicAsset,TopicIcon} from './topic-ui';
+import {flattenForwarded} from '../../../shared/extensions/project-communications/message-parts';
+import {messageContent} from '../../../shared/extensions/project-communications/message-parts';
+import {MessagePartContent} from './message-part-content';
 
 export function useTopicMaterialDraft(basket:TopicBasket,issues:IssueBasket,settings:TopicMaterialSettings,note:string,aliases:TopicContentAlias[],requirements:RequirementBasket={}){
   const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai';
@@ -120,13 +123,17 @@ export function TopicMaterialRows({client,basket,issues,requirements={},settings
       </View>
       {row.replyTo&&draft.conversation?<Label muted>{'回复 '+row.replyTo}</Label>:null}
       {editing===row.key?<>
-        <TextInput testID={'topics-edit-text-'+row.message.id} accessibilityLabel="本次发送的文字" value={row.editedText===undefined?messageText(row.message):row.editedText}
+        <TextInput testID={'topics-edit-text-'+row.message.id} accessibilityLabel="本次发送的文字" value={row.editedText===undefined?messageContent(row.message).body:row.editedText}
           onChangeText={text=>onEdit(row.message,text)} editable={!locked} multiline maxLength={TOPIC_TEXT_LIMIT} autoCapitalize="none" autoCorrect={false}
           style={{minHeight:90,maxHeight:240,padding:10,borderWidth:1,borderColor:c.border,borderRadius:6,color:c.foreground,fontSize:13,lineHeight:22,textAlignVertical:'top'}}/>
         {settings.identity==='alias'&&row.text!==(row.editedText===undefined?messageText(row.message):row.editedText)?<><Label muted>缩写预览</Label><Label>{row.text}</Label></>:null}
-      </>:row.text?<Label>{row.text}</Label>:null}
+      </>:<MessagePartContent content={row.content} expandedInitially renderAsset={(id,width)=>{
+        const asset=row.message.assets.find(item=>item.id===id);
+        return asset?<TopicAsset key={id} {...{client,asset,message:row.message}} topicId={row.topicId}
+          contextOf={basket[row.topicId]?.contexts[row.message.id]} tileWidth={Math.min(132,width||132)} checked disabled onToggle={()=>undefined}/>:null;
+      }}/>}
       <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-        {row.message.assets.filter(asset=>row.assetIds?.includes(asset.id)).map(asset=><TopicAsset key={asset.id} {...{client,asset,message:row.message}}
+        {row.message.assets.filter(asset=>row.assetIds?.includes(asset.id)&&!row.content.quote?.assetIds.includes(asset.id)&&!flattenForwarded(row.content.forwarded).some(part=>part.assetIds.includes(asset.id))).map(asset=><TopicAsset key={asset.id} {...{client,asset,message:row.message}}
           topicId={row.topicId} contextOf={basket[row.topicId]?.contexts[row.message.id]} checked disabled onToggle={()=>undefined}/>)}
       </View>
     </View>)}

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
-import { materialCounts, materialLimitExceeded, changeAsset, changeMessage, selectedAssets, type TopicBasket } from '../../topic-selection';
+import { materialCounts, materialLimitExceeded, changeAsset, removeSelectedMessage, selectedAssets, type TopicBasket } from '../../topic-selection';
 import { requirementKey, requirementTitle, type RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
+import {messageContent,flattenForwarded,selectedMessageContent} from '../../../shared/extensions/project-communications/message-parts';
 import type { IssueBasket } from '../../issue-selection';
 import type { TopicMaterialPreview } from '../../../shared/extensions/project-communications/topics';
 import { messageText, senderName, topicTitle } from '../../../shared/extensions/project-communications/topics';
@@ -42,10 +43,11 @@ export function TopicMaterialBasket({ client, basket, issues, requirements = {},
         <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center', flex: narrow ? undefined : 1 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             {selected.messages.map(message => <View key={message.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-              <Text selectable numberOfLines={1} style={[topicTypography.metadata, { flex: 1, minWidth: 0, color: c.foregroundMuted }]}>{senderName(message) + ((selected.editedTexts?.[message.id]??messageText(message)) ? '：' + (selected.editedTexts?.[message.id]??messageText(message)) : '')}</Text>
+              <Text selectable numberOfLines={1} style={[topicTypography.metadata, { flex: 1, minWidth: 0, color: c.foregroundMuted }]}>{senderName(message)+'：'+(messageContent(message).forwarded.length?
+                '聊天记录 · '+flattenForwarded(selectedMessageContent(message,selected.selectedParts?.[message.id],selected.assetIds).forwarded).length+' 条':selected.editedTexts?.[message.id]??messageText(message))}</Text>
               <TopicIcon compact icon="PenLine" label="编辑所选材料" disabled={locked} onPress={onEdit}/>
               <TopicIcon compact id={'topic-remove-message-' + message.id} icon="X" label={'移除原文：' + (messageText(message).slice(0,24) || '附件消息')} disabled={locked}
-                onPress={() => edit(current => changeMessage(current, selected.topic, message, selected.contexts[message.id]))} />
+                onPress={() => edit(current => removeSelectedMessage(current, selected.topic.id, message.id))} />
             </View>)}
             {selected.includeAnalysis ? <MediaCount icon="Sparkles" label="已选分析" /> : null}
           </View>

@@ -13,6 +13,9 @@ import { createExtensionHost } from './extension-host.ts';
 import type { AgentContext } from './agent-provider.ts';
 import { CommunicationsConnection, defaultServiceConnection, localServiceToken } from './communications-connection.ts';
 import { ArchiveTopics } from './archive-topics.ts';
+import { ArchiveRequirements } from './archive-requirements.ts';
+import { RequirementUpdates } from './requirement-updates.ts';
+import type { RequirementRef } from '../shared/extensions/project-communications/requirements.ts';
 import { ArchiveIssues } from './archive-issues.ts';
 import { ArchiveOutbound } from './archive-outbound.ts';
 import type { OutboundRequest } from '../shared/outbound.ts';
@@ -94,6 +97,9 @@ export class WorkbenchExtensions {
     const scope=createHash('sha256').update(JSON.stringify(materialScope)).digest('hex');
     const archive=new ArchiveTopics(connection,new TopicMaterialSnapshots(route.stateRoot,scope)), issues=new ArchiveIssues(connection);
     const materials=new TopicMaterials(route.stateRoot,scope);
+    const requirements=new ArchiveRequirements(connection,route.stateRoot,scope);
+    const currentRequirements=()=>{if(this.closed||this.connectionSettings(route,id).revision!==revision||!this.settings(route).enabled[id])throw Error('project_connection_changed');};
+    const updates=new RequirementUpdates(requirements,currentRequirements);
     const targets=()=>topicTargets(route,context);
     switch(request.action){
       case 'directory':return archive.directory(request.libraryId);
@@ -104,6 +110,16 @@ export class WorkbenchExtensions {
       case 'group.messages':return archive.groupMessages(request.group,request.query,request.cursor);
       case 'group.context':return archive.groupContext(request.group,request.messageId);
       case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view,request.materialId);
+      case 'requirements.operations':return updates.pending();
+      case 'requirements.sources':return requirements.sources();
+      case 'requirements.bind':if(updates.pending().length)throw Error('capability_receipt_pending');return requirements.bind(request.source,request.revision);
+      case 'requirements.list':return requirements.list(request);
+      case 'requirements.read':return requirements.read(request);
+      case 'requirements.capture':return requirements.capture(request);
+      case 'requirements.asset':return requirements.asset(request,request.assetId);
+      case 'requirements.history':return materials.history(request,request.cursor);
+      case 'requirements.update':return updates.update(request.records,request.status,request.requestId);
+      case 'requirements.operation':return updates.reconcile(request.requestId);
       case 'issues.status':return issues.status();
       case 'issues.list':return issues.list(request);
       case 'issues.read':return issues.read(request.issueId,request.version);
@@ -115,7 +131,7 @@ export class WorkbenchExtensions {
         return topicModels(route,context);
       }
       case 'preview':{
-        const options={note:request.note,content:request.content,issueSelections:request.issueSelections};
+        const options={note:request.note,content:request.content,issueSelections:request.issueSelections,requirementSelections:request.requirementSelections};
         if(request.newSession){
           if(request.targetId||request.workspaceId)throw Error('topic_target_conflict');
           if(!context)throw Error('extension_host_delivery_unavailable');
@@ -145,6 +161,10 @@ export class WorkbenchExtensions {
           for(let offset=0;offset<refs.length;offset+=4) await Promise.all(refs.slice(offset,offset+4).map(ref=>issues.assertReadable(ref.issueId)));
           current();
         };
+        const checkRequirements=async (refs:RequirementRef[])=>{
+          for(const ref of refs)await requirements.assertReadable(ref);
+          current();
+        };
         if(preview.newSession){
           if(request.action==='send'&&preview.state==='preview')await assertTopicModel(route,context,preview.newSession);
           current();
@@ -154,14 +174,14 @@ export class WorkbenchExtensions {
             : materials.send(request.id,preview.agentId,value=>createTopicSession(route,context,{...value,newSession:preview.newSession!},current,(session,messageId)=>{
               materials.recordSession(value.id,session,messageId);
               Object.assign(value,{session,messageId,targetAgentId:session.agentId,workspaceId:session.hostWorkspaceId});
-            }),checkIssues));
+            }),checkIssues,checkRequirements));
         }
         if(preview.session){
           await assertTopicSession(route,context,preview.session);
           current();
           return display(request.action==='receipt'
             ? materials.receipt(request.id,preview.session.agentId,value=>topicSessionReceipt(route,context,preview.session!,value.id))
-            : materials.send(request.id,preview.session.agentId,value=>deliverTopicSession(route,context,preview.session!,value,current),checkIssues));
+            : materials.send(request.id,preview.session.agentId,value=>deliverTopicSession(route,context,preview.session!,value,current),checkIssues,checkRequirements));
         }
         const target=(await topicTargets(route)).find(item=>item.workspaceId===preview.workspaceId);
         if(!target)throw Error('topic_target_unavailable');
@@ -171,7 +191,7 @@ export class WorkbenchExtensions {
         return display(materials.send(request.id,target.agentId,async value=>{
           await reserveTopicChatMedia(target.agentId, digest({agentId:target.agentId,requestId:'archive-topic:'+value.id})); current();
           return host.deliver({workspaceId:value.workspaceId,requestId:'archive-topic:'+value.id,text:value.dispatchText||value.text||'请查看图片。',attachments:value.references});
-        },checkIssues));
+        },checkIssues,checkRequirements));
       }
     }
   }

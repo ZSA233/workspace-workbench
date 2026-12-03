@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, TextInput } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import { materialCounts, materialLimitExceeded, type TopicBasket } from '../../topic-selection';
+import type { RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
 import type { IssueBasket } from '../../issue-selection';
 import { TOPIC_NOTE_LIMIT,
   type ArchiveMessage,type TopicMaterialPreview, type TopicModel, type TopicNewSession, type TopicTarget, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
@@ -18,16 +19,16 @@ import { topicTargetKey as targetKey, topicTargetMatches, topicTargetTitle } fro
 type TargetDirectory = { data?: TopicTarget[]; isLoading: boolean; isFetching: boolean; error: Error | null; refetch(): Promise<unknown> };
 const modelName = (target?: TopicTarget) => target?.provider ? [target.provider, target.model || '当前模型'].join(' · ') : '沿用会话模型';
 
-export function TopicSendDialog({ client, basket, issues, note, destination, newSession, targets, target, workspaceNames, currentAgentId,currentHostWorkspaceId, groupName,
+export function TopicSendDialog({ client, basket, issues, requirements = {}, note, destination, newSession, targets, target, workspaceNames, currentAgentId,currentHostWorkspaceId, groupName,
   busy, preview, error, preferencesReady,preferencesError,onRetryPreferences,materialSettings,materialDraft,onMaterialSettings,onEditText,onClose, onOpenSession, onNote, onDestination, onTarget, onModel, onConfirm }: {
-  client: TopicsClient; basket: TopicBasket; issues: IssueBasket; note: string; destination: 'existing' | 'new'; newSession?: TopicNewSession;
+  client: TopicsClient; basket: TopicBasket; issues: IssueBasket; requirements?: RequirementBasket; note: string; destination: 'existing' | 'new'; newSession?: TopicNewSession;
   targets: TargetDirectory; target?: TopicTarget; workspaceNames: Record<string, string>; currentAgentId?: string;currentHostWorkspaceId?:string;
   groupName(group: WatchedGroup): string; busy: boolean; preview?: TopicMaterialPreview; error: string; preferencesReady:boolean;preferencesError:boolean;onRetryPreferences():void;
   materialSettings:TopicMaterialSettings;materialDraft:ReturnType<typeof useTopicMaterialDraft>['draft'];onMaterialSettings(value:TopicMaterialSettings):void;onEditText(message:ArchiveMessage,text:string|undefined):void;
   onClose(): void; onOpenSession?(): void; onNote(value: string): void; onDestination(value: 'existing' | 'new'): void;
   onTarget(target: TopicTarget): void; onModel(model: TopicNewSession): void; onConfirm(): void;
 }) {
-  const c = useColors(), counts = materialCounts(basket, issues);
+  const c = useColors(), counts = materialCounts(basket, issues, requirements);
   const hasGroup=Object.values(basket).some(item=>item.topic.selectionKind==='group');
   const [picker, setPicker] = useState(false), [query, setQuery] = useState('');
   const matchingTargets = targets.data?.filter(item => topicTargetMatches(item, query, workspaceNames)) || [];
@@ -82,10 +83,11 @@ export function TopicSendDialog({ client, basket, issues, note, destination, new
       <View style={{ flexDirection: 'row',flexWrap:'wrap', alignItems: 'center', gap: 8 }}>
         <Label strong>所选材料</Label>{counts.topics ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
         {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
+        {counts.requirements ? <MediaCount icon="ClipboardList" count={counts.requirements} label="需求" /> : null}
         <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
-        <TopicMaterialActions {...{client,basket,issues,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
+        <TopicMaterialActions {...{client,basket,issues,requirements,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
       </View>
-      <TopicMaterialRows {...{client,basket,issues,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
+      <TopicMaterialRows {...{client,basket,issues,requirements,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
     </ScrollView>
     <TopicStatus id="topics-send-status" error={failure} state={state} onDetails={() => undefined} />
     {picker ? <Dialog title="目标会话" onClose={() => setPicker(false)} width={560} height={500}>

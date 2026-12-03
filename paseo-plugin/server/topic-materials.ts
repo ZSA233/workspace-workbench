@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TopicMaterialPreview, TopicSelection, ArchiveMessage, ArchiveAsset, ArchiveTopicDetail } from '../shared/extensions/project-communications/topics.ts';
 import { messageText, topicTitle, topicNoteSchema, type TopicTarget, type TopicNewSession } from '../shared/extensions/project-communications/topics.ts';
@@ -14,8 +14,11 @@ import { ArchiveIssues } from './archive-issues.ts';
 import { issueMaterialText, type IssueSelection, type IssueVersion } from '../shared/extensions/project-communications/issues.ts';
 import { canonicalArtifactMimeType, supportedArtifact } from '../shared/artifact-limits.ts';
 
+import { ArchiveRequirements } from './archive-requirements.ts';
+import { requirementMaterialText, requirementRef, requirementKey, type RequirementSelection, type RequirementRef, type SelectedRequirement } from '../shared/extensions/project-communications/requirements.ts';
+
 type StoredPreview = TopicMaterialPreview & { scope: string; agentId: string; references: ReviewArtifactReference[]; dispatchText?: string;
-  issueVersions?: IssueVersion[];
+  issueVersions?: IssueVersion[]; requirementMaterials?: SelectedRequirement[];
   session?: TopicSessionIdentity;content?:TopicContentOptions;sessionTitle?:string;videoMaterials?:TopicStoredVideo[]; originalTexts?: Array<{ topicId: string; messageId: string; version: string; text: string; displayText?: string;editedText?:string;sender?:ArchiveMessage['sender'];createdAt?:number; quote?: unknown }> };
 type DeliveryResult = { delivery: string; messageId?: string; session?: TopicSessionIdentity };
 const maxMaterialText = 120_000;
@@ -46,19 +49,20 @@ export class TopicMaterials {
     return value;
   }
   public(value: StoredPreview): TopicMaterialPreview {
-    const { scope, agentId, references, dispatchText, session, originalTexts, content, sessionTitle, videoMaterials, issueVersions, ...result } = value; return result;
+    const { scope, agentId, references, dispatchText, session, originalTexts, content, sessionTitle, videoMaterials, issueVersions, requirementMaterials, ...result } = value; return result;
   }
   async preview(archive: ArchiveTopics, workspaceId: string, agentId: string, selections: TopicSelection[], target?: TopicTarget,
-    options: {note?: string; newSession?: TopicNewSession; content?: TopicContentOptions; issueSelections?: IssueSelection[]} = {}) {
+    options: {note?: string; newSession?: TopicNewSession; content?: TopicContentOptions; issueSelections?: IssueSelection[]; requirementSelections?: RequirementSelection[]} = {}) {
     const note = topicNoteSchema.parse(options.note || '');
-    const issueSelections = options.issueSelections || [];
+    const issueSelections = options.issueSelections || [], requirementSelections = options.requirementSelections || [];
+    if (new Set(requirementSelections.map(requirementKey)).size !== requirementSelections.length) throw Error('duplicate_requirement_selection');
     if (new Set(selections.map(item => item.topicId)).size !== selections.length) throw Error('duplicate_topic_selection');
     if (new Set(issueSelections.map(item => item.issueId)).size !== issueSelections.length) throw Error('duplicate_issue_selection');
-    if (selections.length + issueSelections.length > 20 ||
-      selections.reduce((n, item) => n + item.messages.length, 0) + issueSelections.reduce((n, item) => n + Number(item.body) + item.comments.length, 0) > 100 ||
-      selections.reduce((n, item) => n + item.assets.length, 0) + issueSelections.reduce((n, item) => n + item.attachments.length, 0) > 20) throw Error('topic_material_limit');
+    if (selections.length + issueSelections.length + requirementSelections.length > 20 ||
+      selections.reduce((n, item) => n + item.messages.length, 0) + issueSelections.reduce((n, item) => n + Number(item.body) + item.comments.length, 0) + requirementSelections.reduce((n, item) => n + Number(item.body), 0) > 100 ||
+      selections.reduce((n, item) => n + item.assets.length, 0) + issueSelections.reduce((n, item) => n + item.attachments.length, 0) + requirementSelections.reduce((n, item) => n + item.assets.length, 0) > 20) throw Error('topic_material_limit');
     if(selections.reduce((sum,item)=>sum+item.messages.reduce((count,message)=>count+(message.editedText?.length||0),0),0)>maxMaterialText)throw Error('topic_material_text_limit');
-    if (!issueSelections.length && !selections.some(item => item.messages.length || item.assets.length || item.includeAnalysis)) throw Error('topic_material_empty');
+    if (!requirementSelections.length && !issueSelections.length && !selections.some(item => item.messages.length || item.assets.length || item.includeAnalysis)) throw Error('topic_material_empty');
     const value: StoredPreview = { id: randomUUID(), workspaceId, agentId, scope: this.scope, state: 'preview', createdAt: Date.now(), readConfirmed: false, text: '', topics: [], assets: [], references: [], originalTexts: [],
       ...(target?.id ? { targetId: target.id } : {}),
       ...(agentId ? { targetAgentId: agentId } : {}),
@@ -175,6 +179,21 @@ export class TopicMaterials {
       (value.issues ||= []).push({ id: issue.id, title: issue.title, number: issue.number, version: issue.version,
         messageCount: Number(selection.body) + selection.comments.length, assetCount: attachments.length });
     }
+    const requirements = new ArchiveRequirements(archive.connection, this.root, this.scope);
+    for (const selection of requirementSelections) {
+      const requirement = requirements.saved(selection);
+      await requirements.assertReadable(selection);
+      const selected = { requirement, selection };
+      sections.push(requirementMaterialText(selected));
+      for (const asset of requirement.assets.filter(asset => selection.assets.includes(asset.id))) {
+        // capture() already pinned the selected originals. No live replacement.
+        await freezeAsset(JSON.stringify(['requirement', this.scope, requirement.materialId, asset.id]), asset,
+          async () => requirements.copies.original(requirement.materialId, asset));
+      }
+      (value.requirementMaterials ||= []).push(selected);
+      (value.requirements ||= []).push({ ref: requirementRef(requirement), title: requirement.title || (selection.body ? requirement.description.slice(0,80) : '') || '未命名需求',
+        materialId: requirement.materialId, messageCount: Number(selection.body), assetCount: selection.assets.length });
+    }
     if (bytes + videoFrameBytes > 24 * 1024 * 1024) {
       const frames = new Set(value.videoMaterials?.flatMap(video => video.frames.map(frame => frame.assetId)));
       value.references = value.references.filter(reference => !frames.has(reference.assetId!));
@@ -194,7 +213,7 @@ export class TopicMaterials {
         video.frames.length ? '视频 '+(index+1)+'：'+video.name+'（'+videoTime(video.duration)+'）。已附原视频和 '+video.frames.length+' 张时间点画面：'+video.frames.map(frame=>'附图 '+imageOrder.get(frame.assetId)+' = '+videoTime(frame.time)).join('、')+'。画面不含音频转写。'
           : '视频 '+(index+1)+' '+video.name+'。已附原视频文件，可直接读取。').join('\n');
     }
-    value.sessionTitle=(rendered.noteText.split('\n').find(line=>line.trim())||rendered.rows.find(row=>row.text.trim())?.text.split('\n').find(line=>line.trim())||value.issues?.[0]?.title)?.slice(0,80);
+    value.sessionTitle=(rendered.noteText.split('\n').find(line=>line.trim())||rendered.rows.find(row=>row.text.trim())?.text.split('\n').find(line=>line.trim())||value.issues?.[0]?.title||value.requirements?.[0]?.title)?.slice(0,80);
     if(!value.text.trim()&&!value.references.length)throw Error('topic_material_empty');
     if (value.text.length > maxMaterialText || value.originalTexts!.reduce((length, item) => length + item.text.length, 0) > maxMaterialText) throw Error('topic_material_text_limit');
     if (value.text.length > 32768 && target?.kind !== 'session' && !options.newSession) {
@@ -205,7 +224,25 @@ export class TopicMaterials {
       value.dispatchText = instruction + '完整原文见随附文档「话题原始材料.md」。';
     }
     this.write(value);
+    for (const item of value.requirements || []) {
+      const folder = join(this.root, 'extensions', 'requirement-history', hash(this.scope + ':' + requirementKey(item.ref)));
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeFileSync(join(folder, String(value.createdAt) + '-' + value.id), value.id, { mode: 0o600, flag: 'wx' });
+    }
     return this.public(value);
+  }
+  history(ref: RequirementRef, cursor?: string) {
+    const folder = join(this.root, 'extensions', 'requirement-history', hash(this.scope + ':' + requirementKey(ref)));
+    let files: string[];
+    try { files = readdirSync(folder).sort().reverse(); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { items: [] }; throw e; }
+    const start = cursor ? files.indexOf(cursor) + 1 : 0;
+    if (cursor && start === 0) throw Error('requirement_history_cursor_invalid');
+    const page = files.slice(start, start + 20);
+    return { items: page.flatMap(file => {
+      const value = this.read(readFileSync(join(folder, file), 'utf8'));
+      const selected = value.requirementMaterials?.find(item => requirementKey(item.selection) === requirementKey(ref));
+      return value.state === 'preview' || !selected ? [] : [{ preview: this.public(value), selected }];
+    }), ...(start + page.length < files.length ? { next: page.at(-1) } : {}) };
   }
   private adoptSession(value: StoredPreview, result: DeliveryResult) {
     if (result.session) { value.session = result.session; value.targetAgentId = result.session.agentId; value.workspaceId = result.session.hostWorkspaceId; }
@@ -216,7 +253,7 @@ export class TopicMaterials {
     if (value.session && JSON.stringify(value.session) !== JSON.stringify(session)) throw Error('topic_target_changed');
     this.adoptSession(value,{delivery:value.state,session}); value.messageId=messageId; this.write(value);
   }
-  async send(id: string, agentId: string, deliver: (value: StoredPreview) => Promise<DeliveryResult>, checkIssues?: (refs: IssueVersion[]) => Promise<void>) {
+  async send(id: string, agentId: string, deliver: (value: StoredPreview) => Promise<DeliveryResult>, checkIssues?: (refs: IssueVersion[]) => Promise<void>, checkRequirements?: (refs: RequirementRef[]) => Promise<void>) {
     let value = this.read(id);
     if (value.agentId !== agentId) throw Error('topic_target_changed');
     if (value.state !== 'preview') return this.public(value);
@@ -230,6 +267,12 @@ export class TopicMaterials {
         if (latest.state !== 'preview') return this.public(latest);
         throw error;
       }
+      value = this.read(id);
+      if (value.state !== 'preview') return this.public(value);
+    }
+    if (value.requirements?.length) {
+      if (!checkRequirements) throw Error('requirement_material_unavailable');
+      await checkRequirements(value.requirements.map(item => item.ref));
       value = this.read(id);
       if (value.state !== 'preview') return this.public(value);
     }

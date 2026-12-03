@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, useToast } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import type { ArchiveAsset, ArchiveMessage } from '../../../shared/extensions/project-communications/topics';
+import type { RequirementDetail } from '../../../shared/extensions/project-communications/requirements';
+import { requirementRef } from '../../../shared/extensions/project-communications/requirements';
 import type { IssueSummary } from '../../../shared/extensions/project-communications/issues';
 import { assetIsImage, assetIsVideo, assetIsMessageAttachment, messageText, senderName, topicTime, recordAttention, type RecordAttention } from '../../../shared/extensions/project-communications/topics';
 import { Button, Dialog, Label, tint, useColors, useTouch } from './ui';
@@ -47,14 +49,14 @@ export function Check({ checked, onPress, label, disabled = false, id }: { check
 }
 
 export function TopicRecord({ id, selectId, expandId, detailId, title, metadata, updatedAt, status, selected, expanded,
-  disabled, loading, onSelect, onExpand, onReload, reloadLabel, extra, warning, recordLabel, children }: {
+  disabled, loading, attentionOverride, onSelect, onExpand, onReload, reloadLabel, extra, warning, recordLabel, children }: {
   id: string; selectId: string; expandId: string; detailId: string; title: string; metadata: string; updatedAt: number;
   status: string; selected: boolean; expanded: boolean;
-  disabled: boolean; loading?: boolean; onSelect(): void; onExpand(): void; onReload?(): void; reloadLabel?:string;
+  attentionOverride?: RecordAttention; disabled: boolean; loading?: boolean; onSelect(): void; onExpand(): void; onReload?(): void; reloadLabel?:string;
   extra?: ReactNode; warning?: string; recordLabel: string; children: ReactNode;
 }) {
-  const c = useColors(), changed = Boolean(onReload), updated = topicTime(updatedAt);
-  const attention = recordAttention(status), settled = attention === 'settled';
+  const c = useColors(), changed = Boolean(onReload), updated = updatedAt > 0 ? topicTime(updatedAt) : '';
+  const attention = attentionOverride || recordAttention(status), settled = attention === 'settled';
   return <View testID={id} style={{ borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 4, gap: 5, alignItems: 'center', backgroundColor: selected ? tint(c.accent, '18') : undefined }}>
       <Check id={selectId} checked={selected} disabled={disabled || loading} label={'选择' + recordLabel + ' ' + title} onPress={onSelect} />
@@ -107,6 +109,19 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
 }
 export function topicError(error: string) {
   const messages: Record<string, string> = {
+    requirement_status_readback_unavailable: '原操作已确认，但当前原表未能读回；请核对来源或权限',
+    requirement_source_changed: '需求表、账号或配置已变化，请重新选择需求表或材料',
+    requirement_copy_invalid: '需求材料副本与来源不符，请重新选材',
+    requirement_material_unavailable: '需求原文未完整读取，请核对档案服务字段配置',
+    requirement_update_not_dispatched: '未提交，请在本次结果核对后手动选择是否更新',
+    requirement_status_changed: '原操作已确认，原表当前状态与本次不同，请核对原记录',
+    capability_account_revoked: '钉钉账号授权不可用，请在档案服务核对授权',
+    capability_mapping_unavailable: '需求字段配置已失效，请在档案服务选择当前说明和状态字段',
+    capability_binding_disabled: '需求表配置已停用', capability_binding_missing: '需求表配置已不存在',
+    capability_record_missing: '需求记录已不可读取', capability_receipt_pending: '原操作结果待核对，请勿重复提交',
+    capability_revision_conflict: '需求表配置有更新，请刷新并重新选择',
+    capability_pagination_invalid: '服务分页结果无效，请刷新后重试',
+    service_http_403: '没有读取权限，请检查档案服务授权',
     topic_material_reference_invalid:'所选材料副本不可读取，请重新打开该材料',
     topic_material_copy_missing:'所选附件副本缺失，请重新加载该附件',
     topic_asset_version_changed: '原件有更新，请重新选材', topic_asset_not_ready: '附件尚未就绪',
@@ -145,17 +160,20 @@ export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: {
     <Text numberOfLines={1} style={{ flex: 1, color: error ? c.statusWarning : c.foregroundMuted, fontSize: 10 }}>{error ? topicError(error) : state || ''}</Text>
   </Pressable>;
 }
-type TopicAssetSource = { topicId: string; message: ArchiveMessage; contextOf?: string; issue?: undefined }
-  | { issue: Pick<IssueSummary, 'id' | 'version'>; topicId?: undefined; message?: undefined; contextOf?: undefined };
-export function TopicAsset({ client, topicId, message, issue, asset, contextOf, checked, onToggle, disabled, small = false, removable = false, tileWidth = 132 }: TopicAssetSource & {
+type TopicAssetSource = { topicId: string; message: ArchiveMessage; contextOf?: string; issue?: undefined; requirement?: undefined }
+  | { issue: Pick<IssueSummary, 'id' | 'version'>; topicId?: undefined; message?: undefined; contextOf?: undefined; requirement?: undefined }
+  | { requirement: RequirementDetail; issue?: undefined; topicId?: undefined; message?: undefined; contextOf?: undefined };
+export function TopicAsset({ client, topicId, message, issue, requirement, asset, contextOf, checked, onToggle, disabled, small = false, removable = false, tileWidth = 132 }: TopicAssetSource & {
   client: TopicsClient; asset: ArchiveAsset; checked: boolean; onToggle: () => void; disabled?: boolean; small?: boolean; removable?: boolean; tileWidth?: number;
 }) {
   const c = useColors(), [open, setOpen] = useState(false), [imageFailed, setImageFailed] = useState(false), image = assetIsImage(asset), video = assetIsVideo(asset);
   const canSelect = selectableArchiveArtifact(asset.mimeType || '', asset.size);
   const ready = client.active && asset.state === 'ready' && canSelect;
   const materialId=asset.materialId||message?.materialId;
-  const source = issue ? [issue.id, issue.version] : [topicId, message.id, materialId || message.version];
-  const read = <T,>(part: 'original' | 'video-preview') => issue
+  const source = requirement ? [requirement.materialId] : issue ? [issue.id, issue.version] : [topicId, message.id, materialId || message.version];
+  const read = <T,>(part: 'original' | 'video-preview') => requirement
+    ? client.call<T>({ action: 'requirements.asset', ...requirementRef(requirement), materialId: requirement.materialId, body: false, assets: [], assetId: asset.id })
+    : issue
     ? client.call<T>({ action: 'issues.asset', issueId: issue.id, version: issue.version, attachmentId: asset.id, part })
     : client.call<T>({ action: 'asset', topicId, messageId: message.id, assetId: asset.id, ...(materialId?{materialId}:{}), contextOf, part });
   const frames = useQuery({

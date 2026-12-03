@@ -3,18 +3,19 @@ import { Text, View } from 'react-native';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import { materialCounts, materialLimitExceeded, changeAsset, changeMessage, selectedAssets, type TopicBasket } from '../../topic-selection';
+import { requirementKey, requirementTitle, type RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
 import type { IssueBasket } from '../../issue-selection';
 import type { TopicMaterialPreview } from '../../../shared/extensions/project-communications/topics';
 import { messageText, senderName, topicTitle } from '../../../shared/extensions/project-communications/topics';
 import { Button, useColors } from './ui';
 import { MediaCount, TopicAsset, TopicIcon, topicTypography } from './topic-ui';
 
-export function TopicMaterialBasket({ client, basket, issues, edit, busy, narrow, preview, hasNote, onSend, onOpenSession,onEdit,onClear,onRemoveIssue }: {
-  client: TopicsClient; basket: TopicBasket; issues: IssueBasket; edit(change: (current: TopicBasket) => TopicBasket): void;
+export function TopicMaterialBasket({ client, basket, issues, requirements = {}, edit, busy, narrow, preview, hasNote, onSend, onOpenSession,onEdit,onClear,onRemoveIssue,onRemoveRequirement }: {
+  client: TopicsClient; basket: TopicBasket; issues: IssueBasket; requirements?: RequirementBasket; onRemoveRequirement?(key: string): void; edit(change: (current: TopicBasket) => TopicBasket): void;
   busy: boolean; narrow: boolean; preview?: TopicMaterialPreview; hasNote: boolean;
   onSend(): void; onOpenSession?(): void;onEdit():void; onClear(): void; onRemoveIssue(id: string): void;
 }) {
-  const c = useColors(), counts = materialCounts(basket, issues), [collapsed, setCollapsed] = useState(false);
+  const c = useColors(), counts = materialCounts(basket, issues, requirements), [collapsed, setCollapsed] = useState(false);
   const hasGroup=Object.values(basket).some(item=>item.topic.selectionKind==='group');
   const overLimit = materialLimitExceeded(counts);
   const uncertain = preview?.state === 'sending' || preview?.state === 'uncertain';
@@ -24,6 +25,7 @@ export function TopicMaterialBasket({ client, basket, issues, edit, busy, narrow
       <Text style={[topicTypography.title, { color: c.foreground }]}>已选</Text>
       {counts.topics || !counts.issues ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
       {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
+      {counts.requirements ? <MediaCount icon="ClipboardList" count={counts.requirements} label="需求" /> : null}
       <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
       <View style={{ flex: 1 }} /><TopicIcon icon={collapsed ? 'ChevronUp' : 'ChevronDown'} label={collapsed ? '展开材料' : '收起材料'} disabled={!counts.records} onPress={() => setCollapsed(value => !value)} />
       <TopicIcon icon="X" label="清空材料" disabled={locked || !counts.records} onPress={onClear} />
@@ -53,6 +55,10 @@ export function TopicMaterialBasket({ client, basket, issues, edit, busy, narrow
               onToggle={() => edit(current => changeAsset(current, selected.topic, message, asset, selected.contexts[message.id]))} />)}
           </ScrollView>
         </View>
+      </View>)}
+      {Object.values(requirements).map(({requirement,selection}) => <View key={requirementKey(selection)} style={{paddingVertical:7,gap:7,flexDirection:'row',alignItems:'center',borderTopWidth:1,borderColor:c.border}}>
+        <Icon name="ClipboardList" size={13} color={c.accent}/><View style={{flex:1,minWidth:0}}><Text numberOfLines={2} style={[topicTypography.title,{color:c.foreground}]}>{requirementTitle(requirement)}</Text><Text style={[topicTypography.metadata,{color:c.foregroundMuted}]}>{requirement.source.name+' · '+requirement.id}</Text></View>
+        <MediaCount icon="Paperclip" count={selection.assets.length} label="附件"/><TopicIcon icon="X" compact label={'移除需求 '+requirementTitle(requirement)} disabled={locked} onPress={()=>onRemoveRequirement?.(requirementKey(selection))}/>
       </View>)}
       {Object.values(issues).map(({issue,selection}) => <View key={issue.id} testID={'tapd-basket-'+issue.id}
         style={{ paddingVertical: 7, gap: 7, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: c.border }}>

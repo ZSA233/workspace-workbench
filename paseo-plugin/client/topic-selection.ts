@@ -2,6 +2,7 @@ import type { ArchiveAsset, ArchiveMessage, ArchiveTopicDetail, SelectedTopic, T
 import {assetIsMessageAttachment} from '../shared/extensions/project-communications/topics.ts';
 import { selectableArchiveArtifact } from '../shared/artifact-limits.ts';
 import {topicMessageKey,type TopicContentEntry} from '../shared/extensions/project-communications/topic-content.ts';
+import type { RequirementBasket } from '../shared/extensions/project-communications/requirements.ts';
 import type { IssueBasket } from './issue-selection';
 export type TopicBasket = Record<string, SelectedTopic>;
 export function selectTopic(basket: TopicBasket, topic: ArchiveTopicDetail): TopicBasket {
@@ -51,11 +52,11 @@ export function basketCounts(basket: TopicBasket) {
     assets: new Set(items.flatMap(item => item.assetIds)).size };
 }
 
-export function materialCounts(basket: TopicBasket, issues: IssueBasket) {
-  const topics = basketCounts(basket), selected = Object.values(issues);
-  return { topics: topics.topics, issues: selected.length, records: topics.topics + selected.length,
-    messages: topics.messages + selected.reduce((count, item) => count + Number(item.selection.body) + item.selection.comments.length, 0),
-    assets: topics.assets + selected.reduce((count, item) => count + item.selection.attachments.length, 0) };
+export function materialCounts(basket: TopicBasket, issues: IssueBasket, requirements: RequirementBasket = {}) {
+  const topics = basketCounts(basket), selected = Object.values(issues), requested = Object.values(requirements);
+  return { topics: topics.topics, issues: selected.length, requirements: requested.length, records: topics.topics + selected.length + requested.length,
+    messages: topics.messages + selected.reduce((count, item) => count + Number(item.selection.body) + item.selection.comments.length, 0) + requested.filter(item => item.selection.body).length,
+    assets: topics.assets + selected.reduce((count, item) => count + item.selection.attachments.length, 0) + requested.reduce((count, item) => count + item.selection.assets.length, 0) };
 }
 
 export function materialLimitExceeded(counts: ReturnType<typeof materialCounts>) {

@@ -76,3 +76,5 @@ Communication-Service 0.2.132 已提供缺陷接口。Workbench 后端沿用项�
 
 - Communication-Service 在隔离测试租户验证授权、重新授权、项目同步及评论和原件的实际可读范围。
 - Workbench 用协议夹具和隔离 Paseo 宿主验证页签、窄屏、搜索、跨来源选材、版本变动、撤权，以及已有和新建会话的手动发送。
+
+需求来源沿用同一材料篮和投递入口，独立保留原表业务状态，参见 [钉钉需求来源](dingtalk-requirements.md)。

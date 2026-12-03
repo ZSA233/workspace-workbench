@@ -19,7 +19,7 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
   const scopeKey = projectConfig + ':' + revision + ':material-copies-v1', current = useRef(scopeKey); current.current = scopeKey;
   const call = useCallback(async <T = unknown,>(request: TopicAction): Promise<T> => {
     const captured = scopeKey;
-    const issues = request.action.startsWith('issues.');
+    const issues = request.action.startsWith('issues.') || request.action.startsWith('requirements.');
     try {
       const endpoint = ['targets', 'models', 'preview', 'send', 'receipt'].includes(request.action) ? deliveryRpc : rpc;
       const result = await endpoint({ projectConfig, extensionId: 'project-communications', connectionRevision: revision, request });

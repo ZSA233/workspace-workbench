@@ -1,5 +1,5 @@
 import type { PaseoApi } from "@getpaseo/client";
-import { readState, writeState } from "./orchestration-state.ts";
+import { readState, writeState } from "./session-state.ts";
 
 export type AgentIdentity = { agentId: string; cwd: string; revoked?: boolean; workspaceId?: string };
 
@@ -8,7 +8,7 @@ export type AgentIdentity = { agentId: string; cwd: string; revoked?: boolean; w
 // revoked bit is only a hint for deciding whether the old token may be revived.
 export async function liveAgentIdentity(token: string, paseo: PaseoApi): Promise<AgentIdentity | null> {
   const identity = readState<AgentIdentity>(`context:${token}`);
-  if (!identity?.agentId || !identity.cwd) return null;
+  if (!identity?.agentId || !identity.cwd || identity.workspaceId) return null;
   if (identity.revoked) {
     const session = readState<{ token: string }>(`session:${identity.agentId}`);
     if (session?.token !== token) return null;

@@ -249,7 +249,7 @@ test('Go discovery preserves version/platform roots, separates module caches and
   } finally { await f.close(); }
 });
 
-test('known preparation and execution users prevent cleaning, independent of backend health', async () => {
+test('preparation prevents cleaning while retired task files do not, independent of backend health', async () => {
   const f = await fixture();
   try {
     const resource = (await scan(f.manager)).resources[0];
@@ -257,11 +257,11 @@ test('known preparation and execution users prevent cleaning, independent of bac
     await assertCacheIdle(resource, f.config);
     await mkdir(f.config.stateRoot, { recursive: true });
     await writeFile(join(f.config.stateRoot, 'agent-bindings.json'), JSON.stringify({bindings:[{workspaceId:'main',status:'running'}]}));
-    await assert.rejects(assertCacheIdle(resource, f.config), /execution/);
+    await assertCacheIdle(resource, f.config);
     await writeFile(join(f.config.stateRoot, 'agent-bindings.json'), JSON.stringify({bindings:[{workspaceId:'main',status:'idle'}]}));
     await mkdir(join(f.config.stateRoot, 'prepare-operations'), { recursive: true });
     await writeFile(join(f.config.stateRoot, 'prepare-operations', 'test.json'), JSON.stringify({workspaceId:'main',state:'queued'}));
-    await assert.rejects(assertCacheIdle(resource, f.config), /Preparation/);
+    await assert.rejects(assertCacheIdle(resource, f.config), /preparation/i);
   } finally { await f.close(); }
 });
 

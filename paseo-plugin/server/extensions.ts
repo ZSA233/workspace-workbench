@@ -7,10 +7,10 @@ import { builtinExtensionRegistry } from './backend/extensions/registry.ts';
 import { serviceConnectionSchema, type ServiceConnection, type ServiceConnectionStatus, type ExtensionState } from '../shared/extensions.ts';
 import type { CommunicationsAction, Delivery } from '../shared/extensions/project-communications/shared.ts';
 import { resolveProject, withProject, type ProjectRoute } from './projects.ts';
-import { handleSessionOperation } from './session-tools.ts';
-import { allAgentBindings } from './agent-store.ts';
+import { legacyMaterialReceipt } from './legacy-material-delivery.ts';
+import { allAgentBindings } from './legacy-session-links.ts';
 import { createExtensionHost } from './extension-host.ts';
-import type { AgentContext } from './agent-provider.ts';
+import type { AgentContext } from './session-context.ts';
 import { CommunicationsConnection, defaultServiceConnection, localServiceToken } from './communications-connection.ts';
 import { ArchiveTopics } from './archive-topics.ts';
 import { ArchiveRequirements } from './archive-requirements.ts';
@@ -28,7 +28,7 @@ import { appendTopicImages } from './topic-chat-media.ts';
 import { topicSessionPreferences } from './topic-session-preferences.ts';
 import type { TopicAction, TopicMaterialPreview } from '../shared/extensions/project-communications/topics.ts';
 import { reserveTopicChatMedia } from './backend/chat-media.ts';
-import { digest } from './orchestration-state.ts';
+import { digest } from './session-state.ts';
 import type { IssueVersion } from '../shared/extensions/project-communications/issues.ts';
 
 type ProjectConnection={revision:number;config:ServiceConnection;materialsRevision?:number};
@@ -185,8 +185,8 @@ export class WorkbenchExtensions {
         }
         const target=(await topicTargets(route)).find(item=>item.workspaceId===preview.workspaceId);
         if(!target)throw Error('topic_target_unavailable');
-        if(request.action==='receipt')return display(materials.receipt(request.id,target.agentId,value=>withProject({projectConfig},()=>handleSessionOperation({projectConfig,workspaceId:value.workspaceId,action:'receipt',requestId:'archive-topic:'+value.id,attachments:[],behavior:'steer',limit:20,timeoutMs:0},context)) as Promise<{delivery:string;messageId?:string}>));
-        const host=createExtensionHost(route,context);
+        if(request.action==='receipt')return display(materials.receipt(request.id,target.agentId,value=>withProject({projectConfig},()=>legacyMaterialReceipt({workspaceId:value.workspaceId,requestId:'archive-topic:'+value.id},context)) as Promise<{delivery:string;messageId?:string}>));
+        const host=createExtensionHost(route,context,current);
         if(this.closed||this.connectionSettings(route,id).revision!==revision||!this.settings(route).enabled[id])throw Error('project_connection_changed');
         return display(materials.send(request.id,target.agentId,async value=>{
           await reserveTopicChatMedia(target.agentId, digest({agentId:target.agentId,requestId:'archive-topic:'+value.id})); current();
@@ -201,13 +201,14 @@ export class WorkbenchExtensions {
     if(request.action==='delivery.send'||request.action==='delivery.status'){
       if(!context)throw Error('extension_host_delivery_unavailable');const status=await client.action({action:'delivery.status',id:request.id}) as Delivery;
       if(request.action==='delivery.status'&&['uncertain','sending'].includes(status.state)){
-        const receipt:any=await withProject({projectConfig},()=>handleSessionOperation({projectConfig,workspaceId:status.workspaceId,action:'receipt',requestId:'communications:'+status.id,attachments:[],behavior:'steer',limit:20,timeoutMs:0},context));
+        const receipt:any=await withProject({projectConfig},()=>legacyMaterialReceipt({workspaceId:status.workspaceId,requestId:'communications:'+status.id},context));
         return receipt.delivery==='accepted'?client.delivery(status.id,'finish',receipt):status;
       }
       if(request.action==='delivery.status')return status;
       const claim=await client.delivery(request.id,'claim');if(!claim.claimed)return claim.delivery;
       try{
-        const host=createExtensionHost(route,context);
+        const revision=this.connectionSettings(route,id).revision;
+        const host=createExtensionHost(route,context,()=>{if(this.closed||this.connectionSettings(route,id).revision!==revision||!this.settings(route).enabled[id])throw Error('project_connection_changed');});
         const references=await host.registerMaterials(claim.attachments.map((item:{id:string;title:string;mimeType:string;base64:string})=>({...item,id:item.id+'-'+createHash('sha256').update(item.base64).digest('hex').slice(0,16),bytes:Buffer.from(item.base64,'base64')})));
         const receipt=await host.deliver({workspaceId:claim.delivery.workspaceId,requestId:'communications:'+request.id,text:claim.delivery.text,attachments:references});
         return client.delivery(request.id,'finish',receipt);

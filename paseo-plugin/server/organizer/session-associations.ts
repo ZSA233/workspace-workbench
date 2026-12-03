@@ -1,6 +1,6 @@
 import type {PaseoAgent} from '@getpaseo/client';
 import type {OrganizerTarget,SessionAssociations} from '../../shared/organizer.ts';
-import type {AgentBinding} from '../agent-store.ts';
+import type {AgentBinding} from '../legacy-session-links.ts';
 import {organizerHash,type OrganizerLedger} from './storage.ts';
 import {readWorkspaceUsage,type WorkspaceUsage} from '../../shared/workspace-usage.ts';
 

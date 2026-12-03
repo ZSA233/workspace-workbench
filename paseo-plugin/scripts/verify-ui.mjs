@@ -10,13 +10,13 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { backendRequest } from '../server/backend-supervisor.ts';
-import { openGlobalWorkbench } from './ui-project-selection.mjs';
+import { openGlobalWorkbench,openIsolatedWorkbench } from './ui-project-selection.mjs';
 const exec = promisify(execFile);
 const plugin = resolve(import.meta.dirname, '..'), root = resolve(plugin, '..');
 const output = resolve(process.env.WORKBENCH_VERIFY_OUTPUT || join(root, '.local/verification/ui'));
 mkdirSync(output, { recursive: true });
 const child = spawn(process.execPath, [join(plugin, 'scripts/verify-live.mjs')], {
-  cwd: root, env: { ...process.env, ...(process.env.WORKBENCH_UI_RECOVERY_ONLY ? { WORKBENCH_LIVE_RECOVERY: '1' } : {}), WORKBENCH_LIVE_UI: '1', WORKBENCH_VERIFY_OUTPUT: output }, stdio: ['ignore','pipe','pipe'],
+  cwd: root, env: { ...process.env, WORKBENCH_LIVE_UI: '1', WORKBENCH_VERIFY_OUTPUT: output }, stdio: ['ignore','pipe','pipe'],
 });
 let logs = '', ui, browser, observerClient;
 const exited = new Promise(resolveExit => child.once('exit', code => resolveExit(code)));
@@ -33,15 +33,6 @@ const report = { kind: 'actual-paseo-headless-ui', checks: [], screenshots: [], 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 try {
   ui = await ready;
-  if (process.env.WORKBENCH_UI_RECOVERY_ONLY) {
-    const result = await exec(process.execPath, [join(plugin, 'scripts/verify-recovery-ui.mjs')], {
-      cwd: root, env: { ...process.env, WORKBENCH_RECOVERY_UI_URL: ui.url, WORKBENCH_RECOVERY_UI_PROJECT: ui.project, WORKBENCH_VERIFY_OUTPUT: output },
-      timeout: 180_000, maxBuffer: 1024 * 1024,
-    });
-    const proof = JSON.parse(result.stdout);
-    assert.equal(proof.ok, true);
-    Object.assign(report, proof);
-  } else {
   observerClient = new DaemonClient({ url: `ws://${new URL(ui.url).host}/ws`, clientId: 'workbench-ui-observation-proof', clientType: 'mcp', reconnect: { enabled: false }, webSocketFactory: (url, options) => new WebSocket(url, options?.protocols, { headers: options?.headers }) });
   await observerClient.connect();
   browser = await chromium.launch({ headless: true });
@@ -69,30 +60,25 @@ try {
   const health = async () => { const response = await backendRequest(join(ui.project,'s.sock'), 'observer.health'); assert.ok(response?.ok); return response.result; };
   const panel = async () => {
     await openGlobalWorkbench(page, 'a');
-    await page.getByText('Repositories',{exact:true}).filter({ visible: true }).first().waitFor({timeout:15_000});
+    await page.getByText('Repositories',{exact:true}).filter({ visible: true }).filter({visible:true}).first().waitFor({timeout:15_000});
   };
-  await page.goto(ui.url);
-  await page.getByText('Add project',{exact:true}).first().click();
-  await page.getByText('Search for directory',{exact:true}).click();
-  await page.getByPlaceholder('Search directories or enter a path...').fill(ui.project);
-  await page.getByText('Open this path',{exact:true}).click();
-  await openGlobalWorkbench(page, 'a');
-  await page.getByText('Repositories',{exact:true}).filter({ visible: true }).first().waitFor();
+  await openIsolatedWorkbench(page,ui.url,'a');
+  await page.getByText('Repositories',{exact:true}).filter({ visible: true }).filter({visible:true}).first().waitFor();
   report.checks.push('the global entry explicitly selected the registered fixture project');
   await page.getByText('No file changes in this scope.',{exact:true}).waitFor();
   assert.equal(await page.getByText('Not loaded',{exact:true}).count(),0);
   if (!process.env.WORKBENCH_UI_PERFORMANCE_ONLY) {
-  await page.getByText('one',{exact:true}).first().click();
+  await page.getByText('one',{exact:true}).filter({visible:true}).first().click();
   await page.getByText(/current ref:/i).waitFor();
   report.checks.push('clicking a repository row opened the compact reference details drawer');
   await screenshot('01-clean-workbench.png');
   report.checks.push('real plugin panel loaded from the isolated host; clean repository rows had no misleading Not loaded label');
-  await page.getByText('Main workspace',{exact:true}).first().click();
+  await page.getByText('Main workspace',{exact:true}).filter({visible:true}).first().click();
   await screenshot('01-orphan-candidate.png');
   await page.getByRole('button',{name:'Unclaimed legacy'}).click();
   await page.getByText('Adopt existing workspace',{exact:true}).waitFor();
   await page.getByText(/Source repository identified through Git worktrees/).waitFor();
-  await page.getByText('Create branch',{exact:true}).first().click();
+  await page.getByText('Create branch',{exact:true}).filter({visible:true}).first().click();
   await screenshot('01-orphan-adoption-preview.png');
   await page.getByText('Confirm adoption',{exact:true}).click();
   await page.getByText('Adopt existing workspace',{exact:true}).waitFor({state:'detached'});
@@ -102,24 +88,24 @@ try {
   assert.equal(adopted.result.repositories.length,3);
   assert.equal(adopted.result.repositories.filter(repo=>repo.branch).length,1);
   assert.ok(adopted.result.repositories.some(repo=>repo.repoPath==='extra'));
-  await page.getByText('Repositories',{exact:true}).filter({ visible: true }).first().waitFor({timeout:20000});
-  await page.getByText('extra',{exact:true}).filter({visible:true}).first().click();
+  await page.getByText('Repositories',{exact:true}).filter({ visible: true }).filter({visible:true}).first().waitFor({timeout:20000});
+  await page.getByText('extra',{exact:true}).filter({visible:true}).filter({visible:true}).first().click();
   await page.getByText(/Current ref: recovered\/legacy\/extra/i).waitFor({timeout:20000});
   await page.getByText('No file changes in this scope.',{exact:true}).waitFor({timeout:20000});
-  await page.getByText(/Reached the start of history/).first().waitFor({timeout:20000});
+  await page.getByText(/Reached the start of history/).filter({visible:true}).first().waitFor({timeout:20000});
   await screenshot('01-orphan-adopted.png');
-  await page.getByText('legacy',{exact:true}).first().click();
+  await page.getByText('legacy',{exact:true}).filter({visible:true}).first().click();
   await page.getByText('Main workspace',{exact:true}).last().click();
   report.checks.push('real UI discovered an orphan worktree, previewed it, adopted it with one optional branch, and switched to the managed workspace');
-  await page.getByText('Main workspace',{exact:true}).first().click();
+  await page.getByText('Main workspace',{exact:true}).filter({visible:true}).first().click();
   const workspaceSearch = page.getByPlaceholder('Search workspaces…');
   await workspaceSearch.waitFor();
   await workspaceSearch.fill('legacy');
-  await page.getByText('legacy',{exact:true}).first().waitFor();
+  await page.getByText('legacy',{exact:true}).filter({visible:true}).first().waitFor();
   await workspaceSearch.fill('no-workspace-match-verify');
   await page.getByText('No matching workspaces',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Clear search'}).click();
-  await page.getByText(/Commit (?:now|\d)/).first().waitFor({timeout:15_000});
+  await page.getByText(/Commit (?:now|\d)/).filter({visible:true}).first().waitFor({timeout:15_000});
   await page.getByRole('button',{name:'Open Workbench layout menu'}).click();
   await page.getByText('Created:',{exact:false}).waitFor();
   await page.getByText('Record updated:',{exact:false}).waitFor();
@@ -127,17 +113,17 @@ try {
   await page.keyboard.press('Escape');
   report.checks.push('workspace dropdown search filtered names; open-triggered Git metadata populated compact commit ages and exact timestamps appeared in the menu');
   // Warm both repository caches before measuring repeated selection.
-  await page.getByText('two',{exact:true}).first().click();
+  await page.getByText('two',{exact:true}).filter({visible:true}).first().click();
   await page.getByText('No file changes in this scope.',{exact:true}).waitFor();
   await sleep(1500);
-  await page.getByText('one',{exact:true}).first().click();
+  await page.getByText('one',{exact:true}).filter({visible:true}).first().click();
   await sleep(1500);
   const switchBefore = await health();
   rpcOperations.clear(); measuringRpc = true;
   for (let n = 0; n < 5; n++) {
-    await page.getByText('two',{exact:true}).first().click();
+    await page.getByText('two',{exact:true}).filter({visible:true}).first().click();
     await page.getByText('No file changes in this scope.',{exact:true}).waitFor();
-    await page.getByText('one',{exact:true}).first().click();
+    await page.getByText('one',{exact:true}).filter({visible:true}).first().click();
     await page.getByText('No file changes in this scope.',{exact:true}).waitFor();
   }
   await sleep(500); measuringRpc = false;
@@ -150,13 +136,13 @@ try {
   const file = join(ui.project,'one','ui-proof.txt');
   let started = Date.now();
   writeFileSync(file,'line one\nline two\n');
-  await page.getByText('ui-proof.txt',{exact:true}).first().waitFor({timeout:22000});
-  await page.getByText('+2',{exact:true}).first().waitFor({timeout:22000});
+  await page.getByText('ui-proof.txt',{exact:true}).filter({visible:true}).first().waitFor({timeout:22000});
+  await page.getByText('+2',{exact:true}).filter({visible:true}).first().waitFor({timeout:22000});
   assert.equal(await page.getByText('Not loaded',{exact:true}).count(),0);
   report.initialUpdateMs = Date.now()-started;
   await screenshot('02-automatic-refresh.png');
   report.checks.push('only the selected repository displayed calculated colored change counts');
-  await page.getByText('ui-proof.txt',{exact:true}).first().click();
+  await page.getByText('ui-proof.txt',{exact:true}).filter({visible:true}).first().click();
   await page.getByText('line one',{exact:true}).waitFor();
   const editSamples = Math.max(1, Math.min(10, Number(process.env.WORKBENCH_UI_EDIT_SAMPLES) || 10));
   for (let n=0;n<editSamples;n++) {
@@ -188,7 +174,7 @@ try {
   // Full plugin reload reconstructs the client bundle. File-tab selections are
   // currently memory-only, so explicitly reopen through the real navigation.
   await panel();
-  await page.getByText('ui-proof.txt',{exact:true}).first().click();
+  await page.getByText('ui-proof.txt',{exact:true}).filter({visible:true}).first().click();
   appendFileSync(file,'after plugin reload\n');
   await page.getByText('after plugin reload',{exact:true}).waitFor({timeout:15_000});
   await screenshot('04-after-plugin-reload.png');
@@ -207,13 +193,13 @@ try {
   await panel();
   const secondFile = join(ui.project, 'one', 'second-ui-proof.txt');
   writeFileSync(secondFile, 'second file content\n');
-  await page.getByText('second-ui-proof.txt', { exact: true }).first().waitFor({ timeout: 22000 });
-  await page.getByText('second-ui-proof.txt', { exact: true }).first().click();
+  await page.getByText('second-ui-proof.txt', { exact: true }).filter({visible:true}).first().waitFor({ timeout: 22000 });
+  await page.getByText('second-ui-proof.txt', { exact: true }).filter({visible:true}).first().click();
   await page.getByText('second file content', { exact: true }).waitFor();
   appendFileSync(secondFile, 'second file changed\n');
-  await page.getByRole('tab', { name: /^A\s*ui-proof\.txt$/ }).click();
+  await page.getByText('ui-proof.txt',{exact:true}).filter({visible:true}).last().click();
   await page.getByText('after backend recovery', { exact: true }).waitFor({ timeout: 2000 });
-  await page.getByRole('tab', { name: /second-ui-proof.txt/ }).click();
+  await page.getByText('second-ui-proof.txt',{exact:true}).filter({visible:true}).last().click();
   await page.getByText('second file changed', { exact: true }).waitFor({ timeout: 22000 });
   report.checks.push('multiple file tabs remained interactive during background changes; the previous Diff appeared immediately from cache');
   unlinkSync(secondFile); unlinkSync(file);await panel();
@@ -223,7 +209,7 @@ try {
   appendFileSync(join(ui.project, 'one', 'README'), 'external commit content\n');
   await exec('git', ['-C', join(ui.project, 'one'), 'add', 'README']);
   await exec('git', ['-C', join(ui.project, 'one'), 'commit', '-qm', 'external refresh proof']);
-  await page.getByText(/external refresh proof/).first().waitFor({ timeout: 22000 });
+  await page.getByText(/external refresh proof/).filter({visible:true}).first().waitFor({ timeout: 22000 });
   report.checks.push('an external Git commit updated the active graph without manual refresh');
   await page.getByRole('button',{name:'Open Workbench layout menu'}).click();
   await page.getByText(/^(选择仓库|Select repositories)$/).click();
@@ -242,11 +228,11 @@ try {
   await page.getByText(/outer · 1 Gitlinks/).click();
   await page.getByText('Save scope',{exact:true}).last().click();
   await page.getByText('Gitlink workspace scope',{exact:true}).waitFor({state:'detached'});
-  await page.getByText('Main workspace',{exact:true}).first().click();
+  await page.getByText('Main workspace',{exact:true}).filter({visible:true}).first().click();
   await page.getByText('outer',{exact:true}).last().click();
   await page.getByText('Child pointers',{exact:true}).waitFor();
   await page.getByText('server',{exact:true}).last().click();
-  await page.getByText(/Reached the start of history/).first().waitFor({timeout:10000});
+  await page.getByText(/Reached the start of history/).filter({visible:true}).first().waitFor({timeout:10000});
   await screenshot('09-gitlink-workspace.png');
   report.checks.push('real Gitlink workspace appeared as one selectable workspace; its pointer selected the child repository');
   await page.getByRole('button',{name:'Open Workbench layout menu'}).click();
@@ -254,33 +240,34 @@ try {
   await page.getByPlaceholder('Workspace name',{exact:true}).fill('ui-gitlink');
   await page.getByText('Workspace layout',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Create',exact:true}).last().click();
-  await page.getByText('ui-gitlink',{exact:true}).first().waitFor({timeout:15000});
+  await page.getByText('ui-gitlink',{exact:true}).filter({visible:true}).first().waitFor({timeout:15000});
   const created = await backendRequest(join(ui.project,'s.sock'),'workspace.detail',{workspaceId:'ui-gitlink'},5000);
   assert.ok(created?.ok);
   assert.equal(created.result.workspace.layout,'gitlink');
   assert.deepEqual(created.result.repositories.map(repo=>repo.branch),['feature/ui-gitlink','feature/ui-gitlink']);
   await page.getByText('No file changes in this scope.',{exact:true}).waitFor({timeout:10000});
-  await page.getByText('BASE',{exact:true}).first().waitFor({timeout:10000});
+  await page.getByText('BASE',{exact:true}).filter({visible:true}).first().waitFor({timeout:10000});
   await screenshot('10-created-gitlink-workspace.png');
   await page.setViewportSize({width:900,height:900});
   await screenshot('10-created-gitlink-workspace-narrow.png');
   await page.setViewportSize({width:1600,height:1050});
   report.checks.push('real UI created a nested Gitlink Workspace with a shared branch in outer and child repositories');
-  await page.getByText('ui-gitlink',{exact:true}).first().click();
+  await page.getByText('ui-gitlink',{exact:true}).filter({visible:true}).first().click();
   await page.getByText('Main workspace',{exact:true}).last().click();
-  await page.getByText(/Agent.*(Review|审核)/i).last().click();
-  await page.getByText(/主工作区审核始终手动|Main workspace reviews are always manual/).waitFor();
-  await screenshot('11-main-read-only-review.png');
-  report.checks.push('main workspace exposes the independent read-only Agent Review tab');
+  assert.equal(await page.getByRole('tab',{name:/review|审核/i}).count(),0);
+  await page.getByRole('button',{name:'Open Workbench layout menu'}).click();
+  assert.equal(await page.getByText(/^(Execution session \/ handoff|执行会话／交接|Agent review settings|审核设置)$/i).count(),0);
+  await page.keyboard.press('Escape');
+  report.checks.push('retired review tabs and task-dispatch settings are absent; native Git/File/Session/topic/cache navigation remains');
   }
   // Interactive latency evidence on a fixed large fixture in this isolated host.
-  await page.getByText('Git', { exact: true }).first().click();
-  await page.getByText('one', { exact: true }).filter({ visible: true }).first().click();
+  await page.getByText('Git', { exact: true }).filter({visible:true}).first().click();
+  await page.getByText('one', { exact: true }).filter({ visible: true }).filter({visible:true}).first().click();
   // Measure actual pointer-to-visible completion, separately from locator actionability.
-  if(!await page.getByText(/current ref:/i).count())await page.getByText('one',{exact:true}).filter({visible:true}).first().click();
+  if(!await page.getByText(/current ref:/i).count())await page.getByText('one',{exact:true}).filter({visible:true}).filter({visible:true}).first().click();
   await page.getByText(/current ref:/i).waitFor();
   const manualMs=[],manualActionabilityMs=[];let previousProof;
-  for(let index=0;index<20;index++){
+  for(let index=0;index<Math.max(4,Math.min(20,Number(process.env.WORKBENCH_UI_MANUAL_SAMPLES)||20));index++){
     const message=`manual-refresh-proof-${index}`,filename=`refresh-proof-${index}.txt`;
     if(previousProof)unlinkSync(previousProof);
     previousProof=join(ui.project,'one',filename);writeFileSync(previousProof,`fresh ${index}\n`);
@@ -288,36 +275,37 @@ try {
     await exec('git',['-C',join(ui.project,'one'),'add','README']);
     await exec('git',['-C',join(ui.project,'one'),'commit','-qm',message]);
     const head=(await exec('git',['-C',join(ui.project,'one'),'rev-parse','HEAD'])).stdout.trim();
-    await page.getByRole('button',{name:/^(Observation status|Refreshing|Refresh temporarily failed|Observation may be stale|Observation unavailable)$/}).first().click();
+    await page.getByRole('button',{name:/^(Observation status|Refreshing|Refresh temporarily failed|Observation may be stale|Observation unavailable)$/}).filter({visible:true}).first().click();
     const button=page.getByRole('button',{name:'Refresh now',exact:true});
     const locating=Date.now();await button.click({trial:true});manualActionabilityMs.push(Date.now()-locating);
     await page.evaluate(()=>{document.addEventListener('pointerdown',()=>{window.__workbenchRefreshAt=performance.now();},{once:true,capture:true});});
     await button.click();
-    await Promise.all([page.getByText(message,{exact:false}).first().waitFor({timeout:10000}),page.getByText(filename,{exact:true}).first().waitFor({timeout:10000}),page.getByText(new RegExp(head)).first().waitFor({timeout:10000})]);
+    await Promise.all([page.getByText(message,{exact:false}).filter({visible:true}).first().waitFor({timeout:10000}),page.getByText(filename,{exact:true}).filter({visible:true}).first().waitFor({timeout:10000}),page.getByText(new RegExp(head)).filter({visible:true}).first().waitFor({timeout:10000})]);
     manualMs.push(await page.evaluate(()=>performance.now()-window.__workbenchRefreshAt));
   }
   if(previousProof)unlinkSync(previousProof);
   report.manualRefreshLatency={samplesMs:manualMs,p95Ms:percentile95(manualMs),actionabilityMs:manualActionabilityMs};
+  if(process.env.WORKBENCH_UI_MANUAL_ONLY==='1')console.log(JSON.stringify({kind:'manual-refresh-measurement',...report.manualRefreshLatency}));
   assert.ok(report.manualRefreshLatency.p95Ms<=5000,JSON.stringify(report.manualRefreshLatency));
   report.checks.push('20 actual manual refreshes displayed the latest HEAD, commit and file list within P95 <= 5s');
   await page.setViewportSize({width:390,height:844});
-  await page.getByText('Main workspace',{exact:true}).first().waitFor({timeout:10000});
-  await page.getByText('manual-refresh-proof-19',{exact:false}).first().waitFor({timeout:10000});
+  await page.getByText('Main workspace',{exact:true}).filter({visible:true}).first().waitFor({timeout:10000});
+  await page.getByText('manual-refresh-proof-19',{exact:false}).filter({visible:true}).first().waitFor({timeout:10000});
   await screenshot('12-narrow-web-layout.png');
   await page.setViewportSize({width:1600,height:1050});
   report.checks.push('390px web layout rendered without replacing the selected Workspace; this is not native-device evidence');
   report.largeFixture = await createDiffPerformanceFixture(join(ui.project, 'one'));
-  await page.getByText(/diff-performance/).filter({ visible: true }).first().waitFor({ timeout: 30000 });
+  await page.getByText(/diff-performance/).filter({ visible: true }).filter({visible:true}).first().waitFor({ timeout: 30000 });
   const actionabilityMs = [];
   report.fileActionabilityMs = actionabilityMs;
   const openBulk = async index => {
     await panel();
-    await page.getByText('one', { exact: true }).filter({ visible: true }).first().click();
-    await page.getByText(/diff-performance/).filter({ visible: true }).first().waitFor({ timeout: 22000 });
+    await page.getByText('one', { exact: true }).filter({ visible: true }).filter({visible:true}).first().click();
+    await page.getByText(/diff-performance/).filter({ visible: true }).filter({visible:true}).first().waitFor({ timeout: 22000 });
     const filename = `file-${String(index).padStart(5, '0')}.txt`;
-    const item = page.getByText(new RegExp(`^(?:diff-performance/)?${filename.replace('.', '\\.')}$`)).filter({ visible: true }).first();
+    const item = page.getByText(new RegExp(`^(?:diff-performance/)?${filename.replace('.', '\\.')}$`)).filter({ visible: true }).filter({visible:true}).first();
     const renderedFiles = page.getByText(/^(?:diff-performance\/)?file-\d+\.txt$/).filter({ visible: true });
-    if (!await renderedFiles.count()) await page.getByText('diff-performance', { exact: true }).filter({ visible: true }).first().click();
+    if (!await renderedFiles.count()) await page.getByText('diff-performance', { exact: true }).filter({ visible: true }).filter({visible:true}).first().click();
     // A row outside the virtual window is absent from the DOM. Do not interpret
     // that as a collapsed directory or wait for a row without scrolling to it.
     for (let attempt = 0; attempt < 30 && !await item.count(); attempt++) {
@@ -352,7 +340,7 @@ try {
       document.addEventListener('pointerdown', () => { window.__workbenchPointerAt = Date.now(); }, { once: true, capture: true });
     });
     const start = Date.now(); await item.click();
-    await page.getByText(`changed ${index}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 3000 });
+    await page.getByText(`changed ${index}`, { exact: true }).filter({ visible: true }).filter({visible:true}).first().waitFor({ timeout: 3000 });
     const clickedAt = await page.evaluate(() => window.__workbenchPointerAt);
     assert.equal(typeof clickedAt, 'number', 'file click did not dispatch a pointer event');
     actionabilityMs.push(clickedAt - start);
@@ -365,7 +353,7 @@ try {
     const index = n % 5, filename = `file-${String(index).padStart(5, '0')}.txt`;
     const start = Date.now();
     await page.getByRole('tab', { name: new RegExp(filename.replace('.', '\\.')) }).click();
-    await page.getByText(`changed ${index}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 2000 });
+    await page.getByText(`changed ${index}`, { exact: true }).filter({ visible: true }).filter({visible:true}).first().waitFor({ timeout: 2000 });
     cacheClicks.push(Date.now() - start);
   }
   report.fileLatency = { coldMs: firstReads, cachedMs: cacheClicks, coldP95Ms: percentile95(firstReads), cachedP95Ms: percentile95(cacheClicks) };
@@ -402,7 +390,6 @@ try {
   report.checks.push('file clicks met the latency target under three concurrent observation readers; blur cleared busy indicators');
   assert.deepEqual(report.pageErrors,[]);
   report.ok=true;
-  }
 } catch(error) {
   report.ok=false;report.error=error.message;
   if (error.stdout || error.stderr || error.killed) report.commandFailure = { stdout: error.stdout, stderr: error.stderr, code: error.code, signal: error.signal, killed: error.killed };

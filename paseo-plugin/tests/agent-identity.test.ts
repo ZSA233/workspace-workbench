@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { withProject } from "../server/projects.ts";
-import { readState, writeState } from "../server/orchestration-state.ts";
+import { readState, writeState } from "../server/session-state.ts";
 import { liveAgentIdentity } from "../server/agent-identity.ts";
 
 test("a resumed live agent can use its own archived-session token", async () => {

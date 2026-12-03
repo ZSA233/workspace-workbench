@@ -5,8 +5,6 @@ import test from "node:test";
 import vm from "node:vm";
 import { buildSync } from "esbuild";
 import { createRegistrationScope, CLIENT_GENERATION } from "../client/initialization.ts";
-import { createRecoveryClientStore } from "../client/recovery-store.ts";
-import { recoveryPolicySchema } from "../shared/session-recovery.ts";
 
 const require = createRequire(import.meta.url);
 // Match the host's compilation and interop settings; evaluate the real entry,
@@ -17,8 +15,6 @@ const compiled = buildSync({ entryPoints: [new URL("../index.client.tsx", import
 }).outputFiles[0].text.replaceAll("get: () => from[key]", "value: from[key]");
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-const policy = recoveryPolicySchema.parse({});
-const response = (sessions: any[] = []) => ({ sessions, policy, available: true, nativeAvailable: false, loaded: true });
 
 function fixture(options: { fail?: string; missing?: string; cleanupFailure?: string; throwRpc?: boolean; platform?: string; stateFailure?: boolean; filePanels?:boolean } = {}) {
   const registered = new Map<string, unknown>(), removed: string[] = [], calls: string[] = [], diagnostics: any[] = [], intervals = new Map<number, () => void>();
@@ -46,7 +42,7 @@ function fixture(options: { fail?: string; missing?: string; cleanupFailure?: st
       if (rpc.name === "workspace.workbench.client-diagnostic-batch") { diagnostics.push(...input.events); return Promise.resolve({ ok: true }); }
       calls.push(`rpc:${input.action || rpc.name}`);
       if (options.throwRpc) throw Error("disconnected");
-      return Promise.resolve(response(sessions));
+      return Promise.resolve({});
     },
   };
   if(options.filePanels)client.addFilePanel=(item:any)=>add('file-panel:'+item.id,item);
@@ -107,33 +103,9 @@ test("Android registers Workbench without loading recovery, injected controls or
   const count = f.cleanupCalls(); cleanup(); assert.equal(f.cleanupCalls(), count);
 });
 
-for (const fail of ["surface:workbench-session-recovery", "sidebar:workbench-session-recovery", "settings:workbench-session-recovery-settings"]) {
-  test(`recovery setup failure at ${fail} rolls back its own registrations and retains core`, async () => {
-    const f = fixture({ fail, platform: "ios" }), cleanup = f.contribute(); await tick();
-    assert.ok(f.registered.has("surface:workbench"));
-    assert.ok(f.registered.has("command:open-workspace-workbench"));
-    assert.ok(![...f.registered.keys()].some(key => key.includes("session-recovery")));
-    assert.equal(f.intervals.size, 0);
-    assert.ok(!f.calls.some(x => x === "rpc:list"));
-    const error = f.diagnostics.find(x => x.phase === "registration-failed" && x.details.stage.startsWith("recovery:"));
-    assert.ok(error); assert.match(error.details.message, /prototype/); assert.match(error.details.stack, /TypeError/);
-    assert.equal(error.details.pluginGeneration, CLIENT_GENERATION);
-    cleanup(); assert.equal(f.registered.size, 0);
-  });
-}
-
 test("missing optional settings capability cannot disable the Workbench", async () => {
   const f = fixture({ missing: "addSettingsScreen", platform: "ios" }), cleanup = f.contribute(); await tick();
   assert.ok(f.registered.has("surface:workbench")); assert.equal(f.intervals.size, 0);
-  assert.ok(f.diagnostics.some(x => x.phase === "registration-failed" && x.details.stage === "recovery:settings"));
-  cleanup(); assert.equal(f.registered.size, 0);
-});
-
-test("state initialization failure is diagnosed after core registers and cannot start observation", async () => {
-  const f = fixture({ stateFailure: true, platform: "ios" }), cleanup = f.contribute(); await tick();
-  assert.ok(f.registered.has("surface:workbench")); assert.equal(f.intervals.size, 0);
-  assert.ok(f.diagnostics.some(x => x.details.stage === "recovery:state" && x.details.stack));
-  assert.ok(!f.calls.includes("rpc:list"));
   cleanup(); assert.equal(f.registered.size, 0);
 });
 
@@ -178,28 +150,9 @@ test("workspace subscription and late roster responses cannot register headers a
 });
 
 test("cleanup failures do not skip removals and native reload leaves no background observer", async () => {
-  const f = fixture({ cleanupFailure: "settings:workbench-session-recovery-settings", platform: "ios" });
+  const f = fixture({ cleanupFailure: "panel:workspace-workbench-file", platform: "ios" });
   for (let i = 0; i < 3; i++) { const cleanup = f.contribute(); await tick(); assert.equal(f.intervals.size, 0); cleanup(); assert.equal(f.intervals.size, 0); assert.equal(f.registered.size, 0); }
-  assert.ok(f.diagnostics.some(x => x.details.stage === "recovery:settings:cleanup"));
-});
-
-test("late recovery reads and synchronous disconnects do not escape or publish after unload", async () => {
-  const f = fixture({ throwRpc: true }), cleanup = f.contribute(); await tick();
-  assert.ok(f.registered.has("surface:workbench")); cleanup(); assert.equal(f.intervals.size, 0);
-  let resolve!: (value: any) => void, publications = 0, requests = 0;
-  const store = createRecoveryClientStore({ rpc() { requests++; return new Promise(r => { resolve = r; }); } } as any);
-  store.subscribe(() => publications++);
-  const first = store.refresh(); assert.equal(store.refresh(), first); await tick(); store.close();
-  resolve(response()); await first; assert.equal(publications, 0); assert.equal(requests, 1);
-  await assert.rejects(store.action({ action: "retryNow", agentId: "session" }), /closed/); assert.equal(requests, 1);
-});
-
-test("web recovery status pills share one observer and disappear on unload", async () => {
-  const f = fixture({ platform: "web" });
-  f.setSessions([{ agentId: "sample", workspaceId: "workspace", status: "ready", enabled: true, attempt: 0 }]);
-  const cleanup = f.contribute(); await tick(); f.frame();
-  assert.ok(f.registered.has("pill:sample")); assert.equal(f.intervals.size, 1);
-  cleanup(); assert.equal(f.registered.size, 0); assert.equal(f.intervals.size, 0);
+  assert.ok(f.diagnostics.some(x => x.details.stage === "panel:workspace-workbench-file:cleanup"));
 });
 
 test("iOS startup restores headers across frames without recovery polling or per-session pills", async () => {
@@ -215,9 +168,6 @@ test("iOS startup restores headers across frames without recovery polling or per
   const before = f.calls.filter(call => /^(pill:|header:|update:)/.test(call)).length;
   assert.equal(f.intervals.size, 0); await tick();
   assert.ok(!f.calls.includes("rpc:list"));
-  const command = f.registered.get("command:workbench-session-recovery-agent") as any;
-  command.onSelect({ agent: { id: "agent-52" } });
-  assert.ok(f.calls.includes("open:workbench-session-recovery-agent"));
   assert.equal(f.frames.size, 0); assert.equal(f.calls.filter(call => /^(pill:|header:|update:)/.test(call)).length, before);
   cleanup(); f.frame(); assert.equal(f.registered.size, 0); assert.equal(f.intervals.size, 0); assert.equal(f.frames.size, 0);
 });
@@ -257,13 +207,6 @@ test("registration scopes clean partial setup once even when diagnostics or clea
   scope.register("one", () => () => removed.push(1));
   scope.register("two", () => () => { removed.push(2); throw Error("cleanup"); });
   scope.close(); scope.close(); assert.deepEqual(removed, [2, 1]);
-});
-
-test("recovery panel registration only imports the full UI on demand", () => {
-  const source = readFileSync(new URL("../client/session-recovery.tsx", import.meta.url), "utf8");
-  assert.ok(source.includes('import("./session-recovery-panel")'));
-  assert.ok(!source.includes('from "./native-components"'));
-  assert.ok(!source.includes("new RecoveryClientStore"));
 });
 
 test("web Explorer panels use the official host registration without accessing a Pocket SDK", async () => {

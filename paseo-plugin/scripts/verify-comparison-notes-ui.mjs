@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 import {mkdirSync,writeFileSync,readFileSync,chmodSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {digest} from '../server/orchestration-state.ts';
+import {digest} from '../server/session-state.ts';
 import {chromium} from 'playwright';
 import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';

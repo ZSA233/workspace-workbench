@@ -3,7 +3,7 @@ import {requirementScope,sessionRequirementState,sessionRequirementDirty} from '
 import {isIntegrationCarrier,readWorkspaceUsage} from '../../shared/workspace-usage.ts';
 import type {PaseoApi,PaseoAgent} from '@getpaseo/client';
 import {formatOrganizerTitle,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
-import {allAgentBindings} from '../agent-store.ts';
+import {allAgentBindings} from '../legacy-session-links.ts';
 import {withProject,type ProjectRoute} from '../projects.ts';
 import {conversationBatch} from './conversation.ts';
 import {organizerProgress,type OrganizerProgress} from './jobs.ts';

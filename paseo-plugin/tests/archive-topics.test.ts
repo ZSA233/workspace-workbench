@@ -10,11 +10,11 @@ import { ArchiveTopics } from '../server/archive-topics.ts';
 import { TopicMaterials } from '../server/topic-materials.ts';
 import { withProject, resolveProject } from '../server/projects.ts';
 import { readTopicChatMedia } from '../server/topic-chat-media.ts';
-import { putAgentBinding } from '../server/agent-store.ts';
+import { putAgentBinding } from './helpers/legacy-session-links.ts';
 import { prepareTopicVideo, topicVideoPreview } from '../server/topic-video.ts';
 import { readStoredArtifact } from '../server/artifacts.ts';
 import { topicActionSchema, type ArchiveTopicDetail, type TopicMaterialPreview, type TopicSelection, type TopicTarget } from '../shared/extensions/project-communications/topics.ts';
-import type { AgentContext } from '../server/agent-provider.ts';
+import type { AgentContext } from '../server/session-context.ts';
 import type { PaseoAgentCreateOptions } from '@getpaseo/client';
 import { startArchiveFixture } from './helpers/archive-service.ts';
 import type { IssueConnection, IssueDetail, IssuePage, IssueSelection } from '../shared/extensions/project-communications/issues.ts';
@@ -663,7 +663,7 @@ test('topic originals reach the bound host session with image bytes and preserve
       refresh:async()=>({agent:worker}),
       send:async(text:string,options:any)=>{sent.push({text,options});},
       timeline:{append:async()=>({seq:1,epoch:'fixture'}),refetch:async()=>({entries:[]})},
-    })}}} as unknown as import('../server/agent-provider.ts').AgentContext;
+    })}}} as unknown as import('../server/session-context.ts').AgentContext;
     const result = await s.host.topics(s.config,'project-communications',2,{action:'send',id:preview.id},context) as TopicMaterialPreview;
     assert.equal(result.state,'accepted');
     assert.equal(result.readConfirmed,false);

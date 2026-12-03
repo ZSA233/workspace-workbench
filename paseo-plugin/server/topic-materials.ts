@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { TopicMaterialPreview, TopicSelection, ArchiveMessage, ArchiveAsset, ArchiveTopicDetail } from '../shared/extensions/project-communications/topics.ts';
 import { messageText, topicTitle, topicNoteSchema, type TopicTarget, type TopicNewSession } from '../shared/extensions/project-communications/topics.ts';
 import type { TopicSessionIdentity } from './topic-targets.ts';
-import type { ReviewArtifactReference } from '../shared/review-packet.ts';
+import type { MaterialReference } from '../shared/material-reference.ts';
 import { readStoredArtifact, storeArtifactBytes } from './artifacts.ts';
 import type { ArchiveTopics } from './archive-topics.ts';
 import {chronologicalMessages,prepareTopicContent,topicMessageKey,type TopicContentEntry,type TopicContentOptions} from '../shared/extensions/project-communications/topic-content.ts';
@@ -18,7 +18,7 @@ import {messageContent,messagePartKeys,type MessageContent} from '../shared/exte
 import { ArchiveRequirements } from './archive-requirements.ts';
 import { requirementMaterialText, requirementRef, requirementKey, type RequirementSelection, type RequirementRef, type SelectedRequirement } from '../shared/extensions/project-communications/requirements.ts';
 
-type StoredPreview = TopicMaterialPreview & { scope: string; agentId: string; references: ReviewArtifactReference[]; dispatchText?: string;
+type StoredPreview = TopicMaterialPreview & { scope: string; agentId: string; references: MaterialReference[]; dispatchText?: string;
   issueVersions?: IssueVersion[]; requirementMaterials?: SelectedRequirement[];
   session?: TopicSessionIdentity;content?:TopicContentOptions;sessionTitle?:string;videoMaterials?:TopicStoredVideo[]; originalTexts?: Array<{ topicId: string; messageId: string; version: string; text: string; displayText?: string;editedText?:string;sender?:ArchiveMessage['sender'];createdAt?:number; quote?: unknown;parts?:string[];messageContent?:MessageContent }> };
 type DeliveryResult = { delivery: string; messageId?: string; session?: TopicSessionIdentity };
@@ -204,7 +204,7 @@ export class TopicMaterials {
     }
     const instruction = value.note ? value.note + '\n\n' : '';
     const order=new Map(chronologicalMessages(entries).map((entry,index)=>[topicMessageKey(entry.message),index]));
-    const position=(reference:ReviewArtifactReference)=>Math.min(...[...(parents.get(reference.id)||[])].map(key=>order.get(key)??Infinity));
+    const position=(reference:MaterialReference)=>Math.min(...[...(parents.get(reference.id)||[])].map(key=>order.get(key)??Infinity));
     value.references.sort((left,right)=>position(left)-position(right));
     const images=value.references.filter(reference=>reference.mimeType?.startsWith('image/')),attachmentLabels=new Map<string,string>();
     for(const [key,id]of assetBindings){

@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { workflowRequest } from "./orchestration.ts";
+
 import { workspaceUsageInput } from './workspace-usage.ts';
 
 const projectConfig = z.string().trim().min(1);
@@ -11,8 +11,7 @@ const requiredRepositoryRefs = z.array(z.string().trim().min(1)).min(1);
 
 /**
  * The Git operation boundary deliberately has no Agent, Reviewer or handoff
- * identity.  A separate delegate call is responsible for starting a child
- * session after a worktree exists.
+ * identity. Native session creation belongs to Paseo.
  */
 export const workspaceCreate = defineRpc({
   name: "workspace.workbench.workspace-create",
@@ -83,18 +82,6 @@ export const workspaceAddRepositories = defineRpc({
   }),
 });
 
-/**
- * Freeze an optional handoff preview without entering the Paseo Agent host
- * connection.  The token is checked against the plugin's saved session
- * identity by the server handler; Git creation remains a separate operation.
- */
-export const workspacePreview = defineRpc({
-  name: "workspace.workbench.workspace-preview",
-  input: z.object({ projectConfig, token: z.string().trim().min(1), request: workflowRequest }),
-  output: z.unknown(),
-});
-
 export type WorkspaceCreateInput = z.infer<typeof workspaceCreate.input>;
 export type WorkspaceOperationStatusInput = z.infer<typeof workspaceOperationStatus.input>;
 export type WorkspaceAddRepositoriesInput = z.infer<typeof workspaceAddRepositories.input>;
-export type WorkspacePreviewInput = z.infer<typeof workspacePreview.input>;

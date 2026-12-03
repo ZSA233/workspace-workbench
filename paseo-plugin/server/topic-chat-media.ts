@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import type {AgentContext} from './agent-provider.ts';
+import type {AgentContext} from './session-context.ts';
 import type {ProjectRoute} from './projects.ts';
-import type {ReviewArtifactReference} from '../shared/review-packet.ts';
+import type {MaterialReference} from '../shared/material-reference.ts';
 import {topicChatMediaKind, type TopicChatMedia, type TopicChatImage, type TopicChatVideo} from '../shared/topic-chat-media.ts';
 import type {TopicStoredVideo} from '../shared/topic-video.ts';
 import {MAX_INLINE_VIDEO_BYTES} from '../shared/topic-video.ts';
@@ -11,7 +11,7 @@ import {readStoredArtifact,storedArtifactFileDescriptor} from './artifacts.ts';
 import {withProject} from './projects.ts';
 
 /** These are display-only host timeline items, never part of the model prompt. */
-export async function appendTopicImages(route:ProjectRoute,context:AgentContext,agentId:string,value:{id:string;messageId?:string;references:ReviewArtifactReference[]}) {
+export async function appendTopicImages(route:ProjectRoute,context:AgentContext,agentId:string,value:{id:string;messageId?:string;references:MaterialReference[]}) {
   if (!value.references.some(item=>item.assetId)) return;
   const id='topic-images:'+value.id;
   const api=context.pluginPaseo||context.paseo;
@@ -46,7 +46,7 @@ function selectedReferences(route:ProjectRoute,input:TopicChatMedia&{agentId:str
   const name=createHash('sha256').update(input.materialId).digest('hex')+'.json';
   const stored=JSON.parse(readFileSync(join(route.stateRoot,'extensions','topic-materials',name),'utf8'));
   if(stored.id!==input.materialId || (stored.targetAgentId||stored.agentId)!==input.agentId || !['sending','uncertain','accepted'].includes(stored.state)) throw Error('topic_media_outside_session');
-  return (stored.references||[]) as ReviewArtifactReference[];
+  return (stored.references||[]) as MaterialReference[];
 }
 export function readTopicChatMedia(route:ProjectRoute,input:TopicChatMedia&{agentId:string;assetId?:string}) {
   const references=selectedReferences(route,input);

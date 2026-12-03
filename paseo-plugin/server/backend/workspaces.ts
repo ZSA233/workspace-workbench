@@ -37,7 +37,7 @@ export class Workspaces {
         this.records = new WorkspaceRecords({ ...infrastructure, config: () => this.config });
         this.catalog = new WorkspaceCatalog({ ...infrastructure, config: () => this.config, onDiscoveryChanged: () => this.onDiscoveryChanged?.(), records: this.records, onOrphanScanChanged: () => this.onOrphanScanChanged?.() });
         this.directory = new WorkspaceDirectory({ ...infrastructure, config: () => this.config, catalog: this.catalog, records: this.records });
-        this.activity = new WorkspaceActivity({ ...infrastructure, preparationActive: id => this.preparationActive(id), config: () => this.config });
+        this.activity = new WorkspaceActivity({ preparationActive: id => this.preparationActive(id) });
         this.lineages = new WorkspaceLineages({ directory: this.directory });
         this.workflow = new WorkspaceWorkflow({ records: this.records, directory: this.directory, config: () => this.config });
         this.creation = new WorkspaceCreation({ ...infrastructure, records: this.records, config: () => this.config, catalog: this.catalog, directory: this.directory, lineages: this.lineages, workflow: this.workflow });

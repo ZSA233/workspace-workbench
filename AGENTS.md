@@ -3,7 +3,7 @@
 The production backend is TypeScript under `paseo-plugin/server/backend/`.
 `main.ts` only assembles the service and transport. Keep configuration/storage,
 Git/process execution, Workspace lifecycle, runtime preparation, observation/cache,
-and review-set logic in their respective modules. Python under `src/` is retained
+and Git comparison logic in their respective modules. Python under `src/` is retained
 for legacy compatibility and protocol-oracle tests; do not reintroduce it into the
 plugin's production startup path.
 
@@ -32,7 +32,7 @@ Verify existing sessions use the current implementation after updates. Migration
 and protocol details belong in `docs/design/mcp-session-ownership.md`.
 
 Use `npm --prefix paseo-plugin run typecheck` and the affected Node tests; the full
-suite includes protocol, runtime/cache, handoff-image and Reviewer regressions.
+suite includes protocol, runtime/cache, material-image and retired-interface regressions.
 Python comparisons use real temporary Git repositories when Python is available.
 `node paseo-plugin/scripts/verify-live.mjs` loads the actual plugin in an isolated
 Paseo home with an isolated project registry; it must not reload the user's normal

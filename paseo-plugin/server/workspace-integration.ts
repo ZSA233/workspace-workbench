@@ -5,16 +5,16 @@ import { workspaceIntegration, type IntegrationRecord, type IntegrationSession, 
 import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
 import type { z } from 'zod';
 import { liveAgentIdentity } from './agent-identity.ts';
-import { actualPlanningState } from './execution-policy.ts';
-import { allAgentBindings } from './agent-store.ts';
-import { publicTimeline } from './session-tools.ts';
+import { actualPlanningState } from './session-planning.ts';
+import { allAgentBindings } from './legacy-session-links.ts';
+import { publicTimeline } from './public-session-history.ts';
 import { currentProject, resolveProject, withProject } from './projects.ts';
 import { queryObserver } from './observer.ts';
 import { OrganizerStore } from './organizer/storage.ts';
 import { activeWorkspaceTasks } from './workspace-lifecycle.ts';
 import { withWorkspaceScope } from './workspace-scope.ts';
 import type { HostConnection } from './host-connection.ts';
-import type { AgentContext } from './agent-provider.ts';
+import type { AgentContext } from './session-context.ts';
 import { WorkbenchError } from './backend/storage.ts';
 import type { ObserverResponse } from '../shared/observer.ts';
 

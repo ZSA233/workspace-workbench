@@ -1,7 +1,7 @@
 import { queryObserver } from "./observer.ts";
-import { handleWorkspaceBinding, type AgentContext } from "./agent-provider.ts";
-import { clearReviewWorkspaceState, getReviewWorkspaceState, readReviewSession } from "./agent-review.ts";
-import { getAgentBinding, removeAgentBinding } from "./agent-store.ts";
+import type { AgentContext } from "./session-context.ts";
+
+import { getAgentBinding } from "./legacy-session-links.ts";
 import {
   workspaceLifecycle,
   type WorkspaceLifecycleInput,
@@ -10,28 +10,17 @@ import {
 import type { ObserverResponse } from "../shared/observer.ts";
 
 const activeAgentStatuses = new Set(["pending", "initializing", "running", "permission", "blocked"]);
-const activeReviewStatuses = new Set(["waiting_execution", "ready_for_review", "queued", "reviewing", "changes_requested", "fixing", "stopping"]);
 
 type ActiveTask = WorkspaceLifecycleResponse["activeTasks"][number];
 export type WorkspaceRuntimeState = {
   agentBinding: boolean;
-  reviewSessionCount: number;
-  activeReviewSessionId: string | null;
 };
-type WorkspaceRuntimeCleanup = ReturnType<typeof clearWorkspaceRuntimeState>;
 
 function workspaceRuntimeState(workspaceId: string): WorkspaceRuntimeState {
-  const review = getReviewWorkspaceState(workspaceId);
+
   return {
     agentBinding: Boolean(getAgentBinding(workspaceId)),
-    reviewSessionCount: review.sessionCount,
-    activeReviewSessionId: review.activeSessionId,
   };
-}
-
-export function clearWorkspaceRuntimeState(workspaceId: string): { bindingRemoved: boolean; sessionsRemoved: number; indexRemoved: boolean; authRecordsRemoved: number; runtimeRecordsRemoved: number } {
-  const bindingRemoved = removeAgentBinding(workspaceId);
-  return { bindingRemoved, ...clearReviewWorkspaceState(workspaceId) };
 }
 
 function withRuntimeState(result: unknown, runtimeState: WorkspaceRuntimeState): unknown {
@@ -45,23 +34,14 @@ export async function activeWorkspaceTasks(workspaceId: string, context: AgentCo
   const files = await queryObserver({ method: 'files.request', params: { action: 'activity', workspaceId } });
   if (!files.ok) return { tasks, error: { code: 'workspace_task_status_unavailable', message: 'File task status could not be checked; retry after recovery' } };
   for (const task of (files.result as { tasks?: { id: string; name: string; state: string; cleanupPending?: boolean }[] })?.tasks || []) tasks.push({ kind: 'file', id: task.id, label: task.name, status: task.cleanupPending ? 'cleanup_pending' : task.state });
-  try {
-    const binding = await handleWorkspaceBinding({ workspaceId }, context);
-    if (binding.binding && binding.error && !binding.agent) return { tasks, error: binding.error };
-    const status = binding.agent?.status || binding.binding?.status || "";
-    if (binding.agent && activeAgentStatuses.has(status)) {
-      tasks.push({ kind: "agent", id: binding.agent.id, label: "Execution Agent", status });
-    }
-  } catch (error) {
-    return { tasks, error: { code: "workspace_task_status_unavailable", message: error instanceof Error ? error.message : "Workspace task status is unavailable" } };
-  }
-  try {
-    const session = readReviewSession(workspaceId);
-    if (session && activeReviewStatuses.has(session.status)) {
-      tasks.push({ kind: "review", id: session.id, label: "Agent Review", status: session.status });
-    }
-  } catch {
-    return { tasks, error: { code: "workspace_task_status_unavailable", message: "Review state could not be checked; retry after recovery" } };
+  // A historical link is only a hint: recheck its exact live native identity.
+  const binding = getAgentBinding(workspaceId);
+  if (binding) {
+    try {
+      const agent = (await context.paseo.agents.ref(binding.agentId).refresh())?.agent;
+      if (!agent) return { tasks }; // A confirmed missing historical session is not an active owner.
+      if (!agent.archivedAt && agent.cwd === binding.cwd && agent.workspaceId === binding.paseoWorkspaceId && (agent.activeTurn || activeAgentStatuses.has(agent.status))) tasks.push({ kind: 'agent', id: agent.id, label: 'Paseo session', status: agent.status });
+    } catch { return { tasks, error: { code: 'workspace_task_status_unavailable', message: 'Native session status is unavailable' } }; }
   }
   return { tasks };
 }
@@ -85,7 +65,6 @@ function success(input: WorkspaceLifecycleInput, result: unknown, activeTasks: A
 
 type PermanentDeleteOperations = {
   preview: () => Promise<ObserverResponse>;
-  clearRuntime: () => WorkspaceRuntimeCleanup;
   deleteWorkspace: (confirmDataLoss: boolean) => Promise<ObserverResponse>;
 };
 
@@ -111,20 +90,15 @@ export async function executePermanentWorkspaceDelete(
   };
 
   // Recheck/delete first: a dirty worktree or failed Git operation must not
-  // erase its Agent binding and review history before the failure is known.
+  // erase historical associations before the failure is known.
   const response = await operations.deleteWorkspace(input.confirmDataLoss === true);
   if (!response.ok) return {
     ...failed(input, response.error || { code: "workspace_delete_failed", message: "Workspace could not be permanently deleted" }, activeTasks),
     ...(preview.result ? { result: preview.result } : {}),
   };
-  let runtimeCleanup: WorkspaceRuntimeCleanup;
-  try { runtimeCleanup = operations.clearRuntime(); }
-  catch (error) {
-    return { ...failed(input, { code: "workspace_runtime_cleanup_failed", message: `Worktree deletion completed, but runtime history cleanup failed: ${error instanceof Error ? error.message : String(error)}` }, activeTasks), result: response.result };
-  }
   return success(input, {
     ...(withRuntimeState(response.result ?? preview.result, runtimeState) as Record<string, unknown>),
-    runtimeCleanup,
+    runtimeHistoryPreserved: true,
   }, activeTasks);
 }
 
@@ -176,7 +150,6 @@ export async function handleWorkspaceLifecycle(input: WorkspaceLifecycleInput, c
     }
     return executePermanentWorkspaceDelete(input, active.tasks, runtimeState, {
       preview: () => queryObserver({ method: "workspace.delete", params: { workspaceId: input.workspaceId, confirm: false } }),
-      clearRuntime: () => clearWorkspaceRuntimeState(input.workspaceId),
       deleteWorkspace: (confirmDataLoss) => queryObserver({ method: "workspace.delete", params: { workspaceId: input.workspaceId, confirm: true, confirmDataLoss } }),
     });
   } catch (error) {

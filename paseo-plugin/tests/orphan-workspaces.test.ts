@@ -215,7 +215,7 @@ test("an unconfigured source worktree is adopted with configured siblings while 
     assert.equal(adopted.state, "active");
     assert.equal(f.service.workspaces.get("lost").repositories.length, 3);
     assert.equal((await f.service.handle("workspace.detail", { workspaceId: "lost" })).repositories.length, 3);
-    assert.equal((await f.service.handle("workspace.reviewRuntime", { workspaceId: "lost" })).repositories.length, 3);
+    assert.equal((await f.service.handle("workspace.runtime", { workspaceId: "lost" })).repositories.length, 3);
     await f.service.handle("workspace.remove", { workspaceId: "lost" });
     await assert.rejects(f.service.handle("workspace.cleanup", { workspaceId: "lost", confirm: true }), /extra files/);
     assert.equal(readFileSync(join(f.tree, "build", "artifact"), "utf8"), "keep me");

@@ -1,14 +1,14 @@
 import type { PaseoAgent, PaseoWorkspace } from '@getpaseo/client';
 import { realpathSync } from 'node:fs';
 import { basename, sep } from 'node:path';
-import type { AgentContext } from './agent-provider.ts';
+import type { AgentContext } from './session-context.ts';
 import type { ProjectRoute } from './projects.ts';
-import type { ReviewArtifactReference } from '../shared/review-packet.ts';
+import type { MaterialReference } from '../shared/material-reference.ts';
 import type { TopicTarget } from '../shared/extensions/project-communications/topics.ts';
-import { allAgentBindings } from './agent-store.ts';
+import { allAgentBindings } from './legacy-session-links.ts';
 import { withProject } from './projects.ts';
-import { actualPlanningState } from './execution-policy.ts';
-import { digest } from './orchestration-state.ts';
+import { actualPlanningState } from './session-planning.ts';
+import { digest } from './session-state.ts';
 import { resolveArtifactReference, resolvedArtifactImageAttachments, storedArtifactFileAttachment } from './artifacts.ts';
 import { reserveTopicChatMedia } from './backend/chat-media.ts';
 
@@ -86,7 +86,7 @@ export async function assertTopicSession(route: ProjectRoute, context: AgentCont
 
 export function topicMessageId(id: string, target: TopicSessionIdentity) { return digest({ kind: 'archive-topic-session', id, agentId: target.agentId }); }
 export async function deliverTopicSession(route: ProjectRoute, context: AgentContext, target: TopicSessionIdentity,
-  value: { id: string; text: string; dispatchText?: string; references: ReviewArtifactReference[] }, beforeSend?: () => void) {
+  value: { id: string; text: string; dispatchText?: string; references: MaterialReference[] }, beforeSend?: () => void) {
   return withProject({ projectConfig: route.configPath }, async () => {
     await assertTopicSession(route, context, target);
     const assets = value.references.map(reference => resolveArtifactReference(reference, { repositories: [] }));

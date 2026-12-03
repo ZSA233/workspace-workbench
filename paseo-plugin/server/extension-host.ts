@@ -1,10 +1,10 @@
 import type { ExtensionHost } from './backend/extensions/contracts.ts';
-import type { AgentContext } from './agent-provider.ts';
+import type { AgentContext } from './session-context.ts';
 import { withProject, type ProjectRoute } from './projects.ts';
 import { readStoredArtifact, storeArtifactBytes } from './artifacts.ts';
-import { handleSessionOperation } from './session-tools.ts';
+import { deliverLegacyMaterials } from './legacy-material-delivery.ts';
 
-export function createExtensionHost(project:ProjectRoute,context:AgentContext):ExtensionHost {
+export function createExtensionHost(project:ProjectRoute,context:AgentContext,beforeSend:()=>void=()=>{}):ExtensionHost {
   const projectConfig=project.configPath;
   return {
     projectId:projectConfig,dataRoot:project.stateRoot,
@@ -13,6 +13,6 @@ export function createExtensionHost(project:ProjectRoute,context:AgentContext):E
       try{stored=readStoredArtifact(assetId).metadata;}catch{stored=storeArtifactBytes({...item,id:assetId,kind:item.mimeType.startsWith('image/')?'image':item.mimeType==='application/pdf'?'pdf':'document'});}
       return {id:assetId,assetId,title:stored.title,mimeType:stored.mimeType,kind:stored.kind,required:false};
     })),
-    deliver:input=>withProject({projectConfig},async()=>await handleSessionOperation({projectConfig,...input,action:'message',behavior:'steer',limit:20,timeoutMs:0},context) as {delivery:string;messageId?:string;readConfirmed:false}),
+    deliver:input=>withProject({projectConfig},async()=>await deliverLegacyMaterials(input,context,beforeSend) as {delivery:string;messageId?:string;readConfirmed:false}),
   };
 }

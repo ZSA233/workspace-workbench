@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { build, buildSync } from "esbuild";
+import { buildSync } from "esbuild";
 
 const binary = process.env.HERMES_BINARY || new URL("../node_modules/react-native/sdks/hermesc/osx-bin/hermes", import.meta.url).pathname;
 const available = existsSync(binary) && (process.platform === "darwin" || !!process.env.HERMES_BINARY);
@@ -21,21 +21,6 @@ function evaluate(code: string, prefix = "") {
 
 // Host/schema substitutes isolate the source-evaluation defect. This is a real
 // Hermes engine regression, not Android rendering or real RPC evidence.
-const recoveryContract = `function setInterval(){return 1;}function clearInterval(){}function require(){return {recoveryPolicySchema:{parse:function(){return {enabled:true,method:'continue',continueMessage:'continue',intervalSeconds:10,maxDurationMinutes:60,enabledByAgent:{}};}},sessionRecoveryRpc:{name:'recovery'}};}`;
-
-test("Hermes lazy source evaluation creates and closes recovery state without class prototype failures", { skip: !available && "Set HERMES_BINARY to verify the native engine" }, async () => {
-  const entry = `import('./client/recovery-store.ts').then(function(m){
-    var calls=0,store=m.createRecoveryClientStore({rpc:function(){calls++;return Promise.resolve({sessions:[],policy:{},available:true,nativeAvailable:false});}});
-    var first=store.refresh();if(first!==store.refresh())throw Error('read not merged');
-    first.then(function(){if(calls!==1||!store.getSnapshot().loaded)throw Error('read incomplete');store.close();store.start();return store.refresh();}).then(function(){if(calls!==1)throw Error('closed store dispatched');print('native-recovery-store-ok');}).catch(function(e){print('FAILED: '+e.stack);});
-  }).catch(function(e){print('FAILED: '+e.stack);});`;
-  const code = (await build({ stdin: { contents: entry, loader: "ts", resolveDir: new URL("..", import.meta.url).pathname }, bundle: true,
-    format: "cjs", platform: "neutral", target: "es2020", supported: { "async-await": false }, tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
-    plugins: [{ name: "schema-boundary", setup(build) { build.onResolve({ filter: /shared\/session-recovery/ }, () => ({ path: "recovery-contract", external: true })); } }], write: false })).outputFiles[0].text;
-  const output = evaluate(code, recoveryContract);
-  assert.match(output, /native-recovery-store-ok/); assert.doesNotMatch(output, /FAILED/);
-  assert.doesNotMatch(readFileSync(new URL("../client/recovery-store.ts", import.meta.url), "utf8"), /export class|new RecoveryClientStore/);
-});
 
 test("Hermes evaluates the actual client entry, registers, unloads and reloads without DOM", { skip: !available && "Set HERMES_BINARY to verify the native engine" }, () => {
   const source = buildSync({ entryPoints: [new URL("../index.client.tsx", import.meta.url).pathname], bundle: true, format: "cjs", jsx: "automatic", platform: "neutral",

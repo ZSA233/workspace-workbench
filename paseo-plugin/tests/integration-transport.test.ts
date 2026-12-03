@@ -12,7 +12,7 @@ import { observerQuery } from '../shared/observer.ts';
 
 async function fixture(run: (f: any) => Promise<void>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'wb-integration-transport-'))), previous = process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION;
-  const previousRegistry = process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+  const previousRegistry = process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY, previousHome=process.env.PASEO_HOME;process.env.PASEO_HOME=root;
   const config = join(root, 'project.json'); mkdirSync(join(root, 'repo'));
   writeFileSync(config, JSON.stringify({ schemaVersion: 1, project: { id: 'fixture' }, sourceRoot: root, stateRoot: join(root, 'state'), workspaceRoot: join(root, 'workspaces'), socketPath: join(root, 's.sock'), discovery: { mode: 'manual' }, repositories: [{ id: 'repo', path: 'repo' }], management: { enabled: true } }));
   const registry = join(root, 'registry.json'); writeFileSync(registry, JSON.stringify({ configs: [config] })); process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY = registry;
@@ -30,7 +30,7 @@ async function fixture(run: (f: any) => Promise<void>) {
   };
   const input = (extra: any) => workspaceIntegration.input.parse({ projectConfig: config, agentId: caller.id, action: 'status', operationId: record.operationId, ...extra });
   try { process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION = '1'; await withProject({ projectConfig: config }, () => run({ root, caller, source, paseo, read, calls, record, input })); }
-  finally { if (previous === undefined) delete process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION; else process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION = previous; if (previousRegistry === undefined) delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY; else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY = previousRegistry; rmSync(root, { recursive: true, force: true }); }
+  finally { if(previousHome===undefined)delete process.env.PASEO_HOME;else process.env.PASEO_HOME=previousHome; if (previous === undefined) delete process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION; else process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION = previous; if (previousRegistry === undefined) delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY; else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY = previousRegistry; rmSync(root, { recursive: true, force: true }); }
 }
 
 test('disabled experiment denies mutations before any host/backend access; read recovery remains available', () => fixture(async ({ input, paseo, read, calls }) => {
@@ -70,7 +70,7 @@ test('start records verified source-session identities without copying settings 
 }));
 
 test('MCP catalog is unchanged by default; opt-in adds one tool and preserves reviewer tool scope', async () => {
-  const previous = process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION;
+  const previous = process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION, previousHome=process.env.PASEO_HOME;delete process.env.PASEO_HOME;
   try {
     delete process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION;
     const off = await handle({ method: 'tools/list' }, {}, { role: 'interactive' });
@@ -80,5 +80,5 @@ test('MCP catalog is unchanged by default; opt-in adds one tool and preserves re
     assert.deepEqual(on.tools.slice(0, -1), off.tools); assert.equal(on.tools.at(-1).name, 'workbench_workspace_integrate');
     assert.equal(on.tools.at(-1).annotations.readOnlyHint, false);
     for (const role of ['reviewer', 'execution-report']) assert.equal((await handle({ method: 'tools/list' }, {}, { role })).tools.some((t: any) => t.name === 'workbench_workspace_integrate'), false);
-  } finally { if (previous === undefined) delete process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION; else process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION = previous; }
+  } finally { if(previousHome===undefined)delete process.env.PASEO_HOME;else process.env.PASEO_HOME=previousHome; if (previous === undefined) delete process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION; else process.env.WORKBENCH_EXPERIMENTAL_INTEGRATION = previous; }
 });

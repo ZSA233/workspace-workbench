@@ -206,7 +206,7 @@ export function readBudgetMs(method: string, timing: ObservationTiming = DEFAULT
   if (method === "observer.health") return timing.readBudgetsMs.health;
   if (method === "observer.versions") return timing.readBudgetsMs.versions;
   if (method === "workspace.list") return timing.readBudgetsMs.list;
-  if (["workspace.detail", "workspace.orphan.preview", "review-set.compare", "review-set.brief"].includes(method)) return timing.readBudgetsMs.detail;
+  if (["workspace.detail", "workspace.orphan.preview"].includes(method)) return timing.readBudgetsMs.detail;
   if (["repository.graph", "repository.changes", "repository.diff"].includes(method)) return timing.readBudgetsMs.repository;
   return timing.readBudgetsMs.detail;
 }

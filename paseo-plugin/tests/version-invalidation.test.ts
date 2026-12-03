@@ -16,8 +16,6 @@ test('a repository edit refreshes its active detail and changes without refreshi
   assert.equal(refresh(['workspace-detail', 'b'], 'workspace:b'), false);
   assert.equal(refresh(['repository-changes', 'a', 'repo'], '/repo/a#working'), true);
   assert.equal(refresh(['repository-changes', 'b', 'repo'], '/repo/b#working'), false);
-  assert.equal(refresh(['review', ['a']]), true);
-  assert.equal(refresh(['review', ['b']]), false);
   assert.equal(shouldRefreshVersionedQuery('project', delta, ['workspace-workbench', 'project', 'workspace-detail', 'a'], undefined, false), false);
 });
 

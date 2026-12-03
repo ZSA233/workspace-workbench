@@ -1,3 +1,5 @@
+> 历史设计：Workbench 自有恢复、审核及任务交接已退役，以下不再是当前使用说明。参见 [退役说明](design/retired-workflows.md)。
+
 # Agent 编排
 
 Agent 编排是可选能力。它由项目配置开启，并继续使用 Paseo 的 Agent 权限和 sandbox 策略。

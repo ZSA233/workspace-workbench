@@ -19,68 +19,30 @@ import { chatMediaDownloadPath, describeChatMediaFile, readChatMediaFileChunk, r
 import { basename, dirname } from 'node:path';
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { handleHandoffMaterials } from "./server/handoff-access";
+
 import { HostConnection } from "./server/host-connection";
-import { reviewLifecycleEnabled } from "./server/review/policy";
+
 import { RpcMetrics } from "./server/rpc-metrics";
-import { handleSessionOperation } from "./server/session-tools";
-import { handleWorkspaceAddRepositories,handleWorkspaceCreate,handleWorkspaceOperationStatus,handleWorkspacePreview } from "./server/workspace-operations";
-import { handoffMaterials } from "./shared/handoff-materials";
-import { coordinatorReview,sessionOperation } from "./shared/session-tools";
-import { workspaceAddRepositories,workspaceCreate,workspaceOperationStatus,workspacePreview } from "./shared/workspace-operations";
+
+import { handleWorkspaceAddRepositories,handleWorkspaceCreate,handleWorkspaceOperationStatus } from "./server/workspace-operations";
+
+import { workspaceAddRepositories,workspaceCreate,workspaceOperationStatus } from "./shared/workspace-operations";
 
 import { registerAgentIntegration } from "./server/agent-integration";
-import { registerSessionRecovery } from "./server/session-recovery/register";
-import { handleAgentStatus,handleWorkspaceBinding } from "./server/agent-provider";
-import {
-handleCoordinatorReview,
-handleExecutionReportRpc,
-handleReviewerReadRpc,
-handleReviewerResultRpc,
-handleReviewModels,
-handleReviewPreview,
-handleReviewSessionControl,
-handleReviewSessionEvents,
-handleReviewSessionList,
-handleReviewSessionQuery,
-handleReviewSessionStart,
-handleReviewSettingsGet,
-handleReviewSettingsUpdate,
-registerReviewLifecycle,
-sessionRecoveryReviewBridge,
-} from "./server/agent-review";
-import { handleAgentSessionProviders,handleAgentSessionSettingsGet,handleAgentSessionSettingsUpdate } from "./server/agent-session";
-import { listArtifacts,registerArtifact } from "./server/artifacts";
+
 import { closeBackends } from "./server/backend-manager";
 import { handleClientDiagnostic } from "./server/client-diagnostics";
 import { handleDiagnostics,handleMcpStatus } from "./server/diagnostics";
 import { defaultMcpGatewayEntry,McpGatewayManager,setMcpGateway } from "./server/mcp-gateway";
 import { closeObserverBridge,handleObserver,observerQuery } from "./server/observer";
-import { digest } from "./server/orchestration-state";
-import { orchestrate } from "./server/orchestrator";
+
 import { registeredProjects,resolveProject,withProject } from "./server/projects";
 import { handleProjectBackendStart,handleProjectBackendStatus,handleProjectRuntimeSettingsGet,handleProjectRuntimeSettingsUpdate,handleProjectSetupSave,handleProjectSetupScan,handleProjectStorage } from "./server/setup";
 import { handleWorkspaceLifecycle } from "./server/workspace-lifecycle";
-import { agentDelegate,agentStatusQuery } from "./shared/agent";
-import {
-executionReport,
-reviewerRead,
-reviewerResult,
-reviewModels,
-reviewPreview,
-reviewSessionControl,
-reviewSessionEvents,
-reviewSessionList,
-reviewSessionQuery,
-reviewSessionStart,
-reviewSettingsGet,
-reviewSettingsUpdate,
-} from "./shared/agent-review";
-import { agentSessionProviders,agentSessionSettingsGet,agentSessionSettingsUpdate } from "./shared/agent-session";
-import { artifactList,artifactRegister } from "./shared/artifacts";
+
 import { clientDiagnostic, clientDiagnosticBatch } from "./shared/client-diagnostics";
 import { diagnosticsQuery,mcpStatusQuery } from "./shared/diagnostics";
-import { workspaceBindingQuery,workspaceDelegate,workspaceHandoffPreview } from "./shared/handoff";
+
 import { projectsQuery } from "./shared/projects";
 import { observerSettings } from "./shared/settings";
 import { projectBackendStart,projectBackendStatus,projectRuntimeSettingsGet,projectRuntimeSettingsUpdate,projectSetupSave,projectSetupScan,projectStorageQuery } from "./shared/setup";
@@ -114,31 +76,15 @@ export default function contribute(server: PluginServerContext) {
       return metrics.track(contract.name + submethod, () => handler(input, context));
     }),
   };
-  const readOnlyHostMethods = new Set([
-    "workspace.workbench.agent_context", "workspace.workbench.agent.status",
-    "workspace.workbench.binding", "workspace.workbench.agent-review.models",
-    "workspace.workbench.agent-review.preview", "workspace.workbench.agent-review.session",
-    "workspace.workbench.agent-review.sessions", "workspace.workbench.agent-review.events",
-    "workspace.workbench.handoff-materials", "workspace.workbench.agent-review.reviewer-read",
-  ]);
+  const readOnlyHostMethods = new Set(["workspace.workbench.agent_context"]);
   registerWorkspaceIntegration(measured, host);
   const withHost: PluginServerContext = {
     ...measured,
     handle: (contract, handler) => measured.handle(contract, (input, context) => host.run(
-      (paseo, client) => handler(input, Object.assign({}, context, { paseo, pluginPaseo: context.paseo, exportHistory: async (agentId: string) => {
-        if (!client.buildAgentForkContext) throw new Error("handoff_history_unavailable: Host history export is unavailable");
-        try { return await client.buildAgentForkContext(agentId); }
-        catch (error) {
-          if (/unsupported|unknown.*(method|message|request)|not implemented/i.test(String(error))) throw new Error("handoff_history_unavailable: Host does not support chat history export");
-          throw error;
-        }
-      } })),
+      (paseo, client) => handler(input, Object.assign({}, context, { paseo, pluginPaseo: context.paseo })),
       readOnlyHostMethods.has(contract.name)
-        || contract.name === "workspace.workbench.orchestrate" && (input as { action?: string }).action === "status"
-        || contract.name === "workspace.workbench.session" && ["status", "receipt", "history", "wait"].includes(String((input as { action?: string }).action))
         || contract.name === 'workspace.workbench.communications-delivery' && ['delivery.status','delivery.targets'].includes((input as {request?:{action?:string}}).request?.action||'')
         || contract.name === 'workspace.workbench.archive-topics-delivery' && ['targets','models','receipt'].includes((input as {request?:{action?:string}}).request?.action||'')
-        || contract.name === "workspace.workbench.coordinator-review" && (input as { action?: string }).action === "read"
         || contract.name === "workspace.workbench.lifecycle" && (input as { action?: string }).action === "inspect",
     )),
     on: (name, handler) => measured.on(name, async (event, context) => {
@@ -215,40 +161,10 @@ export default function contribute(server: PluginServerContext) {
   withHost.handle(archiveTopicsDeliveryRpc,(input,context)=>extensions.topics(input.projectConfig,input.extensionId,input.connectionRevision,input.request,context));
   // Delivery alone needs the host connection. Other extension operations remain usable while it reconnects.
   withHost.handle(communicationsDeliveryRpc,(input,context)=>extensions.request(input.projectConfig,input.extensionId,input.request,context));
-  withHost.handle(workspaceHandoffPreview, (input, context) => withProject(input, () => orchestrate("preview", { requestId: digest(input.handoff), workspaceId: input.workspaceId, baseRefs: {}, handoff: input.handoff }, input.parentAgentId, context)));
-  withHost.handle(handoffMaterials, (input, context) => withProject(input, () => handleHandoffMaterials(input, context)));
-  withHost.handle(sessionOperation, (input, context) => withProject(input, () => handleSessionOperation(input, context)));
-  withHost.handle(coordinatorReview, (input, context) => withProject(input, () => handleCoordinatorReview(input, context)));
-  // Backends are started on demand by the active project request.  Warming all
-  // registered projects here amplified cold-start Git work and made an idle
-  // panel look unavailable while unrelated projects were still starting.
-  withHost.handle(reviewSessionQuery, (input, context) => withProject(input, () => handleReviewSessionQuery(input, context)));
-  measured.handle(reviewSessionList, (input) => withProject(input, () => handleReviewSessionList(input)));
-  measured.handle(reviewSessionEvents, (input) => withProject(input, () => handleReviewSessionEvents(input)));
-  measured.handle(reviewSettingsGet, (input) => withProject(input, () => handleReviewSettingsGet(input)));
-  measured.handle(reviewSettingsUpdate, (input) => withProject(input, () => handleReviewSettingsUpdate(input)));
-  measured.handle(agentSessionSettingsGet, (input) => withProject(input, () => handleAgentSessionSettingsGet()));
-  measured.handle(agentSessionSettingsUpdate, (input) => withProject(input, () => handleAgentSessionSettingsUpdate(input)));
-  withHost.handle(agentSessionProviders, (input, context) => withProject(input, () => handleAgentSessionProviders(context)));
-  withHost.handle(artifactRegister, (input, context) => withProject(input, () => registerArtifact(input, context)));
-  measured.handle(artifactList, (input) => withProject(input, () => listArtifacts()));
-  withHost.handle(reviewModels, (input, context) => withProject(input, () => handleReviewModels(input, context)));
-  withHost.handle(reviewPreview, (input, context) => withProject(input, () => handleReviewPreview(input, context)));
-  withHost.handle(reviewSessionStart, (input, context) => withProject(input, () => handleReviewSessionStart(input, context)));
-  withHost.handle(reviewSessionControl, (input, context) => withProject(input, () => handleReviewSessionControl(input, context)));
-  withHost.handle(executionReport, (input, context) => withProject(input, () => handleExecutionReportRpc(input, context)));
-  withHost.handle(reviewerRead, (input, context) => withProject(input, () => handleReviewerReadRpc(input, context)));
-  withHost.handle(reviewerResult, (input, context) => withProject(input, () => handleReviewerResultRpc(input, context)));
-  const cleanupRecovery = registerSessionRecovery(measured, host, sessionRecoveryReviewBridge(host));
-  const cleanupAgents = registerAgentIntegration(withHost, () => host.api());
-  // Review lifecycle hooks are opt-in.  Git observation and Workspace
-  // creation must never start, steer or repair an Agent implicitly.
-  const cleanupReviewLifecycle = reviewLifecycleEnabled()
-    ? registerReviewLifecycle(withHost)
-    : () => {};
+  const cleanupAgents = registerAgentIntegration(withHost);
   measured.handle(projectsQuery, async (input) => registeredProjects({ directory: input.directory }));
   // Git worktree operations intentionally bypass the Agent host connection.
-  // Delegation/handoff remains a separate operation with its own identity.
+  // Native session creation belongs to Paseo.
   measured.handle(workspaceCreate, async input => {
     const result = await handleWorkspaceCreate(input);
     if (result.ok) organizer.changed(resolveProject(input));
@@ -256,9 +172,6 @@ export default function contribute(server: PluginServerContext) {
   });
   measured.handle(workspaceOperationStatus, handleWorkspaceOperationStatus);
   measured.handle(workspaceAddRepositories, handleWorkspaceAddRepositories);
-  // Handoff preview is local and read-only.  It deliberately bypasses the
-  // Paseo Agent host connection; execution/delegation remains host-bound.
-  measured.handle(workspacePreview, handleWorkspacePreview);
   measured.handle(projectSetupScan, handleProjectSetupScan);
   measured.handle(projectSetupSave, handleProjectSetupSave);
   measured.handle(projectStorageQuery, input => withProject(input, async () => {
@@ -307,16 +220,6 @@ export default function contribute(server: PluginServerContext) {
     if (input.method !== "observer.versions" || !response.ok || !response.result || typeof response.result !== "object") return response;
     return { ...response, result: { ...response.result, hostTransport: host.status() } };
   });
-  withHost.handle(agentStatusQuery, (input, context) => withProject(input, () => handleAgentStatus(input, context)));
-  withHost.handle(agentDelegate, (input, context) => withProject(input, async () => {
-    try { return agentDelegate.output.parse({ ...(await orchestrate("execute", { requestId: digest(input.handoff), workspaceId: input.workspaceId, baseRefs: {}, handoff: input.handoff }, input.parentAgentId, context) as Record<string, unknown>), workspaceId: input.workspaceId }); }
-    catch (error) { return { ok: false, action: "blocked" as const, workspaceId: input.workspaceId, error: { code: "handoff_blocked", message: (error as Error).message } }; }
-  }));
-  withHost.handle(workspaceBindingQuery, (input, context) => withProject(input, () => handleWorkspaceBinding(input, context)));
-  withHost.handle(workspaceDelegate, (input, context) => withProject(input, async () => {
-    try { return workspaceDelegate.output.parse({ ...(await orchestrate("execute", { requestId: digest(input.handoff), workspaceId: input.workspaceId, baseRefs: {}, handoff: input.handoff }, input.parentAgentId, context) as Record<string, unknown>), workspaceId: input.workspaceId }); }
-    catch (error) { return { ok: false, action: "blocked" as const, workspaceId: input.workspaceId, error: { code: "handoff_blocked", message: (error as Error).message } }; }
-  }));
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); await cleanupRecovery(); cleanupAgents(); cleanupReviewLifecycle(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); };
+  return async () => { htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); };
 }

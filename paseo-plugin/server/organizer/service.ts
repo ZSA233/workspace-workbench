@@ -7,7 +7,7 @@ import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { organizerRpc, aggregateProduction, aggregateRepositoryCoverage, hasWorkingChanges, representativeWorkspace, formatOrganizerTitle, stripOrganizerMarker, type OrganizerInput, type OrganizerSnapshot, type OrganizerTarget, type WorkspaceMaterial, type WorkspaceAnalysis, type OrganizerEvidence, type ConversationAnalysis, type OrganizerJob, type OrganizerJobOptions, type OrganizerPolicy, type OrganizerRun } from '../../shared/organizer.ts';
 import { resolveProject, registeredProjects, withProject, type ProjectRoute } from '../projects.ts';
 import { queryObserver } from '../observer.ts';
-import { allAgentBindings } from '../agent-store.ts';
+import { allAgentBindings } from '../legacy-session-links.ts';
 import { OrganizerSettings, OrganizerStore, OrganizerTestStore, organizerHash, type OrganizerLedger } from './storage.ts';
 import { callOrganizerModel, checkOrganizerModel, mergeOrganizerItems, retainOrganizerSources } from './model.ts';
 import { conversationBatch } from './conversation.ts';

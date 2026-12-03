@@ -1,4 +1,4 @@
-export type WorkbenchTab='workspace'|'review'|'files'|'cache'|'communications'|'session';
+export type WorkbenchTab='workspace'|'files'|'cache'|'communications'|'session';
 const tabs=new Map<string,WorkbenchTab>();
 export function projectNavigationKey(hostId:string,projectConfig:string){return 'workbench-project:'+JSON.stringify([hostId,projectConfig]);}
 export function sessionSelectionKey(hostId:string,projectConfig:string,hostWorkspaceId:string){return hostWorkspaceId?'workbench-session:'+JSON.stringify([hostId,projectConfig,hostWorkspaceId]):projectNavigationKey(hostId,projectConfig);}

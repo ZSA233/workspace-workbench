@@ -1,7 +1,7 @@
 import {liveAgentIdentity} from './agent-identity';
 import {currentProject,resolveProject} from './projects';
 import {handleObserver} from './observer';
-import type {AgentContext} from './agent-provider';
+import type {AgentContext} from './session-context';
 import {changeNotesRpc} from '../shared/change-notes-rpc';
 import type {z} from 'zod';
 export async function handleChangeNotes(input:z.output<typeof changeNotesRpc.input>,context:AgentContext){

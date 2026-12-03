@@ -25,7 +25,6 @@ const cancellableMethods = new Set([
   'cache.list', 'cache.task',
   "workspace.environment", "observer.versions", "organizer.versions", "workspace.list", "workspace.detail", "workspace.identify",
   "workspace.orphan.preview", "repository.summary", "repository.compare", "repository.graph", "repository.changes", "repository.diff",
-  "review-set.compare", "review-set.brief",
 ]);
 export async function socketAlive(path: string): Promise<boolean> {
   return new Promise((resolve, reject) => {

@@ -1,6 +1,6 @@
 # Workbench MCP 会话入口维护
 
-Workbench 只提供当前安装插件的 `workspace-workbench` HTTP MCP 入口，外部客户端也使用 HTTP。stdio 启动脚本与分发器不再实现或打包；旧配置只作为迁移输入识别并停用。角色决定工具范围；普通会话、执行会话和 Reviewer 不通过叠加入口实现角色切换。遗留项目级 stdio 配置与自动注入同时存在，会重复注册同名功能，并可能使模型选中缺少会话身份或过期的实现。
+Workbench 只提供当前安装插件的 `workspace-workbench` HTTP MCP 入口，外部客户端也使用 HTTP。stdio 启动脚本与分发器不再实现或打包；旧配置只作为迁移输入识别并停用。交互式会话使用同一工具目录；旧执行会话和 Reviewer 角色只保留连接检查，不回退为交互式权限。遗留项目级 stdio 配置与自动注入同时存在，会重复注册同名功能，并可能使模型选中缺少会话身份或过期的实现。
 
 ## 配置所有权与迁移
 
@@ -19,11 +19,11 @@ Workbench 只提供当前安装插件的 `workspace-workbench` HTTP MCP 入口�
 
 ## 验收
 
-隔离 Paseo home、项目注册表与真实临时 Git 仓库，覆盖旧 stdio 配置、已保存的 HTTP 配置、重复恢复、连续两次插件更新、无关同名服务、并行同目录会话和 Reviewer／worker 角色。断言有效 Workbench 入口只有一个，工具名称唯一，创建记录指向正确会话，自动关联可见，原生线程／历史／模式保留，配置迁移有可回读备份且重复执行不再修改。
+隔离 Paseo home、项目注册表与真实临时 Git 仓库，覆盖旧 stdio 配置、已保存的 HTTP 配置、重复恢复、连续两次插件更新、无关同名服务、并行同目录会话和退役 Reviewer／worker 凭据拒绝。断言有效 Workbench 入口只有一个，工具名称唯一，创建记录指向正确会话，自动关联可见，原生线程／历史／模式保留，配置迁移有可回读备份且重复执行不再修改。
 
 发布包验收断言 `mcp.mjs` 和 `shared/mcp-dispatcher.mjs` 不存在；工具目录、角色范围和初始化通过实际 HTTP 网关验证。旧配置迁移夹具仅保存旧包身份与配置数据，不提供可执行的 stdio 服务。Git、后端协议测试和宿主 Agent 的进程输入输出与 MCP 传输无关。
 
 工具目录在 `tests/mcp-tools.test.ts` 验证公共名称、角色范围、短描述和序列化规模。新增功能先复用既有入口，目录增长需要明确评审；不重复每个工具的公共说明，不默认 `alwaysLoad` 全量工具。目录字符数、注册工具数与实际模型 Token 消耗分别报告，不把配置数量或磁盘旧版本数量当作每轮上下文成本。
 # Optional Workspace purpose guidance
 
-Existing create/submit/preview/execute tools accept additive purpose/source metadata. The same session-owned HTTP MCP entry supplies these fields and advisory results; no extra MCP server or mandatory workflow step is introduced. See [Workspace purpose and guidance](workspace-purpose-guidance.md) for defaults, instance identity, test carriers and production scope.
+The existing create tool accepts additive purpose/source metadata. The same session-owned HTTP MCP entry supplies these fields and advisory results; no extra MCP server or mandatory workflow step is introduced. See [Workspace purpose and guidance](workspace-purpose-guidance.md) for defaults, instance identity, test carriers and production scope.

@@ -2,8 +2,7 @@ import { DEFAULT_OBSERVATION_TIMING } from '../shared/observation-timing.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ObserverResponse } from '../shared/observer.ts';
 import { observationMeta, type QueryView } from './observation-coordinator.ts';
-const eventKinds = new Set(['agent-review', 'agent-review-history', 'execution-binding', 'agent-context']);
-const kinds = new Set([...eventKinds, 'workspace-list', 'workspace-prepare', 'workspace-detail', 'repository-refresh', 'repository-summary', 'repository-compare', 'repository-graph', 'repository-changes', 'file-review', 'review']);
+const kinds = new Set(['workspace-list', 'workspace-prepare', 'workspace-detail', 'repository-refresh', 'repository-summary', 'repository-compare', 'repository-graph', 'repository-changes', 'file-review']);
 
 function queryKind(key: readonly unknown[], project: string): string {
   if (key[0] !== 'workspace-workbench') return '';
@@ -25,12 +24,11 @@ export function observationQueries(client: QueryClient, project: string): QueryV
   }
   return client.getQueryCache().getAll().filter(q => kinds.has(queryKind(q.queryKey, project))).map(q => {
     const kind = queryKind(q.queryKey, project);
-    const area = kind === 'review' ? 'review' : kind === 'workspace-list' ? 'list' : kind === 'workspace-detail' ? 'detail' : 'repository';
+    const area = kind === 'workspace-list' ? 'list' : kind === 'workspace-detail' ? 'detail' : 'repository';
     return {
       id: q.queryHash,
       key: q.queryKey,
       validationWindowMs: DEFAULT_OBSERVATION_TIMING.staleWindowsMs[area],
-      eventOnly: eventKinds.has(kind),
       active: q.isActive(),
       fetching: q.state.fetchStatus !== 'idle',
       data: q.state.data as ObserverResponse | undefined,

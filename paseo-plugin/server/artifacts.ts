@@ -1,12 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
-import type { PaseoApi } from "@getpaseo/client";
 import { currentProject } from "./projects.ts";
-import { liveAgentIdentity } from "./agent-identity.ts";
-import type { ReviewArtifactReference, ReviewArtifactKind } from "../shared/review-packet.ts";
-import type { ArtifactListResponse, ArtifactRegisterResponse } from "../shared/artifacts.ts";
+import type { MaterialReference, MaterialKind } from "../shared/material-reference.ts";
 
 import { MAX_REGISTERED_BYTES, artifactByteLimit, supportedArtifact } from '../shared/artifact-limits.ts';
 export { MAX_REGISTERED_BYTES } from '../shared/artifact-limits.ts';
@@ -20,21 +17,21 @@ export type StoredWorkbenchArtifact = {
   id: string;
   title: string;
   purpose?: string;
-  kind: ReviewArtifactKind;
+  kind: MaterialKind;
   mimeType: string;
   size: number;
   createdAt: string;
 };
 
 export type ResolvedWorkbenchArtifact = {
-  reference: ReviewArtifactReference;
+  reference: MaterialReference;
   source: "workspace" | "conversation";
   repositoryId?: string;
   path?: string;
   assetId: string;
   title: string;
   purpose?: string;
-  kind: ReviewArtifactKind;
+  kind: MaterialKind;
   mimeType: string;
   bytes: Buffer;
   size: number;
@@ -109,13 +106,6 @@ function isAllowedMimeType(mimeType: string): boolean {
   return supportedArtifact(mimeType);
 }
 
-function inferArtifactKind(mimeType: string): ReviewArtifactKind {
-  if (mimeType.startsWith("image/")) return "image";
-  if (mimeType === "application/pdf") return "pdf";
-  if (mimeType.startsWith("text/")) return "document";
-  return "file";
-}
-
 function readStoredMetadata(id: string): StoredWorkbenchArtifact {
   const parsed = JSON.parse(readFileSync(metadataPath(id), "utf8")) as StoredWorkbenchArtifact;
   if (parsed.version !== 1 || parsed.id !== id || !Number.isSafeInteger(parsed.size) || parsed.size <= 0 || typeof parsed.mimeType !== "string" || !supportedArtifact(parsed.mimeType, parsed.size)) throw new Error("artifact_metadata_invalid");
@@ -129,26 +119,7 @@ export function readStoredArtifact(id: string): { metadata: StoredWorkbenchArtif
   return { metadata, bytes };
 }
 
-export function listArtifacts(): ArtifactListResponse {
-  try {
-    const artifacts = readdirSync(artifactRoot(), { withFileTypes: true })
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-      .flatMap((entry) => {
-        try {
-          const id = entry.name.slice(0, -5);
-          const metadata = readStoredMetadata(id);
-          if (id.startsWith("review-")) return [];
-          return [{ id: metadata.id, title: metadata.title, ...(metadata.purpose ? { purpose: metadata.purpose } : {}), kind: metadata.kind, mimeType: metadata.mimeType, size: metadata.size, createdAt: metadata.createdAt }];
-        } catch { return []; }
-      })
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-    return { ok: true, artifacts };
-  } catch (error) {
-    return { ok: false, artifacts: [], error: { code: error instanceof Error ? error.message : "artifact_list_failed", message: error instanceof Error ? error.message : "Artifact list unavailable" } };
-  }
-}
-
-export function storeArtifactBytes(input: { id: string; title: string; purpose?: string; kind: ReviewArtifactKind; mimeType: string; bytes: Uint8Array }): StoredWorkbenchArtifact {
+export function storeArtifactBytes(input: { id: string; title: string; purpose?: string; kind: MaterialKind; mimeType: string; bytes: Uint8Array }): StoredWorkbenchArtifact {
   const id = safeAssetId(input.id);
   const mimeType = input.mimeType.toLowerCase();
   if (!isAllowedMimeType(mimeType)) throw new Error("artifact_type_not_allowed");
@@ -195,7 +166,7 @@ function hasSymlink(root: string, value: string): boolean {
   return false;
 }
 
-function resolveRepository(reference: ReviewArtifactReference, runtime: ArtifactRuntime): { repositoryId: string; worktreePath: string; path: string } {
+function resolveRepository(reference: MaterialReference, runtime: ArtifactRuntime): { repositoryId: string; worktreePath: string; path: string } {
   if (!reference.path) throw new Error("artifact_path_missing");
   const candidates = reference.repositoryId
     ? runtime.repositories.filter((repo) => repo.id === reference.repositoryId)
@@ -213,11 +184,11 @@ function resolveRepository(reference: ReviewArtifactReference, runtime: Artifact
   return existing[0];
 }
 
-function resolvedTitle(reference: ReviewArtifactReference, fallback: string): string {
+function resolvedTitle(reference: MaterialReference, fallback: string): string {
   return reference.title || fallback;
 }
 
-export function resolveArtifactReference(reference: ReviewArtifactReference, runtime: ArtifactRuntime): ResolvedWorkbenchArtifact {
+export function resolveArtifactReference(reference: MaterialReference, runtime: ArtifactRuntime): ResolvedWorkbenchArtifact {
   if (reference.assetId) {
     const stored = readStoredArtifact(reference.assetId);
     return {
@@ -256,23 +227,6 @@ export function resolveArtifactReference(reference: ReviewArtifactReference, run
   };
 }
 
-export function materializeReviewArtifact(artifact: ResolvedWorkbenchArtifact): ResolvedWorkbenchArtifact {
-  if (artifact.assetId) return artifact;
-  const assetId = `review-${randomUUID()}`;
-  const metadata = storeArtifactBytes({ id: assetId, title: artifact.title, purpose: artifact.purpose, kind: artifact.kind, mimeType: artifact.mimeType, bytes: artifact.bytes });
-  return { ...artifact, assetId: metadata.id, size: metadata.size };
-}
-
-export function artifactImageAttachments(artifacts: Array<{ assetId?: string; mimeType: string; status: string; required?: boolean }>): Array<{ data: string; mimeType: string }> {
-  const seen = new Set<string>();
-  return artifacts.flatMap((artifact) => {
-    if (artifact.status !== "ready" || !artifact.assetId || !artifact.mimeType.startsWith("image/") || seen.has(artifact.assetId)) return [];
-    seen.add(artifact.assetId);
-    const stored = readStoredArtifact(artifact.assetId);
-    return [{ data: stored.bytes.toString("base64"), mimeType: stored.metadata.mimeType }];
-  });
-}
-
 export function resolvedArtifactImageAttachments(artifacts: ResolvedWorkbenchArtifact[]): Array<{ data: string; mimeType: string }> {
   const seen = new Set<string>();
   return artifacts.flatMap((artifact) => {
@@ -302,60 +256,4 @@ export function storedArtifactFileDescriptor(id: string) {
   const metadata=readStoredMetadata(id),path=bytesPath(id),stat=lstatSync(path);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==metadata.size)throw Error('artifact_integrity_failed');
   return {type:'uploaded_file' as const,id:metadata.id,fileName:metadata.title,mimeType:metadata.mimeType,size:metadata.size,path};
-}
-
-export async function authorizeArtifactCaller(input: { token: string }, context: { paseo: PaseoApi }): Promise<{ cwd?: string }> {
-  const identity = await liveAgentIdentity(input.token, context.paseo);
-  if (!identity) throw new Error("artifact_caller_context_invalid");
-  return { cwd: identity.cwd };
-}
-
-export function artifactReferenceFromStored(input: { id: string; title: string; purpose?: string; kind: ReviewArtifactKind; metadata: StoredWorkbenchArtifact }): NonNullable<ArtifactRegisterResponse["reference"]> {
-  return {
-    id: input.id,
-    kind: input.kind,
-    title: input.title,
-    ...(input.purpose ? { purpose: input.purpose } : {}),
-    required: true,
-    assetId: input.metadata.id,
-    mimeType: input.metadata.mimeType,
-  };
-}
-
-function sourcePathForAgent(root: string, value: string): string {
-  const candidate = value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) ? value : resolve(root, value);
-  const path = candidate === value ? relative(resolve(root), candidate) : value;
-  const safe = safeRelativePath(root, path);
-  if (!safe || hasSymlink(root, safe)) throw new Error("artifact_path_invalid");
-  const absolute = resolve(root, safe);
-  let stat;
-  try { stat = lstatSync(absolute); } catch { throw new Error("artifact_not_found"); }
-  if (!stat.isFile()) throw new Error("artifact_not_file");
-  if (stat.size <= 0 || stat.size > MAX_REGISTERED_BYTES) throw new Error("artifact_size_exceeded");
-  return absolute;
-}
-
-export async function registerArtifact(input: { token: string; artifact: { id?: string; title: string; purpose?: string; kind?: ReviewArtifactKind; mimeType?: string; data?: string; path?: string } }, context: { paseo: PaseoApi }): Promise<ArtifactRegisterResponse> {
-  try {
-    const caller = await authorizeArtifactCaller(input, context);
-    let bytes: Buffer;
-    let mimeType = input.artifact.mimeType?.toLowerCase() || "";
-    if (input.artifact.path) {
-      if (!caller.cwd) throw new Error("artifact_caller_path_unavailable");
-      const sourcePath = sourcePathForAgent(caller.cwd, input.artifact.path);
-      bytes = readFileSync(sourcePath);
-      if (!mimeType) mimeType = inferMimeType(sourcePath);
-    } else {
-      const raw = input.artifact.data!.replace(/^data:[^;]+;base64,/, "");
-      if (!raw || raw.length > Math.ceil(MAX_REGISTERED_BYTES * 4 / 3) + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw) || raw.length % 4 !== 0) throw new Error("artifact_data_invalid");
-      bytes = Buffer.from(raw, "base64");
-    }
-    if (!mimeType) throw new Error("artifact_mime_type_required");
-    const id = input.artifact.id || `conversation-${randomUUID()}`;
-    const kind = input.artifact.kind || inferArtifactKind(mimeType);
-    const metadata = storeArtifactBytes({ id, title: input.artifact.title, purpose: input.artifact.purpose, kind, mimeType, bytes });
-    return { ok: true, reference: artifactReferenceFromStored({ id: metadata.id, title: input.artifact.title, purpose: input.artifact.purpose, kind, metadata }) };
-  } catch (error) {
-    return { ok: false, error: { code: error instanceof Error ? error.message : "artifact_register_failed", message: error instanceof Error ? error.message : "Artifact registration failed" } };
-  }
 }

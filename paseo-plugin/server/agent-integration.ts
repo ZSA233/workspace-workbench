@@ -2,17 +2,13 @@ import { bindSessionEnvironment, bindSessionRuntime } from './session-environmen
 import { sessionChanged } from "./session-observation.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+
 import type { PluginBeforeRequests, PluginServerContext } from "@getpaseo/plugin/server";
 import { registeredProjects, resolveProject, withProject } from "./projects.ts";
-import { readState, writeState, digest } from "./orchestration-state.ts";
-import { agentContextQuery } from "../shared/handoff.ts";
-import { orchestrationRpc } from "../shared/orchestration.ts";
-import { orchestrate } from "./orchestrator.ts";
+import { readState, writeState } from "./session-state.ts";
+import { agentContextQuery } from "../shared/session-context.ts";
 import { liveAgentIdentity, type AgentIdentity } from "./agent-identity.ts";
-import { allAgentBindings, getAgentBinding, putAgentBinding, type AgentBinding } from "./agent-store.ts";
 import { getMcpGateway, mcpGatewayConfig } from "./mcp-gateway.ts";
-import { claimSessionRecovery } from "./session-recovery/current.ts";
 import { migrateLegacyProjectMcp, sessionMcpConfiguration } from './mcp-configuration.ts';
 
 function bridgeEnabled(configPath: string): boolean {
@@ -37,8 +33,7 @@ type SessionOpen = PluginBeforeRequests["agent.session_open"] & {
   mcpServers?: NonNullable<PluginBeforeRequests["agent.create"]["config"]["mcpServers"]>;
 };
 
-export function registerAgentIntegration(server: PluginServerContext, currentApi?: () => Promise<import("@getpaseo/client").PaseoApi>): () => void {
-  let api: import("@getpaseo/client").PaseoApi | null = null;
+export function registerAgentIntegration(server: PluginServerContext): () => void {
   const cleanups = [server.before("agent.create", async ({ request }) => {
     if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return request;
     let project;
@@ -116,7 +111,7 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
         migrateLegacyProjectMcp(project, request.cwd);
         const prior = readState<{ token: string }>(`session:${request.agentId}`);
         if (prior && prior.token !== token) writeState(`context:${prior.token}`, { agentId: request.agentId, cwd: request.cwd, revoked: true });
-        writeState(`context:${token}`, { agentId: request.agentId, cwd: request.cwd });
+        writeState(`context:${token}`, { ...pending, agentId: request.agentId, cwd: request.cwd });
         writeState(`session:${request.agentId}`, { token });
         return { ...request,
           ...(mcpConfig || {}),
@@ -131,12 +126,6 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
       return request;
     }
   })];
-  server.handle(orchestrationRpc, (input, context) => withProject(input, async () => {
-    api = context.paseo;
-    const identity = await liveAgentIdentity(input.token, context.paseo);
-    if (!identity) throw new Error("agent_context_invalid");
-    return orchestrate(input.action, input.request, identity.agentId, context);
-  }));
   server.handle(agentContextQuery, (input, context) => withProject(input, async () => {
     const session = readState<{ token: string }>(`session:${input.agentId}`);
     if (!session) return { ok: true, available: false as const, reason: "not_injected" as const };
@@ -145,41 +134,6 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
     if (identity.agentId !== input.agentId) return { ok: true, available: false as const, reason: "mismatched" as const };
     return { ok: true, available: true as const, reason: "ready" as const };
   }));
-  // Persist state before notification, and acknowledge only after send succeeds.
-  const notificationFlights = new Set<string>();
-  async function flush(saved: AgentBinding, context: { paseo: import("@getpaseo/client").PaseoApi }) {
-    if (saved.relationship !== "child" || !saved.parentAgentId) return;
-    if (notificationFlights.has(saved.agentId)) return;
-    notificationFlights.add(saved.agentId);
-    try {
-      for (const notification of saved.pendingNotifications || []) {
-        // Paseo's default send interrupts the current turn. The transport
-        // supports steer, although the facade's options type is narrower.
-        const options = { messageId: notification.key, activeTurnBehavior: "steer" as const };
-        await context.paseo.agents.ref(saved.parentAgentId).send(notification.message, options);
-        const latest = getAgentBinding(saved.workspaceId);
-        if (latest?.agentId === saved.agentId) putAgentBinding({ ...latest, lastNotificationKey: notification.key, pendingNotifications: latest.pendingNotifications?.filter((item) => item.key !== notification.key) });
-      }
-    } finally { notificationFlights.delete(saved.agentId); }
-  }
-  async function notify(agentId: string, status: string, eventId: string, context: { paseo: import("@getpaseo/client").PaseoApi }) {
-    api = context.paseo;
-    for (const project of registeredProjects()) await withProject({ projectConfig: project.configPath }, async () => {
-      const saved = allAgentBindings().find((binding) => binding.agentId === agentId);
-      if (!saved) return;
-      sessionChanged();
-      if (saved.relationship !== "child" || !saved.parentAgentId) {
-        putAgentBinding({ ...saved, status, updatedAt: new Date().toISOString(), pendingNotifications: [] });
-        return;
-      }
-      const key = digest({ agentId, eventId, status });
-      if (saved.lastNotificationKey === key) return;
-      const pending = saved.pendingNotifications || [];
-      const next = { ...saved, status, updatedAt: new Date().toISOString(), pendingNotifications: pending.some((item) => item.key === key) ? pending : [...pending, { key, message: `[Workspace Workbench] ${saved.workspaceId}: ${status}. Agent ${agentId}. A turn ending does not certify acceptance.` }] };
-      putAgentBinding(next);
-      await flush(next, context);
-    });
-  }
   function rememberTitle(agent: {id:string;cwd:string;title:string|null}) {
     if (!agent.title) return;
     try { withProject({directory:agent.cwd}, () => {
@@ -189,37 +143,17 @@ export function registerAgentIntegration(server: PluginServerContext, currentApi
       if (identity?.agentId===agent.id && identity.cwd===agent.cwd && !identity.revoked && identity.title!==agent.title) writeState(`context:${session.token}`,{...identity,title:agent.title});
     }); } catch { /* Optional display metadata never blocks a turn. */ }
   }
-  cleanups.push(server.on("agent.turn_started", (event, context) => { rememberTitle(event.agent); return notify(event.agent.id, "running", event.turnId || "started", context); }));
-  cleanups.push(server.on("agent.turn_ended", async (event, context) => {
-    const recovering = event.outcome.kind === "failed" && await claimSessionRecovery(event.agent.id, event.turnId, event.outcome.error);
-    return notify(event.agent.id, recovering ? "waiting-recovery" : event.outcome.kind === "completed" ? "turn-ended" : event.outcome.kind, event.turnId || "ended", context);
-  }));
-  cleanups.push(server.on("agent.permission_requested", (event, context) => notify(event.agent.id, "permission", digest(event.request), context)));
-  cleanups.push(server.on("agent.permission_resolved", (event, context) => notify(event.agent.id, "running", event.requestId, context)));
-  // Any next lifecycle event retries pending notifications from the same worker.
+  cleanups.push(server.on("agent.turn_started", event => { rememberTitle(event.agent); sessionChanged(); }));
+  cleanups.push(server.on("agent.turn_ended", () => { sessionChanged(); }));
   cleanups.push(server.on("agent.archived", async (event, context) => {
     for (const project of registeredProjects()) withProject({ projectConfig: project.configPath }, () => {
       const session = readState<{ token: string }>(`session:${event.agent.id}`);
       if (session) {
-        writeState(`context:${session.token}`, { agentId: event.agent.id, cwd: event.agent.cwd, revoked: true });
+        writeState(`context:${session.token}`, { ...readState<AgentIdentity>(`context:${session.token}`), agentId: event.agent.id, cwd: event.agent.cwd, revoked: true });
         getMcpGateway().revokeToken(session.token);
       }
     });
-    await notify(event.agent.id, "archived", event.archivedAt, context);
+    sessionChanged();
   }));
-  let retrying = false;
-  const retryTimer = setInterval(() => {
-    if (!api && !currentApi || retrying) return;
-    retrying = true;
-    void (async () => {
-      const paseo = currentApi ? await currentApi() : api!;
-      for (const project of registeredProjects()) {
-        try { await withProject({ projectConfig: project.configPath }, async () => {
-          for (const binding of allAgentBindings()) if (binding.pendingNotifications?.length) await flush(binding, { paseo });
-        }); } catch { console.warn("workbench_notification_retry_pending"); }
-      }
-    })().catch(() => { console.warn("workbench_notification_retry_pending"); }).finally(() => { retrying = false; });
-  }, 20_000);
-  retryTimer.unref();
-  return () => { clearInterval(retryTimer); cleanups.forEach((cleanup) => cleanup()); };
+  return () => { cleanups.forEach((cleanup) => cleanup()); };
 }

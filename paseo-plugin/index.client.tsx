@@ -59,15 +59,7 @@ export default function contribute(client: PluginClientContext) {
         scope.optional("native-render-error-hook", installNativeRenderErrorHook);
       }
       contributeClient(client, scope, platform);
-      if (platform !== "android") {
-        let retired = false;
-        scope.own("recovery:module", () => { retired = true; });
-        void import("./client/session-recovery").then(module => {
-          if (!retired) scope.optional("recovery", () => module.registerRecoveryClient(client));
-        }).catch(error => { if (!retired) scope.failure("recovery:module", error); });
-      } else {
-        reportNativeDiagnostic("android-client-policy", { recoveryUi: "disabled", workspaceObservation: "on-demand", globalErrorHook: "disabled" });
-      }
+      if (platform === 'android') reportNativeDiagnostic('android-client-policy', { workspaceObservation: 'on-demand', globalErrorHook: 'disabled' });
       console.info(`[workbench/${INITIALIZATION_REVISION}] registered`, platform);
       return scope.close;
     });

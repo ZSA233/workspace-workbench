@@ -103,7 +103,7 @@ export function WorkspaceDeletionPanel({
   const externalReferences = impact?.externalReferences || [];
   const branches = impact?.branchesPreserved?.length ? impact.branchesPreserved : [];
   const runtimeState = impact?.runtimeState;
-  const runtimeRecordCount = (runtimeState?.agentBinding ? 1 : 0) + (runtimeState?.reviewSessionCount || 0);
+  const runtimeRecordCount = runtimeState?.agentBinding ? 1 : 0;
   const blockedIssues = mode === "permanent" && impact?.canDelete === false
     ? impact.issues?.length ? impact.issues : impact.blockedReason ? [{ code: impact.blockedReason, message: "" }] : []
     : [];
@@ -170,7 +170,6 @@ export function WorkspaceDeletionPanel({
         <Text style={[styles.deletionModalSectionTitle, { color: mode === "permanent" ? theme.colors.statusDanger : theme.colors.statusWarning }]}>{copy.workspaceDeleteRuntimeState}</Text>
         <Text style={styles.deletionModalText}>{copy.workspaceDeleteRuntimeImpact}</Text>
         {runtimeState?.agentBinding ? <View style={styles.deletionModalRow}><Text style={styles.deletionModalBullet}>•</Text><Text style={styles.deletionModalRowText}>{copy.workspaceDeleteRuntimeBinding}</Text></View> : null}
-        {(runtimeState?.reviewSessionCount || 0) > 0 ? <View style={styles.deletionModalRow}><Text style={styles.deletionModalBullet}>•</Text><Text style={styles.deletionModalRowText}>{formatCopyFrom(copy, "workspaceDeleteRuntimeReview", [runtimeState?.reviewSessionCount || 0])}</Text></View> : null}
       </View> : null}
 
       {mode === "permanent" ? <View style={[styles.deletionModalSection, { borderColor: theme.colors.statusDanger }]}>

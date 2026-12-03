@@ -19,6 +19,7 @@ export async function openGlobalWorkbench(page, projectName) {
 
 /** Fresh isolated homes can require direct connection and onboarding before the plugin entry. */
 export async function openIsolatedWorkbench(page, url, projectName) {
+  await configureIsolatedPluginConsent(page,url);
   await page.goto(url);
   const direct=page.getByText(/^(Direct connection|直接连接)$/).first();
   if(await direct.isVisible().catch(()=>false)){
@@ -30,4 +31,17 @@ export async function openIsolatedWorkbench(page, url, projectName) {
   await Promise.race([skip.waitFor().catch(()=>{}),page.getByRole('button',{name:'Workspace Workbench',exact:true}).first().waitFor()]);
   if(await skip.isVisible().catch(()=>false))await skip.click();
   await openGlobalWorkbench(page,projectName);
+}
+
+const consentPages=new WeakSet();
+/** Test-only approval through the actual host UI, restricted to an isolated loopback host. */
+export async function configureIsolatedPluginConsent(page,url){
+ const origin=new URL(url);if(!['127.0.0.1','localhost'].includes(origin.hostname)||!origin.port)throw Error('isolated_ui_origin_required');
+ if(consentPages.has(page))return;consentPages.add(page);
+ await page.addLocatorHandler(page.getByTestId('plugin-execution-approval'),async approval=>{
+  if(new URL(page.url()).origin!==origin.origin||!(await approval.innerText()).includes('workspace-workbench-paseo'))throw Error('unexpected_plugin_approval');
+  const onboarding=page.getByTestId('onboarding-modal');
+  if(await onboarding.isVisible())await onboarding.getByRole('button',{name:/^(Skip setup|跳过设置)$/,exact:true}).evaluate(button=>button.click());
+  await approval.getByRole('button',{name:/^(Allow|允许)$/,exact:true}).click();
+ });
 }

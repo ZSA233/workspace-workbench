@@ -111,83 +111,13 @@ detached HEAD 的子仓逐个选择是否从当前提交创建分支。选择保
 认领时 HEAD；detached 提交在移除 worktree 前保存到明确的 Git 引用，预览会列出引用。
 任何新增提交、修改或未知容器文件仍会阻止清理。
 
-## Codex 会话自动恢复
+## Git Workspace 与原生会话
 
-插件启用后，同一个 Paseo 服务中的所有普通 Codex 会话默认开启自动恢复，包括未登记
-Workbench 项目的会话、Worker 和 Reviewer。已有会话会列入覆盖范围；不会自动唤醒此前
-失败、关闭或归档的历史会话，而是从新发生的失败开始处理。
+`workbench_workspace_create` 只创建或复用 Git worktree，不创建 Agent。结果不确定时，使用原 `requestId` 作为 `operationId` 调用 `workbench_workspace_operation_status`。`workbench_workspace_add_repositories` 幂等补充选定仓库。创建会话与继续会话使用 Paseo 原生入口。
 
-桌面网页端从左侧 **会话自动恢复** 入口查看按 Paseo Workspace 分组的会话列表，也可点击
-会话输入区上方的恢复状态按钮；iOS 使用会话操作中的 **当前会话自动恢复** 入口。
-这里能看到是否开启、尝试次数、倒计时及停止原因，并可以关闭单个
-会话、停止本次恢复或点击“立即继续／立即重试”执行已经排队的尝试。页面也展示实际使用的
-恢复方式。Workbench 工具接入和 Worker／Reviewer
-角色另外展示；它们不决定自动恢复的覆盖范围。当前 Paseo 插件接口不支持左侧每条会话的
-自定义徽标，因此提供独立入口和会话操作。iOS 仅在恢复页面挂载且应用处于前台时
-每 5 秒读取状态，关闭页面后释放会话列表。
+Workbench 已退役自动发“继续”、审核集、自动审核/修复、Reviewer、执行报告、自有任务交接及执行会话控制。原生重试与手动继续不变；旧任务、审核、权限配置和磁盘历史不擦除、不恢复。独立话题/需求资料选择与投递继续保留。
 
-**Android 暂停提供自动恢复界面**：不加载恢复模块，不注册恢复入口、按钮、监听或定时器，
-也不读取恢复状态。恢复判断、计时与发送继续仍由服务端负责，覆盖 Android 打开的会话；
-如需修改恢复设置，可从桌面或 iOS 操作。Android 的 Workbench 入口和文件查看保留，
-普通聊天时不枚举或监听 Workspace，也不注册逐 Workspace 的标题按钮；目录信息仅在
-打开 Workbench 时读取，关闭后释放。详见[排查记录](../docs/android-client-pressure.md)。
-
-默认在明确失败后等待 **10 秒，附加 0～2 秒随机延迟**，本轮恢复最长 **1 小时**。
-设置页支持修改间隔、最长时间，或选择“持续重试直到手动停止”；单会话开关优先于全局
-默认。新恢复回合不会重置本轮时间预算。关闭自动恢复或停止本次恢复不会中断已经运行的
-Agent；用户新回合、模式变化、权限请求及归档会撤销旧的恢复计划。
-
-只恢复模型过载、明确的临时限流、连接故障及已知由连接故障导致的重试耗尽。额度、认证、
-上下文限制及原因不明的重试耗尽需要用户处理。**默认恢复方式为发送继续消息，无需修改
-Paseo 宿主或安装补丁**：通过公开消息接口在原会话发送一句 `继续`，不附加系统说明，
-不重投整份 handoff。设置可修改这句消息，或选择“优先原生，缺失时发送继续”。两种方式
-均保留原上下文、模型与权限，发送前重新验证会话及授权；消息方式使用固定消息 ID 和
-历史核实投递。由于宿主没有原子的空闲时发送接口，消息方式仍存在发送前检查与发送之间
-的竞态，`steer` 也可能回退为替换回合；不能保证工具操作恰好执行一次。
-
-选择优先原生且接口可用时，宿主在原 Codex thread 调用 `turn/start` 并传入 `input: []`。
-它会建立新的执行尝试，不增加用户消息、空白消息或续跑提示词。投递前后使用独立的宿主
-凭据登记尝试 ID 和实际回合 ID。原生接口不可用时，在投递前选择消息方式；
-已经发起的原生或消息投递遇到超时、断线或结果不确定时，只核实既有投递，不换方式重发。
-
-原生恢复是可选增强。当前 Paseo 0.11.0 的公开插件接口无法传递空输入，使用原生方式需
-安装版本受限的本地宿主兼容桥：
-`node paseo-plugin/scripts/install-native-recovery-host.mjs` 仅检查，附加 `--apply` 才安装。
-安装器只修改已识别的 `@getpaseo/server` 0.11.0 入口，并保留 `.workbench-native-recovery.original`
-备份。宿主必须重新启动才能加载接口；插件 reload 不能更新宿主代码。先结束需要保留的活动
-回合，再执行 `paseo daemon restart --json` 和 `paseo plugin reload workspace-workbench-paseo --json`。
-宿主升级后须重新检查兼容性。接口缺失不影响继续消息恢复，也不影响会话列表或状态按钮。
-
-Worker 和 Reviewer 等待恢复时保持原任务和审核轮次，暂停阶段超时计时；恢复后重新验证
-冻结材料、任务范围和 Reviewer 快照，继续使用剩余预算。失败回合的审核候选结果不能作为
-批准依据。首次 handoff 投递不确定时不会自动恢复或重投。
-
-恢复设置使用独立的 host 级 `workspace-workbench-recovery` 设置；状态在当前
-`PASEO_HOME/workspace-workbench/recovery/` 下按服务身份隔离。全局 RPC
-`workspace.workbench.recovery` 提供 `list`、`get`、`setEnabled`、`cancel` 和 `retryNow`，
-不要求项目路径或 Workbench Agent token。
-
-实际宿主验收：`WORKBENCH_LIVE_RECOVERY=1 node paseo-plugin/scripts/verify-live.mjs`。
-它使用隔离 Paseo home、注册表和本地 Codex app-server 协议替身，验证默认继续消息、
-可选原生恢复和插件重载；不会调用真实模型或重载日常插件。
-另运行 `WORKBENCH_LIVE_RECOVERY=1 WORKBENCH_LIVE_RECOVERY_NO_NATIVE=1 node paseo-plugin/scripts/verify-live.mjs`
-可在隔离进程中加载原始 Paseo 会话处理代码，验证未安装原生接口时的自动兜底；不会修改
-本机已安装的宿主文件。运行
-`WORKBENCH_UI_RECOVERY_ONLY=1 npm --prefix paseo-plugin run test:plugin-ui` 可自动启动
-同样的隔离宿主，检查实际设置页、等待状态、控制按钮和会话输入区入口，完成后关闭隔离宿主。
-`node paseo-plugin/scripts/verify-native-codex-retry.mjs` 另用实际 Codex app-server、隔离
-`CODEX_HOME` 和本地 Responses 替身，验证失败后的空输入保持模型上下文及用户消息数量；
-这与协议替身验证不同，仍不调用真实模型。
-
-## 运行时和交接
-
-Workspace 创建与 Agent 交接是两个独立动作。`workbench_workspace_create` 只创建或恢复
-Git worktree，不要求 Agent token、handoff 或 Reviewer；返回 `operationId` 后可用
-`workbench_workspace_operation_status` 查询。普通平铺 Workspace 遗漏仓库时，可用
-`workbench_workspace_add_repositories` 在原 Workspace 中幂等补充，不会创建新 Workspace 或
-Agent 会话；Gitlink Workspace 的成员仍由外层指针固定。`workbench_workspace_status` 用于
-handoff 的 `requestId`，不能用 `workspaceId` 单独代替；需要执行 Agent 时，再显式使用交接入口，子会话
-会固定在新 worktree 中，当前会话不会切换 cwd。审核默认关闭，只有用户主动启动时才运行。
+Android 的 Workbench 目录仍按打开页面的需求读取，不为普通聊天启动全局监听。
 
 平铺 Workspace 的 `repositories` 接受已启用仓库的配置 ID、路径或唯一显示名，精确 ID 优先。
 `baseRefs` 的键在已选仓库中解析，值是 Git ref。遇到同名仓库，可以在两个字段中使用同一个
@@ -208,7 +138,7 @@ handoff 的 `requestId`，不能用 `workspaceId` 单独代替；需要执行 Ag
 项目关联 Workbench 后，Paseo 交互式会话默认自动获得项目上下文和独立的 MCP 身份，无需配置
 `agent.provider`、桥接脚本或 Token。Workbench 只提供插件级共享 HTTP MCP 网关，
 不再提供 stdio MCP 入口。需要关闭自动注入时，在 `agent.bridge` 中显式设置
-`autoInject: false`。Worker 和 Reviewer 也复用同一个网关，只通过会话角色限制工具范围。
+`autoInject: false`。旧 worker/Reviewer 凭据只可检查连接，不能获得交互式工具。
 同一原生会话只保留一套 Workbench 工具。旧项目 `.codex/config.toml` 中能确认属于本项目的
 Workbench stdio 配置会备份后停用，其他服务和注释保留；不要再手工添加第二个兼容入口。
 外部客户端同样使用 HTTP；发布包不再包含 stdio 启动脚本或分发器。备份与迁移规则见
@@ -230,19 +160,15 @@ MCP 注入不等待后端就绪，以免暂时故障阻止宿主创建会话，�
 出现连接、刷新或 Android 入口异常时，可以调用只读诊断接口
 `workspace.workbench.diagnostics`（或轻量的 `workspace.workbench.mcp.status`），也可以在插件状态目录查看最近的脱敏 JSONL 事件。诊断会显示插件
 generation、网关 PID/端口、活动请求、租约、超时和清理失败；不会保存 token、凭证、文件内容或
-完整 handoff 正文。
+资料正文。
 
 项目仓库可以声明 Go、Python 或 Node 运行时。这里的 Python 是业务项目的可选运行时，
 Workbench 后端自身不再启动或下载 Python。
 
 运行时安装数据由项目共享，保存在 `stateRoot/toolchains/mise`；`mise`、Go、pip 和 npm
 缓存位于项目 `cache.root/workspaces/<Workspace ID>` 下，主工作区使用 `main`。
-准备工具链、本地执行和 Agent 交接都会使用这些路径，不会把缓存写到源码仓库。
+准备工具链、本地执行和原生会话都会使用这些路径，不会把缓存写到源码仓库。
 已有缓存不自动迁移或删除；目录不可写时会报告错误。
-
-Agent 交接、Review、权限和计划/执行模式见[根目录 README](../README.md)及
-[Agent Workspace 流程](../docs/agent-workspace-flow.md)。Reviewer 使用独立只读会话；
-审核历史和 handoff 会保留在项目状态目录中。
 
 固定版本或离线安装可使用 GitHub Release 压缩包。压缩包包含 Node 后端源码，不包含项目
 配置、Workspace 记录、缓存、socket、Agent 绑定或 secret。
@@ -291,7 +217,7 @@ Go, Node and Python numeric versions. Repositories without a manifest use legacy
 not execute project TOML environment directives. A conflicting declaration is
 reported with its source instead of selecting two versions independently.
 
-Ordinary Agent creation, interactive session opening, Workbench child sessions and
+Ordinary Agent creation, interactive session opening and
 local CLI execution share this resolver. Ready tools and cache paths are startup
 defaults. User environment overrides remain effective. Missing tools use the
 existing durable preparation operation; they do not block ordinary Agent creation.
@@ -302,8 +228,7 @@ Project build/test entry points must verify that version before execution.
 These defaults do not grant exclusive Workspace access. An ordinary session can
 operate in multiple Workspaces. Shell directory changes do not reconfigure an
 already running process: use the project's standard mise or command entry point
-when tool requirements differ. Workbench execution/review scopes still protect
-the specific delegated operation. No global shell configuration is changed.
+when tool requirements differ. No global shell configuration is changed.
 
 Opt in to cache sharing with `"cache": { "scope": "project" }`. The default remains
 `workspace`. Project caches share dependency data and compatible compiler entries;
@@ -343,36 +268,17 @@ Existing records with saved base branches use metadata-only matching and require
 the parent record to predate the child; a newer same-name Workspace cannot adopt
 an old child. No Git history scan or record rewrite runs while browsing the list.
 
-The optional `parentWorkspaceId` on create, preview and submit remains a shortcut
+The optional `parentWorkspaceId` on create remains a shortcut
 for creating directly from a flat Workspace's committed HEADs. Omitted repositories
 use its scope; explicit `baseRefs` retain configured-source Git reference semantics.
-Uncommitted files are not copied. Workflow checkpoints freeze repository scope
-before handoff. `sourceWorkspaceId` retains its separate Gitlink meaning; do not
+Uncommitted files are not copied. Creation journals freeze repository scope. `sourceWorkspaceId` retains its separate Gitlink meaning; do not
 provide both fields. Neither field binds a session exclusively to a Workspace.
 
 Provenance uses optional schema-v1 fields and immutable creation identities. Old
 records and their unknown fields remain readable. Sources are captured by creation;
 the UI does not require manual classification or display an unclassified category.
 
-### Lightweight handoff and creator filtering
-
-`workbench_workspace_create` creates Git worktrees without starting an Agent.
-When a new execution session is explicitly requested, `workbench_workspace_submit`
-exports the current Paseo chat text and freezes it for that request. This uses the
-host's history export capability; it is not a native model-session clone. A host
-without this capability returns a handoff error while Git-only creation remains available.
-The existing execution-policy gate currently verifies Codex only. Claude can
-consume host-exported history, but Workbench does not yet certify its independent
-planning state and therefore does not dispatch a Claude execution handoff.
-
-Supply required images/files through `references` using registered `assetId` values
-or source-repository paths. `originalPaths` remains supported for originals inside
-a source repository. Originals are frozen before dispatch; missing or oversized
-references stop the handoff before Agent creation. Images are sent as native image
-inputs and other originals remain readable through the existing handoff tools.
-The result identifies the supplied sources; it never claims that historical
-attachments or full tool outputs were automatically copied. Retry/status uses the
-same request identity and never automatically resends an uncertain delivery.
+### Creator filtering
 
 Workspace records optionally retain their creator session. Every panel entry
 provides **Creator session**, combined with search and active/history filters.
@@ -395,7 +301,7 @@ Agent 可为固定比较范围批量提交修改原因、需求依据和行为�
 
 显示方式及项目识别规则仅保存在本机当前项目，同项目各 Workspace 和比较入口共用；包含／排除及说明状态按 Workspace、仓库及提交／比较上下文保留会话状态，重新加载页面后不恢复搜索。项目识别规则支持启停 Go、Python、JS／TS、Java／Kotlin 预设，追加测试路径规则，以及优先按普通文件显示的例外。无法确定的文件正常显示；名称中的 `test` 子串不会单独触发分类，测试数据、快照和示例不因关联名称而自动隐藏。
 
-文字模式对新旧路径做不区分大小写的包含匹配；路径模式按大小写支持 `*`、`**`、`?`，其中 `**` 独占一级目录且可匹配零级或多级目录。无 `/` 的规则匹配任意层文件名，有 `/` 则匹配仓库相对路径。包含与排除同时生效，排除优先；测试分类按重命名后的新路径判断。无效规则会提示并保留上次有效结果。识别及筛选使用已有改动路径，不额外扫描目录，不改变 Agent 审核范围。
+文字模式对新旧路径做不区分大小写的包含匹配；路径模式按大小写支持 `*`、`**`、`?`，其中 `**` 独占一级目录且可匹配零级或多级目录。无 `/` 的规则匹配任意层文件名，有 `/` 则匹配仓库相对路径。包含与排除同时生效，排除优先；测试分类按重命名后的新路径判断。无效规则会提示并保留上次有效结果。识别及筛选使用已有改动路径，不额外扫描目录，不改变选定 Git 比较范围。
 
 默认显示修改前后各 3 行上下文。省略区可逐次展开 20 行或展开该段；点击文件路径可展开／收起当前文件的全部上下文。补充内容来自固定版本的 Git blob，不读取当前工作树；二进制、子模块、截断补丁及超出文件字节限制的内容保持明确提示。
 

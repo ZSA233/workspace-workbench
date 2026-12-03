@@ -12,7 +12,8 @@ test('release archive contains the gateway and shared connection runtime', async
   try {
     const archive = await buildArchive(resolve(import.meta.dirname,'../..'),output);
     const entries = execFileSync('tar',['-tzf',archive],{encoding:'utf8'}).split('\n');
-    for (const retired of ['mcp.mjs', 'shared/mcp-dispatcher.mjs']) assert.equal(entries.includes(retired), false, `Retired stdio MCP must not ship: ${retired}`);
+    for (const retired of ['mcp.mjs', 'shared/mcp-dispatcher.mjs', 'server/orchestrator.ts', 'server/agent-provider.ts', 'server/session-tools.ts', 'server/agent-review.ts', 'server/handoff-bundles.ts', 'client/session-recovery.tsx', 'scripts/install-native-recovery-host.mjs']) assert.equal(entries.includes(retired), false, `Retired stdio MCP must not ship: ${retired}`);
+    assert.ok(!entries.some(entry => entry.startsWith('server/session-recovery/')||entry.startsWith('server/review/')), 'Retired workflow runtimes must not ship');
     assert.ok(!entries.some(entry => entry.startsWith('client/pocket-sdk/')), 'Release must not contain the retired Pocket sidebar SDK');
     assert.ok(!entries.includes('server/native-chat-media.mjs'), 'Version-bound native preload is research only');
     assert.ok(!entries.some(entry=>entry.startsWith('tests/')), 'Research fixtures must stay outside the release');

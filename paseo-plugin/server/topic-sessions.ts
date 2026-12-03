@@ -1,9 +1,9 @@
-import type { AgentContext } from './agent-provider.ts';
+import type { AgentContext } from './session-context.ts';
 import type { ProjectRoute } from './projects.ts';
-import type { ReviewArtifactReference } from '../shared/review-packet.ts';
+import type { MaterialReference } from '../shared/material-reference.ts';
 import type { TopicModel, TopicNewSession } from '../shared/extensions/project-communications/topics.ts';
 import type { TopicSessionIdentity } from './topic-targets.ts';
-import { digest } from './orchestration-state.ts';
+import { digest } from './session-state.ts';
 import { assertTopicSession, deliverTopicSession, topicMessageId } from './topic-targets.ts';
 
 export async function topicModels(route: ProjectRoute, context: AgentContext): Promise<TopicModel[]> {
@@ -51,7 +51,7 @@ const labels = (route: ProjectRoute, id: string) => ({ 'workspace-workbench.role
 const messageId = (id: string) => digest({ kind: 'archive-topic-new-session', id });
 
 export async function createTopicSession(route: ProjectRoute, context: AgentContext,
-  value: { id: string; text: string; sessionTitle?:string;dispatchText?: string; references: ReviewArtifactReference[]; newSession: TopicNewSession }, beforeCreate: () => void,
+  value: { id: string; text: string; sessionTitle?:string;dispatchText?: string; references: MaterialReference[]; newSession: TopicNewSession }, beforeCreate: () => void,
   recordCreated: (session:TopicSessionIdentity,messageId:string)=>void) {
   await assertTopicModel(route, context, value.newSession);
     beforeCreate();

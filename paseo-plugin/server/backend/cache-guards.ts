@@ -17,16 +17,13 @@ export async function assertCacheIdle(resource: CacheResource, current: Config) 
   };
   for (const config of configs.values()) {
     const relevant = (id: string) => resource.scope !== 'workspace' || config.configPath !== current.configPath || !resource.references.length || resource.references.some(ref => ref.projectConfig === config.configPath && ref.workspaceId === id);
-    const bindings = (await read(join(config.stateRoot, 'agent-bindings.json')))?.bindings || [];
-    if (!Array.isArray(bindings)) throw new WorkbenchError('cache_task_status_unavailable', 'Invalid execution bindings');
-    if (bindings.some((value: any) => relevant(value.workspaceId) && !['completed','failed','cancelled','stopped','idle','archived','closed','error'].includes(value.status))) throw new WorkbenchError('cache_in_use', 'An execution may be using this cache');
-    for (const [directory, active] of [['prepare-operations', ['queued','running']], ['reviews', null]] as const) {
+    for (const [directory, active] of [['prepare-operations', ['queued','running']]] as const) {
       const root = join(config.stateRoot, directory);
       const files = await readdir(root).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
       for (const file of files.filter(file => file.endsWith('.json'))) {
         const value = await read(join(root, file));
         if (!value || !relevant(value.workspaceId)) continue;
-        if (active ? active.includes(value.state) : typeof value.status === 'string' && !['approved','stopped','failed','blocked','limit_reached'].includes(value.status)) throw new WorkbenchError('cache_in_use', 'Preparation or review may be using this cache');
+        if (active.includes(value.state)) throw new WorkbenchError('cache_in_use', 'Runtime preparation may be using this cache');
       }
     }
   }

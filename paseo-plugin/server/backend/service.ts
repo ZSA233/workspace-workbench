@@ -25,8 +25,8 @@ import { ObservationCache } from "./cache.ts";
 import { Runtime } from "./runtime.ts";
 import { Observation, protocol } from "./observation.ts";
 import { runtimeIdentity } from "./identity.ts";
-import { compareObserved } from "./review.ts";
-import { issue, stable, hash, WorkbenchError, type Json } from "./storage.ts";
+
+import { stable, hash, WorkbenchError, type Json } from "./storage.ts";
 export const managementMethods = new Set([
   "observer.reload",
   "workspace.create",
@@ -55,7 +55,7 @@ export class Service {
   startedAt = Date.now();
   eventLoop = new EventLoopMetrics();
   version: string;
-  build = buildId(["../server/integration-experiment.mjs", "../shared/workspace-integration.ts", "../server/backend/workspace-integration.ts", "../server/backend/integration-storage.ts", "./html-preview.ts", "./html-preview-rpc.ts", "../server/backend/html-preview.ts", "../server/backend/html-preview-builder.ts", "../shared/document-media.ts", "../server/backend/workspace-workflow.ts", "../shared/workspace-usage.ts", "../server/backend/organizer-facts.ts", "../server/backend/organizer-versions.ts", "../server/backend/production-reads.ts", "../server/backend/production-publication.ts", "../server/backend/cache-schedule.ts", "../server/backend/cache-accounting.ts", "../server/backend/cache-coordination.ts", "../server/backend/cache-management.ts", "../server/backend/cache-provider.ts", "../server/backend/cache-go.ts", "../server/backend/cache-measure.ts", "../server/backend/cache-lease.ts", "../server/backend/cache-guards.ts", "../server/backend/activity-head.ts", "./cache-management.ts", "../server/backend/syntax-service.ts", "../server/backend/syntax-worker.ts", "../server/backend/documents.ts", "../server/backend/diff-syntax.ts", "./code-syntax.ts", "./document.ts", "../server/backend/process.ts", "../server/backend/file-decorations.ts", "../server/backend/repository-status.ts", "./file-decorations.ts", "../server/backend/file-stage-ignore.ts", "../server/backend/file-io.ts", "../server/backend/file-cleanup.ts", "../server/backend/files.ts", "../server/backend/file-roots.ts", "../server/backend/file-browser.ts", "./file-browser.ts", "../server/backend/file-journal.ts", "../server/backend/file-tasks.ts", "./files.ts","../server/backend/production-coverage.ts", "../shared/organizer.ts", "../server/backend/service.ts", "../server/backend/change-notes.ts", "../server/backend/change-note-catalog.ts", "./change-notes.ts", "../server/backend/repository-comparison.ts", "../server/backend/diff-content.ts", "../server/backend/diff-context.ts", "./diff-context.ts", "./comparison.ts", "../server/backend/observation.ts", "../server/backend/observation-scheduler.ts", "../server/backend/cache.ts", "../server/backend/git.ts", "../server/backend/workspace-activity.ts", "./workspace-activity.ts", "../server/backend/workspace-refs.ts", "../server/backend/review.ts", "./observation-policy.ts", "../server/backend/file-diff.ts", "../server/backend/diff-content.ts", "../server/backend/diff-read-tasks.ts", "../server/backend/repository-refresh.ts", "../server/backend/observation-records.ts", "../server/backend/observation-records-worker.ts", "../server/backend/derived-json.ts", "../server/backend/storage.ts", "../server/backend/file-statistics.ts", "../server/backend/git-scheduler.ts", "./diff-read.ts", "./task-state.ts", "../server/backend/basic-reads.ts", "../server/backend/prepare-tasks.ts", "../server/backend/prepare-worker.ts", "../server/backend/operation-storage.ts", "../server/backend/runtime-install-lock.ts", "../server/backend/runtime.ts", "../server/backend/session-environment.ts", "../server/backend/runtime-declarations.ts", "../server/backend/runtime-tools.ts", "../server/backend/runtime-layout.ts", "../server/backend/runtime-summary.ts", "../server/backend/runtime-observation.ts", "../server/backend/runtime-read-queue.ts", "../server/backend/environment-snapshots.ts", "../server/backend/workspaces.ts", "../server/backend/workspace-records.ts", "../server/backend/workspace-catalog.ts", "../server/backend/workspace-directory.ts", "../server/backend/workspace-creation.ts", "../server/backend/workspace-removal.ts", "../server/backend/workspace-deletion.ts", "../server/backend/workspace-activity-guard.ts", "../server/backend/workspace-record-encoding.ts", "../server/backend/workspace-infrastructure.ts", "../server/backend/workspace-scope.ts", "../server/backend/workspace-lineage.ts", "./workspace-lineage.ts"]);
+  build = buildId(["../server/integration-experiment.mjs", "../shared/workspace-integration.ts", "../server/backend/workspace-integration.ts", "../server/backend/integration-storage.ts", "./html-preview.ts", "./html-preview-rpc.ts", "../server/backend/html-preview.ts", "../server/backend/html-preview-builder.ts", "../shared/document-media.ts", "../server/backend/workspace-workflow.ts", "../shared/workspace-usage.ts", "../server/backend/organizer-facts.ts", "../server/backend/organizer-versions.ts", "../server/backend/production-reads.ts", "../server/backend/production-publication.ts", "../server/backend/cache-schedule.ts", "../server/backend/cache-accounting.ts", "../server/backend/cache-coordination.ts", "../server/backend/cache-management.ts", "../server/backend/cache-provider.ts", "../server/backend/cache-go.ts", "../server/backend/cache-measure.ts", "../server/backend/cache-lease.ts", "../server/backend/cache-guards.ts", "../server/backend/activity-head.ts", "./cache-management.ts", "../server/backend/syntax-service.ts", "../server/backend/syntax-worker.ts", "../server/backend/documents.ts", "../server/backend/diff-syntax.ts", "./code-syntax.ts", "./document.ts", "../server/backend/process.ts", "../server/backend/file-decorations.ts", "../server/backend/repository-status.ts", "./file-decorations.ts", "../server/backend/file-stage-ignore.ts", "../server/backend/file-io.ts", "../server/backend/file-cleanup.ts", "../server/backend/files.ts", "../server/backend/file-roots.ts", "../server/backend/file-browser.ts", "./file-browser.ts", "../server/backend/file-journal.ts", "../server/backend/file-tasks.ts", "./files.ts","../server/backend/production-coverage.ts", "../shared/organizer.ts", "../server/backend/service.ts", "../server/backend/change-notes.ts", "../server/backend/change-note-catalog.ts", "./change-notes.ts", "../server/backend/repository-comparison.ts", "../server/backend/diff-content.ts", "../server/backend/diff-context.ts", "./diff-context.ts", "./comparison.ts", "../server/backend/observation.ts", "../server/backend/observation-scheduler.ts", "../server/backend/cache.ts", "../server/backend/git.ts", "../server/backend/workspace-activity.ts", "./workspace-activity.ts", "../server/backend/workspace-refs.ts", "./observation-policy.ts", "../server/backend/file-diff.ts", "../server/backend/diff-content.ts", "../server/backend/diff-read-tasks.ts", "../server/backend/repository-refresh.ts", "../server/backend/observation-records.ts", "../server/backend/observation-records-worker.ts", "../server/backend/derived-json.ts", "../server/backend/storage.ts", "../server/backend/file-statistics.ts", "../server/backend/git-scheduler.ts", "./diff-read.ts", "./task-state.ts", "../server/backend/basic-reads.ts", "../server/backend/prepare-tasks.ts", "../server/backend/prepare-worker.ts", "../server/backend/operation-storage.ts", "../server/backend/runtime-install-lock.ts", "../server/backend/runtime.ts", "../server/backend/session-environment.ts", "../server/backend/runtime-declarations.ts", "../server/backend/runtime-tools.ts", "../server/backend/runtime-layout.ts", "../server/backend/runtime-summary.ts", "../server/backend/runtime-observation.ts", "../server/backend/runtime-read-queue.ts", "../server/backend/environment-snapshots.ts", "../server/backend/workspaces.ts", "../server/backend/workspace-records.ts", "../server/backend/workspace-catalog.ts", "../server/backend/workspace-directory.ts", "../server/backend/workspace-creation.ts", "../server/backend/workspace-removal.ts", "../server/backend/workspace-deletion.ts", "../server/backend/workspace-activity-guard.ts", "../server/backend/workspace-record-encoding.ts", "../server/backend/workspace-infrastructure.ts", "../server/backend/workspace-scope.ts", "../server/backend/workspace-lineage.ts", "./workspace-lineage.ts"]);
   constructor(config: Config, version = "0.1.3", dependencies:{scheduler?:ObservationScheduler;cacheClock?:()=>number}={}) {
     this.config = config;
     this.version = version;
@@ -266,32 +266,6 @@ export class Service {
           toolchain,
         };
       }
-      case "workspace.reviewRuntime": {
-        const w = await this.workspaces.observationRecords.request('get', { workspaceId: String(params.workspaceId || '') });
-        if (w.state !== "active")
-          throw new WorkbenchError("workspace_state_invalid", "workspace is not active");
-        const repositories = [], issues = [];
-        for (const repo of w.repositories) {
-          try { repositories.push(await runtimeIdentity(repo, this.config, w.managed === true)); }
-          catch (error) {
-            if (w.managed === true) throw error;
-            issues.push({ repositoryId: repo.id, path: repo.worktreePath || repo.sourcePath, ...issue(error) });
-          }
-        }
-        if (!repositories.length)
-          throw new WorkbenchError("review_repositories_unavailable", "No selected main workspace repositories are available", { issues });
-        return {
-          schemaVersion: protocol,
-          workspaceId: w.id,
-          managed: w.managed === true,
-          treePath: w.treePath,
-          sourceRoot: w.sourceRoot,
-          repositories,
-          capabilities: this.workspaces.capabilities(),
-          reviewOnly: w.managed !== true,
-          issues,
-        };
-      }
       case "observer.refresh":
         return this.observation.refresh.request(params);
       case "repository.fetch":
@@ -306,9 +280,6 @@ export class Service {
       case "repository.changes":
       case "repository.diff":
         return this.observation.repositoryQuery(method, params, signal);
-      case "review-set.compare":
-      case "review-set.brief":
-        return compareObserved(this.observation, params, method === "review-set.brief", signal);
       default:
         throw new WorkbenchError(
           method.startsWith("agent.")
@@ -334,7 +305,6 @@ export class Service {
         "treesRoot",
         "repositories",
         "managementEnabled",
-        "agentEnabled",
       ] as const)
         if (stable(next[key]) !== stable(this.config[key]))
           throw new WorkbenchError(

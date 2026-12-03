@@ -100,34 +100,6 @@ test("connection status distinguishes a healthy service from a missing request i
   }
 });
 
-test("workspace submit preserves task across MCP argument envelopes", async () => {
-  const originalConnect = DaemonClient.prototype.connect;
-  const originalClose = DaemonClient.prototype.close;
-  const originalInvoke = DaemonClient.prototype.invokePluginRpc;
-  const seen: unknown[] = [];
-  DaemonClient.prototype.connect = async function () {};
-  DaemonClient.prototype.close = async function () {};
-  DaemonClient.prototype.invokePluginRpc = async function (...args: unknown[]) {
-    seen.push(args[2]);
-    return { ok: true };
-  };
-  try {
-    for (const [envelope, task] of [
-      [{ arguments: { task: "standard", requestId: "r1" } }, "standard"],
-      [{ args: { task: "args", requestId: "r2" } }, "args"],
-      [{ task: "direct", requestId: "r3" }, "direct"],
-    ] as const) {
-      const response = await handle({ method: "tools/call", params: { name: "workbench_workspace_submit", ...envelope } });
-      assert.equal(response.isError, false);
-      assert.equal((seen.at(-1) as { request: { task: string } }).request.task, task);
-    }
-  } finally {
-    DaemonClient.prototype.connect = originalConnect;
-    DaemonClient.prototype.close = originalClose;
-    DaemonClient.prototype.invokePluginRpc = originalInvoke;
-  }
-});
-
 test("workspace create uses the direct Git operation RPC instead of Agent orchestration", async () => {
   const originalConnect = DaemonClient.prototype.connect;
   const originalClose = DaemonClient.prototype.close;
@@ -188,38 +160,6 @@ test("write budgets and default create IDs remain stable across an uncertain res
   }
 });
 
-test("workspace preview uses the local plugin RPC instead of the Paseo host orchestration path", async () => {
-  const originalConnect = DaemonClient.prototype.connect;
-  const originalClose = DaemonClient.prototype.close;
-  const originalInvoke = DaemonClient.prototype.invokePluginRpc;
-  const seen: unknown[] = [];
-  DaemonClient.prototype.connect = async function () {};
-  DaemonClient.prototype.close = async function () {};
-  DaemonClient.prototype.invokePluginRpc = async function (...args: unknown[]) {
-    seen.push(args);
-    return { ok: true, action: "create", requiresExecution: true };
-  };
-  const previousToken = process.env.WORKBENCH_AGENT_TOKEN;
-  process.env.WORKBENCH_AGENT_TOKEN = "preview-token";
-  try {
-    const response = await handle({ method: "tools/call", params: {
-      name: "workbench_workspace_preview",
-      arguments: { requestId: "preview-direct-1", name: "direct", repositories: ["one"], handoff: { goal: "inspect" } },
-    } });
-    assert.equal(response.isError, false);
-    assert.equal((seen.at(-1) as unknown[])[1], "workspace.workbench.workspace-preview");
-    const payload = (seen.at(-1) as unknown[])[2] as { token: string; request: { requestId: string } };
-    assert.equal(payload.token, "preview-token");
-    assert.equal(payload.request.requestId, "preview-direct-1");
-  } finally {
-    if (previousToken === undefined) delete process.env.WORKBENCH_AGENT_TOKEN;
-    else process.env.WORKBENCH_AGENT_TOKEN = previousToken;
-    DaemonClient.prototype.connect = originalConnect;
-    DaemonClient.prototype.close = originalClose;
-    DaemonClient.prototype.invokePluginRpc = originalInvoke;
-  }
-});
-
 test("workspace add repositories uses the direct Git operation RPC", async () => {
   const originalConnect = DaemonClient.prototype.connect;
   const originalClose = DaemonClient.prototype.close;
@@ -249,71 +189,6 @@ test("workspace add repositories uses the direct Git operation RPC", async () =>
   }
 });
 
-test("workspace delegate is explicit and preserves the handoff boundary", async () => {
-  const originalConnect = DaemonClient.prototype.connect;
-  const originalClose = DaemonClient.prototype.close;
-  const originalInvoke = DaemonClient.prototype.invokePluginRpc;
-  const seen: unknown[] = [];
-  DaemonClient.prototype.connect = async function () {};
-  DaemonClient.prototype.close = async function () {};
-  DaemonClient.prototype.invokePluginRpc = async function (...args: unknown[]) {
-    seen.push(args);
-    return { ok: true, action: "created", workspaceId: "existing", agentId: "worker" };
-  };
-  const previousToken = process.env.WORKBENCH_AGENT_TOKEN;
-  process.env.WORKBENCH_AGENT_TOKEN = "delegate-token";
-  try {
-    const response = await handle({ method: "tools/call", params: {
-      name: "workbench_workspace_delegate",
-      arguments: { workspaceId: "existing", parentAgentId: "parent", handoff: { goal: "inspect" } },
-    } });
-    assert.equal(response.isError, false);
-    assert.equal((seen.at(-1) as unknown[])[1], "workspace.workbench.delegate");
-    assert.equal(((seen.at(-1) as unknown[])[2] as { parentAgentId: string }).parentAgentId, "parent");
-  } finally {
-    if (previousToken === undefined) delete process.env.WORKBENCH_AGENT_TOKEN;
-    else process.env.WORKBENCH_AGENT_TOKEN = previousToken;
-    DaemonClient.prototype.connect = originalConnect;
-    DaemonClient.prototype.close = originalClose;
-    DaemonClient.prototype.invokePluginRpc = originalInvoke;
-  }
-});
-
-test("workspace status reports the missing requestId instead of orchestration union errors", async () => {
-  const response = await handle({ method: "tools/call", params: {
-    name: "workbench_workspace_status",
-    arguments: { workspaceId: "existing" },
-  } });
-  assert.equal(response.isError, true);
-  assert.match(String((response.content as Array<{ text?: string }>)[0]?.text), /workspace_status_request_id_required/);
-});
-
-test("workspace status with requestId keeps the handoff status route", async () => {
-  const originalConnect = DaemonClient.prototype.connect;
-  const originalClose = DaemonClient.prototype.close;
-  const originalInvoke = DaemonClient.prototype.invokePluginRpc;
-  const seen: unknown[] = [];
-  DaemonClient.prototype.connect = async function () {};
-  DaemonClient.prototype.close = async function () {};
-  DaemonClient.prototype.invokePluginRpc = async function (...args: unknown[]) {
-    seen.push(args);
-    return { ok: true, requestId: "handoff-1", state: "active" };
-  };
-  try {
-    const response = await handle({ method: "tools/call", params: {
-      name: "workbench_workspace_status",
-      arguments: { requestId: "handoff-1", workspaceId: "existing" },
-    } });
-    assert.equal(response.isError, false);
-    assert.equal((seen.at(-1) as unknown[])[1], "workspace.workbench.orchestrate");
-    assert.equal(((seen.at(-1) as unknown[])[2] as { request: { requestId: string } }).request.requestId, "handoff-1");
-  } finally {
-    DaemonClient.prototype.connect = originalConnect;
-    DaemonClient.prototype.close = originalClose;
-    DaemonClient.prototype.invokePluginRpc = originalInvoke;
-  }
-});
-
 test('connection status inherits cancellation instead of starting a fresh readiness timeout', async () => {
   const home = mkdtempSync(join(tmpdir(), 'workbench-status-cancel-'));
   const previous = process.env.PASEO_HOME;
@@ -331,17 +206,4 @@ test('connection status inherits cancellation instead of starting a fresh readin
     if(previous===undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
     rmSync(home,{recursive:true,force:true});
   }
-});
-
-test('MCP create and submit retain optional parent Workspace without introducing tools', async () => {
-  const connect=DaemonClient.prototype.connect, close=DaemonClient.prototype.close, invoke=DaemonClient.prototype.invokePluginRpc;
-  const seen:Array<{parentWorkspaceId?:string;request?:{parentWorkspaceId?:string}}> = [];
-  DaemonClient.prototype.connect=async function(){};DaemonClient.prototype.close=async function(){};
-  DaemonClient.prototype.invokePluginRpc=async function(...args:unknown[]){seen.push(args[2] as typeof seen[number]);return {ok:true};};
-  try {
-    const creation=await handle({method:'tools/call',params:{name:'workbench_workspace_create',arguments:{name:'derived',parentWorkspaceId:'source-workspace'}}});
-    assert.equal(creation.isError,false);assert.equal(seen.at(-1)?.parentWorkspaceId,'source-workspace');
-    const submit=await handle({method:'tools/call',params:{name:'workbench_workspace_submit',arguments:{name:'derived',task:'fixture task',parentWorkspaceId:'source-workspace'}}});
-    assert.equal(submit.isError,false);assert.equal(seen.at(-1)?.request?.parentWorkspaceId,'source-workspace');
-  } finally {DaemonClient.prototype.connect=connect;DaemonClient.prototype.close=close;DaemonClient.prototype.invokePluginRpc=invoke;}
 });

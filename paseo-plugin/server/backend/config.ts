@@ -160,7 +160,6 @@ export function loadConfig(file: string) {
       slug(basename(configPath).replace(/\.json$/, "")),
     mainWorkspaceName: raw.mainWorkspace?.displayName || "Main workspace",
     managementEnabled: raw.management?.enabled !== false,
-    agentEnabled: raw.agent?.provider === "paseo",
     toolchain: raw.toolchain ? object(raw.toolchain) : null,
     cacheEnabled: cache.enabled !== false,
     cacheScope: cache.scope === "project" ? "project" : "workspace",

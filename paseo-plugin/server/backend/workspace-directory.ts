@@ -25,7 +25,7 @@ export class WorkspaceDirectory {
             create: c.managementEnabled,
             lineage: c.managementEnabled,
             prepare: c.managementEnabled && !!c.toolchain,
-            agent: c.agentEnabled,
+            agent: false,
             cleanup: c.managementEnabled,
             remove: c.managementEnabled,
             restore: c.managementEnabled,

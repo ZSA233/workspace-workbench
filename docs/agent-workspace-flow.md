@@ -1,3 +1,5 @@
+> 历史设计：Workbench 自有恢复、审核及任务交接已退役，以下不再是当前使用说明。参见 [退役说明](design/retired-workflows.md)。
+
 # Agent Workspace 完整流程
 
 本文从使用者的角度说明：发起一个开发需求后，Workspace Workbench 如何判断执行位置、何时创建 Workspace、各个 Agent 分别负责什么，以及代码如何经过 Review 形成闭环。

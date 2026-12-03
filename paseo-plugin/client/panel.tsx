@@ -26,29 +26,25 @@ import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import { AccessibilityInfo,LayoutAnimation,Platform,Pressable,Text,UIManager,View } from "react-native";
 import { type WorkbenchCopy,type WorkbenchLocale } from "../shared/copy";
-import { copyText,Modal,ScrollView,TextInput,useToast } from "./native-components";
-import { observationQueryOptions } from './observation-content.ts';
+import { Modal,ScrollView,TextInput,useToast } from "./native-components";
+
 import { observationMeta } from './observation-coordinator';
 import { useFileView } from "./use-file-view";
 import { useObservationRefresh } from "./use-observation-refresh";
 import { refreshObservations,useObservationVersions } from "./use-observation-versions";
 import { usePreparationTask } from "./use-preparation-task";
 import { useRepositoryObservation } from "./use-repository-observation";
-import { useReviewSession } from "./use-review-session";
-import { useWorkbenchSettings } from "./use-workbench-settings";
 import { useWorkspaceActions } from './use-workspace-actions';
 import { useWorkspaceCatalog } from "./use-workspace-catalog";
-import { appendAssetReference,useWorkspaceHandoff } from "./use-workspace-handoff";
 import { useWorkspaceSelection } from "./use-workspace-selection";
 
-import { type AgentPermissionMode,type AgentRelationship } from "../shared/agent-session";
 import {
 observationTimingFromWire
 } from "../shared/observation-timing";
 import { observerQuery } from "../shared/observer";
 import { projectsQuery,type ProjectInfo } from "../shared/projects";
 import { projectBackendStart,projectStorageQuery } from "../shared/setup";
-import { isMainWorkspace,makeStyles,queryFailureForDisplay,resultOf,TabButton,workspaceIdFromProps } from "./components/ui";
+import { isMainWorkspace,makeStyles,resultOf,TabButton,workspaceIdFromProps } from "./components/ui";
 import { usePanelForeground } from "./foreground-activity";
 import { useRefreshOnForeground } from "./foreground-refresh";
 import { localeFromHostProps,useWorkbenchCopy,useWorkbenchLocale,WorkbenchLocaleProvider } from "./i18n";
@@ -56,12 +52,11 @@ import {
 defaultTreeMode,
 formatObservedTime,
 type ChangeScope,
-type ReviewResult,
 type WorkspaceTask,
 type WorkspaceSummary
 } from "./model";
 import { reportNativeDiagnostic } from "./native-diagnostics";
-import { useLastSuccessfulResponse } from "./observation";
+
 import { observationAreaDetail,type ObservationArea } from "./panel/observation-display";
 import { projectPreferenceScopeKey } from "./panel/scope";
 import { useObserverPreferences } from "./preferences";
@@ -73,8 +68,6 @@ type ObserverPanelContentProps = PanelProps & {
   paseoWorkspace: { directory: string; name: string } | null;
 };
 type ChangeTreeMode = "tree" | "files";
-// Keep review tools available internally while their navigation is temporarily hidden.
-const reviewTabsVisible = false;
 
 
 function comparablePath(value: string): string {
@@ -113,13 +106,9 @@ import { WorkspaceDeletionPanel } from "./components/workspace-deletion";
 import { chooseProject,useProjectMemory } from "./project-memory";
 import { useSectionSizing } from "./use-section-sizing";
 
-import { ExecutionSessionDetails, executionStatusColor, executionStatusLabel } from "./components/agent";
 
 import { ToolchainNotice,WorkspaceView } from "./components/repositories";
 
-import { AgentReviewView } from "./components/agent-review";
-import { HandoffMaterialsCard } from "./components/handoff-materials";
-import { ReviewView } from "./components/review";
 
 export function WorkbenchPanel(props: PanelProps) {
   const hostWorkspaceId = workspaceIdFromProps(props);
@@ -258,9 +247,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [panelWidth, setPanelWidth] = useState(0);
   const [panelHeight, setPanelHeight] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const [executionDetailsScope,setExecutionDetailsScope]=useState<string|null>(null);
-  const [handoffFormOpen,setHandoffFormOpen]=useState(false);
-  const [executionNavigationError,setExecutionNavigationError]=useState("");
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [storageMenuOpen, setStorageMenuOpen] = useState(false);
@@ -269,7 +255,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [communicationsSettingsPage,setCommunicationsSettingsPage]=useState<'扩展管理'|'连接与来源'|'连接'>('扩展管理');
   const openLayoutMenu = useCallback(() => { setStatusMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(false); setLayoutMenuOpen(true); }, []);
   const openStorageMenu = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setRuntimeSettingsOpen(false); setStorageMenuOpen(true); }, []);
-  const openRuntimeSettings = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setStorageMenuOpen(false); setReviewSettingsOpen(false); setRuntimeSettingsOpen(true); }, []);
+  const openRuntimeSettings = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(true); }, []);
   const compact = layout.compact || (panelWidth > 0 && panelWidth < 480);
   const styles = useMemo(() => makeStyles(theme, compact), [theme, compact]);
   let preferences: ReturnType<typeof useObserverPreferences>;
@@ -366,7 +352,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [fileDirectorySettingsOpen, setFileDirectorySettingsOpen] = useState(false);
   const [selectedRepoPath, setSelectedRepoPath] = useState("");
   const refreshArea = useCallback((kind: string) => refreshObservations(queryClient, projectConfig, q =>
-    q.key[2] === kind && (kind === "workspace-list" || kind === "review" ||
+    q.key[2] === kind && (kind === "workspace-list" ||
       q.key[3] === selectedWorkspaceId && (kind === "workspace-detail" || q.key[4] === selectedRepoPath))),
     [queryClient, projectConfig, selectedWorkspaceId, selectedRepoPath]);
   const [tab,setTab]=useState<WorkbenchTab>(()=>projectTab(navigationKey));
@@ -374,9 +360,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [integrationOpen, setIntegrationOpen] = useState(false);
   const [modelSettingsOpen,setModelSettingsOpen]=useState(false),[sessionRefreshNonce,setSessionRefreshNonce]=useState(0);
   useEffect(()=>{rememberProjectTab(navigationKey,tab);},[navigationKey,tab]);
-  const [reviewTab, setReviewTab] = useState<"set" | "agent">("set");
-  const [reviewSessionId, setReviewSessionId] = useState("");
-  const [mainReviewInstructions, setMainReviewInstructions] = useState("");
   const [selectedCommit, setSelectedCommit] = useState("");
   const [selectedFile, setSelectedFile] = useState("");
   const [changeScope, setChangeScope] = useState<Exclude<ChangeScope, "commit">>("branch");
@@ -388,8 +371,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [comparisonStart, setComparisonStart] = useState("");
   useEffect(()=>{setComparisonOpen(false);setComparisonStart("");setComparisonEnd("HEAD");},[selectedWorkspaceId]);
   const [repositoryDetailsOpen, setRepositoryDetailsOpen] = useState(false);
-  const [reviewIds, setReviewIds] = useState<string[]>([]);
-  const [targetOverrides, setTargetOverrides] = useState<Record<string, string>>({});
   const [createOpen, setCreateOpen] = useState(false);
   const [addRepositoriesOpen, setAddRepositoriesOpen] = useState(false);
 
@@ -398,7 +379,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     setSelectedRepoPath("");
     setSelectedCommit("");
     setSelectedFile("");
-    setReviewSessionId("");
     scopeRepositoryIdentity.current = "";
   }, [preferenceScopeKey, selectedWorkspaceId]);
 
@@ -412,7 +392,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady, foreground, visible: tab === 'cache', watching: selectorOpen, rpc });
   const {mainRepositoriesOpen, setMainRepositoriesOpen, mainRepositoryFilter, setMainRepositoryFilter, mainRepositoryDraft, setMainRepositoryDraft, savingMainRepositories, linkedWorkspacesOpen, setLinkedWorkspacesOpen, linkedWorkspaceFilter, setLinkedWorkspaceFilter, linkedWorkspaceDraft, setLinkedWorkspaceDraft, savingLinkedWorkspaces, orphanId, setOrphanId, orphanBranches, setOrphanBranches, adoptingOrphan, orphanError, orphanPreviewQuery, orphanPreview, mainRepositoriesQuery, mainRepositories, linkedWorkspacesQuery, linkedWorkspaces, saveMainRepositories, saveLinkedWorkspaces, adoptSelectedOrphan}=useWorkspaceCatalog({projectConfig,backendReady,rpc,localizedCopy,refreshArea,onAdopted:selectCreatedWorkspace});
   const observationVersionsEnabled = backendReady && foreground;
-  const observationIssue = useObservationVersions(projectConfig, tab === "review" ? [selectedWorkspaceId, ...reviewIds] : [selectedWorkspaceId], observationVersionsEnabled);
+  const observationIssue = useObservationVersions(projectConfig, [selectedWorkspaceId], observationVersionsEnabled);
 
   // The active selection is independent from the selector's filter. Changing
   // from “all” to “dirty” must not make a clean selected workspace disappear
@@ -424,25 +404,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const fileWorkspace = fileView?.selected === JSON.stringify([selectionScopeKey,selectedWorkspaceId])
     ? allWorkspaces.find(workspace => workspace.id === fileView.id) || selectedWorkspace : selectedWorkspace;
   const selectedWorkspaceIsMain = isMainWorkspace(selectedWorkspace);
-  useEffect(() => {
-    if (selectedWorkspace?.kind === "linked-live" && tab === "review" && reviewTab === "agent") setTab("workspace");
-  }, [selectedWorkspace?.kind, tab, reviewTab]);
   const selectedWorkspaceUnavailable = selectedWorkspace?.state === "create_failed" || selectedWorkspace?.state === "record_invalid";
   const selectedWorkspaceBlocksTasks = selectedWorkspaceUnavailable || selectedWorkspace?.state === "deletion_pending" || selectedWorkspace?.state === "removed";
   const agentId="agentId" in props ? props.agentId:undefined;
-  const {handoffGoal, setHandoffGoal, handoffRelationship, setHandoffRelationship, handoffPacketOpen, setHandoffPacketOpen, handoffPreviewOpen, setHandoffPreviewOpen, materialPreview, handoffUnderstanding, setHandoffUnderstanding, handoffPlan, setHandoffPlan, handoffAcceptance, setHandoffAcceptance, handoffReferences, setHandoffReferences, handoffReviewInstructions, setHandoffReviewInstructions, workerStartMode, setWorkerStartMode, delegating, parentAgentId, agentContextAvailable, agentContextState, execution, bindingQuery, binding, boundAgent, bindingFailure, draftHandoff, draftPacket, handoffAssetOptions, delegateSelectedWorkspace, submitSelectedWorkspace}=useWorkspaceHandoff({projectConfig,selectedWorkspaceId,foreground,listReady,selectedWorkspaceIsMain,selectedWorkspaceBlocksTasks,agentCapability:!!listResult?.capabilities?.agent,agentId,locale,localizedCopy});
-  const executionScope=JSON.stringify([projectConfig,selectedWorkspaceId]);
-  const executionDetailsOpen=executionDetailsScope===executionScope;
-  const latestExecutionScope=useRef(executionScope);latestExecutionScope.current=executionScope;
-  const openExecutionDetails=()=>{setLayoutMenuOpen(false);setStatusMenuOpen(false);setExecutionDetailsScope(executionScope);};
-  useEffect(()=>{setExecutionDetailsScope(null);setHandoffFormOpen(false);setExecutionNavigationError("");},[executionScope]);
-  const openExecutionAgent=execution.canOpen&&boundAgent?.id&&props.navigation?()=>{
-    const target=boundAgent.id;
-    const failed=()=>{if(latestExecutionScope.current!==executionScope)return;setExecutionNavigationError(localizedCopy.executionOpenFailed);openExecutionDetails();};
-    setExecutionDetailsScope(null);setExecutionNavigationError("");
-    try {void Promise.resolve(props.navigation!.openAgent({agentId:target})).catch(failed);}
-    catch {failed();}
-  }:undefined;
 
   const refreshCapable = backendQuery.data?.readCapabilities?.refreshProtocol === 1;
   const basicCapable = backendQuery.data?.readCapabilities?.basicSummaryProtocol === 1;
@@ -495,36 +459,12 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     setRepositoryDetailsOpen(false);
   }, [selectedWorkspaceId]);
 
-  const reviewQuery = useQuery({
-    queryKey: ["workspace-workbench", projectConfig, "review", reviewIds, targetOverrides],
-    queryFn: () => rpc({
-      method: "review-set.brief",
-      params: {
-        workspaceIds: reviewIds,
-        targetRefs: Object.fromEntries(
-          Object.entries(targetOverrides).filter(([, value]) => typeof value === "string" && value.trim()),
-        ),
-      },
-    }),
-    enabled: foreground && tab === "review" && reviewIds.length > 0 && backendReady && listReady,
-    refetchInterval: false,
-    refetchIntervalInBackground: false,
-    ...observationQueryOptions,
-  });
-  const reviewState = useLastSuccessfulResponse(`review:${projectConfig}:${reviewIds.join("|")}:${JSON.stringify(targetOverrides)}`, reviewQuery.data, { error: reviewQuery.error, staleAfterMs: observationTiming.staleWindowsMs.review });
-  const review = resultOf<ReviewResult>(reviewState.response);
-  const reviewFailure = queryFailureForDisplay(reviewState, reviewQuery.data, reviewQuery.error, localizedCopy);
-  const onReviewStarted=useCallback(()=>setReviewSessionId(""),[]);
-  const {agentReviewQuery,agentReviewHistoryQuery,agentReview,startAgentReview,controlAgentReview}=useReviewSession({projectConfig,selectedWorkspaceId,reviewSessionId,foreground,backendReady,listReady,selectedWorkspaceIsMain,boundAgentId:boundAgent?.id,locale,mainReviewInstructions,localizedCopy,onStarted:onReviewStarted});
-  const closeSettingsPeers=useCallback(()=>{setLayoutMenuOpen(false);setStorageMenuOpen(false);setRuntimeSettingsOpen(false);},[]);
-  const {reviewSettingsOpen, setReviewSettingsOpen, reviewSettingsScope, setReviewSettingsScope, reviewMode, setReviewMode, autoFix, setAutoFix, maxRounds, setMaxRounds, reviewerTimeoutMinutes, setReviewerTimeoutMinutes, repairTimeoutMinutes, setRepairTimeoutMinutes, reviewerRole, setReviewerRole, reviewInstructions, setReviewInstructions, reviewerSession, setReviewerSession, reviewerTarget, setReviewerTarget, executionModel, setExecutionModel, reviewerModel, setReviewerModel, reviewDirtyFields, sessionDefaultRelationship, setSessionDefaultRelationship, sessionPermissionMode, setSessionPermissionMode, sessionProviderRelationships, setSessionProviderRelationships, markReviewField, markSessionField, reviewModelsQuery, saveReviewSettings, closeReviewSettings, openReviewSettings, resetReviewField, resetAllProjectReviewOverrides, sessionProviders, sourceLabel, hasReviewOverride, sessionSourceLabel, sessionPermissionLabel}=useWorkbenchSettings({projectConfig,selectedWorkspaceId,foreground,backendReady,listReady,localizedCopy,boundAgentProvider:boundAgent?.provider,refreshAgentReview:agentReviewQuery.refetch,closeOtherMenus:closeSettingsPeers});
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const observationAreas: ObservationArea[] = [
     { label: localizedCopy.observationAreaList, snapshot: listState, fetching: listQuery.isFetching },
     { label: localizedCopy.observationAreaDetail, snapshot: detailState, fetching: detailQuery.isFetching },
     { label: localizedCopy.observationAreaGraph, snapshot: graphState, fetching: graphQuery.isFetching },
     { label: localizedCopy.observationAreaChanges, snapshot: changesState, fetching: changesQuery.isFetching },
-    ...(tab === "review" ? [{ label: localizedCopy.tabReviewSet, snapshot: reviewState, fetching: reviewQuery.isFetching }] : []),
   ];
   const unavailableArea = observationAreas.find((area) => area.snapshot.status === "unavailable");
   const observerError = listUnavailable ? listFailure : unavailableArea ? localizedCopy.observationUnavailable : null;
@@ -532,8 +472,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     listState.expired ||
       detailState.expired ||
       graphState.expired ||
-      changesState.expired ||
-      (tab === "review" && reviewState.expired),
+      changesState.expired,
   );
   const observationRefreshing = foreground && (basicSummaries.currentRunning || (refreshCapable ? !selectedRefresh.slow && ((selectedRefresh.manual || !graph && !changes) && (observationMeta(selectedRefresh.query.data).readTask?.state === 'running' || selectedRefresh.query.isFetching && !selectedRefresh.query.data)) : manualRefreshing || observationAreas.some((area) => area.fetching && !area.snapshot.response)));
   const observationDegraded = selectedRefresh.failed || basicSummaries.failures.some(failure => failure.repoPath === selectedRepoPath) || Boolean(observationIssue) || observationAreas.some((area) => area.snapshot.status === "degraded");
@@ -583,10 +522,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       ...(workspaceDirectory && !selectionResolved ? [identifyQuery.refetch()] : []),
       ...(selectedWorkspaceId ? [refreshArea("workspace-detail")] : []),
       ...(selectedWorkspaceId && selectedRepoPath && !selectedWorkspaceUnavailable ? [refreshArea("repository-graph"), refreshArea("repository-changes")] : []),
-      ...(tab === "review" && reviewIds.length ? [refreshArea("review")] : []),
-      ...(selectedWorkspaceId && selectedWorkspace && !selectedWorkspaceIsMain && listResult?.capabilities?.agent
-        ? [bindingQuery.refetch()]
-        : []),
     ], observationTiming.clientRefreshTimeoutMs, setManualRefreshing);
   const refreshAll = useCallback(() => {
     if(tab==='session'){setSessionRefreshNonce(n=>n+1);return;}
@@ -633,23 +568,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       props.navigation.openAgent({ agentId: task.id });
       return;
     }
-    if (task.kind === "review") {
-      setTab("review");
-      setReviewTab("agent");
-      setReviewSessionId(task.id || "");
-      closeLifecycle();
-    }
-  }, [closeLifecycle, props.navigation]);
 
-  function toggleReview(id: string): void {
-    setReviewIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
-  }
-
-  function copyBrief(text: string): void {
-    void copyText(text)
-      .then(() => toast.show(localizedCopy.text_2fb0b81c28, { variant: "success" }))
-      .catch(() => toast.show(localizedCopy.text_514f0cbbf2, { variant: "warning" }));
-  }
+  }, [props.navigation]);
 
   const allocation = useSectionSizing(panelHeight, panelWidth, `${selectedWorkspaceId}:${selectedRepoPath}:${tab}`, preferences.sectionLayout, preferences.commitResize);
   const sectionDragging = allocation.dragging;
@@ -689,7 +609,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const collapseAll = useCallback(() => { animateSectionLayout(); preferences.setAllSectionsCollapsed(true); setLayoutMenuOpen(false); }, [animateSectionLayout, preferences.setAllSectionsCollapsed]);
   const expandAll = useCallback(() => { animateSectionLayout(); preferences.setAllSectionsCollapsed(false); setLayoutMenuOpen(false); }, [animateSectionLayout, preferences.setAllSectionsCollapsed]);
   const resetLayout = useCallback(() => { animateSectionLayout(); preferences.resetLayout(); setLayoutMenuOpen(false); }, [animateSectionLayout, preferences.resetLayout]);
-  const BodyContainer = tab === "review" || tab === "workspace" && allocation.outerScroll ? ScrollView : View;
+  const BodyContainer = tab === "workspace" && allocation.outerScroll ? ScrollView : View;
   const filterPanelBounds=useRef<any>(null);
   const attachFilterBounds=useCallback((node:any)=>{filterPanelBounds.current=node;activity.ref(node);},[activity.ref]);
   return (
@@ -780,55 +700,10 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         </Modal.Content>
       </Modal> : null}
       {createOpen ? <CreateWorkspace agentId={agentId} projectKey={projectConfig} currentRepo={selectedRepository?.repoPath || ""} parentSources={listResult?.capabilities?.lineage ? observedWorkspaces.filter(workspace => workspace.managed && !workspace.layout && ["active","removed"].includes(workspace.state)) : []} linkedSources={allWorkspaces.filter(workspace => workspace.kind === "linked-live")} preferredSourceId={selectedWorkspace?.kind === "linked-live" ? selectedWorkspace.id : ""} rpc={rpc} onClose={() => setCreateOpen(false)} onCreated={async (id) => { await refreshArea("workspace-list"); selectCreatedWorkspace(id); setCreateOpen(false); }} styles={styles} /> : null}
-      {handoffPacketOpen ? <Modal open onOpenChange={(open) => { if (!open) setHandoffPacketOpen(false); }} title={localizedCopy.handoffPacket}>
-        <Modal.Content scrollable style={{ maxHeight: 640, width: "100%" }} contentContainerStyle={{ gap: 8, padding: 14 }}>
-          <Text style={styles.layoutMenuHint}>{localizedCopy.handoffPacketHint}</Text>
-          <Text style={styles.layoutMenuHint}>子会话首次启动意图（不代表宿主当前模式）</Text>
-          {(["plan-first", "adaptive"] as const).map((mode) => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: workerStartMode === mode }} onPress={() => setWorkerStartMode(mode)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{mode === "plan-first" ? "先计划，等待明确执行授权" : "执行已授权任务"}</Text></Pressable>)}
-          <Text style={styles.reviewEntryMeta}>{localizedCopy.handoffUnderstanding}</Text>
-          <TextInput accessibilityLabel={localizedCopy.handoffUnderstanding} multiline placeholder={localizedCopy.handoffUnderstandingPlaceholder} placeholderTextColor={theme.colors.foregroundMuted} value={handoffUnderstanding} onChangeText={setHandoffUnderstanding} style={[styles.targetInput, { minHeight: 58 }]} />
-          <Text style={styles.reviewEntryMeta}>{localizedCopy.handoffPlan}</Text>
-          <TextInput accessibilityLabel={localizedCopy.handoffPlan} multiline placeholder={localizedCopy.handoffPlanPlaceholder} placeholderTextColor={theme.colors.foregroundMuted} value={handoffPlan} onChangeText={setHandoffPlan} style={[styles.targetInput, { minHeight: 70 }]} />
-          <Text style={styles.reviewEntryMeta}>{localizedCopy.handoffAcceptance}</Text>
-          <TextInput accessibilityLabel={localizedCopy.handoffAcceptance} multiline placeholder={localizedCopy.handoffAcceptancePlaceholder} placeholderTextColor={theme.colors.foregroundMuted} value={handoffAcceptance} onChangeText={setHandoffAcceptance} style={[styles.targetInput, { minHeight: 70 }]} />
-          <Text style={styles.reviewEntryMeta}>{localizedCopy.handoffReferences}</Text>
-          <TextInput accessibilityLabel={localizedCopy.handoffReferences} multiline placeholder={localizedCopy.handoffReferencesPlaceholder} placeholderTextColor={theme.colors.foregroundMuted} value={handoffReferences} onChangeText={setHandoffReferences} style={[styles.targetInput, { minHeight: 70 }]} />
-          {handoffAssetOptions.length ? <View>
-            <Text style={styles.reviewEntryMeta}>{localizedCopy.handoffAvailableAssets}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.briefActions}>
-              {handoffAssetOptions.map((asset) => <Pressable key={asset.id} accessibilityRole="button" accessibilityLabel={`${asset.title} ${asset.id}`} onPress={() => setHandoffReferences((current) => appendAssetReference(current, asset.id))} style={styles.secondaryButton}>
-                <Text style={styles.secondaryButtonText}>{asset.title}</Text>
-              </Pressable>)}
-            </ScrollView>
-          </View> : null}
-          <Text style={styles.reviewEntryMeta}>{localizedCopy.handoffReviewInstructions}</Text>
-          <TextInput accessibilityLabel={localizedCopy.handoffReviewInstructions} multiline placeholder={localizedCopy.handoffReviewInstructionsPlaceholder} placeholderTextColor={theme.colors.foregroundMuted} value={handoffReviewInstructions} onChangeText={setHandoffReviewInstructions} style={[styles.targetInput, { minHeight: 70 }]} />
-          <Pressable accessibilityRole="button" onPress={() => setHandoffPacketOpen(false)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.handoffDone}</Text></Pressable>
-        </Modal.Content>
-      </Modal> : null}
-      {handoffPreviewOpen && draftHandoff ? <Modal open onOpenChange={(open) => { if (!open && !delegating) setHandoffPreviewOpen(false); }} title={localizedCopy.handoffPreviewTitle}>
-        <Modal.Content scrollable style={{ maxHeight: 640, width: "100%" }} contentContainerStyle={{ gap: 8, padding: 14 }}>
-          <Text style={styles.layoutMenuHint}>{localizedCopy.handoffPreviewHint}</Text>
-          {materialPreview?.materials ? <><Text style={styles.reviewEntryMeta}>{localizedCopy.handoffMaterials}: {materialPreview.materials.sourceCount} · {localizedCopy.handoffConversation}: {materialPreview.materials.conversation.state}</Text><Text style={styles.warningText}>{[...materialPreview.materials.blockers, ...materialPreview.materials.warnings].join("\n")}</Text></> : null}
-          <Text style={styles.reviewEntryMeta}>{localizedCopy.text_1b37d56f7a}</Text>
-          <Text selectable style={styles.reviewDetailText}>{draftHandoff.goal}</Text>
-          {draftPacket?.requirementUnderstanding ? <><Text style={styles.reviewEntryMeta}>{localizedCopy.handoffUnderstanding}</Text><Text selectable style={styles.reviewDetailText}>{draftPacket.requirementUnderstanding}</Text></> : null}
-          {draftPacket?.plan.length ? <><Text style={styles.reviewEntryMeta}>{localizedCopy.handoffPlan}</Text><Text selectable style={styles.reviewDetailText}>{draftPacket.plan.map((item, index) => `${index + 1}. ${item}`).join("\n")}</Text></> : null}
-          {draftPacket?.acceptanceCriteria.length ? <><Text style={styles.reviewEntryMeta}>{localizedCopy.handoffAcceptance}</Text><Text selectable style={styles.reviewDetailText}>{draftPacket.acceptanceCriteria.map((item) => `${item.id}. ${item.text}`).join("\n")}</Text></> : null}
-          {draftPacket?.references.length ? <><Text style={styles.reviewEntryMeta}>{localizedCopy.handoffReferences}</Text><Text selectable style={styles.reviewDetailText}>{draftPacket.references.map((item) => `${item.title || item.path || item.assetId || item.id}${item.path ? ` · ${item.repositoryId ? `${item.repositoryId}:` : ""}${item.path}` : item.assetId ? ` · asset:${item.assetId}` : ""}`).join("\n")}</Text></> : <Text style={styles.layoutMenuHint}>{localizedCopy.handoffNoPacket}</Text>}
-          {draftPacket?.instructions ? <><Text style={styles.reviewEntryMeta}>{localizedCopy.handoffReviewInstructions}</Text><Text selectable style={styles.reviewDetailText}>{draftPacket.instructions}</Text></> : null}
-          <Text style={styles.layoutMenuHint}>{localizedCopy.handoffReferenceCount.replace("{0}", String(draftPacket?.references.length || 0))} · {localizedCopy.handoffAcceptanceCount.replace("{0}", String(draftPacket?.acceptanceCriteria.length || 0))}</Text>
-          <View style={styles.briefActions}>
-            <Pressable accessibilityRole="button" disabled={delegating} onPress={() => { setHandoffPreviewOpen(false); setHandoffPacketOpen(true); }} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.handoffEdit}</Text></Pressable>
-            <Pressable accessibilityRole="button" disabled={delegating || !materialPreview?.ok || materialPreview.materials?.ready === false} onPress={() => { void submitSelectedWorkspace(); }} style={styles.primaryReviewButton}><Text style={styles.primaryReviewButtonText}>{localizedCopy.handoffConfirm}</Text></Pressable>
-          </View>
-        </Modal.Content>
-      </Modal> : null}
       <WorkspaceSelector
         viewMode={preferences.workspaceView}
         onViewMode={preferences.setWorkspaceView}
         cacheInventory={cacheManagement.data}
-        executionControl={!selectedWorkspaceIsMain&&execution.hasAgent?<IconButton label={`${openExecutionAgent?localizedCopy.executionOpen:localizedCopy.executionDetails} · ${boundAgent?.id||binding?.agentId} · ${executionStatusLabel(execution.status,localizedCopy)}${execution.stale?` · ${localizedCopy.executionStale}`:''}`} icon="MessageSquare" color={executionStatusColor(execution.status,theme)} onPress={openExecutionAgent||openExecutionDetails}/>:undefined}
         onOpenLayoutMenu={() => { if (selectorOpen) closeWorkspaceSelector(); openLayoutMenu(); }}
         statusControl={<IconButton label={observationLabel} icon={observationIcon}
           busy={observationRefreshing}
@@ -870,30 +745,12 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         theme={theme}
         styles={styles}
       />
-      {executionDetailsOpen&&!selectedWorkspaceIsMain ? <Modal open title={localizedCopy.executionMenu} onOpenChange={open=>{if(!open)setExecutionDetailsScope(null);}}>
-        <Modal.Content scrollable style={{maxHeight:640,width:'100%'}} contentContainerStyle={{gap:12,padding:14}}>
-          <ExecutionSessionDetails execution={execution} refreshing={bindingQuery.isFetching} canDelegate={Boolean(parentAgentId&&agentContextAvailable&&!selectedWorkspaceBlocksTasks)} agentContextState={agentContextState} delegating={delegating} onDelegate={()=>{setExecutionDetailsScope(null);void delegateSelectedWorkspace();}} onOpenAgent={openExecutionAgent} onRetry={()=>{void bindingQuery.refetch({cancelRefetch:false});}} theme={theme} styles={styles}/>
-          {executionNavigationError?<Text style={styles.warningText}>{executionNavigationError}</Text>:null}
-          {parentAgentId&&agentContextAvailable&&!selectedWorkspaceBlocksTasks&&!binding?.agentId?<Pressable accessibilityRole="button" accessibilityState={{expanded:handoffFormOpen}} onPress={()=>setHandoffFormOpen(value=>!value)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.executionShowHandoff}</Text></Pressable>:null}
-        {handoffFormOpen && parentAgentId && agentContextAvailable && !selectedWorkspaceBlocksTasks && !binding?.agentId ? <View style={[styles.targetRow,{flexDirection:"column",alignItems:"stretch"}]}>
-          <TextInput value={handoffGoal} onChangeText={setHandoffGoal} placeholder={localizedCopy.text_1b37d56f7a} style={[styles.targetInput,{flexGrow:0,minHeight:36}]} />
-          <View style={[styles.briefActions,{flexWrap:"wrap"}]}>
-            {(["default", "independent", "child"] as const).map((relationship) => <Pressable key={relationship} accessibilityRole="button" accessibilityState={{ selected: handoffRelationship === relationship }} onPress={() => setHandoffRelationship(relationship)} style={[styles.secondaryButton, handoffRelationship === relationship && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{relationship === "default" ? localizedCopy.reviewSettingsFollowDefault : relationship === "independent" ? localizedCopy.reviewSettingsIndependentShort : localizedCopy.reviewSettingsChildAgent}</Text></Pressable>)}
-          </View>
-          <Pressable onPress={() => {setExecutionDetailsScope(null);setHandoffPacketOpen(true);}} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.handoffPacket}</Text></Pressable>
-          <Pressable disabled={delegating || !handoffGoal.trim()} onPress={()=>{setExecutionDetailsScope(null);void delegateSelectedWorkspace();}} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.handoffPreview}</Text></Pressable>
-        </View> : null}
-        {binding?.handoffBundle ? <HandoffMaterialsCard key={`${binding.handoffBundle.id}:${binding.handoffBundle.version}`} projectConfig={projectConfig} workspaceId={selectedWorkspaceId} bundle={binding.handoffBundle} styles={styles} /> : null}
-        </Modal.Content>
-      </Modal>:null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs}>
         <TabButton active={tab === "workspace"} label={localizedCopy.tabWorkspace} onPress={() => setTab("workspace")} theme={theme} styles={styles} />
         <TabButton active={tab === "files"} label={locale === "zh-CN" ? "文件" : "Files"} onPress={() => setTab("files")} theme={theme} styles={styles} />
         <TabButton active={tab==='session'} label={locale==='zh-CN'?'会话':'Session'} onPress={()=>{closeWorkspaceSelector();setTab('session');}} theme={theme} styles={styles}/>
-        {reviewTabsVisible ? <TabButton active={tab === "review" && reviewTab === "set"} label={`${localizedCopy.tabReviewSet}${reviewIds.length ? ` ${reviewIds.length}` : ""}`} onPress={() => { setTab("review"); setReviewTab("set"); }} theme={theme} styles={styles} /> : null}
         <TabButton active={tab==='communications'} label="话题" onPress={()=>{closeWorkspaceSelector();setTab('communications');}} theme={theme} styles={styles}/>
         {cacheCapable ? <TabButton active={tab === 'cache'} label={locale === 'zh-CN' ? '缓存与空间' : 'Caches & space'} onPress={() => { closeWorkspaceSelector(); setTab('cache'); }} theme={theme} styles={styles} /> : null}
-        {reviewTabsVisible && selectedWorkspaceId && selectedWorkspace?.kind !== "linked-live" && listResult?.capabilities?.agent ? <TabButton active={tab === "review" && reviewTab === "agent"} label={localizedCopy.tabAgentReview} onPress={() => { setTab("review"); setReviewTab("agent"); }} theme={theme} styles={styles} /> : null}
       </ScrollView>
       <View
         style={styles.bodyShell}
@@ -903,7 +760,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         }}
       >
         <SectionAllocationContext.Provider value={allocation}>
-        <BodyContainer {...(tab === "review" || tab === "workspace" && allocation.outerScroll ? { scrollEnabled: !sectionDragging, contentContainerStyle: styles.bodyContent } : {})} style={[styles.body, tab === "workspace" && !allocation.outerScroll && styles.bodyContent, stableScrollbarStyle]}>
+        <BodyContainer {...(tab === "workspace" && allocation.outerScroll ? { scrollEnabled: !sectionDragging, contentContainerStyle: styles.bodyContent } : {})} style={[styles.body, tab === "workspace" && !allocation.outerScroll && styles.bodyContent, stableScrollbarStyle]}>
           {backendQuery.data && backendQuery.data.state !== "ready" && !listReady ? (
             <View style={styles.warningCard}>
               <Text style={styles.warningTitle}>{localizedCopy.setupBackendTitle}</Text>
@@ -968,29 +825,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               styles={styles}
             />
             </View></View>
-          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <CacheManagementPanel cache={cacheManagement} theme={theme} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : reviewTab === "agent" ? <View>
-            {selectedWorkspaceIsMain ? <View style={styles.targetRow}>
-              <Text style={styles.layoutMenuHint}>{localizedCopy.mainReviewHint}</Text>
-              <TextInput value={mainReviewInstructions} onChangeText={setMainReviewInstructions} placeholder={localizedCopy.mainReviewInstructions} multiline style={styles.targetInput} />
-            </View> : null}
-            <AgentReviewView session={agentReview} history={agentReviewHistoryQuery.data?.sessions || []} loading={agentReviewQuery.isFetching} onStart={startAgentReview} onReview={() => controlAgentReview("review")} onRepair={() => controlAgentReview("repair")} onStop={() => controlAgentReview("stop")} onResume={() => controlAgentReview("resume")} onIndependent={() => controlAgentReview("independent")} onSelectHistory={setReviewSessionId} onOpenAgent={props.navigation ? (id) => props.navigation?.openAgent({ agentId: id }) : undefined} readOnly={selectedWorkspaceIsMain} theme={theme} styles={styles} />
-          </View> : (
-            <ReviewView
-              key={reviewIds.join("|")}
-              workspaces={allWorkspaces.filter((workspace) => !isMainWorkspace(workspace))}
-              lastSuccessfulAt={reviewState.lastSuccessfulAt}
-              review={review}
-              refreshing={manualRefreshing}
-              error={review ? null : reviewFailure}
-              reviewIds={reviewIds}
-              onToggle={toggleReview}
-              targetOverrides={targetOverrides}
-              onTargetOverride={(repoPath, value) => setTargetOverrides((current) => ({ ...current, [repoPath]: value }))}
-              onCopy={copyBrief}
-              theme={theme}
-              styles={styles}
-            />
-          )}
+          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <CacheManagementPanel cache={cacheManagement} theme={theme} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
+
         </BodyContainer>
         </SectionAllocationContext.Provider>
       </View>
@@ -1065,7 +901,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         onOpenFileDirectories={()=>{setLayoutMenuOpen(false);setFileDirectorySettingsOpen(true);}}
         onOpenModelSettings={()=>{setLayoutMenuOpen(false);setModelSettingsOpen(true);}}
         onOpenExtensions={()=>{setLayoutMenuOpen(false);setCommunicationsSettingsPage('扩展管理');setCommunicationsSettingsOpen(true);}}
-        onOpenExecution={!selectedWorkspaceIsMain&&listResult?.capabilities?.agent?openExecutionDetails:undefined}
         onOpenCreator={props.navigation ? id => { setLayoutMenuOpen(false); props.navigation?.openAgent({ agentId: id }); } : undefined}
         onSwitchProject={props.onSwitchProject ? () => { setLayoutMenuOpen(false); props.onSwitchProject?.(); } : undefined}
         onCreate={listResult?.capabilities?.create ? () => { setLayoutMenuOpen(false); setCreateOpen(true); } : undefined}
@@ -1079,7 +914,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
           start: () => refreshWorkspaceActivity(true), cancel: cancelFullActivity } : undefined}
         runtimeNotice={(menuToolchain || displayDetail?.workspace.toolchain) && (menuToolchain || displayDetail?.workspace.toolchain).status !== 'not_applicable' ? <ToolchainNotice toolchain={menuToolchain || displayDetail!.workspace.toolchain} repositoryCount={displayDetail?.repositories.length || 0} styles={styles} onPrepare={!selectedWorkspaceIsMain ? prepareSelectedToolchain : undefined} preparing={preparingToolchain} progress={preparation.task?.state !== 'idle' ? preparationPhase : undefined} /> : undefined}
         onOpenRuntimeSettings={openRuntimeSettings}
-        onOpenReviewSettings={openReviewSettings}
         open={layoutMenuOpen}
         onClose={() => setLayoutMenuOpen(false)}
         onCollapseAll={collapseAll}
@@ -1088,68 +922,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         theme={theme}
         styles={styles}
       />
-      <AnchoredMenu open={reviewSettingsOpen} onClose={closeReviewSettings} theme={theme} width={compact ? 270 : 330}>
-        <ScrollView style={{ maxHeight: compact ? 420 : 600 }} contentContainerStyle={{ gap: 6 }}>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsTitle}</Text>
-        <View style={styles.briefActions}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: reviewSettingsScope === "project" }} onPress={() => { reviewDirtyFields.current.clear(); setReviewSettingsScope("project"); }} style={[styles.secondaryButton, reviewSettingsScope === "project" && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewSettingsScopeProject}</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: reviewSettingsScope === "global" }} onPress={() => { reviewDirtyFields.current.clear(); setReviewSettingsScope("global"); }} style={[styles.secondaryButton, reviewSettingsScope === "global" && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewSettingsScopeGlobal}</Text></Pressable>
-        </View>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsInheritedHint}</Text>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.agentSessionSettings} · {sessionSourceLabel("defaultRelationship")}</Text>
-        <View style={styles.briefActions}>
-          {(["independent", "child"] as AgentRelationship[]).map((relationship) => <Pressable key={relationship} accessibilityRole="button" accessibilityState={{ selected: sessionDefaultRelationship === relationship }} onPress={() => { markSessionField("defaultRelationship"); setSessionDefaultRelationship(relationship); }} style={[styles.secondaryButton, sessionDefaultRelationship === relationship && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{relationship === "independent" ? localizedCopy.reviewSettingsIndependent : localizedCopy.reviewSettingsChildAgent}</Text></Pressable>)}
-        </View>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.agentSessionPermissionSettings} · {sessionSourceLabel("permissionMode")}</Text>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.agentSessionPermissionHint}</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.briefActions}>
-          {(["inherit", "auto", "auto-review", "full-access"] as AgentPermissionMode[]).map((mode) => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: sessionPermissionMode === mode }} onPress={() => { markSessionField("permissionMode"); setSessionPermissionMode(mode); }} style={[styles.secondaryButton, sessionPermissionMode === mode && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{sessionPermissionLabel(mode)}</Text></Pressable>)}
-        </ScrollView>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsProviderOverrides}</Text>
-        {sessionProviders.map((provider) => {
-          const selected = sessionProviderRelationships[provider];
-          return <View key={provider} style={{ gap: 4 }}>
-            <Text style={styles.reviewEntryMeta}>{provider} · {sessionSourceLabel(provider)}</Text>
-            <View style={styles.briefActions}>
-              <Pressable accessibilityRole="button" accessibilityState={{ selected: !selected }} onPress={() => { markSessionField("providerRelationships"); setSessionProviderRelationships((current) => { const next = { ...current }; delete next[provider]; return next; }); }} style={[styles.secondaryButton, !selected && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewSettingsFollowDefault}</Text></Pressable>
-              {(["independent", "child"] as AgentRelationship[]).map((relationship) => <Pressable key={relationship} accessibilityRole="button" accessibilityState={{ selected: selected === relationship }} onPress={() => { markSessionField("providerRelationships"); setSessionProviderRelationships((current) => ({ ...current, [provider]: relationship })); }} style={[styles.secondaryButton, selected === relationship && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{relationship === "independent" ? localizedCopy.reviewSettingsIndependentShort : localizedCopy.reviewSettingsChildAgent}</Text></Pressable>)}
-            </View>
-          </View>;
-        })}
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsMode} · {sourceLabel("mode")}</Text>
-        <View style={styles.briefActions}>
-          {["off", "manual", "automatic"].map((mode) => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: reviewMode === mode }} onPress={() => { markReviewField("mode"); setReviewMode(mode as "off" | "manual" | "automatic"); }} style={[styles.secondaryButton, reviewMode === mode && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{mode === "off" ? localizedCopy.reviewSettingsModeOff : mode === "manual" ? localizedCopy.reviewSettingsModeManual : localizedCopy.reviewSettingsModeAutomatic}</Text></Pressable>)}
-        </View>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: autoFix }} onPress={() => { markReviewField("autoFix"); setAutoFix((value) => !value); }} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{autoFix ? `✓ ${localizedCopy.reviewSettingsAutoFix}` : `○ ${localizedCopy.reviewSettingsManualFix}`} · {sourceLabel("autoFix")}</Text></Pressable>
-        <TextInput accessibilityLabel={localizedCopy.reviewSettingsRole} onChangeText={(value) => { markReviewField("reviewerRole"); setReviewerRole(value); }} placeholder={`${localizedCopy.reviewSettingsRole} · ${sourceLabel("reviewerRole")}`} placeholderTextColor={theme.colors.foregroundMuted} style={styles.targetInput} value={reviewerRole} />
-        <TextInput accessibilityLabel={localizedCopy.reviewSettingsInstructions} multiline onChangeText={(value) => { markReviewField("instructions"); setReviewInstructions(value); }} placeholder={`${localizedCopy.reviewSettingsInstructions} · ${sourceLabel("instructions")}`} placeholderTextColor={theme.colors.foregroundMuted} style={[styles.targetInput, { minHeight: 48 }]} value={reviewInstructions} />
-        <TextInput accessibilityLabel={localizedCopy.reviewSettingsMaxRounds} keyboardType="number-pad" onChangeText={(value) => { markReviewField("maxRounds"); setMaxRounds(value); }} placeholder={`${localizedCopy.reviewSettingsMaxRounds} · ${sourceLabel("maxRounds")}`} placeholderTextColor={theme.colors.foregroundMuted} style={styles.targetInput} value={maxRounds} />
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsTimeout} · {localizedCopy.reviewSettingsReviewerTimeout} {sourceLabel("reviewerTimeoutMs")} / {localizedCopy.reviewSettingsRepairTimeout} {sourceLabel("repairTimeoutMs")}</Text>
-        <View style={styles.briefActions}>
-          <TextInput accessibilityLabel={localizedCopy.reviewSettingsReviewerTimeout} keyboardType="number-pad" onChangeText={(value) => { markReviewField("reviewerTimeoutMs"); setReviewerTimeoutMinutes(value); }} placeholder={localizedCopy.reviewSettingsReviewerTimeoutPlaceholder} placeholderTextColor={theme.colors.foregroundMuted} style={[styles.targetInput, { flex: 1 }]} value={reviewerTimeoutMinutes} />
-          <TextInput accessibilityLabel={localizedCopy.reviewSettingsRepairTimeout} keyboardType="number-pad" onChangeText={(value) => { markReviewField("repairTimeoutMs"); setRepairTimeoutMinutes(value); }} placeholder={localizedCopy.reviewSettingsRepairTimeoutPlaceholder} placeholderTextColor={theme.colors.foregroundMuted} style={[styles.targetInput, { flex: 1 }]} value={repairTimeoutMinutes} />
-        </View>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsReviewerSession} · {sourceLabel("reviewerSession")}</Text>
-        <View style={styles.reviewTagRow}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: reviewerTarget === "coordinator" }} onPress={() => { markReviewField("reviewerTarget"); setReviewerTarget("coordinator"); }} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewCoordinator}</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: reviewerTarget === "independent" }} onPress={() => { markReviewField("reviewerTarget"); setReviewerTarget("independent"); }} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewIndependentSwitch}</Text></Pressable>
-        </View>
-        <View style={styles.briefActions}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: reviewerSession === "reuse" }} onPress={() => { markReviewField("reviewerSession"); setReviewerSession("reuse"); }} style={[styles.secondaryButton, reviewerSession === "reuse" && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewSettingsReuse}</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: reviewerSession === "new_per_round" }} onPress={() => { markReviewField("reviewerSession"); setReviewerSession("new_per_round"); }} style={[styles.secondaryButton, reviewerSession === "new_per_round" && styles.scopeButtonActive]}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewSettingsNewPerRound}</Text></Pressable>
-        </View>
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsExecutionModel} · {sourceLabel("executionModel")}</Text>
-        <Pressable accessibilityRole="button" onPress={() => { markReviewField("executionModel"); setExecutionModel(""); }} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{localizedCopy.reviewSettingsFollowExecution}{!executionModel ? " ✓" : ""}</Text></Pressable>
-        {(reviewModelsQuery.data?.models || []).slice(0, 6).map((model) => <Pressable key={`exec-${model.id}`} accessibilityRole="button" onPress={() => { markReviewField("executionModel"); setExecutionModel(model.id); }} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{model.label}{executionModel === model.id ? " ✓" : ""}</Text></Pressable>)}
-        {reviewSettingsScope === "project" && hasReviewOverride("executionModel") ? <Pressable accessibilityRole="button" onPress={() => resetReviewField("executionModel")} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{localizedCopy.reviewSettingsResetExecution}</Text></Pressable> : null}
-        <Text style={styles.layoutMenuHint}>{localizedCopy.reviewSettingsReviewerModel} · {sourceLabel("reviewerModel")}</Text>
-        <Pressable accessibilityRole="button" onPress={() => { markReviewField("reviewerModel"); setReviewerModel(""); }} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{localizedCopy.reviewSettingsFollowExecution}{!reviewerModel ? " ✓" : ""}</Text></Pressable>
-        {(reviewModelsQuery.data?.models || []).slice(0, 6).map((model) => <Pressable key={`review-${model.id}`} accessibilityRole="button" onPress={() => { markReviewField("reviewerModel"); setReviewerModel(model.id); }} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{model.label}{reviewerModel === model.id ? " ✓" : ""}</Text></Pressable>)}
-        {reviewSettingsScope === "project" && hasReviewOverride("reviewerModel") ? <Pressable accessibilityRole="button" onPress={() => resetReviewField("reviewerModel")} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{localizedCopy.reviewSettingsResetReviewer}</Text></Pressable> : null}
-        {reviewSettingsScope === "project" ? <Pressable accessibilityRole="button" onPress={() => { void resetAllProjectReviewOverrides(); }} style={styles.layoutMenuItem}><Text style={styles.layoutMenuItemText}>{localizedCopy.reviewSettingsResetAll}</Text></Pressable> : null}
-        <Pressable accessibilityRole="button" onPress={saveReviewSettings} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{localizedCopy.reviewSettingsSave}</Text></Pressable>
-        </ScrollView>
-      </AnchoredMenu>
+
       </FileFilterBoundsContext.Provider>
     </View>
   );

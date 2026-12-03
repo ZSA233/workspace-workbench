@@ -3,9 +3,8 @@ import { EventLoopMetrics } from "./event-loop-metrics.ts";
 import { DIFF_READ_BUILD } from "../shared/diff-read.ts";
 import { boundedDeadline } from "../shared/request-deadline.mjs";
 import { sessionRevision } from "./session-observation.ts";
-import { reviewRevision } from "./agent-review-store.ts";
 import { withWorkspaceScope } from "./workspace-scope.ts";
-import type { AgentContext } from "./agent-provider.ts";
+import type { AgentContext } from "./session-context.ts";
 import { createConnection, type Socket } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -75,7 +74,6 @@ const READ_METHODS = new Set<string>([
   "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify",
   "workspace.operation.status",
   "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary",
-  "review-set.compare", "review-set.brief",
 ]);
 // Paseo currently gives plugin RPC calls a shorter host budget than the
 // backend's historical observation timeout.  Read calls must finish (or close
@@ -86,7 +84,7 @@ const READ_METHODS = new Set<string>([
 // process itself.
 const SERVER_BUILD_ID = "observer-bridge-v2";
 // Environment preparation uses a durable, declaration-scoped request identity.
-const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary", "review-set.compare", "review-set.brief"]);
+const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
 replayableMethods.add('cache.list'); replayableMethods.add('cache.task');
 replayableMethods.add('workflow.settings.get'); replayableMethods.add('workspace.usage.get'); replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');
 
@@ -397,7 +395,7 @@ export async function handleObserver(input: QueryInput, context?: AgentContext):
         if (request.method === "observer.health" && response.ok && response.result && typeof response.result === "object")
           return withObservationMetadata({ ...response, result: { ...response.result, bridge: { ...bridge.health(), buildId: DIFF_READ_BUILD, eventLoop: eventLoop.snapshot() } } });
         if (request.method === "observer.versions" && response.ok && response.result && typeof response.result === "object")
-          return withObservationMetadata({ ...response, result: { ...response.result, reviewRevision: reviewRevision(), sessionRevision: sessionRevision() } });
+          return withObservationMetadata({ ...response, result: { ...response.result, sessionRevision: sessionRevision() } });
         return response;
       } catch (error) {
         const code = error instanceof BridgeError ? error.code : "";

@@ -16,7 +16,6 @@ export const observerMethods = [
   "workspace.environment",
   "workspace.operation.status",
   'workflow.settings.get', 'workflow.settings.save', 'workspace.usage.get', 'workspace.usage.save',
-  "workspace.reviewRuntime",
   "workspace.create",
   "workspace.orphan.preview",
   "workspace.orphan.adopt",
@@ -42,8 +41,6 @@ export const observerMethods = [
   "repository.changes",
   "repository.diff",
   "repository.diff.read",
-  "review-set.compare",
-  "review-set.brief",
 ] as const;
 
 export const observerMethod = z.enum(observerMethods);

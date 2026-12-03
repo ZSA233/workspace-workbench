@@ -341,7 +341,7 @@ test("Node backend preserves public rejection codes and idempotent records", asy
     );
     const runtime = await service.handle("workspace.runtime", { workspaceId: created.id });
     assert.equal(runtime.repositories.length, 2);
-    assert.equal((await service.handle("review-set.brief", { workspaceIds: [created.id] })).repositories.length, 2);
+    await assert.rejects(service.handle("review-set.brief", { workspaceIds: [created.id] }), /method is not supported/);
   } finally {
     await service.close();
     rmSync(f.root, { recursive: true, force: true });
@@ -833,17 +833,11 @@ test("activity and path traversal fail closed while branch-backed commits surviv
         bindings: [{ workspaceId: "sample", status: "running" }],
       }),
     );
-    await assert.rejects(
-      service.handle("workspace.addRepositories", {
-        workspaceId: "sample",
-        repositories: ["two"],
-      }),
-      /finish execution/,
-    );
     writeFileSync(
       join(f.config.stateRoot, "agent-bindings.json"),
       JSON.stringify({ bindings: [] }),
     );
+    await service.handle("workspace.addRepositories", {workspaceId:"sample",repositories:["two"]});
     await assert.rejects(
       service.handle("repository.diff", {
         workspaceId: "sample",

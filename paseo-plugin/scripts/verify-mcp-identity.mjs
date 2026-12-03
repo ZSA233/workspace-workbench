@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
-import {digest} from '../server/orchestration-state.ts';
+import {digest} from '../server/session-state.ts';
 import {parse} from 'smol-toml';
 
 export async function verifyMcpIdentity({client,root,configs,wait,report,reload}) {
@@ -18,7 +18,7 @@ export async function verifyMcpIdentity({client,root,configs,wait,report,reload}
   const configured=value=>writeFileSync(config,JSON.stringify(value));
   const identity=agentId=>client.invokePluginRpc(plugin,'workspace.workbench.agent_context',{projectConfig:config,agentId});
   const agent=async id=>(await client.fetchAgent({agentId:id})).agent;
-  const thread=async id=>JSON.parse(readFileSync(join(root,'recovery-codex',(await agent(id)).runtimeInfo.sessionId+'.json'),'utf8'));
+  const thread=async id=>JSON.parse(readFileSync(join(root,'codex-protocol',(await agent(id)).runtimeInfo.sessionId+'.json'),'utf8'));
   const completed=async(id,count)=>wait(async()=>{
     const a=await agent(id); if(a.status==='error')throw Error('isolated_agent_failed');
     const t=await thread(id);return t.turns.length===count&&t.turns.at(-1).status==='completed'?t:null;

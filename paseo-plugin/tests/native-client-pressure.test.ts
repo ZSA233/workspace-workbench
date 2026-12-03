@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRecoveryClientStore } from "../client/recovery-store.ts";
-import { recoveryPolicySchema } from "../shared/session-recovery.ts";
 import { createRegistrationQueue } from "../client/registration-queue.ts";
 import { installNativeHealthMonitor } from "../client/native-health.ts";
 import { createDiagnosticSender } from "../client/diagnostic-sender.ts";
@@ -13,49 +11,6 @@ import { configureNativeDiagnosticReporter, installNativeRenderErrorHook, report
 import { collectAndroidDiagnostics, summarizeHostLog } from "../scripts/collect-android-diagnostics.mjs";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-
-test("demand-only native recovery has no idle RPC or timers and releases its session list when closed", async t => {
-  const timers = new Map<number, { run: () => void; ms: number }>(); let id = 0, reads = 0;
-  t.mock.method(globalThis, "setInterval", (run: () => void, ms: number) => { timers.set(++id, { run, ms }); return id; });
-  t.mock.method(globalThis, "clearInterval", (id: number) => timers.delete(id));
-  const sessions = Array.from({ length: 500 }, (_, i) => ({ agentId: `session-${i}` }));
-  const store = createRecoveryClientStore({ rpc: async () => { reads++; return { sessions, policy: recoveryPolicySchema.parse({}), available: true, nativeAvailable: false }; } } as any, { demandOnly: true });
-  store.start(); await store.refresh(); store.setForeground(false); store.setForeground(true); await tick();
-  assert.equal(reads, 0); assert.equal(timers.size, 0);
-  const closeFirst = store.observe(); await tick();
-  assert.equal(reads, 1); assert.equal(timers.size, 1); assert.equal([...timers.values()][0].ms, 5000); assert.equal(store.getSnapshot().sessions.length, 500);
-  const closeSecond = store.observe(); await tick(); closeFirst(); assert.equal(timers.size, 1);
-  store.setForeground(false); assert.equal(timers.size, 0); store.setForeground(true); await tick(); assert.equal(timers.size, 1);
-  closeSecond(); closeSecond(); assert.equal(timers.size, 0); assert.equal(store.getSnapshot().sessions.length, 0);
-  const before = reads; await store.refresh(); store.setForeground(false); store.setForeground(true); await tick(); assert.equal(reads, before);
-  store.close();
-});
-
-test("closing a native recovery view prevents queued reads and retention of late responses", async () => {
-  let reads = 0, finish!: (response: any) => void;
-  const store = createRecoveryClientStore({ rpc: () => { reads++; return new Promise(resolve => { finish = resolve; }); } } as any, { demandOnly: true });
-  store.start(); const immediateClose = store.observe(); immediateClose(); await tick(); assert.equal(reads, 0);
-  const close = store.observe(); await tick(); const pending = store.refresh(); assert.equal(reads, 1);
-  close(); finish({ sessions: [{ agentId: "not-retained" }], policy: recoveryPolicySchema.parse({}), available: true, nativeAvailable: false });
-  await pending; assert.equal(store.getSnapshot().sessions.length, 0); assert.equal(store.getSnapshot().loaded, false);
-  store.close();
-});
-
-test("optional idle observation deduplicates snapshots and respects foreground and observer demand", async t => {
-  const timers = new Map<number, { run: () => void; ms: number }>(); let id = 0, reads = 0, updates = 0;
-  t.mock.method(globalThis, "setInterval", (run: () => void, ms: number) => { timers.set(++id, { run, ms }); return id; });
-  t.mock.method(globalThis, "clearInterval", (id: number) => timers.delete(id));
-  const store = createRecoveryClientStore({ rpc: async () => { reads++; return { sessions: [], policy: recoveryPolicySchema.parse({}), available: true, nativeAvailable: false }; } } as any, { idleIntervalMs: 30000 });
-  store.subscribe(() => updates++); store.start(); await tick();
-  assert.equal([...timers.values()][0].ms, 30000); assert.equal(reads, 1);
-  await store.refresh(); assert.equal(updates, 1, "identical snapshots must not notify every pill and panel");
-  const stopObserving = store.observe(); await tick(); assert.equal([...timers.values()][0].ms, 5000);
-  store.setForeground(false); assert.equal(timers.size, 0);
-  const before = reads, offscreenObserver = store.observe(); await tick(); assert.equal(reads, before);
-  offscreenObserver(); store.setForeground(true); await tick(); assert.equal(reads, before + 1);
-  stopObserving(); assert.equal([...timers.values()][0].ms, 30000);
-  store.close(); assert.equal(timers.size, 0); await store.refresh(); assert.equal(reads, before + 1);
-});
 
 test("native contribution bursts yield every four updates and replace superseded pending work", () => {
   const frames = new Map<number, () => void>(), applied: string[] = []; let id = 0;

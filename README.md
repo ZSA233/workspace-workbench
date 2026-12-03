@@ -68,12 +68,12 @@ worktree、记录和缓存。运行数据默认由 Git 本地忽略。已有项�
 - **给已有 Workspace 添加仓库**：系统自动列出项目配置中尚未加入该 Workspace 的仓库，
   用户只需确认要加入哪些仓库和 base ref。创建 worktree、更新 manifest、运行时准备、
   失败恢复和重复请求都由 Workbench 自动完成，不需要用户手动执行 Git 命令。
-- 添加仓库会改变 Workspace 范围，因此执行或审核进行中会暂时禁止添加；任务结束后可继续。
+- 添加仓库会改变 Workspace 范围，因此运行时准备中会暂时禁止添加。
   失败时保留逐库记录，使用相同选择重试不会重复创建已完成的 worktree。
 - 删除会检查脏工作树、用户提交和身份变化；不满足安全条件时保留文件、分支和历史。
 
 “自动发现”负责找到可用仓库，“添加到已有 Workspace”需要一次明确确认，这是为了避免
-执行或审核范围被静默扩大。
+选定仓库范围被静默扩大。
 
 Workspace 选择器默认按最近提交倒序显示，可切换为来源层级视图并记住选择。
 层级缩进最多 24px；提交时间在后台核对，整轮完成后统一更新顺序。
@@ -88,14 +88,9 @@ Workspace 选择器默认按最近提交倒序显示，可切换为来源层级�
 如果项目配置了 `toolchain`，在 Workbench 的“项目运行时设置”中准备所需版本和缓存。
 这些运行时属于业务仓库；Python 只在项目明确要求 Python 时使用。
 
-需要 Agent 交接时，参阅[Agent Workspace 流程](docs/agent-workspace-flow.md)。执行会话、
-计划/执行状态、权限预设和 Reviewer 生命周期彼此独立；Workbench 不会自动切换主控模式，
-也不会在复用会话时重复投递同一 handoff。
-
 ## 进一步阅读
 
-- [Agent 编排和恢复](docs/agent-orchestration.md)
-- [验证记录](docs/verification/backend-parity-review-recovery-20260914.md)
+- [工作流退役说明](docs/design/retired-workflows.md)
 - [Node 后端职责和兼容性](paseo-plugin/backend/README.md)
 - [发布和固定版本安装](docs/releasing.md)
 - [安卓端卡顿排查与日志采集](docs/android-client-pressure.md)

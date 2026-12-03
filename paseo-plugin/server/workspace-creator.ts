@@ -1,4 +1,4 @@
-import { readState } from './orchestration-state.ts';
+import { readState } from './session-state.ts';
 import { currentProject, resolveProject } from './projects.ts';
 import type { WorkspaceCreator } from '../shared/workspace-creator.ts';
 /** Optional local provenance. Host availability never gates Git-only creation. */

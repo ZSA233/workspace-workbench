@@ -1,7 +1,7 @@
 import type { WorkspaceActivityCursor, WorkspaceActivityUpdate } from '../shared/workspace-activity';
 import type { WorkspaceCreator } from '../shared/workspace-creator';
 import { workspaceInstanceKey, type WorkspaceLineage } from '../shared/workspace-lineage.ts';
-import type { ReviewEvent } from "../shared/agent-review.ts";
+
 
 export type WorkspaceFilter = "all" | "attention" | "dirty" | "unpushed" | "history";
 export type ChangeScope = "branch" | "working" | "commit";
@@ -14,29 +14,6 @@ export type SectionLayoutPreference = {
 };
 
 export type ObserverSectionLayout = Record<ObserverSectionId, SectionLayoutPreference>;
-
-/**
- * Queue delivery is persisted as several lifecycle events so recovery can
- * distinguish uncertain delivery from confirmed delivery. The timeline is a
- * user-facing summary, so consecutive queue phases in the same round share
- * one visible entry while the raw events remain available through the Events
- * RPC.
- */
-export function collapseReviewTimelineEvents(events: ReviewEvent[]): ReviewEvent[] {
-  const visible: ReviewEvent[] = [];
-  for (const event of events) {
-    const previous = visible.at(-1);
-    const previousRound = previous?.details?.round;
-    const eventRound = event.details?.round;
-    const sameRound = typeof previousRound !== "number" || typeof eventRound !== "number" || previousRound === eventRound;
-    if (event.kind === "review_queued" && previous?.kind === "review_queued" && sameRound) {
-      visible[visible.length - 1] = event;
-    } else {
-      visible.push(event);
-    }
-  }
-  return visible;
-}
 
 const sectionIds: ObserverSectionId[] = ["repositories", "graph", "changes"];
 const sectionAutoMaxHeights: Record<ObserverSectionId, number> = {
@@ -179,8 +156,6 @@ export type WorkspaceDeletionImpact = {
   loses?: string[];
   runtimeState?: {
     agentBinding?: boolean;
-    reviewSessionCount?: number;
-    activeReviewSessionId?: string | null;
   };
 };
 
@@ -486,38 +461,6 @@ export type DiffResult = {
   statusLabel?: string;
   baseSha?: string | null;
   head?: string | null;
-};
-
-export type ReviewEntry = {
-  workspaceId: string;
-  repoPath: string;
-  branch: string;
-  headShort: string;
-  targetBranch: string;
-  targetHeadShort: string;
-  relation: string;
-  dirty: boolean;
-  unpushed: boolean;
-  commitCount: number | null;
-  changes: ChangeSummary;
-  issues: Issue[];
-};
-
-export type ReviewRepository = {
-  repoPath: string;
-  entries: ReviewEntry[];
-  overlaps: { path: string; workspaceIds: string[] }[];
-  aggregate: { commits: number; files: number; additions: number; deletions: number };
-  status: string;
-  requiresReview: boolean;
-};
-
-export type ReviewResult = {
-  workspaceIds: string[];
-  repositories: ReviewRepository[];
-  overlaps: { repoPath: string; path: string; workspaceIds: string[] }[];
-  testEvidence: unknown;
-  brief?: { text: string; byRepository: Record<string, string> };
 };
 
 export function mergePartialDetail(previous: DetailResult, next: DetailResult): DetailResult {

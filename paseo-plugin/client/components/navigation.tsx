@@ -37,12 +37,10 @@ const WORKSPACE_OPTION_HEIGHT = 42;
 
 export function PanelHeader({
   onOpenLayoutMenu,
-  agentEnabled = false,
   theme,
   styles,
 }: {
   onOpenLayoutMenu: () => void;
-  agentEnabled?: boolean;
   theme: PanelProps["theme"];
   styles: ReturnType<typeof makeStyles>;
 }) {
@@ -54,7 +52,7 @@ export function PanelHeader({
         <Text style={styles.panelTitle}>{localizedCopy.text_6cea90adcf}</Text>
       </View>
       <View style={styles.panelHeaderActions}>
-        <Text style={styles.readOnlyText}>{agentEnabled ? localizedCopy.text_ca42ecd50e : localizedCopy.readOnlyObservation}</Text>
+        <Text style={styles.readOnlyText}>{localizedCopy.readOnlyObservation}</Text>
         <Pressable
           accessibilityLabel={localizedCopy.text_1744b62533}
           accessibilityRole="button"
@@ -86,9 +84,7 @@ export function LayoutMenu({
   onOpenWorkspaceUsage,
   onOpenIntegration,
   onOpenRuntimeSettings,
-  onOpenExecution,
   runtimeNotice,
-  onOpenReviewSettings,
   selectedWorkspace,
   sourceAvailable,
   onOpenCreator,
@@ -115,8 +111,6 @@ export function LayoutMenu({
   onOpenIntegration?:()=>void;
   onOpenRuntimeSettings?: () => void;
   runtimeNotice?: ReactNode;
-  onOpenExecution?: ()=>void;
-  onOpenReviewSettings?: () => void;
   selectedWorkspace?: WorkspaceSummary;
   sourceAvailable?: boolean;
   onOpenCreator?: (agentId: string) => void;
@@ -165,10 +159,8 @@ export function LayoutMenu({
     {onOpenWorkflowSettings?<LayoutMenuItem label="开发流程设置" onPress={onOpenWorkflowSettings} styles={styles}/>:null}
     {onOpenStorage ? <LayoutMenuItem label={localizedCopy.storageMenu} onPress={onOpenStorage} styles={styles} /> : null}
     {onOpenFileDirectories ? <LayoutMenuItem label={zh ? '文件目录设置' : 'File directory settings'} onPress={onOpenFileDirectories} styles={styles} /> : null}
-    {onOpenExecution?<LayoutMenuItem label={localizedCopy.executionMenu} onPress={onOpenExecution} styles={styles}/>:null}
     {runtimeNotice}
     {onOpenRuntimeSettings ? <LayoutMenuItem label={localizedCopy.runtimeSettingsMenu} onPress={onOpenRuntimeSettings} styles={styles} /> : null}
-    {onOpenReviewSettings ? <LayoutMenuItem label={localizedCopy.reviewSettingsMenu} onPress={onOpenReviewSettings} styles={styles} /> : null}
     <LayoutMenuItem label={localizedCopy.text_5f6a1bf190} onPress={onCollapseAll} styles={styles} />
     <LayoutMenuItem label={localizedCopy.text_66c98ab6d8} onPress={onExpandAll} styles={styles} />
     <LayoutMenuItem label={localizedCopy.text_e003f209ca} onPress={onReset} styles={styles} />
@@ -230,7 +222,6 @@ export function WorkspaceSelector({
   onVisibleWorkspaces,
   onScrollActivity,
   statusControl,
-  executionControl,
   viewMode = 'list', onViewMode, cacheInventory,
   theme,
   styles,
@@ -265,7 +256,6 @@ export function WorkspaceSelector({
   onVisibleWorkspaces?: (ids: string[]) => void;
   onScrollActivity?: () => void;
   statusControl?: ReactNode;
-  executionControl?: ReactNode;
   viewMode?: 'list' | 'tree'; onViewMode?: (view: 'list' | 'tree') => void; cacheInventory?: CacheListResult;
   theme: PanelProps["theme"];
   styles: ReturnType<typeof makeStyles>;
@@ -352,7 +342,6 @@ export function WorkspaceSelector({
         </View>
       </Pressable>
       {!ready && failure && onRetry ? <Pressable accessibilityRole="button" disabled={retrying} accessibilityState={{disabled:retrying,busy:retrying}} onPress={onRetry} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{retrying ? localizedCopy.observationRefreshing : localizedCopy.setupRetry}</Text></Pressable> : null}
-      {executionControl}
       {statusControl}
       {onOpenLayoutMenu ? <Pressable accessibilityRole="button" accessibilityLabel={localizedCopy.text_1744b62533} onPress={onOpenLayoutMenu} style={[styles.layoutMenuButton, { width: 36, height: 36 }]}><Icon name="Ellipsis" size={18} color={theme.colors.foregroundMuted} /></Pressable> : null}
       </View>

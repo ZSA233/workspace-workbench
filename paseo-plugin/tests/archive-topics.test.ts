@@ -22,6 +22,8 @@ import { changeIssuePart, selectIssue } from '../client/issue-selection.ts';
 import { supportedArtifact, MAX_VIDEO_BYTES } from '../shared/artifact-limits.ts';
 import { basketSelections, changeMessage } from '../client/topic-selection.ts';
 import type { GroupChatPage, TopicContext } from '../shared/extensions/project-communications/topics.ts';
+import {forwardedMessage,quotedMessage} from './helpers/forwarded-message.ts';
+import {fixturePng} from './helpers/raster.ts';
 
 async function setup() {
   const fixture = await startArchiveFixture(), root = mkdtempSync(join(tmpdir(), 'wb-archive-topics-'));
@@ -54,6 +56,70 @@ function selection(topic: ArchiveTopicDetail): TopicSelection {
   return { topicId: topic.id, revision: topic.revision, inputRevision: topic.inputRevision,
     messages: [{ id: topic.messages[0].id, version: topic.messages[0].version }], assets: [], includeAnalysis: false };
 }
+
+test('topic, group and context reads recover the same forward tree and deliver only approved child text and original bytes',async()=>{
+  const s=await setup();
+  try{
+    const original=forwardedMessage(s.state.topics[0].messages[0]),topic=s.state.topics[0],host=nativeSession(s.root);
+    topic.messages=[{...original,raw:undefined}];topic.messageCount=1;s.state.originalMessages.set(original.id,original);
+    const images=[fixturePng(40,80,160),fixturePng(160,80,40)];
+    original.assets.forEach((asset,index)=>s.state.assetBytes.set(asset.id,{bytes:images[index],mimeType:'image/png'}));
+    const read=await s.call({action:'read',topicId:topic.id}) as ArchiveTopicDetail,shown=read.messages[0];
+    assert.equal(shown.workbenchContent?.forwarded.length,3);assert.equal(shown.workbenchContent?.incomplete,false);
+    const group=await s.call({action:'group.messages',group:topic,query:'用户权限管理'}) as GroupChatPage;
+    assert.equal(group.items.find(message=>message.id===original.id)?.workbenchContent?.forwarded.length,3);
+    const context=await s.call({action:'context',topicId:topic.id,messageId:original.id}) as TopicContext;
+    assert.equal(context.items.find(message=>message.id===original.id)?.workbenchContent?.forwarded.length,3);
+    const chosen=basketSelections(changeMessage({},read,shown,undefined,'forwarded:1'));
+    await s.call({action:'asset',topicId:topic.id,messageId:shown.id,assetId:original.assets[0].id,materialId:shown.materialId});
+    original.version='new';original.text='unapproved parent';(original.raw as any).forwarded[1].text='unapproved child';
+    s.state.assetBytes.delete(original.assets[0].id);
+    const preview=await s.host.topics(s.config,'project-communications',2,{action:'preview',targetId:'session:'+host.agent.id,selections:chosen},host.context) as TopicMaterialPreview;
+    assert.ok(preview.text.includes('转发者 转发'));assert.ok(preview.text.includes('吴亦彤'));assert.ok(preview.text.includes('VIP 等级逐级拆分。'));
+    assert.ok(preview.text.includes('附图 1：图片.png'));assert.equal(preview.text.includes('BD 层级'),false);assert.equal(preview.text.includes('unapproved'),false);
+    const reads=s.state.requests.length;
+    assert.equal((await s.host.topics(s.config,'project-communications',2,{action:'send',id:preview.id},host.context) as TopicMaterialPreview).state,'accepted');
+    assert.equal(host.state.sent[0].text,preview.text);assert.equal(host.state.sent[0].options.images.length,1);
+    assert.deepEqual(Buffer.from(host.state.sent[0].options.images[0].data,'base64'),images[0]);assert.equal(s.state.requests.length,reads);
+    chosen[0].messages[0].parts=['forwarded:999'];
+    await assert.rejects(s.host.topics(s.config,'project-communications',2,{action:'preview',targetId:'session:'+host.agent.id,selections:chosen},host.context),/material_reference_invalid/);
+  }finally{await s.close();}
+});
+test('captured quotes are visible and selectable with their image; deselection removes quote content and keeps the reply sendable',async()=>{
+  const s=await setup();
+  try{
+    const original=quotedMessage(s.state.topics[0].messages[0]),topic=s.state.topics[0],host=nativeSession(s.root);
+    topic.messages=[{...original,replyPreview:undefined}];s.state.originalMessages.set(original.id,original);
+    s.state.assetBytes.set('quote-image',{bytes:fixturePng(40,180,100),mimeType:'image/png'});
+    const read=await s.call({action:'read',topicId:topic.id}) as ArchiveTopicDetail,shown=read.messages[0];
+    assert.equal(shown.workbenchContent?.quote?.captured,true);assert.equal(shown.workbenchContent?.quote?.state,'ready');
+    assert.deepEqual(shown.workbenchContent?.quote?.assetIds,['quote-image']);
+    const basket=changeMessage({},read,shown),chosen=basketSelections(basket);
+    const preview=await s.host.topics(s.config,'project-communications',2,{action:'preview',targetId:'session:'+host.agent.id,selections:chosen},host.context) as TopicMaterialPreview;
+    assert.ok(preview.text.includes('引用 · 吴亦彤'));assert.ok(preview.text.includes('请按 VIP 等级分别配置。'));assert.equal(preview.assets.length,1);
+    const without=basketSelections(changeMessage(basket,read,shown,undefined,'quote'));
+    const replyOnly=await s.host.topics(s.config,'project-communications',2,{action:'preview',targetId:'session:'+host.agent.id,selections:without},host.context) as TopicMaterialPreview;
+    assert.equal(replyOnly.text.includes('请按 VIP'),false);assert.ok(replyOnly.text.includes('收到'));assert.equal(replyOnly.assets.length,0);
+    assert.equal((await s.host.topics(s.config,'project-communications',2,{action:'send',id:replyOnly.id},host.context) as TopicMaterialPreview).state,'accepted');
+  }finally{await s.close();}
+});
+test('historical forward projections recover the selected version and preserve sending when no further detail is available',async()=>{
+  const s=await setup();
+  try{
+    const original=forwardedMessage(s.state.topics[0].messages[0]),topic=s.state.topics[0];
+    topic.messages=[{...original,raw:undefined}];
+    s.state.originalMessages.set(original.id,{...original,version:'newer',raw:undefined,text:'newer body'});
+    s.state.messageHistory.set(original.id,{...original,raw:undefined,resourcePresentation:original.raw});
+    const read=await s.call({action:'read',topicId:topic.id}) as ArchiveTopicDetail;
+    assert.equal(read.messages[0].workbenchContent?.forwarded.length,3);assert.equal(read.messages[0].version,original.version);
+    s.state.messageHistory.clear();
+    const sparse=await s.call({action:'read',topicId:topic.id}) as ArchiveTopicDetail;
+    assert.equal(sparse.messages[0].workbenchContent?.incomplete,true);
+    const request=basketSelections(changeMessage({},sparse,sparse.messages[0]));request[0].assets=[];
+    const preview=await s.call({action:'preview',workspaceId:'workspace',selections:request}) as TopicMaterialPreview;
+    assert.ok(preview.text.includes('未完整读取'));assert.ok(preview.text.includes(original.text));assert.equal(preview.text.includes('newer body'),false);
+  }finally{await s.close();}
+});
 
 function nativeSession(root: string) {
   const agent = { id: 'native-codex', cwd: root, workspaceId: 'native-host-workspace', title: '现有反馈分析会话', provider: 'codex',

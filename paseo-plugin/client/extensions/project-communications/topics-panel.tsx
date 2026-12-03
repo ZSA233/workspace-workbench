@@ -222,7 +222,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
         selected={basket[topic.id]} expanded={expanded.has(topic.id)} loading={loading.has(topic.id)}
         onExpand={() => setExpanded(current => { const next = new Set(current); if (next.has(topic.id)) next.delete(topic.id); else next.add(topic.id); return next; })}
         onSelect={() => ignoreFailure(select(topic))}
-        onMessage={(detail, message, anchor) => edit(current => changeMessage(current, detail, message, anchor))}
+        onMessage={(detail, message, anchor,part) => edit(current => changeMessage(current, detail, message, anchor,part))}
         onAsset={(detail, message, asset, anchor) => edit(current => changeAsset(current, detail, message, asset, anchor))}
         onAnalysis={detail => edit(current => {
           const selected = current[detail.id] || { topic: detail, messages: [], assetIds: [], contexts: {}, includeAnalysis: false };

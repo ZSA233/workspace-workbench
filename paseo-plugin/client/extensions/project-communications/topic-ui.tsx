@@ -11,6 +11,8 @@ import { MAX_VIDEO_BYTES, selectableArchiveArtifact } from '../../../shared/arti
 import {TopicVideoPlayer,TopicVideoFrames,TopicVideoFile} from '../../topic-video';
 import {videoTime,inlineVideo,videoFileSize,type TopicVideoPreview} from '../../../shared/topic-video';
 import { pendingTopicAssets, TOPIC_ASSET_REFRESH_MS } from '../../topic-asset-state';
+import {messageContent,messagePartKeys,partKeys,flattenForwarded} from '../../../shared/extensions/project-communications/message-parts';
+import {MessagePartContent} from './message-part-content';
 
 export const topicTypography = StyleSheet.create({
   title: { fontSize: 12, lineHeight: 18, fontWeight: '600', textAlign: 'left' },
@@ -36,12 +38,12 @@ export function TopicIcon({ icon, label, onPress, disabled = false, active = fal
     {busy ? <ActivityIndicator size="small" color={c.accent} /> : <Icon name={icon} size={compact ? 13 : 17} color={active ? c.accent : c.foregroundMuted} />}
   </Pressable>;
 }
-export function Check({ checked, onPress, label, disabled = false, id }: { checked: boolean; onPress: () => void; label: string; disabled?: boolean; id?: string }) {
+export function Check({ checked, mixed=false, onPress, label, disabled = false, id }: { checked: boolean; mixed?:boolean; onPress: () => void; label: string; disabled?: boolean; id?: string }) {
   const c = useColors(), touch = useTouch();
-  return <Pressable testID={id} accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={checked} accessibilityState={{ checked, disabled }}
+  return <Pressable testID={id} accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={mixed?'mixed':checked} accessibilityState={{ checked:mixed?'mixed':checked, disabled }}
     disabled={disabled} onPress={onPress} style={{ minWidth: touch ? 44 : 32, minHeight: touch ? 44 : 32, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.45 : 1 }}>
-    <View style={{ width: 17, height: 17, borderRadius: 4, borderWidth: 1, borderColor: checked ? c.accent : c.foregroundMuted, alignItems: 'center', justifyContent: 'center', backgroundColor: checked ? c.accent : undefined }}>
-      {checked ? <Icon name="Check" size={14} color={c.accentForeground} /> : null}
+    <View style={{ width: 17, height: 17, borderRadius: 4, borderWidth: 1, borderColor: checked||mixed ? c.accent : c.foregroundMuted, alignItems: 'center', justifyContent: 'center', backgroundColor: checked||mixed ? c.accent : undefined }}>
+      {checked||mixed ? <Icon name={mixed?'Minus':'Check'} size={14} color={c.accentForeground} /> : null}
     </View>
   </Pressable>;
 }
@@ -84,14 +86,14 @@ export function TopicAssetGrid({ children, inset = true }: { children: ReactNode
   return <View style={{ paddingLeft: inset ? 37 : 0, flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{children}</View>;
 }
 
-export function TopicMaterial({ id, selectId, label, selected, disabled, onSelect, header, actions, assets, children }: {
-  id?: string; selectId?: string; label: string; selected: boolean; disabled?: boolean; onSelect(): void;
+export function TopicMaterial({ id, selectId, label, selected, mixed, disabled, onSelect, header, actions, assets, children }: {
+  id?: string; selectId?: string; label: string; selected: boolean; mixed?:boolean; disabled?: boolean; onSelect(): void;
   header: ReactNode; actions?: ReactNode; assets?: ReactNode; children?: ReactNode;
 }) {
   const c = useColors();
   return <View testID={id} style={{ paddingVertical: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ flexDirection: 'row', gap: 5, alignItems: 'flex-start' }}>
-      <Check id={selectId} checked={selected} disabled={disabled} label={label} onPress={onSelect} />
+      <Check id={selectId} checked={selected} mixed={mixed} disabled={disabled} label={label} onPress={onSelect} />
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>{header}{children}</View>
       {actions}
     </View>
@@ -213,14 +215,17 @@ export function TopicAsset({ client, topicId, message, issue, asset, contextOf, 
   </View>;
 }
 
-export function OriginalMessage({ client, topicId, message, contextOf, selected, selectedAssets, onMessage, onAsset, onContext, disabled, mediaWidth = 132 }: {
-  client: TopicsClient; topicId: string; message: ArchiveMessage; contextOf?: string; selected: boolean; selectedAssets: string[]; onMessage: () => void; onAsset: (asset: ArchiveAsset) => void; onContext?: () => void; disabled?: boolean; mediaWidth?: number;
+export function OriginalMessage({ client, topicId, message, contextOf, selected, selectedParts, selectedAssets, onMessage, onAsset, onContext, disabled, mediaWidth = 132 }: {
+  client: TopicsClient; topicId: string; message: ArchiveMessage; contextOf?: string; selected: boolean; selectedParts?:string[]; selectedAssets: string[]; onMessage: (part?:string) => void; onAsset: (asset: ArchiveAsset) => void; onContext?: () => void; disabled?: boolean; mediaWidth?: number;
 }) {
-  const c = useColors(), text = messageText(message);
-  const quotedAssets=message.assets.filter(asset=>asset.role==='quote');
-  const attachments=message.assets.filter(asset=>assetIsMessageAttachment(asset)||selectedAssets.includes(asset.id));
+  const c = useColors(), content=messageContent(message),text = content.body;
+  const chosen=selected?selectedParts||messagePartKeys(message):[],nested=new Set(flattenForwarded(content.forwarded).flatMap(part=>part.assetIds));
+  const attachments=message.assets.filter(asset=>!nested.has(asset.id)&&!content.quote?.assetIds.includes(asset.id)&&(assetIsMessageAttachment(asset)||selectedAssets.includes(asset.id)));
+  const allChosen=selected&&messagePartKeys(message).every(key=>chosen.includes(key));
+  const renderAsset=(id:string,width?:number)=>{const asset=message.assets.find(item=>item.id===id);return asset?<TopicAsset key={id} {...{client,topicId,message,asset,contextOf}}
+    tileWidth={Math.min(mediaWidth,width||mediaWidth)} checked={selectedAssets.includes(id)} disabled={disabled} onToggle={()=>onAsset(asset)}/>:null;};
   return <TopicMaterial id={'topic-original-message-' + message.id} selectId={'topic-message-' + message.id}
-    label={'选择消息：' + (text.slice(0,24) || '附件消息')} {...{ selected, disabled }} onSelect={onMessage}
+    label={'选择消息：' + (text.slice(0,24) || (content.forwarded.length?'聊天记录':'附件消息'))} selected={allChosen} mixed={selected&&!allChosen} disabled={disabled} onSelect={()=>onMessage()}
     header={<View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
       <Text style={[topicTypography.detailLabel, { color: c.foregroundMuted }]}>{senderName(message)}</Text>
       <Text style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{topicTime(message.createdAt)}</Text>
@@ -228,16 +233,12 @@ export function OriginalMessage({ client, topicId, message, contextOf, selected,
     actions={onContext ? <TopicIcon icon="MessagesSquare" label="查看上下文" onPress={onContext} /> : null}
     assets={attachments.length ? attachments.map(asset => <TopicAsset key={asset.id} {...{ client, topicId, message, asset, contextOf }}
       tileWidth={mediaWidth} checked={selectedAssets.includes(asset.id)} disabled={disabled} onToggle={() => onAsset(asset)} />) : undefined}>
-    {quotedAssets.length?<Pressable testID={'topic-quoted-assets-'+message.id} accessibilityRole={onContext?'button':undefined}
-      accessibilityLabel="查看引用消息的上下文" disabled={!onContext} onPress={onContext}
-      style={{borderLeftWidth:2,borderLeftColor:c.border,paddingLeft:8,paddingVertical:4,marginBottom:5}}>
-      <Text style={[topicTypography.metadata,{color:c.foregroundMuted}]}>{'引用消息含 '+quotedAssets.length+' 个附件'+(onContext?' · 查看上下文':'')}</Text>
-    </Pressable>:null}
-    {text ? <Text selectable style={[topicTypography.body, { color: c.foreground }]}>{text}</Text> : null}
+    <MessagePartContent {...{content,renderAsset}} selection={(key,label)=><Check id={'topic-part-select-'+message.id+'-'+key} label={label}
+      checked={partKeys(message,key).every(part=>chosen.includes(part))} mixed={partKeys(message,key).some(part=>chosen.includes(part))&&!partKeys(message,key).every(part=>chosen.includes(part))} disabled={disabled} onPress={()=>onMessage(key)}/>}/>
   </TopicMaterial>;
 }
-export function ContextDialog({ client, topicId, group, anchor, selected, selectedAssets, onMessage, onAsset, onClose, disabled }: {
-  client: TopicsClient; topicId: string; group?:import('../../../shared/extensions/project-communications/topics').WatchedGroup; anchor: string; selected: string[]; selectedAssets: string[]; onMessage: (message: ArchiveMessage) => void; onAsset: (message: ArchiveMessage, asset: ArchiveAsset) => void; onClose: () => void; disabled?: boolean;
+export function ContextDialog({ client, topicId, group, anchor, selected, selectedParts, frozen, selectedAssets, onMessage, onAsset, onClose, disabled }: {
+  client: TopicsClient; topicId: string; group?:import('../../../shared/extensions/project-communications/topics').WatchedGroup; anchor: string; selected: string[]; selectedParts?:Record<string,string[]>; frozen?:ArchiveMessage[]; selectedAssets: string[]; onMessage: (message: ArchiveMessage,part?:string) => void; onAsset: (message: ArchiveMessage, asset: ArchiveAsset) => void; onClose: () => void; disabled?: boolean;
 }) {
   const query = useQuery({ queryKey: ['archive-context', client.scopeKey, topicId, anchor, group], queryFn: () => client.call<{ items: ArchiveMessage[] }>(group?{action:'group.context',group,messageId:anchor}:{ action: 'context', topicId, messageId: anchor }),
     enabled: client.active, retry: false, refetchOnWindowFocus: false,
@@ -247,8 +248,8 @@ export function ContextDialog({ client, topicId, group, anchor, selected, select
   return <Dialog title="上下文" onClose={onClose} width={780} height={700} footer={<Button onPress={onClose}>完成</Button>}>
     <ScrollView contentContainerStyle={{ padding: 14 }}>
       {query.isLoading ? <ActivityIndicator /> : null}{query.error ? <Label warning>{topicError(query.error.message)}</Label> : null}
-      {query.data?.items.map(message => <OriginalMessage key={message.id} {...{ client, topicId, message, disabled }} contextOf={anchor} selected={selected.includes(message.id)} selectedAssets={selectedAssets}
-        onMessage={() => onMessage(message)} onAsset={asset => onAsset(message, asset)} />)}
+      {query.data?.items.map(message=>frozen?.find(saved=>saved.id===message.id)||message).map(message => <OriginalMessage key={message.id} {...{ client, topicId, message, disabled }} contextOf={anchor} selected={selected.includes(message.id)} selectedParts={selectedParts?.[message.id]} selectedAssets={selectedAssets}
+        onMessage={part => onMessage(message,part)} onAsset={asset => onAsset(message, asset)} />)}
     </ScrollView>
   </Dialog>;
 }

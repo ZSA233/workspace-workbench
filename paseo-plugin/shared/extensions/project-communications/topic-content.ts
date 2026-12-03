@@ -1,18 +1,36 @@
 import {pinyin} from 'pinyin-pro';
 import type {ArchiveMessage} from './topics.ts';
-import {messageText} from './topic-presentation.ts';
+import {flattenForwarded,selectedMessageContent,type MessageContent,type MessagePart,type ForwardedPart} from './message-parts.ts';
 
 export * from './topic-content-settings.ts';
 import {topicContentOptionsSchema,topicTemplateError,TOPIC_TEXT_LIMIT,type TopicContentOptions} from './topic-content-settings.ts';
 
-export type TopicContentEntry={topicId:string;message:ArchiveMessage;editedText?:string;includeText?:boolean;assetIds?:string[]};
+export type TopicContentEntry={topicId:string;message:ArchiveMessage;editedText?:string;includeText?:boolean;assetIds?:string[];parts?:string[]};
 export type TopicContentPerson={key:string;name:string;label:string;scope:string;scopes:string[];sourceId?:string;names:string[]};
 export type TopicContentAlias=Pick<TopicContentPerson,'key'|'label'>;
-export type TopicContentRow=TopicContentEntry&{key:string;text:string;speaker:string;time:string;replyTo?:string;edited:boolean};
+export type TopicContentRow=TopicContentEntry&{key:string;text:string;speaker:string;time:string;replyTo?:string;edited:boolean;content:MessageContent;materialText:string};
 const unknownNames=new Set(['未知参与者','未知作者','未知成员','unknown']);
 const sender=(message:ArchiveMessage)=>{const name=typeof message.sender==='string'?message.sender:message.sender?.displayName||message.sender?.name;return name?.trim()&&!unknownNames.has(name)?name:'未知参与者';};
 const scope=(message:ArchiveMessage)=>JSON.stringify([message.sourceId,message.sourceAccountId||'',message.channelId]);
 const senderId=(message:ArchiveMessage)=>message.senderId||(typeof message.sender==='object'?message.sender.id:'');
+const partMessage=(message:ArchiveMessage,part:MessagePart):ArchiveMessage=>({...message,id:message.id+':'+part.key,sender:part.sender,senderId:part.senderId,
+  createdAt:part.createdAt||0,timestampKnown:part.createdAt!==undefined,text:part.text,assets:[],mentions:undefined,raw:undefined,quote:undefined,replyTo:undefined,replyPreview:undefined,resourcePresentation:undefined,workbenchContent:undefined});
+function contentEntries(entries:TopicContentEntry[]):TopicContentEntry[]{
+  const parts=entries.flatMap(entry=>{
+    const content=selectedMessageContent(entry.message,entry.parts,entry.assetIds,entry.includeText!==false,entry.editedText);
+    return [...(content.quote?[content.quote]:[]),...flattenForwarded(content.forwarded)].map(part=>({topicId:entry.topicId,message:partMessage(entry.message,part)}));
+  });
+  const known=new Map<string,Set<string>>();
+  for(const {message}of [...entries,...parts]){
+    const id=senderId(message);if(!id)continue;
+    const key=JSON.stringify([scope(message),sender(message)]),ids=known.get(key)||new Set<string>();ids.add(id);known.set(key,ids);
+  }
+  return parts.map(entry=>{
+    if(senderId(entry.message))return entry;
+    const ids=known.get(JSON.stringify([scope(entry.message),sender(entry.message)]));
+    return ids?.size===1?{...entry,message:{...entry.message,senderId:ids.values().next().value}}:entry;
+  });
+}
 export const topicMessageKey=(message:ArchiveMessage)=>JSON.stringify([message.sourceId,message.sourceAccountId||'',message.channelId,message.id,message.version]);
 function personKey(message:ArchiveMessage){const id=senderId(message),name=sender(message);return id?JSON.stringify([message.sourceId,message.sourceAccountId||'',id]):JSON.stringify([scope(message),name==='未知参与者'?message.id:name]);}
 const nameLabels=new Map<string,string>();
@@ -61,7 +79,7 @@ export function topicContentPeople(entries:TopicContentEntry[],saved:TopicConten
     }else {if(!person.names.includes(name))person.names.push(name);if(!person.scopes.includes(scope(message)))person.scopes.push(scope(message));}
     return person;
   };
-  const sorted=chronologicalMessages(entries);
+  const sorted=chronologicalMessages([...entries,...contentEntries(entries)]);
   for(const entry of sorted)add(personKey(entry.message),sender(entry.message),entry.message,senderId(entry.message));
   for(const {message}of sorted)for(const mention of message.mentions||[]){
     if(typeof mention!=='object'||!mention)continue;
@@ -140,16 +158,19 @@ function replaceIdentities(text:string,message:ArchiveMessage,people:TopicConten
   return result;
 }
 
-export function prepareTopicContent(entries:TopicContentEntry[],input:Partial<TopicContentOptions>={},note='',extra:string[]=[]){
+export function prepareTopicContent(entries:TopicContentEntry[],input:Partial<TopicContentOptions>={},note='',extra:string[]=[],attachmentLabels?:Map<string,string>){
   const options=topicContentOptionsSchema.parse(input),format=dateFormatter(options.timeZone),error=topicTemplateError(options.template);
   if(error)throw Error('topic_content_template_invalid: '+error);
   const sorted=chronologicalMessages(entries),unique=new Map<string,TopicContentEntry>();
   for(const entry of sorted){
     const key=topicMessageKey(entry.message),previous=unique.get(key);
     if(previous&&entry.editedText!==undefined&&previous.editedText!==undefined&&entry.editedText!==previous.editedText)throw Error('topic_message_edit_conflict');
+    const parts=entry.includeText===false?previous?.parts:!previous||previous.includeText===false?entry.parts:
+      entry.parts===undefined||previous.parts===undefined?undefined:[...new Set([...previous.parts,...entry.parts])];
     unique.set(key,{...entry,topicId:previous?.topicId||entry.topicId,message:previous?.message||entry.message,
       editedText:entry.editedText===undefined?previous?.editedText:entry.editedText,
       includeText:entry.includeText!==false||Boolean(previous&&previous.includeText!==false),
+      parts,
       assetIds:[...new Set([...(previous?.assetIds||[]),...(entry.assetIds||[])])]});
   }
   const values=[...unique.values()],people=topicContentPeople(values,options.aliases),personByKey=new Map(people.map(person=>[person.key,person]));
@@ -158,7 +179,25 @@ export function prepareTopicContent(entries:TopicContentEntry[],input:Partial<To
   const selectedById=new Map(values.flatMap(entry=>[entry.message.id,entry.message.archiveId,entry.message.externalMessageId].filter(Boolean).map(id=>[JSON.stringify([scope(entry.message),id]),entry] as const)));
   const rows:TopicContentRow[]=values.map(entry=>{
     const person=personByKey.get(personKey(entry.message))!;
-    const text=entry.includeText===false?'':entry.editedText===undefined?messageText(entry.message):entry.editedText;
+    const selected=selectedMessageContent(entry.message,entry.parts,entry.assetIds,entry.includeText!==false,entry.editedText);
+    const transform=(text:string,message:ArchiveMessage)=>options.identity==='alias'?replaceIdentities(text,message,people,unresolved):text;
+    const displayPart=(part:MessagePart)=>{
+      const message=partMessage(entry.message,part),matches=people.filter(person=>person.scopes.includes(scope(message))&&person.names.includes(sender(message)));
+      const person=personByKey.get(personKey(message))||(matches.length===1?matches[0]:undefined);
+      return {...part,sender:options.identity==='alias'?person?.label||part.sender:part.sender,text:transform(part.text,message)};
+    };
+    const displayForwarded=(parts:ForwardedPart[]):ForwardedPart[]=>parts.map(part=>({...displayPart(part),children:displayForwarded(part.children)}));
+    const content:MessageContent={...selected,body:transform(selected.body,entry.message),forwarded:displayForwarded(selected.forwarded),
+      ...(selected.quote?{quote:{...selected.quote,...displayPart(selected.quote)}}:{})};
+    const assetText=(ids:string[])=>ids.map(id=>attachmentLabels?.get(JSON.stringify([topicMessageKey(entry.message),id]))||'附件：'+(entry.message.assets.find(asset=>asset.id===id)?.name||'原件')).join('\n');
+    const partTime=(part:MessagePart)=>part.createdAt?' · '+format.format(part.createdAt):'';
+    const forwarded=(items:ForwardedPart[]):string=>items.map(part=>{
+      return [part.sender+partTime(part),part.text,assetText(part.assetIds),part.children.length?'转发聊天记录\n'+forwarded(part.children):'']
+        .filter(Boolean).map(text=>text.split('\n').map(line=>'> '+line).join('\n')).join('\n');
+    }).join('\n>\n');
+    const quoteText=content.quote?['引用 · '+content.quote.sender+partTime(content.quote)+(content.quote.truncated?'（节选）':''),
+      content.quote.state==='unavailable'?'引用内容未收录':content.quote.text,assetText(content.quote.assetIds)].filter(Boolean).map(text=>text.split('\n').map(line=>'> '+line).join('\n')).join('\n'):'';
+    const materialText=[quoteText,content.body,content.forwarded.length?'转发聊天记录\n'+forwarded(content.forwarded):'',content.incomplete?'[转发内容或附件未完整读取，仅包含所选可用部分]':''].filter(Boolean).join('\n\n');
     const quote=entry.message.quote&&typeof entry.message.quote==='object'?entry.message.quote as Record<string,unknown>:{};
     const reply=entry.message.replyTo||quote.messageId||quote.archiveId;
     const referenced=typeof reply==='string'?selectedById.get(JSON.stringify([scope(entry.message),reply])):undefined;
@@ -167,10 +206,10 @@ export function prepareTopicContent(entries:TopicContentEntry[],input:Partial<To
       speaker:options.identity==='alias'?person.label:person.name,
       time:entry.message.timestampKnown===false||!Number.isFinite(entry.message.createdAt)?'时间未提供':format.format(entry.message.createdAt),
       ...(target?{replyTo:options.identity==='alias'?target.label:target.name}:{}),
-      text:options.identity==='alias'?replaceIdentities(text,entry.message,people,unresolved):text};
+      text:content.body,content,materialText};
   });
-  const materials=[...rows.filter(row=>row.text.trim()||conversation&&row.assetIds?.length).map(row=>conversation
-    ?row.speaker+(row.edited?'（已编辑）':'')+' · '+row.time+(row.replyTo?' · 回复 '+row.replyTo:'')+(row.text?'\n'+row.text:''):row.text),...extra.filter(Boolean)].join('\n\n');
+  const materials=[...rows.filter(row=>row.materialText.trim()||conversation&&row.assetIds?.length).map(row=>conversation||row.content.forwarded.length||row.content.quote
+    ?row.speaker+(row.content.forwarded.length?' 转发':'')+(row.edited?'（已编辑）':'')+' · '+row.time+(row.replyTo?' · 回复 '+row.replyTo:'')+(row.materialText?'\n'+row.materialText:''):row.materialText),...extra.filter(Boolean)].join('\n\n');
   const noteScope={sourceId:'',channelId:'',sourceAccountId:''} as ArchiveMessage;
   const finalNote=options.identity==='alias'?replaceIdentities(note,noteScope,people,unresolved):note;
   const text=options.template.replace(/\{\{(note|materials)\}\}/g,(_match,key)=>key==='note'?finalNote:materials).replace(/^\n+|\n+$/g,'');

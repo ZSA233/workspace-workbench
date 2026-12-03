@@ -16,7 +16,7 @@ export type TopicRowProps = {
   expanded: boolean; busy: boolean; loading: boolean; narrow: boolean;
   onExpand(): void; onSelect(): void;
   onNavigate(topicId: string): void;
-  onMessage(detail: ArchiveTopicDetail, message: ArchiveMessage, anchor?: string): void;
+  onMessage(detail: ArchiveTopicDetail, message: ArchiveMessage, anchor?: string,part?:string): void;
   onAsset(detail: ArchiveTopicDetail, message: ArchiveMessage, asset: ArchiveAsset, anchor?: string): void;
   onAnalysis(detail: ArchiveTopicDetail): void;
 };
@@ -47,7 +47,7 @@ export function TopicRow(p: TopicRowProps) {
       ...current, messages: uniqueMessages([...current.messages, ...page.items]), hasMoreMessages: page.hasMore,
     } : current);
   };
-  const messages = topicDisplayMessages(detail.data?.messages || [], data?.messages);
+  const messages = topicDisplayMessages(detail.data?.messages || [], data?.messages).map(message=>p.selected?.messages.find(saved=>saved.id===message.id)||message);
   return <TopicRecord id={'topic-row-' + p.topic.id} selectId={'topic-select-' + p.topic.id}
     expandId={'topic-expand-' + p.topic.id} detailId={'topic-detail-' + p.topic.id}
     title={topicTitle(p.topic)} metadata={p.groupName} updatedAt={p.topic.updatedAt} recordLabel="话题"
@@ -70,7 +70,8 @@ export function TopicRow(p: TopicRowProps) {
         {messages.map(message => <OriginalMessage key={message.id} client={p.client} topicId={data.id} message={message}
           disabled={p.busy} selected={p.selected?.messages.some(item => item.id === message.id) || false}
           selectedAssets={p.selected?.assetIds || []}
-          onMessage={() => p.onMessage(data, message, p.selected?.contexts[message.id])}
+          selectedParts={p.selected?.selectedParts?.[message.id]}
+          onMessage={part => p.onMessage(data, message, p.selected?.contexts[message.id],part)}
           onAsset={asset => p.onAsset(data, message, asset, p.selected?.contexts[message.id])}
           onContext={() => setContext(p.selected?.contexts[message.id] || message.id)} />)}
         {detail.data?.hasMoreMessages ? <Button variant="link" disabled={p.busy} onPress={() => ignoreFailure(more())}>更多原文</Button> : null}
@@ -90,7 +91,9 @@ export function TopicRow(p: TopicRowProps) {
       </> : null}
       {context && data ? <ContextDialog client={p.client} topicId={data.id} anchor={context} disabled={p.busy}
         selected={p.selected?.messages.map(message => message.id) || []} selectedAssets={p.selected?.assetIds || []}
-        onClose={() => setContext('')} onMessage={message => p.onMessage(data, message, context)}
+        selectedParts={p.selected?.selectedParts}
+        frozen={p.selected?.messages}
+        onClose={() => setContext('')} onMessage={(message,part) => p.onMessage(data, message, context,part)}
         onAsset={(message, asset) => p.onAsset(data, message, asset, context)} /> : null}
   </TopicRecord>;
 }

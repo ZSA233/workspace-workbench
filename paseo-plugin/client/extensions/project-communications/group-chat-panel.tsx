@@ -20,13 +20,14 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,basket,ed
     queryFn:({pageParam})=>client.call<GroupChatPage>({action:'group.messages',group:current!,query,cursor:pageParam}),
     getNextPageParam:value=>value.hasMore?value.next:undefined,
     enabled:client.active&&Boolean(current),retry:false,refetchOnWindowFocus:false,staleTime:20000});
-  const first=page.data?.pages[0],items=[...new Map((page.data?.pages.flatMap(value=>value.items)||[]).map(message=>[message.id,message])).values()]
+  const first=page.data?.pages[0],liveItems=[...new Map((page.data?.pages.flatMap(value=>value.items)||[]).map(message=>[message.id,message])).values()]
     .sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id));
   // A local basket container, not a remotely created or inferred archive topic.
   const record:ArchiveTopicDetail|undefined=current&&first?{id:first.selectionId,title:current.name,sourceId:current.sourceId,
-    channelId:current.channelId,revision:0,inputRevision:0,status:'',updatedAt:items[0]?.createdAt||0,
-    messages:[],messageCount:items.length,hasMoreMessages:page.hasNextPage,selectionKind:'group'}:undefined;
+    channelId:current.channelId,revision:0,inputRevision:0,status:'',updatedAt:liveItems[0]?.createdAt||0,
+    messages:[],messageCount:liveItems.length,hasMoreMessages:page.hasNextPage,selectionKind:'group'}:undefined;
   const selected=record&&basket[record.id];
+  const items=liveItems.map(message=>selected?.messages.find(saved=>saved.id===message.id)||message);
   return <View testID="group-chat-panel" style={{flex:1,minHeight:0}}>
     <View style={{padding:10,gap:6,flexDirection:'row',alignItems:'center',borderBottomWidth:1,borderBottomColor:c.border}}>
       <View style={{flex:1,minWidth:60}}><Search value={query} onChange={setQuery} placeholder="搜索群聊天"/></View>
@@ -42,7 +43,8 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,basket,ed
       </View>:null}
       {record?items.map(message=><OriginalMessage key={message.id} client={client} topicId={record.id} message={message} disabled={locked}
         selected={selected?.messages.some(value=>value.id===message.id)||false} selectedAssets={selected?.assetIds||[]}
-        onMessage={()=>edit(value=>changeMessage(value,record,message))}
+        selectedParts={selected?.selectedParts?.[message.id]}
+        onMessage={part=>edit(value=>changeMessage(value,record,message,undefined,part))}
         onAsset={asset=>edit(value=>changeAsset(value,record,message,asset))} onContext={()=>setAnchor(message.id)}/>):null}
       {page.hasNextPage?<Button disabled={page.isFetchingNextPage} onPress={()=>ignoreFailure(page.fetchNextPage())}>更早聊天</Button>:null}
       {page.data?.pages.at(-1)?.hasMore&&!page.hasNextPage?<Label muted>后续聊天暂不可读取</Label>:null}
@@ -53,6 +55,8 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,basket,ed
     </Dialog>:null}
     {anchor&&record&&current?<ContextDialog client={client} topicId={record.id} group={current} anchor={anchor} disabled={locked}
       selected={selected?.messages.map(value=>value.id)||[]} selectedAssets={selected?.assetIds||[]} onClose={()=>setAnchor('')}
-      onMessage={message=>edit(value=>changeMessage(value,record,message))} onAsset={(message,asset)=>edit(value=>changeAsset(value,record,message,asset))}/>:null}
+      selectedParts={selected?.selectedParts}
+      frozen={selected?.messages}
+      onMessage={(message,part)=>edit(value=>changeMessage(value,record,message,undefined,part))} onAsset={(message,asset)=>edit(value=>changeAsset(value,record,message,asset))}/>:null}
   </View>;
 }

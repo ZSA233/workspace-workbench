@@ -259,7 +259,13 @@ try {
     assert.equal(typeof response.result.instanceId, "string");
     assert.equal(response.result.instanceId, response.result.process.instanceId);
   }
-  const pluginStatus = await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.backend.status", { projectConfig: configs[0] });
+  // Backend health can finish before the lazy native API connection starts.
+  // Exercise that API before asserting its connected status.
+  await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.test.host-fault", { action: "probe" });
+  const pluginStatus = await wait(async () => {
+    const status = await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.backend.status", { projectConfig: configs[0] });
+    return status.hostTransport.state === 'connected' ? status : null;
+  });
   assert.equal(pluginStatus.hostTransport.state, "connected");
   assert.ok(pluginStatus.rpcMetrics.methods["workspace.workbench.query:observer.health"].count >= 1);
   assert.ok(pluginStatus.rpcMetrics.memory.rss > 0);

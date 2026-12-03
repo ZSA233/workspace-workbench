@@ -1,7 +1,7 @@
 # Workspace Workbench
 
 Workspace Workbench 用于查看和管理包含多个 Git 仓库的项目。它提供 Workspace
-列表、提交历史、文件变化、Review set，以及可选的 Paseo Agent 交接。
+列表、提交历史、文件变化、文件预览，以及原生 Paseo 会话的资料投递与标题维护。
 
 仓库也包含独立的 [Paseo Pocket Android App](android-app/README.md) 和
 [网页资源工具](web-assets/README.md)。App 使用本地 Paseo 网页和系统 WebView，
@@ -32,7 +32,7 @@ paseo plugin install https://github.com/ZSA233/workspace-workbench.git \
 在 Paseo 的“设置 → 插件”中启用插件。更新已安装插件：
 
 ```sh
-paseo plugin update workspace-workbench-paseo --json
+paseo plugin update workspace-workbench-paseo --ref stable --json
 ```
 
 开发版本可以把 `--ref stable` 换成 `--ref main`。插件显示已启用但没有运行时，执行：
@@ -53,6 +53,8 @@ paseo plugin reload workspace-workbench-paseo --json
 
 默认配置和运行数据位于项目的 `.workspace-workbench/` 目录，其中包括项目配置、隔离
 worktree、记录和缓存。运行数据默认由 Git 本地忽略。已有项目会继续使用原来的存储路径。
+
+当前聊天输入框旁的单个 **Workbench** 胶囊可展开工作区概览：电脑显示锚定浮层，手机网页显示底部卡片；底部可打开完整工作台。默认展示真实仓库数与用途，可在 `···` 中调整字段。原生移动端继续使用已有入口，打开当前会话的 Workbench 后按需启用胶囊。
 
 ### 观察刷新时序
 

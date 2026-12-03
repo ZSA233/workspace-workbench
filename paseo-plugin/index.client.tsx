@@ -73,6 +73,9 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
     void import('./client/native-file-context').then(module => {
       if (!retired) scope.own('native-file-selection', module.observeNativeFiles());
     }).catch(error => { if (!retired) scope.failure('native-file-selection', error); });
+    void import('./client/workbench-capsule').then(module => {
+      if (!retired) scope.optional('workbench-capsule', () => module.observeWorkbenchCapsule(client, openWorkbench));
+    }).catch(error => { if (!retired) scope.failure('workbench-capsule', error); });
   }
   if(typeof client.addTimelineRenderer==='function')scope.optional('topic-chat-images',()=>client.addTimelineRenderer({kind:topicChatMediaKind,version:1,schema:topicChatMediaSchema,
     Component:TopicChatImageEntry}));
@@ -80,8 +83,22 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
   const workspaceApi = ((client as unknown as { paseo?: { workspaces?: WorkspaceApiCompatibility } }).paseo)?.workspaces;
   const androidContext = platform === "android" ? createAndroidWorkspaceContext(workspaceApi) : null;
   if (androidContext) scope.own("android-workspace-context", androidContext.close);
+  let nativeCapsule: ReturnType<typeof import('./client/workbench-capsule')['createWorkbenchCapsule']> | undefined;
+  let capsuleRetired = false, nativeCapsuleGeneration = 0;
+  scope.own('native-capsule-lifetime', () => { capsuleRetired = true; nativeCapsule?.close(); });
   function ContextualWorkbenchPanel(props: PluginWorkspacePanelProps | PluginAgentPanelProps) {
     useEffect(() => androidContext?.observe(), []);
+    useEffect(() => {
+      // Native SDK has no focused-agent stream. Activate one pill only after
+      // an explicit contextual panel opening, preserving ordinary chat cost.
+      const generation = ++nativeCapsuleGeneration;
+      if (props.context !== 'agent') { nativeCapsule?.select(undefined); return; }
+      void import('./client/workbench-capsule').then(module => {
+        if (capsuleRetired || generation !== nativeCapsuleGeneration) return;
+        nativeCapsule ??= module.createWorkbenchCapsule(client, openWorkbench);
+        nativeCapsule.select({ serverId: props.host.id, workspaceId: props.workspaceId, agentId: props.agentId });
+      }).catch(error => { if (!capsuleRetired) scope.failure('native-workbench-capsule', error); });
+    }, [props.host.id, props.workspaceId, props.context, props.context === 'agent' ? props.agentId : '']);
     return <WorkbenchPanel {...props} />;
   }
   function registerPanel(panel: Parameters<PluginClientContext["addWorkspacePanel"]>[0]) {
@@ -168,7 +185,7 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
     icon: "GitBranch",
     context: "workspace",
     locations: ["explorer"],
-    Component: platform === "android" ? ContextualWorkbenchPanel : WorkbenchPanel,
+    Component: platform !== "web" ? ContextualWorkbenchPanel : WorkbenchPanel,
   });
   registerPanel({
     id: "workspace-workbench-agent",
@@ -176,7 +193,7 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
     icon: "GitBranch",
     context: "agent",
     locations: ["explorer"],
-    Component: platform === "android" ? ContextualWorkbenchPanel : WorkbenchPanel,
+    Component: platform !== "web" ? ContextualWorkbenchPanel : WorkbenchPanel,
   });
   registerOptionalPanel({
     id: "workspace-workbench-file",

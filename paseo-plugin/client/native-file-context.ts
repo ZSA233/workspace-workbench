@@ -1,4 +1,5 @@
 import { nativeFileSelections, type NativeFileContext } from './native-file-state.ts';
+import { visibleConversation, type ConversationContext } from './composer-context.ts';
 
 // Paseo does not currently publish an active native-file observer. Keep all
 // private frontend knowledge here and fail closed when its shapes change.
@@ -45,7 +46,7 @@ export function nativeFileModuleIds(source: string): ModuleIds {
 
 /** A file sheet wins over pane focus; opening Workbench preserves the last
  * selected file only while that exact native file tab still exists. */
-export function readNativeFileContext(modules: NativeFileModules, pathname: string): NativeFileContext | undefined {
+function readNativeLayout(modules: NativeFileModules, pathname: string) {
   const route = modules.route(pathname);
   if (!record(route) || typeof route.serverId !== 'string' || typeof route.workspaceId !== 'string') return;
   const session = modules.sessions.getState().sessions?.[route.serverId];
@@ -65,6 +66,13 @@ export function readNativeFileContext(modules: NativeFileModules, pathname: stri
   if (!visit(layout.root)) return;
   const sheets = state.sheetsByWorkspace?.[key] ?? [];
   if (!Array.isArray(sheets) || sheets.some(sheet => !record(sheet?.tab))) return;
+  return { route, workspace, layout, panes, sheets };
+}
+
+export function readNativeFileContext(modules: NativeFileModules, pathname: string): NativeFileContext | undefined {
+  const context = readNativeLayout(modules, pathname);
+  if (!context) return;
+  const { route, workspace, layout, panes, sheets } = context;
   const active = (pane: RecordValue) => pane.tabs.find((tab: any) => tab.tabId === pane.focusedTabId);
   const tabs = [...panes.flatMap(pane => pane.tabs), ...sheets.map(sheet => sheet.tab)];
   const file = (tab: any) => tab?.target?.kind === 'file' && typeof tab.target.path === 'string' && tab.target.path.length > 0 && tab.target.path.length <= 32768;
@@ -81,6 +89,22 @@ export function readNativeFileContext(modules: NativeFileModules, pathname: stri
     openPaths: tabs.filter(file).map(tab => tab.target.path), focusedPath: selected?.target.path,
     preview: !!selected && (selected === sheets.at(-1)?.tab || selected === underlyingSheet), passive: !!fallback,
     focus: JSON.stringify([layout.focusedPaneId, focused?.tabId, selected?.tabId]) };
+}
+
+/** Uses the same bounded, shape-checked layout adapter as native file selection.
+ * A unique visible chat may remain active while its Explorer owns focus. */
+export function readNativeConversationContext(modules: NativeFileModules, pathname: string): ConversationContext | undefined {
+  const context = readNativeLayout(modules, pathname);
+  if (!context) return;
+  const { route, workspace, layout, panes, sheets } = context;
+  const active = (pane: RecordValue) => pane.tabs.find((tab: any) => tab.tabId === pane.focusedTabId);
+  const agent = (tab: any) => tab?.target?.kind === 'agent' && typeof tab.target.agentId === 'string'
+    && tab.target.agentId.length > 0 && tab.target.agentId.length <= 1024;
+  const pane = panes.find(pane => pane.id === layout.focusedPaneId && !pane.hidden);
+  const focused = sheets.at(-1)?.tab || (pane && active(pane));
+  const visible = panes.filter(pane => !pane.hidden).map(active).filter(agent);
+  const selected = agent(focused) ? focused : !sheets.length && visible.length === 1 ? visible[0] : undefined;
+  if (selected) return { serverId: route.serverId, workspaceId: workspace.id, agentId: selected.target.agentId };
 }
 
 async function loadModules(web: any, signal: AbortSignal): Promise<NativeFileModules> {
@@ -109,15 +133,17 @@ export function observeNativeFiles(web: any = globalThis): () => void {
     const controller = new AbortController(), releases: (() => void)[] = [];
     let disposed = false, queued = false, settling: ReturnType<typeof setTimeout> | undefined;
     const timeout = setTimeout(() => controller.abort(), 15000);
-    stop = () => { disposed = true; controller.abort(); clearTimeout(timeout); clearTimeout(settling); releases.forEach(release => release()); nativeFileSelections.clear(); nativeFileSelections.setAvailability('pending'); stop = undefined; };
+    stop = () => { disposed = true; controller.abort(); clearTimeout(timeout); clearTimeout(settling); releases.forEach(release => release()); nativeFileSelections.clear(); nativeFileSelections.setAvailability('pending'); visibleConversation.set(undefined); stop = undefined; };
     void loadModules(web, controller.signal).then(modules => {
       if (disposed) return;
       clearTimeout(timeout);
       nativeFileSelections.setAvailability('ready');
       const read = () => {
         if (disposed) return;
-        try { const context = readNativeFileContext(modules, web.location.pathname); if (context) nativeFileSelections.observe(context); else nativeFileSelections.clear(); }
-        catch { nativeFileSelections.clear(); }
+        try {
+          const context = readNativeFileContext(modules, web.location.pathname); if (context) nativeFileSelections.observe(context); else nativeFileSelections.clear();
+          visibleConversation.set(readNativeConversationContext(modules, web.location.pathname));
+        } catch { nativeFileSelections.clear(); visibleConversation.set(undefined); }
       };
       const schedule = () => { if (queued || disposed) return; queued = true; web.requestAnimationFrame(() => { queued = false; read(); }); };
       const interaction = () => { schedule(); clearTimeout(settling); settling = setTimeout(read, 100); };
@@ -126,7 +152,7 @@ export function observeNativeFiles(web: any = globalThis): () => void {
         target.addEventListener(event, interaction, { passive: true }); releases.push(() => target.removeEventListener(event, interaction));
       }
       read();
-    }).catch(() => { if (!disposed) { clearTimeout(timeout); nativeFileSelections.clear(); nativeFileSelections.setAvailability('unavailable'); console.info('[workbench] Native file selection is unavailable on this client'); } });
+    }).catch(() => { if (!disposed) { clearTimeout(timeout); nativeFileSelections.clear(); visibleConversation.set(undefined); nativeFileSelections.setAvailability('unavailable'); console.info('[workbench] Native file selection is unavailable on this client'); } });
   }
   let released = false;
   return () => { if (!released) { released = true; if (--references === 0) stop?.(); } };

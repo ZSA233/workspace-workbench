@@ -29,7 +29,11 @@ export async function openIsolatedWorkbench(page, url, projectName) {
   }
   const skip=page.getByRole('button',{name:/^(Skip setup|跳过设置)$/,exact:true});
   await Promise.race([skip.waitFor().catch(()=>{}),page.getByRole('button',{name:'Workspace Workbench',exact:true}).first().waitFor()]);
-  if(await skip.isVisible().catch(()=>false))await skip.click();
+  if(await skip.isVisible().catch(()=>false)){
+    // The isolated plugin-consent handler may dismiss onboarding concurrently.
+    try{await skip.evaluate(button=>button.click());}
+    catch(error){if(await skip.isVisible().catch(()=>false))throw error;}
+  }
   await openGlobalWorkbench(page,projectName);
 }
 

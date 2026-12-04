@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View }
 import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, useToast } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
+import { isPaseoConnectionError } from '../../paseo-connection-errors';
 import type { ArchiveAsset, ArchiveMessage } from '../../../shared/extensions/project-communications/topics';
 import type { RequirementDetail } from '../../../shared/extensions/project-communications/requirements';
 import { requirementRef } from '../../../shared/extensions/project-communications/requirements';
@@ -131,6 +132,7 @@ export function topicError(error: string) {
     topic_target_unavailable: '请选择目标会话', topic_target_changed: '目标会话已变化', topic_targets_incomplete: '会话列表未完整加载，请重试',
     topic_models_unavailable: '模型列表暂不可用', topic_model_unavailable: '所选模型暂不可用，请重新选择', topic_session_ambiguous: '新会话状态待核对，请勿重复发送',
     topic_material_scope_changed: '连接已变化，请重新预览', project_connection_changed: '连接已变化',
+    project_connection_not_ready: '正在读取项目连接，请稍后重试',
     issue_selection_changed: '缺陷有更新，请重新选材', issue_outside_todo: '缺陷已移出我的待办，请重新选材',
     issue_material_unavailable: '该缺陷材料暂不可用', issue_login_required: '请在档案服务重新授权 TAPD',
     issue_project_not_authorized: 'TAPD 项目授权已变化，请重新选材', issue_record_missing: '缺陷已不可读取，请重新选材',
@@ -151,7 +153,7 @@ export function topicError(error: string) {
     topic_video_frame_limit:'视频画面较多，请分次发送',topic_video_busy:'正在处理其他视频，请稍后重试',
   };
   const known = Object.entries(messages).find(([key]) => error.includes(key));
-  return known?.[1] || (error.includes('API Token') ? '请配置服务连接' : error.includes('不可达') ? 'AI 助手暂不可达' : error);
+  return known?.[1] || (isPaseoConnectionError(error) ? '与 Paseo 的连接暂不可用，请稍后刷新话题' : error.includes('API Token') ? '请配置服务连接' : error.includes('不可达') ? 'AI 助手暂不可达' : error);
 }
 export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: { error?: string; state?: string; onDetails: () => void; id?: string }) {
   const c = useColors();

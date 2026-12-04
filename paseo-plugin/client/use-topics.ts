@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { communicationsConnectionRpc, extensionsRpc, type ServiceConnection } from '../shared/extensions.ts';
 import { archiveTopicsRpc, archiveTopicsDeliveryRpc, type ArchiveDirectory, type TopicAction } from '../shared/extensions/project-communications/topics.ts';
+import { retryPaseoRead } from './paseo-connection-errors';
 
 export function useTopics(projectConfig: string, foreground: boolean, visible: boolean) {
   const extensionRpc = useRpc(extensionsRpc), connectionRpc = useRpc(communicationsConnectionRpc);
@@ -10,14 +11,16 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
   const [failure, setFailure] = useState<{ scope: string; message: string }>(), [changing, setChanging] = useState(false);
   const extension = useQuery({ queryKey: ['workbench-extensions', projectConfig, 'project-communications'],
     queryFn: () => extensionRpc({ projectConfig, extensionId: 'project-communications', action: 'status' }),
-    enabled: foreground, retry: false, refetchInterval: foreground && visible ? 20000 : false, refetchOnWindowFocus: false });
+    enabled: foreground, retry: retryPaseoRead, retryDelay: 300, refetchInterval: foreground && visible ? 20000 : false, refetchOnWindowFocus: false });
   const connection = useQuery({ queryKey: ['communications-connection', projectConfig], queryFn: () => connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'read' }),
-    enabled: foreground && visible, retry: false, refetchOnWindowFocus: false });
+    enabled: foreground && visible, retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false });
   const enabled = extension.data?.enabled === true, revision = connection.data?.revision || 0;
+  const connectionReady = revision > 0 && Boolean(connection.data?.hasToken) && !connection.isError && !extension.isError;
   // Older cached projections cannot provide explicit quote/forward selections.
   // Saved copies and accepted receipts retain their original protocol.
   const scopeKey = projectConfig + ':' + revision + ':material-parts-v1', current = useRef(scopeKey); current.current = scopeKey;
   const call = useCallback(async <T = unknown,>(request: TopicAction): Promise<T> => {
+    if (revision <= 0) throw Error('project_connection_not_ready');
     const captured = scopeKey;
     const issues = request.action.startsWith('issues.') || request.action.startsWith('requirements.');
     try {
@@ -34,8 +37,8 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
     }
   }, [projectConfig, revision, scopeKey, rpc, deliveryRpc, cache]);
   const directory = useQuery({ queryKey: ['archive-directory', scopeKey],
-    queryFn: () => call<ArchiveDirectory>({ action: 'directory' }), enabled: foreground && visible && Boolean(connection.data?.hasToken),
-    retry: false, staleTime: 60000, refetchOnWindowFocus: false });
+    queryFn: () => call<ArchiveDirectory>({ action: 'directory' }), enabled: foreground && visible && connectionReady,
+    retry: retryPaseoRead, retryDelay: 300, staleTime: 60000, refetchOnWindowFocus: false });
   const setEnabled = async (value: boolean) => {
     setChanging(true);
     try { await extensionRpc({ projectConfig, extensionId: 'project-communications', action: value ? 'enable' : 'disable' }); await extension.refetch(); }
@@ -45,17 +48,29 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
     await connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'configure', connection: config, revision: expectedRevision, ...(token === undefined ? {} : { token }) });
     await connection.refetch(); await extension.refetch();
   };
-  const refresh = useCallback(async () => { await Promise.all([
-    cache.invalidateQueries({ queryKey: ['archive-topics', scopeKey] }),
-    cache.invalidateQueries({ queryKey: ['archive-topic', scopeKey] }),
-    cache.invalidateQueries({ queryKey: ['archive-context', scopeKey] }),
-    cache.invalidateQueries({ queryKey: ['archive-directory', scopeKey] }),
-  ]); }, [cache, scopeKey]);
+  const refresh = useCallback(async () => {
+    const captured = scopeKey;
+    // A failed initial connection read disables all archive queries. Invalidating
+    // only those queries cannot recover it, even after the WebSocket reconnects.
+    const [nextConnection, nextExtension] = await Promise.all([
+      connection.refetch({ cancelRefetch: false }), extension.refetch({ cancelRefetch: false }),
+    ]);
+    // A new connection scope loads its own queries; never refresh the old scope.
+    if (current.current !== captured || nextConnection.isError || nextExtension.isError) return;
+    setFailure(undefined);
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ['archive-topics', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-topic', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-context', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-directory', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-topic-session-preferences', scopeKey] }),
+    ]);
+  }, [cache, scopeKey, connection.refetch, extension.refetch]);
   return { projectConfig, scopeKey, enabled, changing, setEnabled, call, refresh, connection: connection.data, updateConnection,
     checkConnection: () => connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'check' }),
-    directory: directory.data, active: foreground && visible, loading: directory.isLoading,
+    directory: directory.data, active: foreground && visible && connectionReady, loading: directory.isLoading,
     state: extension.data, unread: 0,
-    error: failure?.scope === scopeKey ? failure.message : directory.error?.message || connection.error?.message || extension.error?.message || extension.data?.error || '',
+    error: connection.error?.message || extension.error?.message || (failure?.scope === scopeKey ? failure.message : directory.error?.message || extension.data?.error || ''),
     clearError: () => setFailure(undefined),
   };
 }

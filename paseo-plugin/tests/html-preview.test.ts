@@ -10,6 +10,7 @@ import {Service} from '../server/backend/service.ts';
 import {HtmlPreviews} from '../server/backend/html-preview.ts';
 import {buildHtml,HTML_POLICY} from '../server/backend/html-preview-builder.ts';
 import {nativeHtmlFiles} from '../server/html-preview.ts';
+import {locateHtmlWorkspace} from '../server/backend/html-preview-location.ts';
 import {HTML_CHUNK_BYTES,HTML_RESOURCE_BYTES,HTML_SOURCE_BYTES,type HtmlSnapshot,type HtmlOperation} from '../shared/html-preview.ts';
 async function fixture(){
  const root=await mkdtemp(join(tmpdir(),'wb-html-')),repo=join(root,'repo');await mkdir(repo);execFileSync('git',['-C',repo,'init','-q']);
@@ -109,6 +110,70 @@ test('native files use the host Workspace root, refuse symlinks/internal files a
   const selected=await nativeHtmlFiles(host,'session','page.html');assert.match((await selected.files.read(selected.path,HTML_SOURCE_BYTES)).bytes.toString(),/native/);await assert.rejects(selected.files.read('link.html',100),/symbolic/);await assert.rejects(selected.files.read('.git/config',100),/Internal/);await assert.rejects(nativeHtmlFiles(host,'session','../outside.html'),/outside/);
   const previews=new HtmlPreviews();try{const snapshot=await previews.request(selected.files,selected.path,{action:'create',requestId:'native'}) as HtmlSnapshot;directory=join(root,'different');await mkdir(directory);const next=await nativeHtmlFiles(host,'session','page.html');await assert.rejects(previews.request(next.files,next.path,{action:'validate',snapshotId:snapshot.snapshotId}),/expired/);}finally{previews.close();}
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+async function managedFixture(){
+ const f=await fixture();
+ execFileSync('git',['-C',f.repo,'-c','user.name=HTML Fixture','-c','user.email=html@example.invalid','commit','--allow-empty','-qm','base']);
+ const workspace:any=await f.service.workspaces.create({name:'deploy-dingtalk-cards',repositories:['repo']});
+ const root=workspace.treePath as string,design=join(root,'.workspace','design');await mkdir(join(design,'css'),{recursive:true});
+ await writeFile(join(design,'dingtalk-card-proposals.html'),'<link rel="stylesheet" href="css/page.css"><script src="page.js"></script><p>notify 页面设计稿</p>');
+ await writeFile(join(design,'css/page.css'),'p{color:rgb(12,34,56)}');await writeFile(join(design,'page.js'),'document.body.dataset.ready="yes";');
+ await mkdir(join(root,'.workspace','private'));await writeFile(join(root,'.workspace','private','secret.js'),'PRIVATE_MUST_NOT_APPEAR');
+ const locate=(directory:string,path:string)=>locateHtmlWorkspace(f.service.files.roots,directory,path);
+ return {...f,workspace,managedRoot:root,design,locate};
+}
+test('HTML content in a registered managed .workspace/design tree is readable from both the project and native worktree roots',async()=>{
+ const f=await managedFixture(),previews=new HtmlPreviews();let directory=f.root;
+ const host:any={run:async(fn:any)=>fn({workspaces:{ref:()=>({refresh:async()=>({workspaceDirectory:directory})})}})};
+ try{
+  const path='.workspace/design/dingtalk-card-proposals.html',full=join(f.managedRoot,path);
+  const selected=await nativeHtmlFiles(host,'native',full,f.locate);assert.equal(selected.path,path);
+  const snapshot=await previews.request(selected.files,selected.path,{action:'create',requestId:'project-root'}) as HtmlSnapshot;
+  assert.deepEqual(snapshot.warnings,[]);
+  const data=await previews.request(selected.files,selected.path,{action:'read',snapshotId:snapshot.snapshotId,offset:0});
+  assert.ok(data.data);
+  assert.ok(Buffer.from(data.data,'base64').toString().includes('notify 页面设计稿'));
+  directory=f.managedRoot;const direct=await nativeHtmlFiles(host,'native',path,f.locate);
+  assert.match((await direct.files.read(path,HTML_SOURCE_BYTES)).bytes.toString(),/notify/);
+  const context=await f.service.files.roots.context(f.workspace.id);
+  const inWorkbench=await f.service.handle('html.preview',{workspaceId:f.workspace.id,instance:context.instance,path,operation:{action:'create',requestId:'workbench-tree'}}) as HtmlSnapshot;
+  assert.deepEqual(inWorkbench.warnings,[]);
+  assert.equal(f.service.files.roots.metadata(context,path),true,'content preview does not remove existing write protection');
+  await assert.rejects(f.service.files.roots.path(context,path,{mutate:true}),e=>(e as any).code==='path_protected');
+  for(const protectedPath of ['.workspace/manifest.json','.workspace/private/secret.js','repo/.git','.paseo/config.json','.workbench-transfer-temp/payload.js']){
+    await assert.rejects(direct.files.read(protectedPath,1000),e=>(e as any).code==='path_protected',protectedPath);
+    assert.equal(f.service.files.roots.previewMetadata(context,protectedPath),true,protectedPath);
+  }
+ }finally{previews.close();await f.close();}
+});
+test('native HTML cannot borrow an unregistered tree or broaden a repository session to a sibling Workspace',async()=>{
+ const f=await managedFixture();let directory=f.managedRoot;
+ const host:any={run:async(fn:any)=>fn({workspaces:{ref:()=>({refresh:async()=>({workspaceDirectory:directory})})}})};
+ try{
+  const fake=join(f.service.config.treesRoot,'not-registered');await mkdir(fake);await writeFile(join(fake,'page.html'),'<p>unregistered</p>');
+  directory=f.root;const unregistered=await nativeHtmlFiles(host,'native',join(fake,'page.html'),f.locate);
+  await assert.rejects(unregistered.files.read(unregistered.path,1000),e=>(e as any).code==='path_protected');
+  directory=join(f.managedRoot,'repo');await writeFile(join(directory,'page.htm'),'<p>repository-only</p>');
+  const narrow=await nativeHtmlFiles(host,'native','page.htm',f.locate);assert.match((await narrow.files.read(narrow.path,1000)).bytes.toString(),/repository-only/);
+  await assert.rejects(nativeHtmlFiles(host,'native',join(f.design,'dingtalk-card-proposals.html'),f.locate),e=>(e as any).code==='path_outside_root');
+  await assert.rejects(narrow.files.read('../.workspace/design/dingtalk-card-proposals.html',1000));
+  await symlink(f.design,join(directory,'design-alias'));await assert.rejects(narrow.files.read('design-alias/dingtalk-card-proposals.html',1000),/symbolic/);
+ }finally{await f.close();}
+});
+test('preview snapshots retain managed instance identity and cannot embed private metadata as a linked script',async()=>{
+ const f=await managedFixture(),previews=new HtmlPreviews();const directory=f.root;
+ const host:any={run:async(fn:any)=>fn({workspaces:{ref:()=>({refresh:async()=>({workspaceDirectory:directory})})}})};
+ try{
+  const path=join(f.design,'dingtalk-card-proposals.html');
+  await writeFile(path,'<p>public report</p><script src="../private/secret.js"></script><script src="../manifest.json"></script>');
+  const first=await nativeHtmlFiles(host,'native',path,f.locate),snapshot=await previews.request(first.files,first.path,{action:'create',requestId:'instance'}) as HtmlSnapshot;
+  assert.equal(snapshot.warnings.length,2);
+  const data=await previews.request(first.files,first.path,{action:'read',snapshotId:snapshot.snapshotId,offset:0});assert.ok(data.data);assert.equal(Buffer.from(data.data,'base64').toString().includes('PRIVATE_MUST_NOT_APPEAR'),false);
+  const replacement={...f.workspace,instanceId:'replacement-instance'};f.service.workspaces.records.save(replacement);
+  const second=await nativeHtmlFiles(host,'native',path,f.locate);assert.notEqual(second.files.key,first.files.key);
+  await assert.rejects(previews.request(second.files,second.path,{action:'validate',snapshotId:snapshot.snapshotId}),e=>(e as any).code==='html_preview_expired');
+ }finally{previews.close();await f.close();}
 });
 
 test('idle snapshot expiry releases ownership and closing cancels an in-flight create',async()=>{

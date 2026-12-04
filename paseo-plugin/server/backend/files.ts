@@ -51,14 +51,14 @@ export class WorkspaceFiles {
     const context=await this.roots.context(workspaceId,instance);
     const access=async(value:string,limit?:number)=>{
       const current=await this.roots.context(workspaceId,context.instance);
-      if(this.roots.metadata(current,value))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
-      const handle=await this.roots.read(current,value);
+      if(this.roots.previewMetadata(current,value))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
+      const handle=await this.roots.read(current,value,{inspect:true});
       try{const before=await handle.stat(),version=fileVersion(before);
         if(limit!==undefined&&before.size>limit)throw new WorkbenchError('html_preview_limit','HTML file or resource exceeds its preview budget');
         const bytes=Buffer.alloc(limit===undefined?0:before.size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}
         if(fileVersion(await handle.stat())!==version)throw new WorkbenchError('file_source_changed','File changed while reading');
         await this.roots.context(workspaceId,context.instance);
-        const actual=await this.roots.read(current,value);try{if(fileVersion(await actual.stat())!==version)throw new WorkbenchError('file_source_changed','File changed while reading');}finally{await actual.close();}
+        const actual=await this.roots.read(current,value,{inspect:true});try{if(fileVersion(await actual.stat())!==version)throw new WorkbenchError('file_source_changed','File changed while reading');}finally{await actual.close();}
         return {bytes,version};
       }finally{await handle.close();}
     };

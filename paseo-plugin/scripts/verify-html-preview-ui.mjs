@@ -9,9 +9,10 @@ import {chromium} from 'playwright';
 import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import {readHtmlPreview} from '../client/html-preview-reader.ts';
-import {openIsolatedWorkbench} from './ui-project-selection.mjs';
+import {openIsolatedWorkbench,selectGlobalWorkbenchProject} from './ui-project-selection.mjs';
+import {verifyManagedHtmlPreview} from './verify-managed-html-preview.mjs';
 const plugin=resolve(import.meta.dirname,'..'),out=resolve(process.env.WORKBENCH_VERIFY_OUTPUT||'/tmp/wb-html-delivery/ui');mkdirSync(out,{recursive:true});
-const report={kind:'actual-isolated-paseo-html-preview',browserAvailability:'Browser plugin not available; repository Playwright',checks:[],screenshots:[],pageErrors:[],console:[]};
+const report={kind:'actual-isolated-paseo-html-preview',browserAvailability:'Repository Playwright connected to an actual isolated Paseo host',checks:[],screenshots:[],pageErrors:[],console:[]};
 const check=text=>{report.checks.push(text);console.log(JSON.stringify({check:text}));};
 let host,exited,ui,logs='',browser,client,page;
 try{
@@ -33,13 +34,16 @@ try{
  browser=await chromium.launch({headless:true,executablePath:executable});report.browser=browser.version();
  const context=await browser.newContext({locale:'en-US',viewport:{width:1440,height:1000},colorScheme:'dark'});await context.addInitScript(()=>{window.__htmlUrls=new Set();window.__htmlSaves=[];window.__htmlSaveEvents=[];const make=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);URL.createObjectURL=value=>{const uri=make(value);if(value.type.startsWith('text/html'))window.__htmlUrls.add(uri);return uri;};URL.revokeObjectURL=uri=>{window.__htmlUrls.delete(uri);revoke(uri);};window.showSaveFilePicker=async options=>{const file=await(await navigator.storage.getDirectory()).getFileHandle('html-download-proof',{create:true});window.__htmlSaves.push(options.suggestedName);return {createWritable:async()=>{const writer=await file.createWritable();return {write:bytes=>writer.write(bytes),close:async()=>{await writer.close();window.__htmlSaveEvents.push('closed');},abort:()=>writer.abort()};}};};});
  page=await context.newPage();page.on('pageerror',e=>report.pageErrors.push(e.message));page.on('console',e=>{if(['error','warning'].includes(e.type()))report.console.push(e.text());});
- await openIsolatedWorkbench(page,ui.url,'a');const nativeURL=new URL(page.url());nativeURL.pathname=nativeURL.pathname.split('/plugin/')[0]+'/workspace/'+native.workspace.id;report.nativeURL=nativeURL.href;await page.goto(nativeURL.href);await page.getByText('HTML preview acceptance',{exact:true}).first().waitFor({timeout:20000});await page.getByRole('button',{name:'Open Workspace Workbench',exact:true}).click();await page.getByRole('tab',{name:'Files',exact:true}).click();
+ await openIsolatedWorkbench(page,ui.url,'a');const globalURL=page.url(),nativeURL=new URL(page.url());nativeURL.pathname=nativeURL.pathname.split('/plugin/')[0]+'/workspace/'+native.workspace.id;report.nativeURL=nativeURL.href;await page.goto(nativeURL.href);await page.getByText('HTML preview acceptance',{exact:true}).first().waitFor({timeout:20000});await page.getByRole('button',{name:'Open Workspace Workbench',exact:true}).click();await page.getByRole('tab',{name:'Files',exact:true}).click();
  const select=page.getByTestId('workbench-workspace-selector-toggle');if(!(await select.innerText()).includes('Main workspace')){await select.click();await page.getByText('Main workspace',{exact:true}).filter({visible:true}).last().click();}
  const root=page.locator('[data-file-path=""]'),folderRow=page.locator('[data-file-path="html-preview"]'),file=name=>page.locator(`[data-file-path="html-preview/${name}"]`);await root.waitFor();try{await folderRow.waitFor({timeout:2500});}catch{await root.click();await folderRow.waitFor();}try{await file('page.html').waitFor({timeout:2500});}catch{await folderRow.click();await file('page.html').waitFor();}
  const doc=page.getByTestId('workbench-document-panel'),frame=()=>page.frameLocator('[data-testid="html-preview-frame"]:visible');
  const open=async name=>{await page.getByRole('tab',{name:'Files',exact:true}).click();await file(name).dblclick();await doc.waitFor();await doc.getByRole('tab',{name,exact:true}).waitFor();};
  const menu=async name=>{await doc.getByRole('button',{name:'More file actions',exact:true}).click();await page.getByTestId('document-actions-menu').getByRole('button',{name,exact:true}).click();};
  const ready=async()=>{await frame().locator('body[data-classic="ready"][data-inline="ready"]').waitFor({timeout:30000});};
+ if(process.env.WORKBENCH_VERIFY_HTML_MANAGED_ONLY==='1'){
+  await verifyManagedHtmlPreview({page,browser,client,ui,native,out,report,check});assert.deepEqual(report.pageErrors,[]);report.ok=true;
+ }else{
  await open('page.html');await ready();assert.equal(await frame().locator('.nested').evaluate(e=>getComputedStyle(e).color),'rgb(9, 81, 133)');assert.equal(await frame().locator('.inline').evaluate(e=>getComputedStyle(e).color),'rgb(137, 42, 19)');assert.ok(await frame().locator('#logo').evaluate(e=>e.naturalWidth>0));assert.match(await frame().locator('.badge').evaluate(e=>getComputedStyle(e).backgroundImage),/data:image\/svg/);
  await frame().locator('body').evaluate(async()=>{await document.fonts.ready;});assert.equal(await frame().locator('body').evaluate(()=>[...document.fonts].some(f=>f.family==='PreviewFixture'&&f.status==='loaded')),true);
  await frame().getByRole('button',{name:'Try interaction'}).click();await frame().getByText('Interaction passed',{exact:true}).waitFor();check('Workbench tree opens an actual HTML page with nested CSS, font, background, srcset and working local/inline scripts');
@@ -75,10 +79,10 @@ try{
  await page.getByTestId('native-html-panel').filter({visible:true}).screenshot({path:join(out,'native-file-html.png')});report.screenshots.push('native-file-html.png');
  const originalViewport=page.viewportSize();await page.setViewportSize({width:360,height:800});await page.getByTestId('html-preview-frame').filter({visible:true}).waitFor();await ready();const box=await page.getByTestId('html-preview-frame').filter({visible:true}).boundingBox();assert.ok(box.width>100&&box.width<=360);await page.getByTestId('native-html-panel').filter({visible:true}).screenshot({path:join(out,'mobile-width-html.png')});report.screenshots.push('mobile-width-html.png');await page.setViewportSize(originalViewport);check('A 360px viewport keeps the HTML container and controls usable');
 
- await context.storageState({path:join(out,'storage.json')});
+ const phoneState=await context.storageState();for(const origin of phoneState.origins)origin.localStorage=origin.localStorage.filter(item=>item.name!=='workspace-layout-state');writeFileSync(join(out,'storage.json'),JSON.stringify(phoneState));
  const desktopPage=page;
- const phone=await browser.newContext({locale:'en-US',storageState:join(out,'storage.json'),viewport:{width:360,height:800},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'light'});page=await phone.newPage();page.on('pageerror',e=>report.pageErrors.push(e.message));
- await page.goto(report.nativeURL);await page.getByText('HTML preview acceptance',{exact:true}).first().waitFor({timeout:20000});await page.getByRole('button',{name:/explorer|sidebar|pane/i}).last().tap();await page.getByRole('tab',{name:'Files',exact:true}).tap();
+ const phone=await browser.newContext({locale:'en-US',storageState:join(out,'storage.json'),viewport:{width:360,height:800},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'light'});page=await phone.newPage();await page.bringToFront();page.on('pageerror',e=>report.pageErrors.push(e.message));
+ await page.goto(globalURL);await selectGlobalWorkbenchProject(page,'a');await page.getByRole('tab',{name:'Files',exact:true}).tap();
  const mobileRoot=page.locator('[data-file-path=""]'),mobileFolder=page.locator('[data-file-path="html-preview"]'),mobileFile=page.locator('[data-file-path="html-preview/page.html"]');try{await mobileFile.waitFor({timeout:2500});}catch{try{await mobileFolder.waitFor({timeout:1500});}catch{await mobileRoot.tap();await mobileFolder.waitFor();}await mobileFolder.tap();await mobileFile.waitFor();}
  await mobileFile.tap();await page.getByTestId('workbench-document-panel').waitFor();await ready();
  const iframe=page.getByTestId('html-preview-frame').filter({visible:true}),handle=await iframe.elementHandle();
@@ -98,5 +102,7 @@ try{
 
 
  report.page={url:page.url(),title:await page.title(),meaningful:await page.getByTestId('native-html-panel').filter({visible:true}).isVisible()};assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);assert.deepEqual(report.pageErrors,[]);report.ok=true;
+ await verifyManagedHtmlPreview({page,browser,client,ui,native,out,report,check});assert.deepEqual(report.pageErrors,[]);
+ }
 }catch(error){report.ok=false;report.error=String(error.stack||error);process.exitCode=1;if(page){await page.screenshot({path:join(out,'failure.png')}).catch(()=>{});writeFileSync(join(out,'failure.txt'),await page.locator('body').innerText().catch(()=>''));}}
 finally{await browser?.close();await client?.close?.();if(host){if(ui)writeFileSync(ui.continueFile,'continue');else host.kill('SIGTERM');report.hostExit=await exited;if(report.hostExit!==0){report.ok=false;process.exitCode=1;}}writeFileSync(join(out,'host.log'),logs);writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));}

@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { hash, WorkbenchError, type Json } from './storage.ts';
 import type { Workspaces } from './workspaces.ts';
+import {htmlPreviewPathProtected} from './html-preview-paths.ts';
 
 export const fileVersion = (s: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }) => hash(`${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`);
 export const fileStat = async (path: string) => lstat(path).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
@@ -31,15 +32,22 @@ export class FileRoots {
   }
   name(value: string) { if (this.parts(value).length !== 1 || reserved.has(value.toLowerCase()) || value.toLowerCase().startsWith('.workbench-transfer-')) throw new WorkbenchError('path_protected', 'Invalid or protected name'); return value; }
   metadata(context: FileRoot, value: string): boolean {
+    return this.metadataPolicy(context,value,false);
+  }
+  previewMetadata(context:FileRoot,value:string):boolean {
+    return this.metadataPolicy(context,value,true);
+  }
+  private metadataPolicy(context:FileRoot,value:string,preview:boolean):boolean {
     const parts = this.parts(value), full = join(context.root, ...parts), config = this.workspaces.config;
+    const protectedParts=(parts:string[])=>preview?htmlPreviewPathProtected(parts):parts.some(p=>reserved.has(p.toLowerCase())||transferEntry(p));
     const internalRoots = [config.stateRoot, config.recordsRoot, config.treesRoot, config.workspaceRoot].map(p => resolve(p));
     // Choosing an internal folder as the main file root must not make it writable.
     // Managed Workspaces still own their normal worktree contents independently.
     const rootParts = (within(context.root, config.sourceRoot) ? relative(config.sourceRoot, context.root) : context.root).split(sep);
     const internalMainRoot = context.workspace.id === 'main' && context.root !== config.sourceRoot &&
-      (rootParts.some(p => reserved.has(p.toLowerCase()) || transferEntry(p)) ||
+      (protectedParts(rootParts) ||
         internalRoots.some(internal => !within(config.sourceRoot, internal) && within(context.root, internal)));
-    return internalMainRoot || parts.some(p => reserved.has(p.toLowerCase()) || transferEntry(p))
+    return internalMainRoot || protectedParts(parts)
       || [config.configPath, config.socketPath, config.socketPath + '.owner.json'].map(p => resolve(p)).includes(full)
       || internalRoots.some(internal => internal !== context.root && within(internal, context.root) && within(full, internal));
   }

@@ -21,6 +21,7 @@ import {
   type Json,
 } from "./storage.ts";
 const cancellableMethods = new Set([
+  'html.locate',
   'organizer.materials',
   'cache.list', 'cache.task',
   "workspace.environment", "observer.versions", "organizer.versions", "workspace.list", "workspace.detail", "workspace.identify",

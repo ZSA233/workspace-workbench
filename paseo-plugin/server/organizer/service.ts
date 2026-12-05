@@ -9,7 +9,7 @@ import { resolveProject, registeredProjects, withProject, type ProjectRoute } fr
 import { queryObserver } from '../observer.ts';
 import { allAgentBindings } from '../legacy-session-links.ts';
 import { OrganizerSettings, OrganizerStore, OrganizerTestStore, organizerHash, type OrganizerLedger } from './storage.ts';
-import { callOrganizerModel, checkOrganizerModel, mergeOrganizerItems, retainOrganizerSources } from './model.ts';
+import { callOrganizerModel, checkOrganizerModel, mergeOrganizerItems, probeOrganizerModel, retainOrganizerSources } from './model.ts';
 import { conversationBatch } from './conversation.ts';
 import {organizerProgress,type OrganizerProgress} from './jobs.ts';
 import {SessionOrganizer} from './session-service.ts';
@@ -71,8 +71,8 @@ export class OrganizerService {
       }
       if (request.action === 'profile.save') { this.settings.saveProfile(request.revision, request.profile, request.secret); this.reconfigure();this.sessions.reconfigure(); return { ok: true, result: this.settings.response(route) }; }
       if (request.action === 'profile.delete') { this.settings.deleteProfile(request.revision, request.profileId); this.reconfigure();this.sessions.reconfigure(); return { ok: true, result: this.settings.response(route) }; }
-      if (request.action === 'profile.check') return { ok: true, result: await this.model(()=>checkOrganizerModel(this.settings.profile(request.profileId),this.settings.secret(request.profileId)),{trigger:'test',force:true}) };
-      if(request.action==='profile.probe')return{ok:true,result:await this.model(()=>checkOrganizerModel(request.profile,request.secret??this.settings.secret(request.profile.id)),{trigger:'test',force:true})};
+      if (request.action === 'profile.check') return { ok: true, result: await this.model(() => checkOrganizerModel(this.settings.profile(request.profileId), this.settings.secret(request.profileId), { force: true }), { trigger: 'test' }) };
+      if (request.action === 'profile.probe') return { ok: true, result: await this.model(() => probeOrganizerModel(request.profile, request.secret ?? this.settings.secret(request.profile.id)), { trigger: 'test', label: '检测连接' }) };
       if(request.action==='profile.tests')return{ok:true,result:this.testStore.list()};
       if(request.action==='profile.test.result')return{ok:true,result:this.testStore.get(request.testId)};
       if(request.action==='profile.test.cancel'){this.tests.get(request.testId)?.abort();return{ok:true,result:this.testStore.get(request.testId)};}

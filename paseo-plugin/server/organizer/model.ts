@@ -46,16 +46,42 @@ async function boundedJson(response: Response, limit: number) {
   finally { await reader.cancel().catch(() => {}); }
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
-export async function checkOrganizerModel(profile: ModelProfile, secret: string, signal?: AbortSignal) {
-  const context=modelContext(),perform=async()=>{
-  const url = new URL(profile.baseUrl); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('organizer_model_url_invalid');
-  const response = await fetch(profile.baseUrl.replace(/\/$/, '') + '/models', { headers: secret ? { Authorization: 'Bearer ' + secret } : {}, redirect: 'error', signal: aborts.any([aborts.timeout(Math.min(profile.timeoutMs, 20000)), ...(signal ? [signal] : [])]) });
-  if (!response.ok) throw Error(`organizer_model_http_${response.status}`);
-  const value = await boundedJson(response, 256 * 1024);
-  const sushi=Array.isArray(value.data)&&value.data.some((m:{owned_by?:string})=>m.owned_by==='sushi');
-  const models: Array<{ id: string; loaded?: boolean; state?: string }> = (value.data || []).filter((m: { id?: unknown }) => typeof m.id === 'string').map((m: { id: string; loaded?: boolean; state?: string }) => ({ id: m.id, ...(m.loaded === undefined ? {} : { loaded: m.loaded }), ...(m.state ? { state: m.state } : {}) }));
-  return { models, sushi, selectedAvailable: models.some(m => m.id === profile.model&&(!sushi||m.loaded===true&&m.state==='ready')) };
-  };return context?.gateway?context.gateway.probe(organizerHash([profile.baseUrl,profile.model,secret]),perform,context.force):perform();
+type ListedModel = { id: string; owned_by?: string; loaded?: boolean; state?: string };
+export async function checkOrganizerModel(profile: ModelProfile, secret: string, { signal, force }: { signal?: AbortSignal; force?: boolean } = {}) {
+  const gateway = modelContext()?.gateway;
+  const readCatalog = async () => {
+    const url = new URL(profile.baseUrl); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('organizer_model_url_invalid');
+    const response = await fetch(profile.baseUrl.replace(/\/$/, '') + '/models', { headers: secret ? { Authorization: 'Bearer ' + secret } : {}, redirect: 'error', signal: aborts.any([aborts.timeout(Math.min(profile.timeoutMs, 20_000)), ...(signal ? [signal] : [])]) });
+    if (!response.ok) throw Error(`organizer_model_http_${response.status}`);
+    const value = await boundedJson(response, 256 * 1024);
+    const entries: ListedModel[] = (value.data || []).filter((m: { id?: unknown }) => typeof m?.id === 'string');
+    // A gateway can list a provider-qualified Sushi model without exposing its load state.
+    const sushi = entries.some(m => m.owned_by === 'sushi' && (!m.id.startsWith('sushi/') || m.loaded !== undefined || m.state !== undefined));
+    const models = entries.map(m => ({ id: m.id, ...(m.loaded === undefined ? {} : { loaded: m.loaded }), ...(m.state ? { state: m.state } : {}) }));
+    return { models, sushi, selectedAvailable: models.some(m => m.id === profile.model && (!sushi || m.loaded === true && m.state === 'ready')) };
+  };
+  return gateway ? gateway.probe(organizerHash([profile.baseUrl, profile.model, secret]), readCatalog, force) : readCatalog();
+}
+
+export async function probeOrganizerModel(profile: ModelProfile, secret: string) {
+  const signal = aborts.timeout(Math.min(profile.timeoutMs, 20_000));
+  try {
+    const catalog = await checkOrganizerModel(profile, secret, { signal, force: true });
+    if (catalog.selectedAvailable || catalog.sushi) return catalog;
+
+    // A routing alias can accept completions without having its own catalog entry.
+    await requestOrganizerJson({ ...profile, outputTokens: 128 }, secret, {
+      kind: 'workspace', owner: 'connection-probe', prompt: 'Return only this JSON object: {"ok":true}',
+      input: 'Test the model connection.', truncated: false,
+    }, signal, value => {
+      if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== true) throw Error('organizer_model_probe_invalid');
+      return value;
+    }, () => {});
+    return { ...catalog, selectedAvailable: true };
+  } catch (error) {
+    if (signal.aborted) throw Error('organizer_model_probe_timeout', { cause: error });
+    throw error;
+  }
 }
 export async function requestOrganizerJson<T>(profile:ModelProfile,secret:string,request:{kind:OrganizerRun['kind'];owner:string;prompt:string;input:string;truncated:boolean;references?:Record<string,string>;contextBudget?:OrganizerRun['contextBudget']},signal:AbortSignal,validate:(value:unknown)=>T,record:(run:OrganizerRun)=>void,observe?:(phase:OrganizerModelPhase,run:OrganizerRun)=>void):Promise<T> {
   const {kind,owner,prompt,input,truncated}=request;
@@ -67,7 +93,7 @@ export async function requestOrganizerJson<T>(profile:ModelProfile,secret:string
   try {
     const requestSignal=aborts.any([signal,aborts.timeout(profile.timeoutMs)]);
     phase('checking');
-    const availability=await checkOrganizerModel(profile,secret,requestSignal);
+    const availability=await checkOrganizerModel(profile,secret,{signal:requestSignal});
     if(availability.sushi&&!availability.selectedAvailable)throw Error('organizer_sushi_model_not_loaded');
     const url = new URL(profile.baseUrl); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('organizer_model_url_invalid');
     if(requestSignal.aborted)throw Error('organizer_cancelled');run.requestedAt=new Date().toISOString();phase('requesting');

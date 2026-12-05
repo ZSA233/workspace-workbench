@@ -4,7 +4,7 @@ import {OrganizerModelQueue} from './model-queue.ts';
 import {ModelMetrics,type ModelScope} from './model-metrics.ts';
 import type {ModelProfile,OrganizerRun} from '../../shared/organizer.ts';
 
-export type ModelContext=ModelScope&{gateway?:ModelGateway;assertCurrent?:()=>void;beforeStart?:()=>Promise<void>;inputVersion?:string;jobId?:string;testId?:string;label?:string;purpose?:string;force?:boolean};
+export type ModelContext=ModelScope&{gateway?:ModelGateway;assertCurrent?:()=>void;beforeStart?:()=>Promise<void>;inputVersion?:string;jobId?:string;testId?:string;label?:string;purpose?:string};
 const contexts=new AsyncLocalStorage<ModelContext>();
 export const modelContext=()=>contexts.getStore();
 export const withModelContext=<T>(context:ModelContext,work:()=>Promise<T>)=>contexts.run(context,work);

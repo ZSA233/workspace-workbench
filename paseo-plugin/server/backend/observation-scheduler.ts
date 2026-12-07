@@ -191,7 +191,7 @@ export class ObservationScheduler {
           if (changed.length) this.onRefsChanged?.(changed, [...users].map(user => user.path));
         }
         for (const r of users) {
-          if (error) { r.issue = 'watcher_unavailable'; r.retryAt = Date.now() + 5_000; this.revision++; continue; }
+          if (error) { r.sourceReady=false;r.issue = error instanceof WorkbenchError?error.code:'watcher_unavailable'; r.retryAt = Date.now() + 5_000; this.revision++; continue; }
           const paths = events.filter(e => metadata || !this.internal(r, e.path)).map(e => relative(path, e.path).replaceAll('\\', '/')).filter(value => !value.split('/').some(part => part.startsWith('.workbench-transfer-')));
           if (!paths.length) continue;
           const refs = metadata && paths.some(p => /^(HEAD|refs(?:\/|$)|packed-refs|config|shallow)/.test(p));

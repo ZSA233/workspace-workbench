@@ -40,17 +40,29 @@ Version reads themselves do not run Git or touch the filesystem.
 the first subscription runs one shared, private create-event probe. A fulfilled
 subscription alone does not establish that events are delivered. Healthy default
 subscriptions remain in use; a silent or failed probe selects the library's
-native kqueue backend for that backend process. Other platforms do not run this
+native kqueue backend in an owned read-only helper process. Other platforms do not run this
 probe or change backend selection.
 
 The fallback preflights entries within a descriptor budget derived from the
-process soft open-file limit, with a two-second traversal limit and the scheduler's
-existing ignored paths. Reservations are released only after the owned subscription
+process soft open-file limit and capped at 4,096 per backend process, with a
+two-second traversal limit and the scheduler's existing ignored paths. A high
+inherited soft limit is insufficient evidence of safe spawn capacity. Structural
+events share a fresh budget check; a tree that grows past its allowance retires
+only its own subscription. Reservations are released only after the owned subscription
 unsubscribes. Late probe subscriptions retire themselves before their private
 directory is removed. Excessively large trees report the existing degraded
-observation state rather than opening an unbounded fallback subscription. Existing
-watch sharing, demand leases and reconciliation intervals remain in effect; the
+observation state rather than opening an unbounded fallback subscription. Large
+trees continue using the existing 30-second degraded reconciliation while demanded.
+Watch sharing, demand leases and reconciliation intervals remain in effect; the
 probe adds no ongoing polling or system service changes.
+
+The helper has only an owned IPC channel and native subscriptions: no project
+configuration, SQLite lease, MCP entry or Git execution. Native descriptor growth
+therefore cannot exhaust the Git owner's descriptor table. Event-driven checks
+also retire a helper whose actual descriptor count reaches its safety reserve.
+Idle or failed helpers are retired using their tracked ChildProcess handles;
+the parent verifies exit before starting a replacement. No PID-file ownership
+assumption or system-wide service restart is involved.
 
 `observer.health.observationScheduler.nativeWatcher` reports the selected backend,
 fallback flag and reserved entry budget. This is startup delivery detection, not

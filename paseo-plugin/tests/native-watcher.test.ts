@@ -33,3 +33,26 @@ test('late probes retire only their own watch and an over-budget fallback never 
   try{await assert.rejects(factory.subscribe(root,()=>{}),/resource budget/);assert.equal(opened,0);assert.equal(factory.health().reservedEntries,0);assert.ok(existsSync(probe));release({unsubscribe:async()=>{retired++;}});await until(()=>retired===1&&!existsSync(probe));}
   finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('a high inherited file limit cannot admit a large recursive fallback that crowds out Git',async()=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'wb-native-budget-')));let opened=0;
+  try{
+    for(let i=0;i<5000;i+=100)await Promise.all(Array.from({length:100},(_,j)=>writeFile(join(root,'file-'+(i+j)),'')));
+    const factory=createNativeWatcher({platform:'darwin',probeMs:20,subscribe:async path=>{if(path===root)opened++;return{unsubscribe:async()=>{}};}});
+    await assert.rejects(factory.subscribe(root,()=>{}),/resource budget/);
+    assert.equal(opened,0);assert.equal(factory.health().reservedEntries,0);assert.ok(factory.health().entryBudget!<=4096);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('a growing admitted tree retires only its own native subscription and reservation',async()=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'wb-native-growth-'))),other=await realpath(await mkdtemp(join(tmpdir(),'wb-native-other-')));
+  const callbacks=new Map<string,Function>(),closed:string[]=[],errors:Error[]=[];
+  const factory=createNativeWatcher({platform:'darwin',probeMs:20,entryBudget:10,subscribe:async(path,callback)=>{callbacks.set(path,callback);return{unsubscribe:async()=>{closed.push(path);}};}});
+  try{
+    const first=await factory.subscribe(root,error=>{if(error)errors.push(error);}),second=await factory.subscribe(other,()=>{});
+    await Promise.all(Array.from({length:12},(_,i)=>writeFile(join(root,'new-'+i),'source')));
+    callbacks.get(root)!(null,[{path:join(root,'new-0'),type:'create'}]);
+    await until(()=>closed.includes(root));assert.equal(errors.length,1);assert.equal((errors[0] as any).code,'watcher_resource_budget');assert.ok(!closed.includes(other));assert.equal(factory.health().reservedEntries,1);
+    await first.unsubscribe();await second.unsubscribe();assert.equal(factory.health().reservedEntries,0);assert.equal(closed.filter(p=>p===root).length,1);
+  }finally{await rm(root,{recursive:true,force:true});await rm(other,{recursive:true,force:true});}
+});

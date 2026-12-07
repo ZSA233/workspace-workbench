@@ -508,3 +508,13 @@ test('turning maintenance off stops a large active facts scope after its current
   const done=await f.done(job);assert.equal(done.state,'cancelled');assert.ok(f.factsGroups.length<=2);assert.equal(f.counts().writes,0);assert.equal(f.counts().calls,0);
  }finally{await f.close();}
 });
+
+test('an old EBADF read failure recovers in the background and clears only after current Git proof succeeds',async()=>{
+ const f=await fixture(1);try{
+  f.enableFacts();await f.request({action:'session.associations',targetId:'native'});await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);
+  f.service.store(f.route).update(l=>{l.targets.native.session!.error='spawn EBADF';delete l.targets.native.session!.retryAt;for(const w of Object.values(l.workspaces))w.productionCheckedAt=new Date().toISOString();});
+  const prior=await f.request({action:'snapshot'}),calls=f.counts().calls;await f.restart();f.resume();await f.checkSources();let job:any;
+  for(let i=0;i<500&&!job;i++){job=(await f.request({action:'snapshot'})).jobs.find((j:any)=>!prior.jobs.some((old:any)=>old.id===j.id));if(!job)await pause();}
+  assert.ok(job);const done=await f.done(job);assert.equal(done.state,'complete',done.error);assert.equal(f.counts().calls,calls);assert.equal((await f.request({action:'snapshot'})).targets[0].session.error,undefined);
+ }finally{await f.close();}
+});

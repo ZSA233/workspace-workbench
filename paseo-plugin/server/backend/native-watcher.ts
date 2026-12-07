@@ -3,16 +3,22 @@ import {mkdtemp,opendir,realpath,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {WorkbenchError} from './storage.ts';
+import {isolatedKqueueSubscribe,nativeWatcherProcessHealth} from './native-watcher-process.ts';
 
 // kqueue is implemented and documented by @parcel/watcher 2.5.6, but omitted
 // from that release's TypeScript BackendType union.
 type Options=Omit<watcher.Options,'backend'>&{backend?:watcher.BackendType|'kqueue'};
 type Subscribe=(path:string,callback:watcher.SubscribeCallback,options?:Options)=>Promise<watcher.AsyncSubscription>;
 type Dependencies={platform?:string;subscribe?:Subscribe;probeMs?:number;entryBudget?:number};
-const native:Subscribe=(path,callback,options)=>watcher.subscribe(path,callback,options as watcher.Options);
+const native:Subscribe=(path,callback,options)=>options?.backend==='kqueue'
+  ?isolatedKqueueSubscribe(path,callback,options as watcher.Options)
+  :watcher.subscribe(path,callback,options as watcher.Options);
 
 function descriptorBudget(){
-  try{const limit=Number((process.report.getReport() as any).userLimits?.open_files?.soft);if(Number.isFinite(limit))return Math.max(0,Math.min(131072,Math.floor((limit-128)/2)));}catch{}
+  // The inherited soft limit can be much higher than the practical spawn
+  // budget on macOS. Leave substantial room for Git, sockets and worker I/O.
+  // This fallback must never consume a whole process's descriptor table.
+  try{const limit=Number((process.report.getReport() as any).userLimits?.open_files?.soft);if(Number.isFinite(limit))return Math.max(0,Math.min(4096,Math.floor((limit-128)/2)));}catch{}
   return 4096;
 }
 
@@ -59,11 +65,26 @@ export function createNativeWatcher(deps:Dependencies={}){
     budget??=descriptorBudget();const count=await entries(path,options?.ignore||[],budget-used);
     if(used+count>budget)throw new WorkbenchError('watcher_resource_budget','Native watcher resource budget exceeded');
     used+=count;
-    try{
-      const owner=await subscribe(path,callback,{...options,backend:'kqueue'});let closing:Promise<void>|undefined;
-      return{unsubscribe:()=>closing||=(async()=>{await owner.unsubscribe();used-=count;})()};
-    }catch(error){used-=count;throw error;}
+    let held=count,closing:Promise<void>|undefined,checking:Promise<void>|undefined,again=false,failure:Error|undefined,openedOK=false;
+    const stop=()=>closing||=(async()=>{const owner=await opened;await owner.unsubscribe();used-=held;held=0;})();
+    const fail=(error:unknown)=>{if(failure||closing)return;failure=error instanceof Error?error:new Error(String(error));void stop().catch(()=>{});callback(failure,[]);};
+    // Native recursive backends can grow after admission. Recheck only on
+    // structural events, sharing the check, and retire this owner if it grows
+    // beyond its reservation. There is no additional polling timer.
+    const validate=()=>{
+      again=true;if(checking||closing)return;
+      checking=(async()=>{while(again&&!closing){again=false;const fresh=await entries(path,options?.ignore||[],budget!-used+held);if(closing)return;
+        if(used-held+fresh>budget!)throw new WorkbenchError('watcher_resource_budget','Native watcher resource budget exceeded');
+        used+=fresh-held;held=fresh;
+      }})().catch(fail).finally(()=>{checking=undefined;if(again&&!closing)validate();});
+    };
+    const opened=Promise.resolve().then(()=>subscribe(path,(error,events)=>{
+      if(error){fail(error);return;}if(closing||failure)return;callback(null,events);
+      if(events.some(event=>event.type==='create'||event.type==='delete'))validate();
+    },{...options,backend:'kqueue'}));
+    try{await opened;openedOK=true;if(failure){await stop();throw failure;}return{unsubscribe:stop};}
+    catch(error){if(!openedOK){used-=held;held=0;}throw error;}
   };
-  return{subscribe:watch,health:()=>({backend:backend||'probing',fallback:backend==='kqueue',reservedEntries:used,...(budget===undefined?{}:{entryBudget:budget})})};
+  return{subscribe:watch,health:()=>({backend:backend||'probing',fallback:backend==='kqueue',reservedEntries:used,...(budget===undefined?{}:{entryBudget:budget}),...(deps.subscribe?{}:{watcherProcess:nativeWatcherProcessHealth()})})};
 }
 export const nativeWatcher=createNativeWatcher();

@@ -19,7 +19,7 @@ type Request=Extract<OrganizerInput['request'],{action:'session.refresh'|'sessio
 type Dependencies={settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
 const at=()=>new Date().toISOString();
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
-const retryable=(error:unknown)=>['organizer_source_changed','organizer_preview_changed'].includes(errorText(error))||['observer_timeout','observation_timeout','observer_busy'].includes((error as {code?:string})?.code||'');
+const retryable=(error:unknown)=>['organizer_source_changed','organizer_preview_changed','spawn EBADF'].includes(errorText(error))||['observer_timeout','observation_timeout','observer_busy'].includes((error as {code?:string})?.code||'');
 const managedTitle=(target:OrganizerTarget)=>target.session?.autoStart?target.session.autoStart.expectedTitle:target.lastWritten;
 const scopeRows=(l:OrganizerLedger,t:OrganizerTarget)=>requirementScope(l.workspaces,t.workspaceKeys).readRows;
 const productionState=(l:OrganizerLedger,t:OrganizerTarget)=>sessionRequirementState(l.workspaces,t);
@@ -63,7 +63,7 @@ export class SessionOrganizer {
       const stamps=rows.map(w=>versions.get(w.material.workspaceId));if(stamps.some(s=>!s))continue;
       const stamp=organizerHash(stamps),prior=seen.get(target.id);seen.set(target.id,stamp);const active=[...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id),behind=!!target.session?.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(ledger,target)&&!target.session.error&&!active&&!this.timers.has(route.configPath+':'+target.id);
       const pending=target.session?.autoStart&&!target.session.error&&![...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id);
-      const retryAt=Date.parse(target.session?.retryAt||''),retryDue=!!target.session?.error&&Number.isFinite(retryAt)&&retryAt<=Date.now();
+      const retryAt=Date.parse(target.session?.retryAt||''),retryDue=!!target.session?.error&&(Number.isFinite(retryAt)?retryAt<=Date.now():target.session.error==='spawn EBADF');
       const referencesDue=target.session?.error!=='organizer_host_workspace_unavailable'&&rows.some(w=>productionRefreshDue(w,policy));
       if(active)continue;
       const timerKey=route.configPath+':'+target.id;
@@ -113,7 +113,7 @@ export class SessionOrganizer {
       for(let attempt=0;;attempt++)try{
         await this.perform(route,job.id,targetId,preview,force,abort.signal,attempt>0,history);
         const current=store.read(),target=current.targets[targetId],state=current.jobs.find(j=>j.id===job.id);
-        if(!preview&&target?.session?.enabled&&target.session.error&&target.session.retryAt&&!target.pendingWrite&&target.session.acceptedBody&&target.session.analyzedCommits===sessionCommitIdentity(current,target)&&state?.model?.reason!=='git-pending')store.update(l=>{delete l.targets[targetId].session!.error;delete l.targets[targetId].session!.retryAt;});
+        if(!preview&&target?.session?.enabled&&target.session.error&&(target.session.retryAt||target.session.error==='spawn EBADF')&&!target.pendingWrite&&target.session.acceptedBody&&target.session.analyzedCommits===sessionCommitIdentity(current,target)&&state?.model?.reason!=='git-pending')store.update(l=>{delete l.targets[targetId].session!.error;delete l.targets[targetId].session!.retryAt;});
         return;
       }catch(error){
         // Reconcile a newer public message or Git revision within this job,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {createServer} from 'node:http';
-import {mkdtempSync,writeFileSync,readFileSync,renameSync,unlinkSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,renameSync,unlinkSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import {createPaseoApi} from '@getpaseo/client';
@@ -15,6 +15,7 @@ const check=text=>{report.checks.push(text);console.log(JSON.stringify({check:te
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=async(fn,timeout=45000)=>{const until=Date.now()+timeout;while(Date.now()<until){const v=await fn();if(v)return v;await pause(200);}throw Error('background verification timed out');};
 const git=(path,...args)=>execFileSync('git',['-C',path,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+report.sourceCommit=git(plugin,'rev-parse','HEAD');
 let calls=0,ui,client,host,logs='',hostExit;
 const model=createServer(async(req,res)=>{
   res.setHeader('content-type','application/json');if(req.method==='GET'){res.end(JSON.stringify({data:[{id:'fixture'}]}));return;}
@@ -65,7 +66,30 @@ try{
   await query('workspace.detail',{workspaceId:'background-target'});const versions=()=>query('observer.versions',{workspaceIds:['background-target']});const before=await versions(),token=v=>JSON.stringify(v.tokens);
   const probe=join(path,'watcher-proof.txt');writeFileSync(probe,'probe');await wait(async()=>token(await versions())!==token(before),3000);const after=await versions();const atomic=probe+'.tmp';writeFileSync(atomic,'atomic');renameSync(atomic,probe);await wait(async()=>token(await versions())!==token(after),3000);unlinkSync(probe);
   const health=await query('observer.health');assert.deepEqual(health.observationScheduler.issues,[]);report.nativeWatcher=health.observationScheduler.nativeWatcher;
-  check('the installed isolated plugin observes real external file and atomic-save changes and reports its selected native watcher');report.modelCalls=calls;report.ok=true;
+  check('the installed isolated plugin observes real external file and atomic-save changes and reports its selected native watcher');
+  if(process.platform==='darwin'&&report.nativeWatcher?.fallback){
+    const large=await query('workspace.create',{name:'background-large',repositories:['one']}),largePath=join(large.treePath,'one'),directory=join(largePath,'large-source-tree');mkdirSync(directory);
+    for(let i=0;i<5000;i++)writeFileSync(join(directory,'file-'+i+'.txt'),'source');
+    await query('workspace.detail',{workspaceId:large.id});const largeVersions=()=>query('observer.versions',{workspaceIds:[large.id]});
+    await wait(async()=>{const v=await largeVersions();return v.repositories.some(r=>r.path===largePath&&r.issue==='watcher_resource_budget');},10000);
+    const largeHealth=await query('observer.health'),fact=await query('organizer.versions',{workspaceIds:[large.id],factsOnly:true});
+    assert.equal(fact.facts[large.id].ready,true);assert.ok(largeHealth.observationScheduler.nativeWatcher.entryBudget<=4096);assert.ok(largeHealth.observationScheduler.nativeWatcher.reservedEntries<=4096);
+    const initial=(await largeVersions()).tokens[largePath+'#source'];writeFileSync(join(directory,'file-0.txt'),'changed source');const started=Date.now();
+    await wait(async()=>(await largeVersions()).tokens[largePath+'#source']!==initial,35000);
+    report.largeTree={files:5000,gitFactsReady:true,reconcileMs:Date.now()-started,budget:largeHealth.observationScheduler.nativeWatcher.entryBudget};
+    check('a real 5000-file tree retains Git reads and existing automatic reconciliation without exhausting native watcher descriptors');
+    await query('workspace.detail',{workspaceId:'background-target'});
+    await wait(async()=>(await versions()).repositories.some(r=>r.path===path&&r.sourceReady&&!r.issue));
+    const growth=join(path,'growing-source-tree');mkdirSync(growth);for(let i=0;i<5000;i++)writeFileSync(join(growth,'file-'+i+'.txt'),'source');
+    await wait(async()=>(await versions()).repositories.some(r=>r.path===path&&r.issue==='watcher_resource_budget'),10000);
+    const afterGrowth=await query('observer.health'),growthFacts=await query('organizer.versions',{workspaceIds:['background-target'],factsOnly:true});
+    assert.equal(growthFacts.facts['background-target'].ready,true);assert.ok(afterGrowth.observationScheduler.nativeWatcher.reservedEntries<=4096);assert.equal(calls,offCalls);
+    const descriptors=execFileSync('/usr/sbin/lsof',['-nP','-p',String(afterGrowth.process.pid),'-Ff'],{encoding:'utf8',timeout:5000}).split('\n').filter(s=>/^f\d+$/.test(s)).length;
+    assert.ok(descriptors<1024);const helper=afterGrowth.observationScheduler.nativeWatcher.watcherProcess;if(helper.pid)assert.notEqual(helper.pid,afterGrowth.process.pid);
+    report.growingTree={files:5000,gitFactsReady:true,reservedEntries:afterGrowth.observationScheduler.nativeWatcher.reservedEntries,backendDescriptors:descriptors,watcherProcess:helper};
+    check('growing an admitted native tree past its budget retires that watcher and keeps actual Git reads available');
+  }
+  report.modelCalls=calls;report.ok=true;
 }catch(error){report.ok=false;report.error=error.stack||String(error);process.exitCode=1;}
 finally{
   await client?.close();await new Promise(r=>model.close(()=>r()));

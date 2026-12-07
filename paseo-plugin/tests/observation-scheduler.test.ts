@@ -152,7 +152,9 @@ test('fixed commit observations reuse content across worktree edits while dynami
 });
 
 test('different request deadlines share dynamic observation cache entries', async () => {
-  const f = fixture(), service = new Service(loadConfig(f.config));
+  // This case fixes the source identity while varying only caller budgets;
+  // actual native event delivery is exercised by the tests above.
+  const f = fixture(), scheduler=new ObservationScheduler({subscribe:async()=>({unsubscribe:async()=>{}})}), service = new Service(loadConfig(f.config),undefined,{scheduler});
   const original = Git.prototype.run; let commands = 0;
   Git.prototype.run = async function(...args) { commands++; return original.apply(this, args); };
   try {

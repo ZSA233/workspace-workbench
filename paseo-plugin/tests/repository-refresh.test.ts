@@ -28,6 +28,9 @@ async function finish(service: Service, input: any) {
 
 test('selected refresh shares HEAD/status, publishes independent regions and does not inspect other repositories', async () => {
   const f = fixture(), original = Git.prototype.run, calls: { path: string; args: string[] }[] = [];
+  // Measure the selected refresh independently of the project's existing
+  // activity warmer, which legitimately reads the other repository.
+  await f.service.observation.activity.close();
   Git.prototype.run = async function(...args) { calls.push({ path: this.path, args: args[0] }); return original.apply(this, args); };
   try {
     const id = (await f.service.handle('workspace.list', {})).workspaces[0].id;

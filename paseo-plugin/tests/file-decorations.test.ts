@@ -207,7 +207,18 @@ test('Gitlink content and pointer changes respect child checkout boundaries', as
     const candidates = await f.service.handle('linked.workspaces.list');
     await f.service.handle('linked.workspaces.save', { revision: candidates.revision, repositories: [f.repo] });
     const live = f.service.workspaces.list().find(row => row.kind === 'linked-live')!;
-    const query = async () => await f.service.handle('files.request', { action: 'decorations', workspaceId: live.id, paths: ['', 'server', 'server/mod.txt'], force: true }) as FileDecorations;
+    const query = async () => {
+      const deadline = Date.now() + 3000;
+      let result: FileDecorations;
+      do {
+        result = await f.service.handle('files.request', { action: 'decorations', workspaceId: live.id, paths: ['', 'server', 'server/mod.txt'], force: true }) as FileDecorations;
+        // A generation change during a forced read may retain the previous
+        // snapshot. Assert committed Git state only after a fresh observation.
+        if (result.freshness === 'fresh') return result;
+        await sleep(10);
+      } while (Date.now() < deadline);
+      assert.fail('Gitlink decorations did not become fresh: ' + JSON.stringify(result));
+    };
     await put(join(f.repo, 'server/mod.txt'), 'child working change');
     let rows = entries(await query()); assert.equal(rows.get('server/mod.txt')?.repository, 'server'); assert.equal(rows.get('')?.directory?.total, 1, 'dirty child content is not also an outer pointer modification');
     git(join(f.repo, 'server'), 'config', 'user.name', 'Fixture'); git(join(f.repo, 'server'), 'config', 'user.email', 'fixture@example.invalid'); git(join(f.repo, 'server'), 'commit', '-qam', 'child commit');

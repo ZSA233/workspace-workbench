@@ -1,1 +1,1 @@
-export { isPaseoConnectionError, retryPaseoRead } from '../shared/paseo-connection-errors.ts';
+export { isPaseoConnectionError, retryPaseoRead, paseoReadRetryDelay } from '../shared/paseo-connection-errors.ts';

@@ -5,7 +5,7 @@ import { openExternalUrl } from '@getpaseo/plugin/client';
 import { ScrollView } from '../../native-components';
 import { changeIssuePart, issueAttachmentSelectable, issuePartSelectable, issuePartSelected, removeIssue, selectIssue, type IssueBasket, type IssuePart } from '../../issue-selection';
 import type { TopicsClient } from '../../use-topics';
-import { retryPaseoRead } from '../../paseo-connection-errors';
+import { retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { archivePublicUrl } from '../../../shared/extensions';
 import { type IssueConnection, type IssueDetail, type IssuePage, type IssueSource, type IssueSummary } from '../../../shared/extensions/project-communications/issues';
 import { topicTime } from '../../../shared/extensions/project-communications/topics';
@@ -31,7 +31,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
   }, [trimmed]);
   const connected = client.enabled && client.active && Boolean(client.connection?.hasToken);
   const status = useQuery({ queryKey: ['archive-issues-status', client.scopeKey], queryFn: () => client.call<IssueConnection>({ action: 'issues.status' }),
-    enabled: connected, retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false, refetchInterval: connected ? 20000 : false });
+    enabled: connected, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false, refetchInterval: connected ? 20000 : false });
   const info = status.data, source = info?.state === 'ready' ? info.source : undefined;
   const projects = source?.projects.filter(item => item.authorization === 'authorized') || [];
   const currentProject = projects.find(item => item.id === project);
@@ -40,7 +40,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
     queryKey: ['archive-issues', client.scopeKey, source?.account, projects.map(item => item.id), project, search],
     queryFn: ({ pageParam }) => client.call<IssuePage>({ action: 'issues.list', query: search, projectId: project || undefined, cursor: pageParam }),
     initialPageParam: undefined as string | undefined, getNextPageParam: (page, pages) => page.next && !pages.slice(0, -1).some(item => item.next === page.next) ? page.next : undefined,
-    enabled: connected && Boolean(info) && ready && !tooLong, retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false,
+    enabled: connected && Boolean(info) && ready && !tooLong, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false,
     refetchInterval: connected && ready && !tooLong ? 20000 : false,
   });
   const items = [...new Map((list.data?.pages.flatMap(page => page.items) || []).map(issue => [issue.id, issue])).values()];

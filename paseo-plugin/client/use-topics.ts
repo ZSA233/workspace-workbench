@@ -3,17 +3,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { communicationsConnectionRpc, extensionsRpc, type ServiceConnection } from '../shared/extensions.ts';
 import { archiveTopicsRpc, archiveTopicsDeliveryRpc, type ArchiveDirectory, type TopicAction } from '../shared/extensions/project-communications/topics.ts';
-import { retryPaseoRead } from './paseo-connection-errors';
+import { retryPaseoRead, paseoReadRetryDelay } from './paseo-connection-errors';
+import { useTopicRecovery } from './use-topic-recovery';
 
-export function useTopics(projectConfig: string, foreground: boolean, visible: boolean) {
+export function useTopics(projectConfig: string, foreground: boolean, visible: boolean, hostId?: string) {
   const extensionRpc = useRpc(extensionsRpc), connectionRpc = useRpc(communicationsConnectionRpc);
   const rpc = useRpc(archiveTopicsRpc), deliveryRpc = useRpc(archiveTopicsDeliveryRpc), cache = useQueryClient();
   const [failure, setFailure] = useState<{ scope: string; message: string }>(), [changing, setChanging] = useState(false);
   const extension = useQuery({ queryKey: ['workbench-extensions', projectConfig, 'project-communications'],
     queryFn: () => extensionRpc({ projectConfig, extensionId: 'project-communications', action: 'status' }),
-    enabled: foreground, retry: retryPaseoRead, retryDelay: 300, refetchInterval: foreground && visible ? 20000 : false, refetchOnWindowFocus: false });
+    enabled: foreground, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchInterval: foreground && visible ? 20000 : false, refetchOnWindowFocus: false });
   const connection = useQuery({ queryKey: ['communications-connection', projectConfig], queryFn: () => connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'read' }),
-    enabled: foreground && visible, retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false });
+    enabled: foreground && visible, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false });
   const enabled = extension.data?.enabled === true, revision = connection.data?.revision || 0;
   const connectionReady = revision > 0 && Boolean(connection.data?.hasToken) && !connection.isError && !extension.isError;
   // Older cached projections cannot provide explicit quote/forward selections.
@@ -25,7 +26,8 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
     // These reads expose their own query state. A late response from an inactive
     // source must not overwrite the shared status of the currently visible one.
     const queryOwned = request.action.startsWith('issues.') || request.action.startsWith('requirements.')
-      || ['list', 'group.messages', 'group.context'].includes(request.action);
+      || ['list', 'read', 'directory', 'context', 'asset', 'targets', 'models', 'group.messages', 'group.context'].includes(request.action)
+      || request.action === 'preferences' && !request.value;
     try {
       const endpoint = ['targets', 'models', 'preview', 'send', 'receipt'].includes(request.action) ? deliveryRpc : rpc;
       const result = await endpoint({ projectConfig, extensionId: 'project-communications', connectionRevision: revision, request });
@@ -41,7 +43,8 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
   }, [projectConfig, revision, scopeKey, rpc, deliveryRpc, cache]);
   const directory = useQuery({ queryKey: ['archive-directory', scopeKey],
     queryFn: () => call<ArchiveDirectory>({ action: 'directory' }), enabled: foreground && visible && connectionReady,
-    retry: retryPaseoRead, retryDelay: 300, staleTime: 60000, refetchOnWindowFocus: false });
+    retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, staleTime: 60000, refetchOnWindowFocus: false });
+  useTopicRecovery(projectConfig, scopeKey, foreground && visible, hostId, extension.dataUpdatedAt);
   const setEnabled = async (value: boolean) => {
     setChanging(true);
     try { await extensionRpc({ projectConfig, extensionId: 'project-communications', action: value ? 'enable' : 'disable' }); await extension.refetch(); }

@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
-import { retryPaseoRead } from '../../paseo-connection-errors';
+import { isPaseoConnectionError, retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { basketContentEntries, materialCounts, materialLimitExceeded, basketSelections, changeAsset, changeMessage, compact, editSelectedMessage, selectTopic, type TopicBasket } from '../../topic-selection';
 import { removeIssue, type IssueBasket } from '../../issue-selection';
 import { groupKey, type ArchiveTopic, type ArchiveTopicDetail, type TopicMaterialPreview, type TopicPage, type TopicTarget, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
@@ -63,7 +63,7 @@ export function TopicsPanel(props: TopicsPanelProps) {
       </>}
     </View>
     <TopicStatus error={failure} state="" onDetails={() => { if (failure) setStatusOpen(true); }} />
-    {statusOpen ? <Dialog title="话题状态" onClose={() => setStatusOpen(false)} width={600} height={360}>
+    {statusOpen && !isPaseoConnectionError(failure) ? <Dialog title="话题状态" onClose={() => setStatusOpen(false)} width={600} height={360}>
       <ScrollView contentContainerStyle={{ padding: 18 }}><Label>{failure}</Label></ScrollView>
     </Dialog> : null}
   </View>;
@@ -104,12 +104,12 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     queryFn: ({ pageParam }) => client.call<TopicPage>({ action: 'list', query, group, limit: 30, ...pageParam }),
     getNextPageParam: page => page.hasMore ? page.next : undefined,
     enabled: source === 'chat' && client.enabled && client.active && Boolean(client.connection?.hasToken),
-    retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false, refetchInterval: source === 'chat' && client.active ? 20000 : false,
+    retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false, refetchInterval: source === 'chat' && client.active ? 20000 : false,
   });
   const targets = useQuery({
     queryKey: ['archive-targets', client.scopeKey],
     queryFn: () => client.call<TopicTarget[]>({ action: 'targets' }),
-    enabled: client.enabled && client.active, retry: false, staleTime: 10000, refetchOnWindowFocus: false,
+    enabled: client.enabled && client.active, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, staleTime: 10000, refetchOnWindowFocus: false,
   });
   const selectedTarget = preview&&(locked||preview.state==='accepted')
     ?targets.data?.find(item=>targetKey(item)===preview.targetId||item.agentId===preview.targetAgentId)
@@ -275,7 +275,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       onDestination={value => { setDeliveryChoice({...choice,scope:deliveryScope,destination:value});preferences.update({destination:value}); setPreview(undefined); }}
       onTarget={value => { setDeliveryChoice({...choice,scope:deliveryScope,targetId:targetKey(value)});preferences.update({targetId:targetKey(value)}); setPreview(undefined); }}
       onModel={value => { preferences.update({newSession:value}); setPreview(undefined); }} onConfirm={() => ignoreFailure(perform())} /> : null}
-    {statusOpen ? <Dialog id="topics-status-dialog" title={state || '连接状态'} onClose={() => setStatusOpen(false)} width={520} height={260}>
+    {statusOpen && (!isPaseoConnectionError(shownError) || state === '回执待确认') ? <Dialog id="topics-status-dialog" title={state || '操作详情'} onClose={() => setStatusOpen(false)} width={520} height={260}>
       <ScrollView contentContainerStyle={{ padding: 18, gap: 8 }}><Label>{shownError ? topicError(shownError) : state || '当前读取状态正常'}</Label>
         {shownError && topicError(shownError) !== shownError ? <Label muted>{shownError}</Label> : null}
         {preview ? <Label muted>{preview.id}</Label> : null}

@@ -13,7 +13,8 @@ export async function selectGlobalWorkbenchProject(page, projectName) {
 }
 
 export async function openGlobalWorkbench(page, projectName) {
-  await page.getByRole("button", { name: "Workspace Workbench", exact: true }).first().click();
+  // First-run consent and the cold plugin bundle load share this action budget.
+  await page.getByRole("button", { name: "Workspace Workbench", exact: true }).first().click({ timeout: 30000 });
   await selectGlobalWorkbenchProject(page, projectName);
 }
 

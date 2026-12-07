@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { TopicsClient } from '../../use-topics';
-import { retryPaseoRead } from '../../paseo-connection-errors';
+import { retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { ScrollView } from '../../native-components';
 import { removeRequirement, selectedRequirement } from '../../requirement-selection';
 import {
@@ -55,14 +55,14 @@ export function RequirementsPanel({
     queryKey: ['requirements-sources', client.scopeKey],
     queryFn: () => client.call<RequirementSources>({ action: 'requirements.sources' }),
     enabled: active,
-    retry: retryPaseoRead, retryDelay: 300,
+    retry: retryPaseoRead, retryDelay: paseoReadRetryDelay,
     refetchOnWindowFocus: false,
   });
   const pending = useQuery({
     queryKey: ['requirements-operations', client.scopeKey],
     queryFn: () => client.call<RequirementUpdate[]>({ action: 'requirements.operations' }),
     enabled: active,
-    retry: retryPaseoRead, retryDelay: 300,
+    retry: retryPaseoRead, retryDelay: paseoReadRetryDelay,
     refetchOnWindowFocus: false,
   });
   const source = sources.data?.selected;
@@ -74,7 +74,7 @@ export function RequirementsPanel({
     getNextPageParam: (page, pages) =>
       page.next && !pages.slice(0, -1).some((item) => item.next === page.next) ? page.next : undefined,
     enabled: active && Boolean(source),
-    retry: retryPaseoRead, retryDelay: 300,
+    retry: retryPaseoRead, retryDelay: paseoReadRetryDelay,
     refetchOnWindowFocus: false,
   });
   const items = [

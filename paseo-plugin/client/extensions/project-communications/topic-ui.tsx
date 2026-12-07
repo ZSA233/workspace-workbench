@@ -153,15 +153,19 @@ export function topicError(error: string) {
     topic_video_frame_limit:'视频画面较多，请分次发送',topic_video_busy:'正在处理其他视频，请稍后重试',
   };
   const known = Object.entries(messages).find(([key]) => error.includes(key));
-  return known?.[1] || (isPaseoConnectionError(error) ? '与 Paseo 的连接暂不可用，请稍后刷新话题' : error.includes('API Token') ? '请配置服务连接' : error.includes('不可达') ? 'AI 助手暂不可达' : error);
+  return known?.[1] || (isPaseoConnectionError(error) ? '连接暂不可用' : error.includes('API Token') ? '请配置服务连接' : error.includes('不可达') ? 'AI 助手暂不可达' : error);
 }
 export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: { error?: string; state?: string; onDetails: () => void; id?: string }) {
   const c = useColors();
-  return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={error ? topicError(error) : state || '已连接'} onPress={onDetails}
-    {...(Platform.OS === 'web' ? { title: error || state || '已连接' } : {})}
+  const passive = isPaseoConnectionError(error) && state !== '回执待确认';
+  const label = passive ? '连接暂不可用，正在后台恢复' : error ? topicError(error) : state || '';
+  const color = error && !passive ? c.statusWarning : c.foregroundMuted;
+  return <Pressable testID={id} accessibilityRole={passive ? 'text' : 'button'} accessibilityLabel={label || '已连接'}
+    disabled={passive} onPress={passive ? undefined : onDetails}
+    {...(Platform.OS === 'web' ? { title: passive ? label : error || state || '已连接' } : {})}
     style={{ height: 27, minHeight: 27, maxHeight: 27, flexShrink: 0, minWidth: 0, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: 1, borderTopColor: c.border }}>
-    <Icon name={error ? 'CircleAlert' : state === '已交接' ? 'CircleCheck' : 'Circle'} size={12} color={error ? c.statusWarning : c.foregroundMuted} />
-    <Text numberOfLines={1} style={{ flex: 1, color: error ? c.statusWarning : c.foregroundMuted, fontSize: 10 }}>{error ? topicError(error) : state || ''}</Text>
+    <Icon name={error && !passive ? 'CircleAlert' : state === '已交接' ? 'CircleCheck' : 'Circle'} size={12} color={color} />
+    <Text numberOfLines={1} style={{ flex: 1, color, fontSize: 10 }}>{label}</Text>
   </Pressable>;
 }
 type TopicAssetSource = { topicId: string; message: ArchiveMessage; contextOf?: string; issue?: undefined; requirement?: undefined }

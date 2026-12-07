@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, TextInput } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
+import { retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { materialCounts, materialLimitExceeded, type TopicBasket } from '../../topic-selection';
 import type { RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
 import type { IssueBasket } from '../../issue-selection';
@@ -35,7 +36,7 @@ export function TopicSendDialog({ client, basket, issues, requirements = {}, not
   const pending = preview?.state === 'sending' || preview?.state === 'uncertain', accepted = preview?.state === 'accepted';
   const locked = busy || pending || accepted || !preferencesReady;
   const models = useQuery({ queryKey: ['archive-topic-models', client.scopeKey], queryFn: () => client.call<TopicModel[]>({ action: 'models' }),
-    enabled: destination === 'new' && !locked, retry: false, staleTime: 60000, refetchOnWindowFocus: false });
+    enabled: destination === 'new' && !locked, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, staleTime: 60000, refetchOnWindowFocus: false });
   useEffect(() => {
     if (destination !== 'new' || newSession || !models.data?.length || locked) return;
     const preferred = models.data.filter(item => item.provider === target?.provider);

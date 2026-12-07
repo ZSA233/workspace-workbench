@@ -3,7 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
-import { retryPaseoRead } from '../../paseo-connection-errors';
+import { retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { changeAsset, changeMessage, type TopicBasket } from '../../topic-selection';
 import { groupKey, type ArchiveTopicDetail, type GroupChatPage, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
 import { Button, Choice, Dialog, Label, Search, ignoreFailure, useColors } from './ui';
@@ -20,7 +20,7 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,onError,b
     initialPageParam:undefined as string|undefined,
     queryFn:({pageParam})=>client.call<GroupChatPage>({action:'group.messages',group:current!,query,cursor:pageParam}),
     getNextPageParam:value=>value.hasMore?value.next:undefined,
-    enabled:client.active&&Boolean(current),retry:retryPaseoRead,retryDelay:300,refetchOnWindowFocus:false,staleTime:20000});
+    enabled:client.active&&Boolean(current),retry:retryPaseoRead,retryDelay:paseoReadRetryDelay,refetchOnWindowFocus:false,staleTime:20000});
   const failure=page.error?.message||'';
   useEffect(()=>{onError(failure);return()=>onError('');},[failure,onError]);
   const first=page.data?.pages[0],liveItems=[...new Map((page.data?.pages.flatMap(value=>value.items)||[]).map(message=>[message.id,message])).values()]

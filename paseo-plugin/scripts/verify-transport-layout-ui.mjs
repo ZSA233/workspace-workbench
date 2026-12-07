@@ -37,7 +37,7 @@ const ready = new Promise((yes, no) => {
   });
   void exited.then(code => { clearTimeout(timer); no(Error('isolated host exited ' + code)); });
 });
-const report = { kind: 'actual-isolated-paseo-transport-layout', browser: 'Playwright; Browser plugin not available', checks: [], measurements: [], pageErrors: [], screenshots: [], injectedReads: 0 };
+const report = { kind: 'actual-isolated-paseo-quiet-topic-recovery', browser: 'Playwright; Browser plugin not available', checks: [], measurements: [], pageErrors: [], screenshots: [], injectedReads: 0, transportCloses: 0, browserConnections: 0 };
 const check = text => { report.checks.push(text); console.log(JSON.stringify({ check: text })); };
 const faults = new Set(), once = new Set();
 let heldGroupRead;
@@ -84,6 +84,7 @@ try {
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
+    report.browserConnections++;
     const server = socket.connectToServer();
     const inject = forwardWithRpcFaults(socket, server);
     socket.onMessage(message => {
@@ -96,6 +97,11 @@ try {
         const response = { type: 'rpc_error', payload: { requestId: value.requestId, requestType: value.type, code: 'handler_error', error: 'Transport closed' } };
         inject(JSON.stringify(envelope.type === 'session' ? { ...envelope, message: response } : response));
       };
+      if (scoped && action === 'group.messages' && faults.delete('close-once')) {
+        report.transportCloses++;
+        socket.close({ code: 1012, reason: 'isolated transient transport close' });
+        return;
+      }
       if (scoped && action === 'group.messages' && faults.has('defer-group')) { heldGroupRead = fail; return; }
       if (scoped && (faults.has(action) || once.delete(action))) fail(); else server.send(message);
     });
@@ -106,6 +112,30 @@ try {
   await page.getByTestId('topic-message-layout-message-0').waitFor();
   await page.getByTestId('topic-message-layout-message-0').click();
   await page.getByTestId('topics-basket-items').waitFor();
+  await page.setViewportSize({ width: 390, height: 950 });
+  await expect(page.getByTestId('group-chat-refresh')).toBeEnabled();
+  const firstList = page.getByTestId('group-chat-messages'), firstRecord = page.getByTestId('topic-message-layout-message-0');
+  const initial = await measure(firstList, firstRecord);
+  await page.evaluate(() => {
+    window.quietTopicMonitor = { statuses: [], dialogs: 0 };
+    window.quietTopicObserver = new MutationObserver(() => {
+      const status = document.querySelector('[data-testid="topics-status"]')?.textContent || '';
+      if (status && window.quietTopicMonitor.statuses.at(-1) !== status) window.quietTopicMonitor.statuses.push(status);
+      if (document.querySelector('[data-testid="topics-status-dialog"]')) window.quietTopicMonitor.dialogs++;
+    });
+    window.quietTopicObserver.observe(document.querySelector('[data-testid="workbench-topics-panel"]'), { subtree: true, childList: true, characterData: true });
+  });
+  faults.add('group.messages');
+  const briefOutage = setTimeout(() => faults.delete('group.messages'), 2400);
+  await page.getByTestId('group-chat-refresh').click();
+  await expect.poll(() => report.injectedReads).toBeGreaterThan(0);
+  await expect(page.getByTestId('group-chat-refresh')).toBeEnabled();
+  clearTimeout(briefOutage); faults.delete('group.messages');
+  const brief = await page.evaluate(() => { window.quietTopicObserver.disconnect(); return window.quietTopicMonitor; });
+  assert.deepEqual(brief.statuses, [], 'a brief reconnect must not surface an error or ask for manual repair');
+  assert.equal(brief.dialogs, 0);
+  unchanged(initial, await measure(firstList, firstRecord));
+  check('a 2.4-second outage silently recovers without an error prompt, dialog or second click');
   const cases = [
     { source: 'group', list: 'group-chat-messages', refresh: 'group-chat-refresh', action: 'group.messages', anchor: 'topic-message-layout-message-0' },
     { source: 'tapd', list: 'tapd-issues-list', refresh: 'tapd-refresh', action: 'issues.status', anchor: 'tapd-issue-' + fixture.state.issues[0].id },
@@ -125,28 +155,24 @@ try {
       faults.add(testCase.action);
       await page.getByTestId(testCase.refresh).click();
       const status = page.getByTestId('topics-status');
-      await status.getByText(/Transport closed|与 Paseo/).waitFor();
+      await status.getByText(/连接暂不可用/).waitFor();
       await expect(page.getByTestId(testCase.refresh)).toBeEnabled();
-      assert.equal(report.injectedReads - initialFailures, 2, 'persistent transport failure gets exactly one read retry');
+      assert.equal(report.injectedReads - initialFailures, 5, 'a persistent outage gets four bounded read retries');
       const after = await measure(list, anchor);
       report.measurements.push({ width, source: testCase.source, before, after });
       const shot = join(output, testCase.source + '-' + width + '-interrupted.png');
       await page.screenshot({ path: shot }); report.screenshots.push(shot);
       unchanged(before, after);
       assert.equal((await list.innerText()).includes('Transport closed'), false, 'transport error appeared in list content');
-      await expect(status.getByText('与 Paseo 的连接暂不可用，请稍后刷新话题', { exact: true })).toBeVisible();
+      await expect(status.getByText('连接暂不可用，正在后台恢复', { exact: true })).toBeVisible();
+      await expect(status).toHaveAttribute('aria-disabled', 'true');
+      await status.evaluate(node => node.click());
+      await expect(page.getByTestId('topics-status-dialog')).toHaveCount(0);
       faults.delete(testCase.action);
-      await status.click();
-      const details = page.getByTestId('topics-status-dialog');
-      if (testCase.source === 'group') {
-        const path = join(output, 'details-' + width + '.png');
-        await page.screenshot({ path }); report.screenshots.push(path);
-      }
-      await details.getByRole('button', { name: '重试读取', exact: true }).click();
-      await details.getByText('当前读取状态正常', { exact: true }).waitFor();
-      await details.getByRole('button', { name: '关闭', exact: true }).click();
+      await page.getByTestId(testCase.refresh).click();
+      await status.getByText(/连接暂不可用/).waitFor({ state: 'hidden' });
       unchanged(before, await measure(list, anchor));
-      check(width + 'px ' + testCase.source + ': fixed status, stable list/scroll/basket and explicit recovery');
+      check(width + 'px ' + testCase.source + ': passive fixed status, no dialog, stable list/scroll/basket and optional refresh');
     }
   }
   // A brief close recovers through the read query itself, without a second click.
@@ -158,9 +184,28 @@ try {
   await page.getByTestId('group-chat-refresh').click();
   await expect.poll(() => report.injectedReads).toBe(failures + 1);
   await expect(page.getByTestId('group-chat-refresh')).toBeEnabled();
-  await expect(page.getByTestId('topics-status').getByText(/Transport closed|与 Paseo/)).toHaveCount(0);
+  await expect(page.getByTestId('topics-status').getByText(/Transport closed|连接暂不可用/)).toHaveCount(0);
   unchanged(beforeRetry, await measure(messages, original));
   check('a brief transport close recovers with one read retry and no layout change');
+  const beforeClose = await measure(messages, original), connections = report.browserConnections;
+  faults.add('close-once');
+  await page.getByTestId('group-chat-refresh').click();
+  await expect.poll(() => report.browserConnections, { timeout: 20000 }).toBeGreaterThan(connections);
+  await expect(page.getByTestId('group-chat-refresh')).toBeEnabled();
+  await expect(page.getByTestId('topics-status').getByText(/Transport closed|连接暂不可用/)).toHaveCount(0);
+  await expect(page.getByTestId('topics-status-dialog')).toHaveCount(0);
+  unchanged(beforeClose, await measure(messages, original));
+  check('an actual browser WebSocket close reconnects and restores reads without user intervention');
+  const beforeLong = await measure(messages, original);
+  faults.add('group.messages');
+  await page.getByTestId('group-chat-refresh').click();
+  await page.getByTestId('topics-status').getByText('连接暂不可用，正在后台恢复', { exact: true }).waitFor();
+  await expect(page.getByTestId('group-chat-refresh')).toBeEnabled();
+  faults.delete('group.messages');
+  await page.getByTestId('topics-status').getByText(/连接暂不可用/).waitFor({ state: 'hidden', timeout: 30000 });
+  await expect(page.getByTestId('topics-status-dialog')).toHaveCount(0);
+  unchanged(beforeLong, await measure(messages, original));
+  check('a longer outage clears itself through existing host status refresh without a click or new polling');
   faults.add('defer-group');
   await page.getByTestId('group-chat-refresh').click();
   await expect.poll(() => Boolean(heldGroupRead)).toBe(true);
@@ -169,7 +214,7 @@ try {
   faults.delete('defer-group'); heldGroupRead(); heldGroupRead = undefined;
   await page.getByTestId('tapd-refresh').click();
   await expect(page.getByTestId('tapd-refresh')).toBeEnabled();
-  await expect(page.getByTestId('topics-status').getByText(/Transport closed|与 Paseo/)).toHaveCount(0);
+  await expect(page.getByTestId('topics-status').getByText(/Transport closed|连接暂不可用/)).toHaveCount(0);
   check('a late group-read error cannot replace the current source status');
   const cfg = await rpc('workspace.workbench.communications-connection', { action: 'read' });
   assert.equal(cfg.revision, 2); assert.deepEqual(cfg.connection.watchedGroups, watchedGroups);

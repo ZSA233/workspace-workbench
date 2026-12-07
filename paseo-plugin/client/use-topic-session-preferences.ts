@@ -2,13 +2,13 @@ import {useCallback,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import type {TopicsClient} from './use-topics';
 import type {TopicSessionPreferences} from '../shared/extensions/project-communications/topics';
-import {retryPaseoRead} from './paseo-connection-errors';
+import {retryPaseoRead,paseoReadRetryDelay} from './paseo-connection-errors';
 
 /** The host owns persistence, so choices survive reloads and follow this project across clients. */
 export function useTopicSessionPreferences(client:TopicsClient){
   const cache=useQueryClient(),scope=client.scopeKey,key=['archive-topic-session-preferences',scope];
   const saved=useQuery({queryKey:key,queryFn:()=>client.call<TopicSessionPreferences>({action:'preferences'}),
-    enabled:client.active,retry:retryPaseoRead,retryDelay:300,staleTime:Infinity,refetchOnWindowFocus:false});
+    enabled:client.active,retry:retryPaseoRead,retryDelay:paseoReadRetryDelay,staleTime:Infinity,refetchOnWindowFocus:false});
   const [draft,setDraft]=useState<{scope:string;value:TopicSessionPreferences}>();
   const [failure,setFailure]=useState<{scope:string;message:string}>(),queue=useRef(Promise.resolve());
   const value=draft?.scope===scope?draft.value:saved.data||{destination:'existing' as const};

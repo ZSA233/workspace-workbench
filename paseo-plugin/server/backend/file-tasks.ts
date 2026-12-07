@@ -166,7 +166,7 @@ export class FileTasks {
       const oldPhase = task.private.publish;
       if (oldPhase) {
         const current = await fileStat(target);
-        if (oldPhase.published || current && `${current.dev}:${current.ino}` === oldPhase.inode) { task.state = 'complete'; this.save(task); await this.cleanupPublished(task); await rm(this.part(id), { force: false }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; }); if (task.private.stage && !await fileStat(task.private.stage)) delete task.private.stage; this.recordChange(task, task.workspaceId, task.instance, task.path ? task.path + '/' + task.name : task.name); return this.save(task); }
+        if (oldPhase.published || current && `${current.dev}:${current.ino}` === oldPhase.inode) { this.recordChange(task, task.workspaceId, task.instance, task.path ? task.path + '/' + task.name : task.name); task.state = 'complete'; this.save(task); await this.cleanupPublished(task); await rm(this.part(id), { force: false }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; }); if (task.private.stage && !await fileStat(task.private.stage)) delete task.private.stage; return this.save(task); }
       }
       await this.stageIgnore.prepare(this.roots, context, target, task, () => { this.save(task); this.check(task); });
       const stage = join(dirname(target), `.workbench-transfer-${hash(task.id).slice(0, 24)}-upload`);
@@ -181,8 +181,9 @@ export class FileTasks {
       }
       this.check(task); await this.roots.path(context, task.path ? task.path + '/' + task.name : task.name, { mutate: true });
       await this.publish(task, stage, target, task.private.expected);
+      this.recordChange(task, task.workspaceId, task.instance, task.path ? task.path + '/' + task.name : task.name);
       task.state = 'complete'; this.save(task); await this.cleanupPublished(task); await rm(this.part(id), { force: false }).catch(() => {});
-      if (task.private.stage && !await fileStat(task.private.stage)) delete task.private.stage; this.recordChange(task, task.workspaceId, task.instance, task.path ? task.path + '/' + task.name : task.name); return this.save(task);
+      if (task.private.stage && !await fileStat(task.private.stage)) delete task.private.stage; return this.save(task);
   }
   private async hashFile(file: Awaited<ReturnType<typeof open>>, task: StoredTask) {
     const h = createHash('sha256'), buffer = Buffer.alloc(FILE_CHUNK_BYTES); let offset = 0;

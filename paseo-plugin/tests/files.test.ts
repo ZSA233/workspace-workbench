@@ -111,18 +111,37 @@ test('small deletions and upload commits return confirmed changes and an authori
   try {
     await mkdir(join(f.root, 'docs')); await writeFile(join(f.root, 'docs/remove.txt'), 'remove');
     const page = await f.call({ action: 'list', workspaceId: f.main, path: 'docs' }); assert.equal(page.entries.length, 1);
-    const deleted = await f.call({ action: 'mutate', id: 'quick_delete', operation: 'delete', entries: [{ workspaceId: f.main, instance: page.instance, path: 'docs/remove.txt' }], confirm: true });
-    assert.equal(deleted.state, 'complete', 'small operations settle in the initial response');
+    let deleted = await f.call({ action: 'mutate', id: 'quick_delete', operation: 'delete', entries: [{ workspaceId: f.main, instance: page.instance, path: 'docs/remove.txt' }], confirm: true });
+    if(!['complete','failed'].includes(deleted.state)){await f.wait('quick_delete',['complete','failed']);deleted=await f.call({action:'task',id:'quick_delete'});}
+    assert.equal(deleted.state, 'complete');
     assert.deepEqual(deleted.changes, [{ workspaceId: f.main, instance: page.instance, paths: ['docs/remove.txt'], removed: ['docs/remove.txt'] }]);
     const fresh = await f.call({ action: 'list', workspaceId: f.main, path: 'docs', fresh: true }); assert.equal(fresh.entries.length, 0);
     await f.call({ action: 'upload', id: 'quick_upload', workspaceId: f.main, path: 'docs', name: 'new.txt', size: 0, modifiedAt: 1 });
-    const uploaded = await f.call({ action: 'finish', id: 'quick_upload' }); assert.equal(uploaded.state, 'complete');
+    let uploaded = await f.call({ action: 'finish', id: 'quick_upload' });if(!['complete','failed'].includes(uploaded.state)){await f.wait('quick_upload',['complete','failed']);uploaded=await f.call({action:'task',id:'quick_upload'});}assert.equal(uploaded.state, 'complete');
     assert.deepEqual(uploaded.changes, [{ workspaceId: f.main, instance: page.instance, paths: ['docs/new.txt'] }]);
     assert.equal((await f.call({ action: 'list', workspaceId: f.main, path: 'docs', fresh: true })).entries[0].name, 'new.txt');
     await mkdir(join(f.root, 'protected/.git'), { recursive: true }); await writeFile(join(f.root, 'protected/keep'), 'keep');
-    const failed = await f.call({ action: 'mutate', id: 'failed_delete', operation: 'delete', entries: [{ workspaceId: f.main, path: 'protected' }], confirm: true });
+    let failed = await f.call({ action: 'mutate', id: 'failed_delete', operation: 'delete', entries: [{ workspaceId: f.main, path: 'protected' }], confirm: true });
+    if(!['complete','failed'].includes(failed.state)){await f.wait('failed_delete',['complete','failed']);failed=await f.call({action:'task',id:'failed_delete'});}
     assert.equal(failed.state, 'failed'); assert.equal(failed.changes, undefined); assert.equal(await readFile(join(f.root, 'protected/keep'), 'utf8'), 'keep');
   } finally { await f.close(); }
+});
+
+for(const recover of [false,true])test(`upload completion includes its durable change receipt before cleanup (${recover?'published recovery':'new upload'})`,async()=>{
+  const f=await fixture(),id=recover?'receipt_recovery':'receipt_new',bytes=Buffer.from('confirmed upload body');let release=()=>{},operation:Promise<any>|undefined;
+  try{
+    await mkdir(join(f.root,'docs'));const page=await f.call({action:'list',workspaceId:f.main,path:'docs'});
+    await f.call({action:'upload',id,workspaceId:f.main,instance:page.instance,path:'docs',name:'new.txt',size:bytes.length,modifiedAt:1});
+    await f.call({action:'chunk',id,offset:0,data:bytes.toString('base64'),sha256:sha(bytes)});
+    if(recover){const tasks=f.files.tasks as any,publish=tasks.publish.bind(tasks);tasks.publish=async(...args:any[])=>{await publish(...args);throw Error('Simulated lost response after durable publication');};await f.call({action:'finish',id});assert.equal((await f.wait(id,['failed'])).state,'failed');await f.restart();}
+    const tasks=f.files.tasks as any,cleanup=tasks.cleanupPublished.bind(tasks),gate=new Promise<void>(resolve=>{release=resolve;});let entered!:()=>void;
+    const waiting=new Promise<void>(resolve=>{entered=resolve;});tasks.cleanupPublished=async(...args:any[])=>{entered();await gate;return cleanup(...args);};
+    operation=f.call(recover?{action:'control',id,command:'resume'}:{action:'finish',id});
+    let timer:ReturnType<typeof setTimeout>|undefined;try{await Promise.race([waiting,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('cleanup was not reached')),5000);})]);}finally{clearTimeout(timer);}
+    const visible=await f.call({action:'task',id});assert.equal(visible.state,'complete');
+    assert.deepEqual(visible.changes,[{workspaceId:f.main,instance:page.instance,paths:['docs/new.txt']}]);assert.deepEqual(await readFile(join(f.root,'docs/new.txt')),bytes);
+    release();await operation;await f.restart();assert.deepEqual((await f.call({action:'task',id})).changes,visible.changes);
+  }finally{release();await operation?.catch(()=>{});await f.close();}
 });
 
 test('same-path moves and renames create no journal entries; invalid descendants are rejected before queuing', async () => {

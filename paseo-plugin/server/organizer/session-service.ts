@@ -11,7 +11,7 @@ import {callSessionModel,sessionModelPrompt,type SessionMessages} from './sessio
 import {organizerHash,type OrganizerSettings,type OrganizerStore,type OrganizerLedger} from './storage.ts';
 import {SessionProduction} from './session-production.ts';
 import {eligibleAssociationWorkspaces,sessionAssociations,syncSessionAssociations} from './session-associations.ts';
-import {materialStamp,reuseMaterial} from './material-cache.ts';
+import {materialStamp,reuseMaterial,productionRefreshDue} from './material-cache.ts';
 import {samePublicConversation} from './conversation-head.ts';
 import type {ModelContext} from './model-gateway.ts';
 
@@ -33,6 +33,8 @@ export class SessionOrganizer {
   private active=new Map<string,Active>();private tails=new Map<string,Promise<void>>();private timers=new Map<string,ReturnType<typeof setTimeout>>();private closed=false;
   private writing=new Map<string,Promise<void>>();
   private sourceWatches=new Map<string,{timer:ReturnType<typeof setTimeout>;seen:Map<string,string>;flight?:Promise<void>}>();
+  private sourceChecks=new Map<string,Promise<void>>();
+  private sourceDeadlines=new Map<string,number>();
   private production=new SessionProduction();
   private deps:Dependencies;
   constructor(deps:Dependencies){this.deps=deps;}
@@ -44,18 +46,30 @@ export class SessionOrganizer {
     const tick=()=>{if(this.closed)return;watch.flight=this.checkSources(route,watch.seen).catch(()=>{}).finally(()=>{watch.flight=undefined;if(!this.closed){watch.timer=setTimeout(tick,5000);watch.timer.unref();}});};
     watch.timer=setTimeout(tick,5000);watch.timer.unref();this.sourceWatches.set(route.configPath,watch);
   }
-  async checkSources(route:ProjectRoute,seen=this.sourceWatches.get(route.configPath)?.seen||new Map<string,string>()){
+  checkSources(route:ProjectRoute,seen=this.sourceWatches.get(route.configPath)?.seen||new Map<string,string>()){
+    const active=this.sourceChecks.get(route.configPath);if(active)return active;
+    const flight=this.readSources(route,seen).finally(()=>{if(this.sourceChecks.get(route.configPath)===flight)this.sourceChecks.delete(route.configPath);});
+    this.sourceChecks.set(route.configPath,flight);return flight;
+  }
+  private async readSources(route:ProjectRoute,seen:Map<string,string>){
     if(this.closed)return;
     const ledger=this.deps.store(route).read(),targets=Object.values(ledger.targets).filter(t=>t.session?.enabled&&t.workspaceKeys.length);
     const ids=[...new Set(targets.flatMap(t=>scopeRows(ledger,t).map(w=>w.material.workspaceId)))];
     if(!ids.length){seen.clear();return;}
     const policy=this.deps.settings.response(route).effective,versions=await this.versions(route,ids,policy,true);if(this.closed)return;
     for(const target of targets){
+      if(target.pendingWrite)continue;
       const rows=scopeRows(ledger,target);if(rows.some(w=>!w))continue;
       const stamps=rows.map(w=>versions.get(w.material.workspaceId));if(stamps.some(s=>!s))continue;
       const stamp=organizerHash(stamps),prior=seen.get(target.id);seen.set(target.id,stamp);const active=[...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id),behind=!!target.session?.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(ledger,target)&&!target.session.error&&!active&&!this.timers.has(route.configPath+':'+target.id);
       const pending=target.session?.autoStart&&!target.session.error&&![...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id);
-      if(!behind&&(stamp===prior||!pending&&stamps.every((s,i)=>s===rows[i].materialCache?.stamp)))continue;
+      const retryAt=Date.parse(target.session?.retryAt||''),retryDue=!!target.session?.error&&Number.isFinite(retryAt)&&retryAt<=Date.now();
+      const referencesDue=target.session?.error!=='organizer_host_workspace_unavailable'&&rows.some(w=>productionRefreshDue(w,policy));
+      if(active)continue;
+      const timerKey=route.configPath+':'+target.id;
+      if(this.timers.has(timerKey)&&stamp===prior&&(!referencesDue&&!retryDue||(this.sourceDeadlines.get(timerKey)||0)-Date.now()<=Math.max(100,policy.debounceSeconds*1000)))continue;
+      if(target.session?.error&&Number.isFinite(retryAt)&&retryAt>Date.now()&&!target.session.acceptedBody)continue;
+      if(!behind&&!retryDue&&!referencesDue&&(stamp===prior||!pending&&stamps.every((s,i)=>s===rows[i].materialCache?.stamp)))continue;
       const commitsChanged=rows.some(w=>versions.facts?.[w.material.workspaceId]?.ready&&organizerHash(w.material.repositories.map(r=>[r.repositoryId,r.baseSha,r.head]))!==versions.facts[w.material.workspaceId].commitKey);
       this.schedule(route,target.id,commitsChanged?policy.debounceSeconds*1000:0);
     }
@@ -78,11 +92,11 @@ export class SessionOrganizer {
         if(target.pendingWrite)throw Error('organizer_title_write_uncertain');
         if(!this.deps.settings.response(route).effective.profileId)throw Error('organizer_model_required');
         if(target.session?.enabled)return target;
-        clearTimeout(this.timers.get(timerKey));this.timers.delete(timerKey);
+        clearTimeout(this.timers.get(timerKey));this.timers.delete(timerKey);this.sourceDeadlines.delete(timerKey);
         store.update(l=>{const t=l.targets[request.targetId];t.session={...t.session,version:1,enabled:true,controlRevision:(t.session?.controlRevision||0)+1,configurationFingerprint:this.config(route),autoStart:{expectedTitle:t.currentTitle,requestedAt:at()},paused:undefined,error:undefined};});
         this.startAutomatic(route,request.targetId);return store.read().targets[request.targetId];
       }
-      clearTimeout(this.timers.get(timerKey));this.timers.delete(timerKey);
+      clearTimeout(this.timers.get(timerKey));this.timers.delete(timerKey);this.sourceDeadlines.delete(timerKey);
       for(const run of this.active.values())if(run.project===route.configPath&&run.targetId===request.targetId)run.abort.abort();
       this.deps.store(route).update(l=>{const t=l.targets[request.targetId];if(!t)throw Error('organizer_target_missing');t.session={...t.session,version:1,enabled:false,autoStart:undefined,error:undefined,retryAt:undefined,controlRevision:(t.session?.controlRevision||0)+1};});return this.deps.store(route).read().targets[request.targetId];
     }
@@ -96,7 +110,12 @@ export class SessionOrganizer {
     const job:OrganizerJob={id:randomUUID(),kind:'session',hostWorkspaceId:targetId,intent:{preview},input:{workspaces:[],history:{pages:0,fragments:0,complete:false}},state:'queued',stage:'queued',workspaceIds:[],completed:0,total:0,createdAt:at(),updatedAt:at(),model:{state:'not-requested',calls:0,completed:0},result:{analyzed:0,cached:0,skipped:0,failed:0,titleWrites:0,conversations:0}};
     const store=this.deps.store(route),abort=new AbortController();store.update(l=>l.jobs.push(job));
     const promise=(preview?Promise.resolve():this.tails.get(route.configPath)||Promise.resolve()).catch(()=>{}).then(async()=>{
-      for(let attempt=0;;attempt++)try{await this.perform(route,job.id,targetId,preview,force,abort.signal,attempt>0,history);return;}catch(error){
+      for(let attempt=0;;attempt++)try{
+        await this.perform(route,job.id,targetId,preview,force,abort.signal,attempt>0,history);
+        const current=store.read(),target=current.targets[targetId],state=current.jobs.find(j=>j.id===job.id);
+        if(!preview&&target?.session?.enabled&&target.session.error&&target.session.retryAt&&!target.pendingWrite&&target.session.acceptedBody&&target.session.analyzedCommits===sessionCommitIdentity(current,target)&&state?.model?.reason!=='git-pending')store.update(l=>{delete l.targets[targetId].session!.error;delete l.targets[targetId].session!.retryAt;});
+        return;
+      }catch(error){
         // Reconcile a newer public message or Git revision within this job,
         // reusing unchanged Workspaces. Unknown writes never enter this path.
         if(preview||attempt>=2||!retryable(error)||abort.signal.aborted||this.closed||!store.read().targets[targetId]?.session?.enabled)throw error;
@@ -106,7 +125,7 @@ export class SessionOrganizer {
         store.update(l=>{const j=l.jobs.find(j=>j.id===job.id)!;j.completed=0;j.input={workspaces:[],history:{pages:0,fragments:0,complete:false}};delete l.targets[targetId].session!.error;});
       }
     }).catch(error=>{
-      const retryAt=(error as {retryAt?:number})?.retryAt;store.update(l=>{const j=l.jobs.find(j=>j.id===job.id)!;j.state=abort.signal.aborted?'cancelled':'failed';j.error=errorText(error);if(j.result&&!abort.signal.aborted)j.result.failed++;j.updatedAt=at();const t=l.targets[targetId];if(t?.session&&!abort.signal.aborted){t.session.error=errorText(error);t.session.retryAt=retryAt?new Date(retryAt).toISOString():undefined;}});if(retryAt&&!preview&&!abort.signal.aborted)this.schedule(route,targetId,Math.max(100,retryAt-Date.now()));
+      const retryAt=(error as {retryAt?:number})?.retryAt??(!preview&&retryable(error)?Date.now()+30_000:undefined);store.update(l=>{const j=l.jobs.find(j=>j.id===job.id)!;j.state=abort.signal.aborted?'cancelled':'failed';j.error=errorText(error);if(j.result&&!abort.signal.aborted)j.result.failed++;j.updatedAt=at();const t=l.targets[targetId];if(t?.session&&!abort.signal.aborted){t.session.error=errorText(error);t.session.retryAt=retryAt?new Date(retryAt).toISOString():undefined;}});if(retryAt&&!preview&&!abort.signal.aborted)this.schedule(route,targetId,Math.max(100,retryAt-Date.now()));
     }).finally(()=>this.active.delete(job.id));
     this.active.set(job.id,{project:route.configPath,targetId,abort,promise,preview,force,history,configuration:this.deps.settings.fingerprint(route)});if(!preview)this.tails.set(route.configPath,promise);return job;
   }
@@ -133,7 +152,7 @@ export class SessionOrganizer {
     const selected=new Set(request.workspaceKeys);
     if(selected.size!==request.workspaceKeys.length||request.workspaceKeys.some(key=>!context.rows.some(row=>row.instanceKey===key)))throw Error('organizer_association_workspace_unavailable');
     if(selected.size===target.workspaceKeys.length&&target.workspaceKeys.every(key=>selected.has(key)))return view;
-    const timerKey=route.configPath+':'+request.targetId,timer=this.timers.get(timerKey);if(timer)clearTimeout(timer);this.timers.delete(timerKey);
+    const timerKey=route.configPath+':'+request.targetId,timer=this.timers.get(timerKey);if(timer)clearTimeout(timer);this.timers.delete(timerKey);this.sourceDeadlines.delete(timerKey);
     for(const active of this.active.values())if(active.project===route.configPath&&active.targetId===request.targetId)active.abort.abort();
     store.update(l=>{
       const t=l.targets[request.targetId],links=t.workspaceLinks!;
@@ -242,10 +261,10 @@ export class SessionOrganizer {
       const reused=!force&&!(preview&&prior.repositories.some(r=>r.dirty)&&prior.fingerprint===previous.committedMaterial?.fingerprint)&&(preview?reuseMaterial(previous,versions.get(row.id),policy):sameFacts||!versions.facts&&reuseMaterial(previous,versions.get(row.id),policy)),initial=reused?structuredClone(prior):await load();
       if(!reused)progress.update(j=>{j.diagnostic!.cacheMisses![row.id]=force?'explicit-retry':!fact?.ready?'facts-unavailable':prior.repositories.some(r=>!fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head))?'commit-changed':'production-or-first-read';});
       progress.update(j=>{j.input!.workspaces.push({id:row.id,name:row.displayName||row.id,repositories:initial.repositories.length,commits:initial.evidence.filter(e=>e.kind==='commit').length,notes:initial.evidence.filter(e=>e.kind==='note').length,diffs:initial.evidence.filter(e=>e.kind==='diff').length,materialCached:reused,cached:!!previous.manual||previous.digest?.fingerprint===initial.fingerprint});});
-      const referenceDue=Date.now()-Date.parse(proof?.at||'')>=policy.fetchIntervalSeconds*1000;const material=reused&&!referenceDue&&!initial.repositories.some(r=>r.referenceUnavailable||r.refreshError)?initial:await this.production.refresh(route.configPath,initial,policy,id,(method,params)=>this.deps.read(route,method,params),load,signal,(repository,ref,fetching)=>progress.stage(fetching?'fetching':'production',{workspaceId:row.id,name,repository,ref}));
+      const referenceDue=productionRefreshDue(previous,policy),checkingProduction=!reused||referenceDue||initial.repositories.some(r=>r.referenceUnavailable||r.refreshError);const material=!checkingProduction?initial:await this.production.refresh(route.configPath,initial,policy,id,(method,params)=>this.deps.read(route,method,params),load,signal,(repository,ref,fetching)=>progress.stage(fetching?'fetching':'production',{workspaceId:row.id,name,repository,ref}));
       material.latestCommitAt=row.latestCommitAt||null;
       if(!preview&&fact?.ready)for(const repo of material.repositories){const f=fact.repositories.find((r:any)=>r.repositoryId===repo.repositoryId);if(f)repo.dirty=f.dirty;}
-      assertCurrent();store.update(l=>{const w=l.workspaces[row.instanceKey];w.material=material;w.materialCache=reused&&versions.get(row.id)?{stamp:versions.get(row.id)!,fingerprint:material.fingerprint,at:at()}:proof;if(!preview){w.committedMaterial=structuredClone(material);if(!previous.material.committedFingerprint&&material.committedFingerprint&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))){w.autoObservedCommits=material.committedFingerprint;if(w.digest?.fingerprint===previous.material.fingerprint&&!previous.material.repositories.some(r=>r.dirty))w.committedDigest={...w.digest,fingerprint:material.fingerprint};}if(!w.autoObservedCommits&&target.session?.acceptedBody&&!target.session.autoStart&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id)))w.autoObservedCommits=material.committedFingerprint||material.fingerprint;w.factsKey=fact?.commitKey;if(w.committedDigest?.fingerprint===material.fingerprint)w.digest=w.committedDigest;}});progress.update(j=>{j.completed++;j.diagnostic!.materialsMs=(j.diagnostic!.materialsMs||0)+Date.now()-materialStarted;});
+      assertCurrent();store.update(l=>{const w=l.workspaces[row.instanceKey];w.material=material;if(checkingProduction)w.productionCheckedAt=new Date(this.production.checkedAt(route.configPath,material)).toISOString();w.materialCache=reused&&versions.get(row.id)?{stamp:versions.get(row.id)!,fingerprint:material.fingerprint,at:at()}:proof;if(!preview){w.committedMaterial=structuredClone(material);if(!previous.material.committedFingerprint&&material.committedFingerprint&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))){w.autoObservedCommits=material.committedFingerprint;if(w.digest?.fingerprint===previous.material.fingerprint&&!previous.material.repositories.some(r=>r.dirty))w.committedDigest={...w.digest,fingerprint:material.fingerprint};}if(!w.autoObservedCommits&&target.session?.acceptedBody&&!target.session.autoStart&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id)))w.autoObservedCommits=material.committedFingerprint||material.fingerprint;w.factsKey=fact?.commitKey;if(w.committedDigest?.fingerprint===material.fingerprint)w.digest=w.committedDigest;}});progress.update(j=>{j.completed++;j.diagnostic!.materialsMs=(j.diagnostic!.materialsMs||0)+Date.now()-materialStarted;});
     };
     for(const [index,row]of ordered.entries()){
       if(!isIntegrationCarrier(readWorkspaceUsage(row.usage))&&!preview&&target.session?.autoStart&&!target.session.preview&&policy.namingMode==='latest'&&index>=1&&this.rows(store,targetId).some(w=>w.material.evidence.some(e=>e.kind==='commit'))&&!store.read().workspaces[row.instanceKey].material.fingerprint&&versions.facts?.[row.id]?.ready){
@@ -337,7 +356,8 @@ export class SessionOrganizer {
   }
   private schedule(route:ProjectRoute,targetId:string,delayMs=this.deps.settings.response(route).effective.debounceSeconds*1000){
     if(this.closed)return;const key=route.configPath+':'+targetId,old=this.timers.get(key);if(old)clearTimeout(old);
-    const timer=setTimeout(()=>{this.timers.delete(key);if(this.closed||!this.deps.store(route).read().targets[targetId]?.session?.enabled)return;
+    this.sourceDeadlines.set(key,Date.now()+delayMs);
+    const timer=setTimeout(()=>{this.timers.delete(key);this.sourceDeadlines.delete(key);if(this.closed||!this.deps.store(route).read().targets[targetId]?.session?.enabled)return;
       const active=[...this.active.values()].find(r=>r.project===route.configPath&&r.targetId===targetId);
       if(active){void active.promise.finally(()=>{if(!this.closed)this.schedule(route,targetId);});return;}
       try{this.startAutomatic(route,targetId);}catch{this.sourceWatches.get(route.configPath)?.seen.delete(targetId);}
@@ -346,5 +366,5 @@ export class SessionOrganizer {
   changed(route:ProjectRoute,_agentId?:string){if(!this.closed)void this.checkSources(route).catch(()=>{});}
   abort(project?:string){for(const active of this.active.values())if(!project||active.project===project)active.abort.abort();}
   reconfigure(){for(const active of this.active.values()){const route={configPath:active.project} as ProjectRoute;if(this.deps.settings.fingerprint(route)!==active.configuration)active.abort.abort();}}
-  async close(){this.closed=true;for(const watch of this.sourceWatches.values())clearTimeout(watch.timer);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();this.abort();await Promise.allSettled([...this.active.values()].map(r=>r.promise));await Promise.allSettled([...this.sourceWatches.values()].flatMap(w=>w.flight?[w.flight]:[]));this.sourceWatches.clear();await Promise.allSettled([...this.writing.values()]);}
+  async close(){this.closed=true;for(const watch of this.sourceWatches.values())clearTimeout(watch.timer);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();this.sourceDeadlines.clear();this.abort();await Promise.allSettled([...this.active.values()].map(r=>r.promise));await Promise.allSettled([...this.sourceWatches.values()].flatMap(w=>w.flight?[w.flight]:[]));this.sourceWatches.clear();await Promise.allSettled([...this.sourceChecks.values(),...this.writing.values()]);}
 }

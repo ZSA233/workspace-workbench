@@ -11,3 +11,9 @@ export function reuseMaterial(workspace:WorkspaceAnalysis,stamp:string|undefined
  const saved=workspace.materialCache,age=now-Date.parse(saved?.at||'');
  return !!stamp&&saved?.stamp===stamp&&saved.fingerprint===workspace.material.fingerprint&&age>=0&&age<policy.fetchIntervalSeconds*1000;
 }
+/** Source-cache reads must not extend the age of an independent remote check. */
+export function productionRefreshDue(workspace:WorkspaceAnalysis,policy:OrganizerPolicy,now=Date.now()){
+ const checked=Date.parse(workspace.productionCheckedAt||'');
+ const interval=workspace.material.repositories.some(r=>r.refreshError)?Math.min(60,policy.fetchIntervalSeconds):policy.fetchIntervalSeconds;
+ return !Number.isFinite(checked)||now-checked>=interval*1000;
+}

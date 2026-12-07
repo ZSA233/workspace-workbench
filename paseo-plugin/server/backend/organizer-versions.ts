@@ -1,5 +1,5 @@
 import type {Observation} from './observation.ts';
-import {canonicalAsync,hash,stable,type Json} from './storage.ts';
+import {canonicalAsync,hash,issue,stable,type Json} from './storage.ts';
 import {workspaceInstanceKey} from '../../shared/workspace-lineage.ts';
 import {organizerFacts} from './organizer-facts.ts';
 
@@ -7,8 +7,14 @@ import {organizerFacts} from './organizer-facts.ts';
  * existing source watches; they never enumerate commits or compare production. */
 export async function organizerVersions(observation:Observation,params:Json){
  const ids=[...new Set((Array.isArray(params.workspaceIds)?params.workspaceIds:[]).filter((id:unknown)=>typeof id==='string'))].slice(0,100) as string[];
- const rows=await Promise.all(ids.map(workspaceId=>observation.workspaces.observationRecords.request('get',{workspaceId})));
- if(params.factsOnly===true)return{facts:await organizerFacts(observation,rows,params.productionBranches||{}),notesRevision:undefined};
+ // The metadata worker admits 32 flights. Do not enqueue an entire project
+ // roster at once, or one large session/project starves every other target.
+ const records:Array<Json&{id:string}>=[],issues:Json[]=[];let next=0;
+ await Promise.all(Array.from({length:Math.min(4,ids.length)},async()=>{
+  while(next<ids.length){const index=next++,workspaceId=ids[index];try{records[index]=await observation.workspaces.observationRecords.request('get',{workspaceId},true);}catch(error){issues.push({workspaceId,...issue(error)});}}
+ }));
+ const rows=records.filter(Boolean);
+ if(params.factsOnly===true)return{facts:{...Object.fromEntries(issues.map(error=>[error.workspaceId,{ready:false,error}])),...await organizerFacts(observation,rows,params.productionBranches||{})},issues,notesRevision:undefined};
  const roots=new Map<string,string[]>();await Promise.all(rows.map(async w=>{roots.set(w.id,await Promise.all(w.repositories.map((r:Json)=>canonicalAsync(r.worktreePath||r.sourcePath))));}));
  await Promise.all(rows.flatMap(w=>roots.get(w.id)!.map(path=>observation.scheduler.register(w.id,path))));
  const versions=observation.scheduler.versions(ids),materialTokens:Record<string,string>={};
@@ -16,5 +22,5 @@ export async function organizerVersions(observation:Observation,params:Json){
   const paths=roots.get(w.id)!,ready=paths.length&&paths.every(path=>versions.repositories.some(r=>r.path===path&&r.sourceReady&&!r.sourcePending&&!r.issue));
   materialTokens[w.id]=ready?hash(stable([workspaceInstanceKey(w),w.taskBrief,w.description,w.taskKind,w.usage,w.displayName,w.repositories.map((r:Json)=>[r.id,r.repoPath,r.worktreePath,r.sourcePath,r.baseSha]),paths.map(path=>[path,versions.tokens[path+'#source']])])):'';
  }
- return{...versions,materialTokens};
+ return{...versions,materialTokens,issues};
 }

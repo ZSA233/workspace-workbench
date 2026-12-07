@@ -7,6 +7,10 @@ type Read=(method:'repository.compare'|'repository.fetch',params:Record<string,u
 /** Use the existing journaled, bounded Git fetch path; cache identity belongs to the source repo/ref. */
 export class SessionProduction {
   private fetches=new Map<string,{at:number;ready:boolean}>();
+  checkedAt(project:string,material:WorkspaceMaterial){
+    const times=material.repositories.map(repo=>this.fetches.get(project+':'+(repo.sourcePath||repo.repositoryId)+':'+repo.productionRef)?.at).filter((value):value is number=>typeof value==='number');
+    return times.length?Math.min(...times):Date.now();
+  }
   applyCached(project:string,material:WorkspaceMaterial){for(const repo of material.repositories){const key=project+':'+(repo.sourcePath||repo.repositoryId)+':'+repo.productionRef;if(this.fetches.get(key)?.ready===false)referenceRefreshFailed(repo);}material.state=aggregateRepositoryCoverage(material.repositories);return material;}
   async refresh(project:string,material:WorkspaceMaterial,policy:OrganizerPolicy,jobId:string,read:Read,reload:()=>Promise<WorkspaceMaterial>,signal:AbortSignal,onFetch:(repository:string,ref:string,fetching:boolean)=>void){
     let fetched=false;const failed=new Set<string>();

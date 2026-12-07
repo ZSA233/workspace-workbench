@@ -6,6 +6,7 @@ import { resolve, join, relative, isAbsolute } from 'node:path';
 import * as watcher from '@parcel/watcher';
 import { Git, withBackgroundGit } from './git.ts';
 import { canonicalAsync, WorkbenchError } from './storage.ts';
+import {nativeWatcher} from './native-watcher.ts';
 
 type Subscription = { unsubscribe(): Promise<void> };
 type Watch = { users: Set<Repo>; promise: Promise<Subscription | null>; close?: () => void };
@@ -40,7 +41,7 @@ export class ObservationScheduler {
   private timer: ReturnType<typeof setInterval>;
   private options: Required<SchedulerOptions>;
   constructor(options: SchedulerOptions = {}) {
-    this.options = { subscribe: watcher.subscribe, leaseMs: OBSERVATION_POLICY.leaseMs, reconcileMs: 300_000,
+    this.options = { subscribe: nativeWatcher.subscribe, leaseMs: OBSERVATION_POLICY.leaseMs, reconcileMs: 300_000,
       degradedMs: 30_000, debounceMs: 300, maxWaitMs: 1_000, subscribeMs: 5_000, retentionMs: 300_000, internalPaths: [], ...options };
     this.options.internalPaths = this.options.internalPaths.map(path => resolve(path));
     this.timer = setInterval(() => this.tick(), 1_000); this.timer.unref();
@@ -60,8 +61,15 @@ export class ObservationScheduler {
     this.workspaceDemand.set(workspace, Date.now());
     this.touch(repo);
     const preparing = repo.ready || this.prepare(repo);
-    if (waitForWatch) return preparing;
-    void preparing.catch(() => {});
+    const ready=preparing.then(()=>{
+      if(this.closed||globalEpoch!==this.registrationEpoch||this.retired.has(workspace)||epoch!==(this.workspaceEpochs.get(workspace)||0)||this.repos.get(path)!==repo)return;
+      // Subscription preparation may outlast a short lease. The awaited
+      // registration becomes active when it is ready, not while still opening.
+      const current=this.workspaces.get(workspace)||new Set<string>();current.add(path);this.workspaces.set(workspace,current);
+      this.workspaceDemand.set(workspace,Date.now());this.touch(repo);
+    });
+    if (waitForWatch) return ready;
+    void ready.catch(() => {});
   }
   private touch(repo: Repo) {
     if (repo.lease < Date.now()) { repo.working++; repo.sourceWorking++; repo.refs++; this.revision++; }
@@ -284,7 +292,8 @@ export class ObservationScheduler {
   }
   health() { return { instanceId: this.instanceId, revision: this.revision, watchedDirectories: this.watches.size,
     repositories: this.repos.size, workspaceRegistrations: this.workspaces.size, activeRepositories: [...this.repos.values()].filter(r => r.lease > Date.now()).length,
-    issues: [...new Set([...this.repos.values()].map(r => r.issue).filter(Boolean))] }; }
+    issues: [...new Set([...this.repos.values()].map(r => r.issue).filter(Boolean))],
+    ...(this.options.subscribe===nativeWatcher.subscribe?{nativeWatcher:nativeWatcher.health()}:{}) }; }
   async close() {
     this.closed = true; clearInterval(this.timer);
     for (const repo of this.repos.values()) { clearTimeout(repo.timer); await this.release(repo); }

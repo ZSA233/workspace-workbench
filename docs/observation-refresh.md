@@ -34,6 +34,30 @@ Policy constants live in `shared/observation-policy.ts`. Observation leases are
 coalesce at 300ms (maximum wait 1s); normal reconciliation remains five minutes.
 Version reads themselves do not run Git or touch the filesystem.
 
+## Native event delivery
+
+`server/backend/native-watcher.ts` wraps the existing native subscriber. On macOS,
+the first subscription runs one shared, private create-event probe. A fulfilled
+subscription alone does not establish that events are delivered. Healthy default
+subscriptions remain in use; a silent or failed probe selects the library's
+native kqueue backend for that backend process. Other platforms do not run this
+probe or change backend selection.
+
+The fallback preflights entries within a descriptor budget derived from the
+process soft open-file limit, with a two-second traversal limit and the scheduler's
+existing ignored paths. Reservations are released only after the owned subscription
+unsubscribes. Late probe subscriptions retire themselves before their private
+directory is removed. Excessively large trees report the existing degraded
+observation state rather than opening an unbounded fallback subscription. Existing
+watch sharing, demand leases and reconciliation intervals remain in effect; the
+probe adds no ongoing polling or system service changes.
+
+`observer.health.observationScheduler.nativeWatcher` reports the selected backend,
+fallback flag and reserved entry budget. This is startup delivery detection, not
+continuous proof of every watched volume or a diagnosis of an operating-system
+service failure. Background session title facts reuse existing status reads and
+do not enroll the entire project roster into filesystem watching.
+
 A failed background computation retains its prior content but returns a partial
 observation with the actual failure code. Partial versioned cache entries can
 recover after the cache TTL cooldown on a later read with the same source token; they are not permanently
@@ -79,3 +103,10 @@ validation does not advance data observation timestamps. Real repository tests
 check immutable Diff reuse and mutable edit detection. `verify-ui.mjs` exercises
 the actual isolated Paseo bundle, measures warm switching and idle Git/RPC counts,
 and verifies edits, foreground return, reload and backend recovery.
+
+`verify-background-observation.mjs` additionally loads the actual plugin in an
+isolated host and registry, without opening a conversation page. It checks native
+title writes after Git commits, marker-only updates, remote reference expiry,
+reload recovery, opt-out, large metadata batches and real external/atomic saves.
+The model is a loopback fixture; the test does not exercise the daily model or
+Windows client rendering.

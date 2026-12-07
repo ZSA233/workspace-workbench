@@ -16,7 +16,7 @@ export class RepositoryStatus {
   version(workspaceId: string, path: string, instance = '') {
     return `${this.scheduler.statusToken(path)}:${this.cache.workspaceEpoch(workspaceId)}:${hash(instance)}:${Math.floor(this.clock() / 30_000)}`;
   }
-  async read(workspaceId: string, path: string, gitlinkRoot = false, instance = ''): Promise<RawStatus> {
+  async read(workspaceId: string, path: string, gitlinkRoot = false, instance = '', signal?:AbortSignal): Promise<RawStatus> {
     const version = this.version(workspaceId, path, instance);
     const value = await this.cache.read(`raw-status:v1:${hash(path)}:${gitlinkRoot}:${hash(instance)}`, version, async () => {
       if (this.closed) throw new WorkbenchError('observer_closed', 'Git status reader is closed');
@@ -28,7 +28,7 @@ export class RepositoryStatus {
         const rows = await git.status(gitlinkRoot);
         return { rows, version, observedAt: now(), observation: { state: 'ready' } };
       } finally { clearTimeout(timer); this.producers.delete(abort); }
-    }, true, true, { workspaceId, repoPath: path });
+    }, true, true, { workspaceId, repoPath: path },signal);
     if (value.version !== version) throw new WorkbenchError('observation_superseded', 'An older Git status read finished after invalidation');
     return { rows: value.rows, version: value.version, observedAt: value.observedAt };
   }

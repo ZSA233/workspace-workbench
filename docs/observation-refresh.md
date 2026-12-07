@@ -58,6 +58,13 @@ continuous proof of every watched volume or a diagnosis of an operating-system
 service failure. Background session title facts reuse existing status reads and
 do not enroll the entire project roster into filesystem watching.
 
+The organizer reads at most four Workspace IDs per bridge request, sequentially
+across a project's opted-in scope. The next scheduled round waits until the
+current one settles. Cancellation/deadline signals reach metadata, facts and raw
+status cache waiters; a retired waiter cannot resume later and republish an old
+source version. Shared status producers retain their existing bounded owner and
+remain available to other live readers.
+
 A failed background computation retains its prior content but returns a partial
 observation with the actual failure code. Partial versioned cache entries can
 recover after the cache TTL cooldown on a later read with the same source token; they are not permanently

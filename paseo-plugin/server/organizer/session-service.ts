@@ -174,10 +174,14 @@ export class SessionOrganizer {
     try{return await Promise.race([read,new Promise<never>((_,reject)=>{cancel=()=>reject(Error('organizer_cancelled'));signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();})]);}
     finally{signal?.removeEventListener('abort',cancel);}
   }
-  private async versions(route:ProjectRoute,ids:string[],policy:OrganizerPolicy,semantic=false){
+  private async versions(route:ProjectRoute,ids:string[],policy:OrganizerPolicy,semantic=false,signal?:AbortSignal){
     const stamps:Versions=new Map(),bindings=withProject({projectConfig:route.configPath},allAgentBindings);
-    for(let i=0;i<ids.length;i+=100){const group=ids.slice(i,i+100);let result:Record<string,any>|undefined;
+    // Each bridge read has a foreground deadline. Keep one batch to the facts
+    // worker width so a large/cold project can finish incrementally without
+    // abandoning an entire roster and repeating its still-running work.
+    for(let i=0;i<ids.length;i+=4){if(signal?.aborted)throw Error('organizer_cancelled');if(this.closed)break;const group=ids.slice(i,i+4);let result:Record<string,any>|undefined;
       try{result=await this.deps.read(route,'organizer.versions',{workspaceIds:group,factsOnly:true,productionBranches:policy.productionBranches});}catch{/* Older or degraded backends retain the full verification path. */}
+      if(signal?.aborted)throw Error('organizer_cancelled');
       if(result?.facts)stamps.facts={...stamps.facts,...result.facts};
       for(const id of group)stamps.set(id,result?.facts?.[id]?.ready?organizerHash([result.facts[id].scopeKey,result.facts[id].commitKey,result.facts[id].productionKey,result.facts[id].workingKey||result.facts[id].repositories.map((r:any)=>r.dirty)]):materialStamp(result,id,policy,bindings.filter(b=>b.workspaceId===id).map(b=>[b.handoffHash,b.handoff])));
     }return stamps;
@@ -186,7 +190,7 @@ export class SessionOrganizer {
    * the full material path; a stable proof never repeats a Git scan. */
   private async verifyMaterials(route:ProjectRoute,keys:string[],policy:OrganizerPolicy,assertCurrent:()=>void,progress?:OrganizerProgress,expected?:WorkspaceAnalysis[],signal?:AbortSignal,committedOnly=false){
     if(!keys.length)return;
-    const store=this.deps.store(route),snapshot=store.read(),rows=keys.map(key=>snapshot.workspaces[key]),ids=rows.map(w=>w.material.workspaceId),before=await this.versions(route,ids,policy,committedOnly);assertCurrent();
+    const store=this.deps.store(route),snapshot=store.read(),rows=keys.map(key=>snapshot.workspaces[key]),ids=rows.map(w=>w.material.workspaceId),before=await this.versions(route,ids,policy,committedOnly,signal);assertCurrent();
     if(expected&&rows.some(w=>w.material.fingerprint!==expected.find(row=>row.key===w.key)?.material.fingerprint))throw Error('organizer_source_changed');
     for(const prior of rows){
       const stamp=before.get(prior.material.workspaceId),fact=before.facts?.[prior.material.workspaceId];if(prior.material.scopeKey&&fact?.scopeKey&&prior.material.scopeKey!==fact.scopeKey)throw Error('organizer_source_changed');if(committedOnly&&fact?.ready&&!prior.material.fingerprint&&prior.factsKey===fact.commitKey)continue;if(committedOnly&&fact?.ready&&prior.material.repositories.length===fact.repositories.length&&prior.material.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha)))){
@@ -197,7 +201,7 @@ export class SessionOrganizer {
       if(material.fingerprint!==prior.material.fingerprint)throw Error('organizer_source_changed');if(committedOnly&&fact?.ready)for(const repo of material.repositories)repo.dirty=!!fact.repositories.find((r:any)=>r.repositoryId===repo.repositoryId)?.dirty;
       store.update(l=>{const w=l.workspaces[prior.key];if(w.material.fingerprint!==prior.material.fingerprint)throw Error('organizer_source_changed');material.latestCommitAt=w.material.latestCommitAt;w.material=material;w.materialCache=stamp?{stamp,fingerprint:material.fingerprint,at:at()}:undefined;});
     }
-    const after=await this.versions(route,ids,policy,committedOnly);assertCurrent();
+    const after=await this.versions(route,ids,policy,committedOnly,signal);assertCurrent();
     for(const id of ids)if(committedOnly&&before.facts?.[id]?.ready&&after.facts?.[id]?.ready?before.facts[id].commitKey!==after.facts[id].commitKey:before.get(id)!==after.get(id))throw Error('organizer_source_changed');
   }
   private async messages(store:OrganizerStore,target:OrganizerTarget,api:PaseoApi,assertCurrent:()=>void,reusePreview=false,progress?:OrganizerProgress){
@@ -236,12 +240,12 @@ export class SessionOrganizer {
     const context=await this.discover(route,targetId,api,assertCurrent),needed=new Set(scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)),roster=context.rows.filter(row=>needed.has(row.instanceKey));progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
     let target=store.read().targets[targetId];
     if(!preview&&!target.session?.enabled){
-      const facts=await this.versions(route,roster.map(row=>row.id),policy,true);assertCurrent();const fingerprint=organizerHash([...facts]);
+      const facts=await this.versions(route,roster.map(row=>row.id),policy,true,signal);assertCurrent();const fingerprint=organizerHash([...facts]);
       store.update(l=>{const t=l.targets[targetId];if(t.session?.preview?.factsFingerprint&&t.session.preview.factsFingerprint!==fingerprint)t.session.preview.needsReview=true;});
       progress.skip('automatic-off');progress.stage('finished');progress.update(j=>{j.state='complete';if(j.result){j.result.previewReady=!!target.session?.preview&&!store.read().targets[targetId].session?.preview?.needsReview;j.result.previewStale=store.read().targets[targetId].session?.preview?.needsReview;}});return;
     }
     if(history){await this.history(route,id,target,api,assertCurrent,progress,signal);return;}
-    const factsStarted=Date.now(),versions=await this.versions(route,roster.map(row=>row.id),policy,!preview);assertCurrent();
+    const factsStarted=Date.now(),versions=await this.versions(route,roster.map(row=>row.id),policy,!preview,signal);assertCurrent();
     progress.update(j=>{j.diagnostic={trigger:preview?'preview':target.session?.autoStart?'enable':force?'retry':'automatic',factsMs:Date.now()-factsStarted,cacheMisses:{}};});
     if(!preview&&versions.facts&&roster.some(row=>!versions.facts![row.id]?.ready)){progress.skip('git-pending');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});this.schedule(route,targetId,30_000);return;}
     const ordered=[...roster].sort((a,b)=>(Date.parse(b.latestCommitAt||'')||0)-(Date.parse(a.latestCommitAt||'')||0));
@@ -252,7 +256,7 @@ export class SessionOrganizer {
       const load=async()=>{progress.stage('materials',{workspaceId:row.id,name,repositoryCount:row.repositoryCount});
         // A preceding fetch can update the shared refs of every linked
         // worktree. Capture this read's stamp, not the old roster-wide stamp.
-        const before=(await this.versions(route,[row.id],policy,!preview)).get(row.id),material=await this.material(route,row.id,row.instanceKey,policy,signal,!preview),after=(await this.versions(route,[row.id],policy,!preview)).get(row.id);assertCurrent();
+        const before=(await this.versions(route,[row.id],policy,!preview,signal)).get(row.id),material=await this.material(route,row.id,row.instanceKey,policy,signal,!preview),after=(await this.versions(route,[row.id],policy,!preview,signal)).get(row.id);assertCurrent();
         proof=before&&before===after?{stamp:before,fingerprint:material.fingerprint,at:at()}:undefined;return material;
       };
       const fact=versions.facts?.[row.id],prior=structuredClone(!preview?previous.committedMaterial||previous.material:previous.material);

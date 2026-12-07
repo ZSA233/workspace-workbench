@@ -3,6 +3,7 @@ import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { type Config } from "./config.ts";
 import { issue, optionalJson, stable, WorkbenchError, type Json } from "./storage.ts";
 import { DerivedJsonWriter } from './derived-json.ts';
+import {awaitSharedRead,checkReadActive} from './read-cancellation.ts';
 
 /** Transport budget and refresh intent cannot change the identity of content. */
 export function observationCacheIdentity(params: Json): string {
@@ -321,7 +322,8 @@ export class ObservationCache {
     this.entries.delete(key); this.entries.set(key, entry);
     return this.metadata(entry);
   }
-  async read(key: string, fingerprint: Fingerprint, work: () => Promise<Json>, versioned = false, waitFresh = false, scope?: CachePublication): Promise<Json> {
+  async read(key: string, fingerprint: Fingerprint, work: () => Promise<Json>, versioned = false, waitFresh = false, scope?: CachePublication, signal?:AbortSignal): Promise<Json> {
+    checkReadActive(signal);
     if (this.closed) throw new WorkbenchError("observer_closed", "observation cache is closed");
     const entry = this.entries.get(key);
     if (entry) this.own(entry, scope);
@@ -350,10 +352,10 @@ export class ObservationCache {
     // A caller awaiting fresh data must recheck after that producer settles.
     const active = this.flights.get(key);
     if (waitFresh && active) {
-      await active.catch(() => {});
-      return this.read(key, fingerprint, work, versioned, waitFresh, scope);
+      await awaitSharedRead(()=>active.catch(() => {}),signal);
+      return this.read(key, fingerprint, work, versioned, waitFresh, scope,signal);
     }
-    return this.produce(key, fingerprint, work, scope);
+    return awaitSharedRead(()=>this.produce(key, fingerprint, work, scope),signal);
   }
   clear() {
     this.generation++;

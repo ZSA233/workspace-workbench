@@ -4,6 +4,7 @@ import type { PaseoApi } from "@getpaseo/client";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { nativeWebSocketFactory } from "@getpaseo/client/internal/daemon-client-websocket-transport";
+import { isPaseoConnectionError } from "../shared/paseo-connection-errors.ts";
 
 type Client = Pick<DaemonClient, "connect" | "close" | "getConnectionState"> & Partial<Pick<DaemonClient, "buildAgentForkContext" | "sendMessage" | "invokePluginRpc" | "requestDownloadToken" | "getLastServerInfoMessage">>;
 type Managed = { client: Client; api: PaseoApi; endpoint: string };
@@ -26,8 +27,6 @@ function createManaged(endpoint: string): Managed {
   });
   return { client, api: createPaseoApi(client), endpoint };
 }
-
-const transportFailure = (error: unknown) => /Transport not connected|Connection lost|Daemon client closed|WebSocket not open|Timed out waiting for connection/i.test(String(error instanceof Error ? error.message : error));
 
 /** One recoverable local Paseo session per plugin generation. No operation is replayed unless its caller marked it read-only. */
 export class HostConnection {
@@ -123,7 +122,7 @@ export class HostConnection {
     };
     try { return await attempt(); }
     catch (error) {
-      if (!transportFailure(error)) throw error;
+      if (!isPaseoConnectionError(error)) throw error;
       this.failures++; this.lastFailure = error instanceof Error ? error.message : String(error);
       if (!readOnly) throw new Error('workbench_request_uncertain_retry_same_identity:host_transport_lost');
       return attempt();

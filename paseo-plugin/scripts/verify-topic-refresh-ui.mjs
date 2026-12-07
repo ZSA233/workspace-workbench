@@ -10,6 +10,7 @@ import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 import { openIsolatedWorkbench } from './ui-project-selection.mjs';
+import { forwardWithRpcFaults } from './ui-rpc-fault-proxy.mjs';
 
 const plugin = resolve(import.meta.dirname, '..');
 const output = resolve(process.env.WORKBENCH_VERIFY_OUTPUT || join(plugin, '../.local/topic-refresh-ui'));
@@ -58,6 +59,7 @@ try {
   let connectionAvailable = false, extensionAvailable = true, preferencesAvailable = true;
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
     const server = socket.connectToServer();
+    const inject = forwardWithRpcFaults(socket, server);
     socket.onMessage(message => {
       const envelope = JSON.parse(String(message)), value = envelope.type === 'session' ? envelope.message : envelope;
       const request = value.type === 'plugin.rpc.invoke.request' && value.input?.projectConfig === projectConfig;
@@ -68,10 +70,9 @@ try {
       if (unavailable) {
         report.injectedReads++;
         const response = { type: 'rpc_error', payload: { requestId: value.requestId, requestType: value.type, code: 'handler_error', error: 'WebSocket not open (readyState=3)' } };
-        socket.send(JSON.stringify(envelope.type === 'session' ? { ...envelope, message: response } : response));
+        inject(JSON.stringify(envelope.type === 'session' ? { ...envelope, message: response } : response));
       } else server.send(message);
     });
-    server.onMessage(message => socket.send(message));
   });
   await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByText('话题', { exact: true }).filter({ visible: true }).first().click();

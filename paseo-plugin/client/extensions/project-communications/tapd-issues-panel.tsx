@@ -5,6 +5,7 @@ import { openExternalUrl } from '@getpaseo/plugin/client';
 import { ScrollView } from '../../native-components';
 import { changeIssuePart, issueAttachmentSelectable, issuePartSelectable, issuePartSelected, removeIssue, selectIssue, type IssueBasket, type IssuePart } from '../../issue-selection';
 import type { TopicsClient } from '../../use-topics';
+import { retryPaseoRead } from '../../paseo-connection-errors';
 import { archivePublicUrl } from '../../../shared/extensions';
 import { type IssueConnection, type IssueDetail, type IssuePage, type IssueSource, type IssueSummary } from '../../../shared/extensions/project-communications/issues';
 import { topicTime } from '../../../shared/extensions/project-communications/topics';
@@ -16,10 +17,10 @@ type EditIssues = (change: (current: IssueBasket) => IssueBasket) => void;
 const detailKey = (scope: string, issue: IssueSummary) => ['archive-issue', scope, issue.id, issue.version];
 const statusLabels: Record<string, string> = { pending: '同步中', unavailable: '没有读取权限', stale: '等待更新', 'too-large': '原件超过大小上限' };
 
-export function TapdIssuesPanel({ client, basket, edit, locked, onSettings }: {
-  client: TopicsClient; basket: IssueBasket; edit: EditIssues; locked: boolean; onSettings(): void;
+export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onError }: {
+  client: TopicsClient; basket: IssueBasket; edit: EditIssues; locked: boolean; onSettings(): void; onError(message: string): void;
 }) {
-  const c = useColors(), cache = useQueryClient();
+  const c = useColors();
   const [query, setQuery] = useState(''), [project, setProject] = useState(''), [picker, setPicker] = useState(false);
   const [expandedId, setExpandedId] = useState(''), [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -30,7 +31,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings }: {
   }, [trimmed]);
   const connected = client.enabled && client.active && Boolean(client.connection?.hasToken);
   const status = useQuery({ queryKey: ['archive-issues-status', client.scopeKey], queryFn: () => client.call<IssueConnection>({ action: 'issues.status' }),
-    enabled: connected, retry: false, refetchOnWindowFocus: false, refetchInterval: connected ? 20000 : false });
+    enabled: connected, retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false, refetchInterval: connected ? 20000 : false });
   const info = status.data, source = info?.state === 'ready' ? info.source : undefined;
   const projects = source?.projects.filter(item => item.authorization === 'authorized') || [];
   const currentProject = projects.find(item => item.id === project);
@@ -39,7 +40,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings }: {
     queryKey: ['archive-issues', client.scopeKey, source?.account, projects.map(item => item.id), project, search],
     queryFn: ({ pageParam }) => client.call<IssuePage>({ action: 'issues.list', query: search, projectId: project || undefined, cursor: pageParam }),
     initialPageParam: undefined as string | undefined, getNextPageParam: (page, pages) => page.next && !pages.slice(0, -1).some(item => item.next === page.next) ? page.next : undefined,
-    enabled: connected && status.isSuccess && ready && !tooLong, retry: false, refetchOnWindowFocus: false,
+    enabled: connected && Boolean(info) && ready && !tooLong, retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false,
     refetchInterval: connected && ready && !tooLong ? 20000 : false,
   });
   const items = [...new Map((list.data?.pages.flatMap(page => page.items) || []).map(issue => [issue.id, issue])).values()];
@@ -50,9 +51,10 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings }: {
   };
   const refresh = () => {
     setError('');
-    ignoreFailure(Promise.all([status.refetch(), cache.invalidateQueries({ queryKey: ['archive-issues', client.scopeKey] }),
-      cache.invalidateQueries({ queryKey: ['archive-issue', client.scopeKey] })]));
+    ignoreFailure(client.refresh());
   };
+  const failure = error || status.error?.message || list.error?.message || (tooLong ? 'issue_query_too_long' : '');
+  useEffect(() => { onError(failure); return () => onError(''); }, [failure, onError]);
   const lastSync = currentProject?.lastSuccessAt || Math.max(0, ...projects.map(item => item.lastSuccessAt || 0));
   const syncNote = issueSyncLabel(source, currentProject, lastSync);
   const message = !client.connection?.hasToken ? '请先连接档案服务'
@@ -65,7 +67,8 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings }: {
     <View style={{ padding: 10, gap: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flex: 1, minWidth: 112 }}><Search value={query} onChange={setQuery} placeholder="搜索缺陷标题或编号" /></View>
       {projects.length > 1 || project ? <Button label={currentProject?.label || '全部授权项目'} icon="ListFilter" onPress={() => setPicker(true)} /> : null}
-      <TopicIcon id="tapd-refresh" icon="RefreshCw" label="刷新缺陷列表" busy={status.isFetching || list.isFetching} onPress={refresh} />
+      <TopicIcon id="tapd-refresh" icon="RefreshCw" label="刷新缺陷列表" busy={client.refreshing || status.isFetching || list.isFetching}
+        disabled={client.refreshing || status.isFetching || list.isFetching} onPress={refresh} />
       <TopicIcon id="tapd-settings" icon="Settings" label="TAPD 来源设置" onPress={manage} />
     </View>
     {ready ? <View style={{ paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: c.border }}>
@@ -76,15 +79,12 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings }: {
     </View> : null}
     <ScrollView testID="tapd-issues-list" style={{ flex: 1, minHeight: 70 }}>
       {status.isLoading || ready && list.isLoading ? <ActivityIndicator style={{ padding: 20 }} color={c.accent} />
-        : status.error ? <View style={{ alignItems: 'center', padding: 24, gap: 8 }}><Label warning>{topicError(status.error.message)}</Label><Button onPress={refresh}>重试</Button></View>
-        : !ready ? <View style={{ alignItems: 'center', padding: 24, gap: 8 }}><Label muted>{message}</Label>
+        : !ready && !status.error ? <View style={{ alignItems: 'center', padding: 24, gap: 8 }}><Label muted>{message}</Label>
           <Button icon={manageUrl ? 'ArrowUpRight' : 'Link'} onPress={manage}>{manageUrl ? '打开档案服务' : info ? '配置档案服务公网地址' : '连接档案服务'}</Button>
-        </View> : tooLong || list.error ? <View style={{ padding: 14 }}><Label warning>{tooLong ? '搜索文字过长' : topicError(list.error!.message)}</Label></View>
-        : !items.length ? <View style={{ alignItems: 'center', padding: 26 }}><Label muted>{search ? '没有匹配的缺陷' : '暂无分配给你的缺陷'}</Label></View>
+        </View> : !items.length && !status.error && !list.error ? <View style={{ alignItems: 'center', padding: 26 }}><Label muted>{search ? '没有匹配的缺陷' : '暂无分配给你的缺陷'}</Label></View>
         : items.map(issue => <TapdIssueRow key={issue.id} {...{ client, issue, edit, locked }} selected={basket[issue.id]} projectLabel={projects.find(item => item.id === issue.projectId)?.label || issue.projectId}
           expanded={expandedId === issue.id} onExpand={() => setExpandedId(current => current === issue.id ? '' : issue.id)} onSelect={() => setExpandedId(issue.id)} />)}
-      {list.hasNextPage && ready && !list.error && !tooLong ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多缺陷</Button></View> : null}
-      {error ? <View style={{ padding: 12 }}><Label warning>{error}</Label></View> : null}
+      {list.hasNextPage && ready && !tooLong ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多缺陷</Button></View> : null}
     </ScrollView>
     {picker ? <Dialog title="TAPD 项目" onClose={() => setPicker(false)} width={480} height={430}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>

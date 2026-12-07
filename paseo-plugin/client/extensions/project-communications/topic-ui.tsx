@@ -159,7 +159,7 @@ export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: {
   const c = useColors();
   return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={error ? topicError(error) : state || '已连接'} onPress={onDetails}
     {...(Platform.OS === 'web' ? { title: error || state || '已连接' } : {})}
-    style={{ height: 27, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: 1, borderTopColor: c.border }}>
+    style={{ height: 27, minHeight: 27, maxHeight: 27, flexShrink: 0, minWidth: 0, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: 1, borderTopColor: c.border }}>
     <Icon name={error ? 'CircleAlert' : state === '已交接' ? 'CircleCheck' : 'Circle'} size={12} color={error ? c.statusWarning : c.foregroundMuted} />
     <Text numberOfLines={1} style={{ flex: 1, color: error ? c.statusWarning : c.foregroundMuted, fontSize: 10 }}>{error ? topicError(error) : state || ''}</Text>
   </Pressable>;

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { TopicsClient } from '../../use-topics';
+import { retryPaseoRead } from '../../paseo-connection-errors';
 import { ScrollView } from '../../native-components';
 import { removeRequirement, selectedRequirement } from '../../requirement-selection';
 import {
@@ -14,8 +15,8 @@ import {
   type RequirementSources,
   type RequirementUpdate,
 } from '../../../shared/extensions/project-communications/requirements';
-import { Button, Dialog, Label, Search, useColors } from './ui';
-import { Check, TopicIcon, topicError } from './topic-ui';
+import { Button, Dialog, Label, Search, ignoreFailure, useColors } from './ui';
+import { Check, TopicIcon } from './topic-ui';
 import { RequirementRow } from './requirement-row';
 import { RequirementStatusDialog } from './requirement-status-dialog';
 type Edit = (change: (current: RequirementBasket) => RequirementBasket) => void;
@@ -26,6 +27,7 @@ export function RequirementsPanel({
   locked,
   onSettings,
   onOpenSession,
+  onError,
 }: {
   client: TopicsClient;
   basket: RequirementBasket;
@@ -33,9 +35,9 @@ export function RequirementsPanel({
   locked: boolean;
   onSettings(): void;
   onOpenSession?(id: string): void | Promise<void>;
+  onError(message: string): void;
 }) {
-  const cache = useQueryClient(),
-    c = useColors();
+  const c = useColors();
   const [query, setQuery] = useState(''),
     [search, setSearch] = useState(''),
     [filter, setFilter] = useState(''),
@@ -53,14 +55,14 @@ export function RequirementsPanel({
     queryKey: ['requirements-sources', client.scopeKey],
     queryFn: () => client.call<RequirementSources>({ action: 'requirements.sources' }),
     enabled: active,
-    retry: false,
+    retry: retryPaseoRead, retryDelay: 300,
     refetchOnWindowFocus: false,
   });
   const pending = useQuery({
     queryKey: ['requirements-operations', client.scopeKey],
     queryFn: () => client.call<RequirementUpdate[]>({ action: 'requirements.operations' }),
     enabled: active,
-    retry: false,
+    retry: retryPaseoRead, retryDelay: 300,
     refetchOnWindowFocus: false,
   });
   const source = sources.data?.selected;
@@ -72,7 +74,7 @@ export function RequirementsPanel({
     getNextPageParam: (page, pages) =>
       page.next && !pages.slice(0, -1).some((item) => item.next === page.next) ? page.next : undefined,
     enabled: active && Boolean(source),
-    retry: false,
+    retry: retryPaseoRead, retryDelay: 300,
     refetchOnWindowFocus: false,
   });
   const items = [
@@ -83,12 +85,7 @@ export function RequirementsPanel({
     .map((item) => item.selection);
   const refresh = () => {
     setError('');
-    void Promise.all([
-      sources.refetch(),
-      list.refetch(),
-      pending.refetch(),
-      cache.invalidateQueries({ queryKey: ['requirements-detail', client.scopeKey] }),
-    ]);
+    ignoreFailure(client.refresh());
   };
   const work = async (operation: () => Promise<unknown>) => {
     if (busy) return;
@@ -118,6 +115,7 @@ export function RequirementsPanel({
   };
   const pendingWrites = Boolean(pending.data?.length) || Boolean(pending.error);
   const failure = error || sources.error?.message || list.error?.message || pending.error?.message;
+  useEffect(() => { onError(failure || ''); return () => onError(''); }, [failure, onError]);
   return (
     <View testID="requirements-panel" style={{ flex: 1, minHeight: 0 }}>
       <View
@@ -141,7 +139,8 @@ export function RequirementsPanel({
           id="requirements-refresh"
           icon="RefreshCw"
           label="刷新需求"
-          busy={list.isFetching || sources.isFetching}
+          busy={client.refreshing || list.isFetching || sources.isFetching || pending.isFetching}
+          disabled={client.refreshing || list.isFetching || sources.isFetching || pending.isFetching}
           onPress={refresh}
         />
         <TopicIcon
@@ -209,14 +208,9 @@ export function RequirementsPanel({
           </Button>
         </View>
       ))}
-      {failure ? (
-        <View style={{ padding: 12 }}>
-          <Label warning>{topicError(failure)}</Label>
-        </View>
-      ) : null}
       <ScrollView testID="requirements-list" style={{ flex: 1, minHeight: 70 }}>
         {sources.isLoading || list.isLoading ? <ActivityIndicator style={{ padding: 20 }} /> : null}
-        {!source && !sources.isLoading ? (
+        {!source && Boolean(sources.data) && !sources.isLoading ? (
           <View style={{ padding: 24, gap: 12, alignItems: 'center' }}>
             <Label muted>
               {sources.data?.state === 'unavailable'
@@ -231,7 +225,7 @@ export function RequirementsPanel({
             </Button>
           </View>
         ) : null}
-        {source && !list.isLoading && !items.length ? (
+        {source && !list.isLoading && !items.length && (!list.error || Boolean(list.data)) ? (
           <View style={{ padding: 24 }}>
             <Label muted>本页没有匹配需求</Label>
           </View>

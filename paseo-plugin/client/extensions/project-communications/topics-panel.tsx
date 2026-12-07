@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
+import { retryPaseoRead } from '../../paseo-connection-errors';
 import { basketContentEntries, materialCounts, materialLimitExceeded, basketSelections, changeAsset, changeMessage, compact, editSelectedMessage, selectTopic, type TopicBasket } from '../../topic-selection';
 import { removeIssue, type IssueBasket } from '../../issue-selection';
 import { groupKey, type ArchiveTopic, type ArchiveTopicDetail, type TopicMaterialPreview, type TopicPage, type TopicTarget, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
@@ -71,6 +72,12 @@ export function TopicsPanel(props: TopicsPanelProps) {
 function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentWorkspaceId, currentAgentId,currentHostWorkspaceId, onOpenSession }: TopicsPanelProps) {
   const c = useColors(), cache = useQueryClient(), narrow = width > 0 && width < 580;
   const [source, setSource] = useState<TopicSource>('chat');
+  const sourceKey = client.scopeKey + ':' + source, currentSource = useRef(sourceKey); currentSource.current = sourceKey;
+  const [sourceFailure, setSourceFailure] = useState<{ key: string; message: string }>();
+  const onSourceError = useCallback((message: string) => {
+    if (currentSource.current !== sourceKey) return;
+    setSourceFailure(value => value?.key === sourceKey && value.message === message ? value : { key: sourceKey, message });
+  }, [sourceKey]);
   const [query, setQuery] = useState(''), [group, setGroup] = useState<WatchedGroup>();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [linkedTopics, setLinkedTopics] = useState<Record<string, ArchiveTopic>>({});
@@ -97,7 +104,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     queryFn: ({ pageParam }) => client.call<TopicPage>({ action: 'list', query, group, limit: 30, ...pageParam }),
     getNextPageParam: page => page.hasMore ? page.next : undefined,
     enabled: source === 'chat' && client.enabled && client.active && Boolean(client.connection?.hasToken),
-    retry: false, refetchOnWindowFocus: false, refetchInterval: source === 'chat' && client.active ? 20000 : false,
+    retry: retryPaseoRead, retryDelay: 300, refetchOnWindowFocus: false, refetchInterval: source === 'chat' && client.active ? 20000 : false,
   });
   const targets = useQuery({
     queryKey: ['archive-targets', client.scopeKey],
@@ -194,7 +201,8 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     finally { setBusy(false); }
   };
   const overLimit = materialLimitExceeded(counts);
-  const shownError = error || preferences.error || client.error || (source === 'chat' ? list.error?.message : '') || (overLimit ? 'topic_material_limit' : '');
+  const shownError = error || preferences.error || client.error || (sourceFailure?.key === sourceKey ? sourceFailure.message : '')
+    || (source === 'chat' ? list.error?.message : '') || (overLimit ? 'topic_material_limit' : '');
   const state = preview?.state === 'accepted' ? '已交接' : preview?.state === 'uncertain' || preview?.state === 'sending' ? '回执待确认' : '';
   const selectPage = async () => {
     if (items.every(item => basket[item.id])) { edit(current => Object.fromEntries(Object.entries(current).filter(([id]) => !indexed.has(id)))); return; }
@@ -202,15 +210,16 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   };
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
     <SourceTabs {...{source,chatLabel}} onChange={value => { setSource(value); client.clearError(); }} />
-    {source === 'requirements' ? <RequirementsPanel {...{client,locked,onOpenSession}} onSettings={() => onSettings('连接')} basket={requirements} edit={editRequirements} />
-      : source === 'tapd' ? <TapdIssuesPanel {...{client,locked}} onSettings={() => onSettings('连接')} basket={issues} edit={editIssues} />
-      : source === 'group' ? <GroupChatPanel {...{client,group,basket,edit,locked}} onSettings={onSettings} onGroup={setGroup}
+    {source === 'requirements' ? <RequirementsPanel {...{client,locked,onOpenSession}} onError={onSourceError} onSettings={() => onSettings('连接')} basket={requirements} edit={editRequirements} />
+      : source === 'tapd' ? <TapdIssuesPanel {...{client,locked}} onError={onSourceError} onSettings={() => onSettings('连接')} basket={issues} edit={editIssues} />
+      : source === 'group' ? <GroupChatPanel {...{client,group,basket,edit,locked}} onError={onSourceError} onSettings={onSettings} onGroup={setGroup}
         groups={watched.map(value=>({...value,name:groupName(value)}))}/> : <>
     <View style={{ padding: 10, gap: 6, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flex: 1, minWidth: 80 }}><Search value={query} onChange={setQuery} placeholder="搜索话题" /></View>
       <Button icon="Users" label={!watched.length ? '选择关注群' : group ? groupName(group) : '全部关注群'}
         onPress={() => watched.length ? setPicker('group') : onSettings()}>{width > 0 && width < 430 ? undefined : !watched.length ? '选择关注群' : group ? groupName(group).slice(0, 12) : '全部关注群'}</Button>
-      <TopicIcon id="topics-refresh" icon="RefreshCw" label="刷新话题" busy={list.isFetching} onPress={() => ignoreFailure(client.refresh())} />
+      <TopicIcon id="topics-refresh" icon="RefreshCw" label="刷新话题" busy={list.isFetching || client.refreshing}
+        disabled={list.isFetching || client.refreshing} onPress={() => ignoreFailure(client.refresh())} />
       <TopicIcon id="topics-settings" icon="Settings" label="关注设置" onPress={onSettings} />
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 33, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: c.border }}>
@@ -266,11 +275,12 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       onDestination={value => { setDeliveryChoice({...choice,scope:deliveryScope,destination:value});preferences.update({destination:value}); setPreview(undefined); }}
       onTarget={value => { setDeliveryChoice({...choice,scope:deliveryScope,targetId:targetKey(value)});preferences.update({targetId:targetKey(value)}); setPreview(undefined); }}
       onModel={value => { preferences.update({newSession:value}); setPreview(undefined); }} onConfirm={() => ignoreFailure(perform())} /> : null}
-    {statusOpen ? <Dialog title={state || '连接状态'} onClose={() => setStatusOpen(false)} width={520} height={260}>
-      <View style={{ padding: 18, gap: 8 }}><Label>{shownError ? topicError(shownError) : state}</Label>
+    {statusOpen ? <Dialog id="topics-status-dialog" title={state || '连接状态'} onClose={() => setStatusOpen(false)} width={520} height={260}>
+      <ScrollView contentContainerStyle={{ padding: 18, gap: 8 }}><Label>{shownError ? topicError(shownError) : state || '当前读取状态正常'}</Label>
         {shownError && topicError(shownError) !== shownError ? <Label muted>{shownError}</Label> : null}
         {preview ? <Label muted>{preview.id}</Label> : null}
-      </View>
+        {shownError ? <Button icon="RefreshCw" disabled={client.refreshing} onPress={() => ignoreFailure(client.refresh())}>重试读取</Button> : null}
+      </ScrollView>
     </Dialog> : null}
   </View>;
 }

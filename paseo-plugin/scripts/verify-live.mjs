@@ -195,7 +195,9 @@ const rpc = (config, method, params = {}) =>
       { projectConfig: config, method, params },
     ),
     new Promise((_, reject) => {
-      const t = setTimeout(() => reject(new Error("plugin RPC timeout")), 5000);
+      // Cold repository reads share the startup observer queue. Keep this
+      // correctness deadline separate from the explicit latency checks below.
+      const t = setTimeout(() => reject(new Error(`plugin RPC timeout: ${method}`)), 15000);
       t.unref();
     }),
   ]);

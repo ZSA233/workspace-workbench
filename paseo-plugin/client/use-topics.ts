@@ -22,17 +22,20 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
   const call = useCallback(async <T = unknown,>(request: TopicAction): Promise<T> => {
     if (revision <= 0) throw Error('project_connection_not_ready');
     const captured = scopeKey;
-    const issues = request.action.startsWith('issues.') || request.action.startsWith('requirements.');
+    // These reads expose their own query state. A late response from an inactive
+    // source must not overwrite the shared status of the currently visible one.
+    const queryOwned = request.action.startsWith('issues.') || request.action.startsWith('requirements.')
+      || ['list', 'group.messages', 'group.context'].includes(request.action);
     try {
       const endpoint = ['targets', 'models', 'preview', 'send', 'receipt'].includes(request.action) ? deliveryRpc : rpc;
       const result = await endpoint({ projectConfig, extensionId: 'project-communications', connectionRevision: revision, request });
       if (current.current !== captured) throw Error('project_connection_changed');
-      if (!issues) setFailure(undefined);
+      if (!queryOwned) setFailure(undefined);
       if (request.action === 'group.configure') void cache.invalidateQueries({ queryKey: ['archive-directory', scopeKey] });
       return result as T;
     } catch (error) {
       if (request.action === 'group.configure') void cache.invalidateQueries({ queryKey: ['archive-directory', scopeKey] });
-      if (!issues && current.current === captured) setFailure({ scope: captured, message: error instanceof Error ? error.message : String(error) });
+      if (!queryOwned && current.current === captured) setFailure({ scope: captured, message: error instanceof Error ? error.message : String(error) });
       throw error;
     }
   }, [projectConfig, revision, scopeKey, rpc, deliveryRpc, cache]);
@@ -64,11 +67,20 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
       cache.invalidateQueries({ queryKey: ['archive-context', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['archive-directory', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['archive-topic-session-preferences', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-group-chat', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-issues-status', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-issues', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['archive-issue', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['requirements-sources', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['requirements-list', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['requirements-operations', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['requirements-detail', scopeKey] }),
     ]);
   }, [cache, scopeKey, connection.refetch, extension.refetch]);
   return { projectConfig, scopeKey, enabled, changing, setEnabled, call, refresh, connection: connection.data, updateConnection,
     checkConnection: () => connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'check' }),
     directory: directory.data, active: foreground && visible && connectionReady, loading: directory.isLoading,
+    refreshing: connection.isFetching || extension.isFetching,
     state: extension.data, unread: 0,
     error: connection.error?.message || extension.error?.message || (failure?.scope === scopeKey ? failure.message : directory.error?.message || extension.data?.error || ''),
     clearError: () => setFailure(undefined),

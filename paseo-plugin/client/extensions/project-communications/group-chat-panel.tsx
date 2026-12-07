@@ -1,16 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
+import { retryPaseoRead } from '../../paseo-connection-errors';
 import { changeAsset, changeMessage, type TopicBasket } from '../../topic-selection';
 import { groupKey, type ArchiveTopicDetail, type GroupChatPage, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
 import { Button, Choice, Dialog, Label, Search, ignoreFailure, useColors } from './ui';
-import { ContextDialog, OriginalMessage, TopicIcon, topicError } from './topic-ui';
+import { ContextDialog, OriginalMessage, TopicIcon } from './topic-ui';
 
-export function GroupChatPanel({client,group,groups,onGroup,onSettings,basket,edit,locked}: {
+export function GroupChatPanel({client,group,groups,onGroup,onSettings,onError,basket,edit,locked}: {
   client:TopicsClient;group?:WatchedGroup;groups:Array<WatchedGroup & {name:string}>;
-  onGroup(group:WatchedGroup):void;onSettings():void;basket:TopicBasket;
+  onGroup(group:WatchedGroup):void;onSettings():void;onError(message:string):void;basket:TopicBasket;
   edit(change:(current:TopicBasket)=>TopicBasket):void;locked:boolean;
 }) {
   const c=useColors(),[query,setQuery]=useState(''),[picker,setPicker]=useState(false),[anchor,setAnchor]=useState('');
@@ -19,7 +20,9 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,basket,ed
     initialPageParam:undefined as string|undefined,
     queryFn:({pageParam})=>client.call<GroupChatPage>({action:'group.messages',group:current!,query,cursor:pageParam}),
     getNextPageParam:value=>value.hasMore?value.next:undefined,
-    enabled:client.active&&Boolean(current),retry:false,refetchOnWindowFocus:false,staleTime:20000});
+    enabled:client.active&&Boolean(current),retry:retryPaseoRead,retryDelay:300,refetchOnWindowFocus:false,staleTime:20000});
+  const failure=page.error?.message||'';
+  useEffect(()=>{onError(failure);return()=>onError('');},[failure,onError]);
   const first=page.data?.pages[0],liveItems=[...new Map((page.data?.pages.flatMap(value=>value.items)||[]).map(message=>[message.id,message])).values()]
     .sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id));
   // A local basket container, not a remotely created or inferred archive topic.
@@ -32,12 +35,12 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,basket,ed
     <View style={{padding:10,gap:6,flexDirection:'row',alignItems:'center',borderBottomWidth:1,borderBottomColor:c.border}}>
       <View style={{flex:1,minWidth:60}}><Search value={query} onChange={setQuery} placeholder="搜索群聊天"/></View>
       <View style={{width:130,maxWidth:'40%',flexShrink:1}}><Choice id="group-chat-choice" icon="Users" disabled={false} label={current?.name||'选择关注群'} onPress={()=>groups.length?setPicker(true):onSettings()}/></View>
-      <TopicIcon id="group-chat-refresh" icon="RefreshCw" label="刷新群聊天" busy={page.isFetching} onPress={()=>ignoreFailure(page.refetch())}/>
+      <TopicIcon id="group-chat-refresh" icon="RefreshCw" label="刷新群聊天" busy={page.isFetching||client.refreshing}
+        disabled={page.isFetching||client.refreshing} onPress={()=>ignoreFailure(client.refresh())}/>
     </View>
     <ScrollView testID="group-chat-messages" style={{flex:1,minHeight:60}} contentContainerStyle={{padding:12}}>
       {page.isLoading?<ActivityIndicator style={{padding:20}}/>:null}
-      {page.error?<Label warning>{topicError(page.error.message)}</Label>:null}
-      {!items.length&&!page.isLoading?<View style={{alignItems:'center',padding:24,gap:10}}>
+      {!items.length&&!page.isLoading&&(!page.error||Boolean(first))?<View style={{alignItems:'center',padding:24,gap:10}}>
         <Icon name="MessagesSquare" size={26} color={c.foregroundMuted}/><Label muted>{current?'暂无匹配的群聊天':'此项目尚未关注群'}</Label>
         {!current?<Button onPress={onSettings}>选择关注群</Button>:null}
       </View>:null}

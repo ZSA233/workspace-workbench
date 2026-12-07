@@ -54,6 +54,29 @@ test("RPC diagnostics retain only a bounded current window and omit inputs", asy
   assert.equal(JSON.stringify(snapshot).includes("not recorded"), false);
 });
 
+test('SDK close failures share read recovery and never replay a write', async () => {
+  const connection = new HostConnection(() => 'local', endpoint => ({
+    endpoint, api: {} as PaseoApi, client: {
+      connect: async () => {}, close: async () => {},
+      getConnectionState: () => ({ status: 'connected' }),
+    },
+  }) as any);
+  try {
+    for (const error of [new Error('Transport closed'), new Error('Transport closed (code 1006)'),
+      Object.assign(new Error('peer reset'), { code: 'DAEMON_CONNECTION_LOST' })]) {
+      let reads = 0;
+      assert.equal(await connection.run(async () => { if (++reads === 1) throw error; return 'recovered'; }, true), 'recovered');
+      assert.equal(reads, 2);
+      let writes = 0;
+      await assert.rejects(connection.run(async () => { writes++; throw error; }), /request_uncertain_retry_same_identity/);
+      assert.equal(writes, 1);
+      let failedReads = 0;
+      await assert.rejects(connection.run(async () => { failedReads++; throw error; }, true));
+      assert.equal(failedReads, 2, 'a persistent failure stops after one read retry');
+    }
+  } finally { await connection.close(); }
+});
+
 test("timed-out host connection keeps one SDK recovery instead of accumulating waiters", async () => {
   let state: "connecting" | "connected" | "disposed" = "connecting";
   let connects = 0;

@@ -1,6 +1,7 @@
 import { FILE_CHUNK_BYTES, type FileTask, type FileChange } from '../shared/files.ts';
 import { downloadWindow } from './files-download-window.ts';
 import { OBSERVATION_POLICY } from '../shared/observation-policy.ts';
+import { checkSaveSize } from './desktop-file-save.ts';
 import { unchangedFileMove } from '../shared/file-operations.ts';
 import { checksum, decode, encode, newFileId, DownloadStaging, readPreference, writePreference, canSave, pickSaveDestination, delegateDownload, type LocalFile, type SaveDestination } from './files-platform.ts';
 
@@ -52,7 +53,7 @@ export class FileTransferStore {
     const priority = (task: FileTask) => ['active', 'preparing'].includes(task.state) ? 0 : task.cleanupPending || ['conflict', 'ready_to_save', 'failed', 'interrupted'].includes(task.state) ? 1 : done(task) ? 3 : 2;
     const tasks = [...this.tasks.values()].sort((a, b) => priority(a) - priority(b) || b.createdAt - a.createdAt).map(t => ({ ...t,
       ...(['active', 'ready_to_save'].includes(t.state) && (this.saveOffsets.has(t.id) || this.localOffsets.has(t.id)) ? { offset: (this.saveOffsets.get(t.id) ?? this.localOffsets.get(t.id))!, state: (this.saveOffsets.get(t.id) ?? this.localOffsets.get(t.id)) === t.size ? 'ready_to_save' as const : 'active' as const } : {}),
-      saving: this.saving.has(t.id), destinationSelected: this.destinations.has(t.id), stagedBytes: this.localOffsets.get(t.id), localError: this.errors.get(t.id), speed: this.speeds.get(t.id), needsSource: t.direction === 'upload' && !done(t) && !this.files.has(t.id) && t.offset < (t.size ?? 0),
+      saving: this.saving.has(t.id), destinationSelected: this.destinations.has(t.id) && this.destinations.get(t.id)?.completion !== 'delegated', stagedBytes: this.localOffsets.get(t.id), localError: this.errors.get(t.id), speed: this.speeds.get(t.id), needsSource: t.direction === 'upload' && !done(t) && !this.files.has(t.id) && t.offset < (t.size ?? 0),
     }));
     const next = { ...this.snapshot, temporaryBytes:this.temporaryBytes, tasks, error, localBytes: [...this.localOffsets.values()].reduce((a, b) => a + b, 0) };
     if(JSON.stringify(next)===JSON.stringify(this.snapshot))return;
@@ -192,6 +193,8 @@ export class FileTransferStore {
   }
   private async receive(task: FileTask) {
     if (task.size === null) return;
+    try { checkSaveSize(this.destinations.get(task.id), task.size); }
+    catch (error) { this.discardDestination(task.id); throw error; }
     if (!DownloadStaging.supported()) { if (this.destinations.has(task.id)) await this.saveChosen(task, true); return; }
     if (!canSave() && !this.destinations.has(task.id)) return;
     const staging = await DownloadStaging.open(this.scope, task.id, task.size); let offset = await staging.offset();
@@ -210,6 +213,7 @@ export class FileTransferStore {
     this.saving.add(id); this.emit();
     try {
       this.check(id);
+      checkSaveSize(destination, task.size);
       const output = await destination.open();
       if (!direct && DownloadStaging.supported()) await (await DownloadStaging.open(this.scope, id, task.size)).exportTo(output, () => this.check(id));
       else {
@@ -219,9 +223,9 @@ export class FileTransferStore {
           this.check(id); await output.close();
         } catch (e) { await output.abort().catch(() => {}); throw e; }
       }
-      this.saved[id] = task.size; writePreference(this.scope + ':files-saved', this.saved);
+      if (!destination.completion) { this.saved[id] = task.size; writePreference(this.scope + ':files-saved', this.saved); }
       if (this.tasks.get(id)?.offset !== task.size) await this.call({ action: 'ack', id, offset: task.size });
-      this.accept(await this.call({ action: 'control', id, command: 'complete' }));
+      this.accept(await this.call({ action: 'control', id, command: destination.completion || 'complete' }));
       delete this.saved[id]; writePreference(this.scope + ':files-saved', this.saved);
     } finally { this.discardDestination(id); this.saveOffsets.delete(id); this.saving.delete(id); this.emit(); }
   }

@@ -2,6 +2,7 @@ import type { ChatMediaFile } from '../shared/chat-media.ts';
 import { CHAT_MEDIA_BLOB_LIMIT, CHAT_MEDIA_CHUNK_BYTES, type ChatMediaChunk, type ChatMediaDownload } from '../shared/chat-media-limits.ts';
 import { canSave, checksum, decode, pickSaveDestination, type SaveDestination, type SaveWriter } from './files-platform.ts';
 import { tryAccessDownload } from './access-download.ts';
+import { checkSaveSize } from './desktop-file-save.ts';
 
 /** Start the native/browser picker inside the click, before any RPC loses activation. */
 export async function saveChatMediaFile(file: ChatMediaFile, metadata: () => Promise<ChatMediaDownload>, read: (offset: number, revision: string) => Promise<ChatMediaChunk>) {
@@ -12,6 +13,7 @@ export async function saveChatMediaFile(file: ChatMediaFile, metadata: () => Pro
     const selected = await metadata();
     if (!file.available || selected.name !== file.name || selected.size !== file.size || !Number.isSafeInteger(selected.size)
       || selected.size < 0 || !/^[a-f0-9]{64}$/.test(selected.revision)) throw Error('附件已改变，请重新打开后保存');
+    checkSaveSize(destination, selected.size);
 
     // Access owns its fixed same-origin HTTP handoff. A failed/uncertain handoff
     // must not fall through to another downloader and create a second save.

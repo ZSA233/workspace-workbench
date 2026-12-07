@@ -174,7 +174,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
       const target = nativeFile, name = nativeName;
       setNativeSaving(true); setNativeStatus(`${name} · ${zh ? '准备下载' : 'Preparing download'}`); setMenu(null); setError('');
       void onDownloadNativeFile(target, (offset, size) => setNativeStatus(`${name} · ${fileBytes(offset)} / ${fileBytes(size)}`))
-        .then(result => setNativeStatus(result === 'cancelled' ? '' : `${name} · ${result === 'complete' ? zh ? '已保存' : 'Saved' : zh ? '交由浏览器下载' : 'Handed to browser'}`))
+        .then(result => setNativeStatus(result === 'cancelled' ? '' : `${name} · ${result === 'complete' ? zh ? '已保存' : 'Saved' : zh ? '已交给下载管理器' : 'Handed to download manager'}`))
         .catch(error => { setNativeStatus(''); setError(String(error.message || error)); }).finally(() => setNativeSaving(false));
       return;
     }

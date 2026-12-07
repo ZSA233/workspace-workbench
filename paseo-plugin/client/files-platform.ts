@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { FILE_CHUNK_BYTES } from '../shared/files.ts';
 import { tryAccessDownload } from './access-download.ts';
+import { desktopDownloadAvailable, desktopDownloadDestination } from './desktop-file-save.ts';
 export { decode, encode, newFileId } from './file-bytes.ts';
 
 // Browser capabilities stay in this adapter; the Workbench also runs in native renderers.
@@ -93,7 +94,7 @@ export class DownloadStaging {
 }
 
 export type SaveWriter = { write(bytes: Uint8Array): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
-export type SaveDestination = { open(): Promise<SaveWriter>; discard(): Promise<void> };
+export type SaveDestination = { open(): Promise<SaveWriter>; discard(): Promise<void>; completion?: 'delegated'; maxBytes?: number };
 const legacySaveLanes = new WeakMap<object, Promise<void>>();
 export function pickSaveDestination(name: string): Promise<SaveDestination> {
   // Called directly by a user gesture; waiting for an RPC first loses activation.
@@ -113,6 +114,7 @@ export function pickSaveDestination(name: string): Promise<SaveDestination> {
       return {open:async()=>({write:(bytes:Uint8Array)=>writer.write(bytes),close:async()=>{await writer.close();closed=true;release();},abort}),discard:abort};
     });
   }
+  if (desktopDownloadAvailable(web)) return Promise.resolve(desktopDownloadDestination(name, web));
   // Choose the path now, but open its transactional writer only when bytes are ready.
   if (web.showSaveFilePicker) return web.showSaveFilePicker({ suggestedName: name }).then((handle: any) => ({ open: () => handle.createWritable(), discard: async () => {} }));
   return Promise.reject(new Error('Choose a browser with file saving support, or use Pocket'));
@@ -123,7 +125,7 @@ export function canSave() {
   // that browser writer. Access owns a held HTTP stream and its native picker;
   // choosing the desktop API here bypasses that handoff entirely.
   if (/\bAccessPocket\//.test(web.navigator?.userAgent || '')) return false;
-  return typeof web.showSaveFilePicker === 'function';
+  return desktopDownloadAvailable(web) || typeof web.showSaveFilePicker === 'function';
 }
 export async function delegateDownload(url: string, serverId: string, filename = 'download') {
   if (await tryAccessDownload(url, serverId, filename, web)) return;

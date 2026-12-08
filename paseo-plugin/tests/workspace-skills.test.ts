@@ -60,7 +60,7 @@ test('actual local Codex discovery sees A as repo scope and does not expose skil
 });
 
 async function service(){
- const state={account:'fixture-account',available:true,business:'readable',submits:0,drop:false,oldApi:false,revision:1,infoCalls:0,readCalls:0};
+ const state={account:'fixture-account',available:true,business:'readable',submits:0,drop:false,oldApi:false,revision:1,infoCalls:0,readCalls:0,namedApprover:false};
  const server=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,'Bearer fixture-token');assert.ok(req.url?.startsWith('/gateway/v2/archive/'));
   let data='';for await(const chunk of req)data+=chunk;const input=data?JSON.parse(data):{};
@@ -68,7 +68,7 @@ async function service(){
   if(state.oldApi){res.statusCode=404;res.end('not deployed');return;}
   const base={sourceId:'fixture-source',sourceAccountId:state.account,nodeId:'fixture-node',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',observedAt:123};
   if(req.url?.endsWith('/capabilities')){send({...base,available:state.available,operations:['documents.inspect','documents.fetch','documents.elements','documents.access_info','sheets.list','sheets.read_range','tables.list','tables.describe','records.list','records.read'].map(operation=>({operation,readOnly:true,inputSchema:{type:'object'}}))});return;}
-  if(req.url?.endsWith('/read')){assert.equal(input.sourceAccountId,'fixture-account');state.readCalls++;if(input.operation==='documents.access_info'){state.infoCalls++;send({...base,state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',canNotify:true},{userId:'disabled',canNotify:false}]});return;}
+  if(req.url?.endsWith('/read')){assert.equal(input.sourceAccountId,'fixture-account');state.readCalls++;if(input.operation==='documents.access_info'){state.infoCalls++;send({...base,state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',...(state.namedApprover?{name:'示例审批人'}:{}),canNotify:true},{userId:'disabled',canNotify:false}]});return;}
    send({...base,state:state.business,readable:state.business==='readable',textAvailable:state.business==='readable',content:'fixture evidence '+ 'x'.repeat(50000),nodeType:'FILE',version:'fixture-version',diagnostic:state.business==='permission_required'?{code:'document_permission_denied'}:undefined,nextAction:state.business==='permission_required'?'inspect_access':undefined});return;}
   if(req.url?.includes('/original?')){assert.equal(new URL(req.url,'http://fixture').searchParams.get('sourceAccountId'),'fixture-account');res.setHeader('Content-Type','application/octet-stream');res.end(Buffer.from([0,1,2,3]));return;}
   if(req.url?.endsWith('/access-requests')){state.submits++;if(state.drop){req.socket.destroy();return;}send({...base,id:'fixture-operation',requestId:input.requestId,submissionState:'submitted',approvalState:'unknown'});return;}
@@ -100,7 +100,7 @@ test('read-only contract preserves gateway prefix, business gaps, frozen provena
 test('explicit platform choices and user grant gate submission; submitted never means approved',async()=>{
  const s=await service();try{
   const r=s.resource();await assert.rejects(r.request('access.prepare',{...request,role:'EDITOR'}),/choices_invalid/);await assert.rejects(r.request('access.prepare',{...request,approverIds:['disabled']}),/choices_invalid/);
-  const draft=await r.request('access.prepare',request) as any;assert.equal(draft.state,'pending');assert.equal(s.state.submits,0);await assert.rejects(r.request('access.submit',{requestId:'request-one'}),/approval_required/);
+  s.state.namedApprover=true;const draft=await r.request('access.prepare',request) as any;assert.equal(draft.state,'pending');assert.equal(draft.approverNames['fixture-owner'],'示例审批人');assert.deepEqual(draft.approverIds,['fixture-owner']);assert.equal(s.state.submits,0);await assert.rejects(r.request('access.submit',{requestId:'request-one'}),/approval_required/);
   saveAccessDraft(s.root,{...draft,state:'approved'});
   const receipt=await r.request('access.submit',{requestId:'request-one'}) as any;assert.equal(receipt.receipt.submissionState,'submitted');assert.equal(receipt.receipt.approvalState,'unknown');assert.equal(s.state.submits,1);
   await r.request('access.submit',{requestId:'request-one'});assert.equal(s.state.submits,1);await r.request('access.receipt',{requestId:'request-one'});assert.equal(s.state.submits,1);
@@ -109,7 +109,7 @@ test('explicit platform choices and user grant gate submission; submitted never 
 });
 test('disconnect and restart retain unknown receipt, block resubmission/new identity, and leave reads usable',async()=>{
  const s=await service();try{
-  let r=s.resource();const draft=await r.request('access.prepare',request) as any;saveAccessDraft(s.root,{...draft,state:'approved'});s.state.drop=true;
+  let r=s.resource();const draft=await r.request('access.prepare',request) as any;assert.equal(draft.approverNames,undefined);saveAccessDraft(s.root,{...draft,state:'approved'});s.state.drop=true;
   const receipt=await r.request('access.submit',{requestId:'request-one'}) as any;assert.equal(receipt.state,'unknown');assert.equal(s.state.submits,1);
   r=s.resource();await r.request('access.submit',{requestId:'request-one'});await assert.rejects(r.request('access.prepare',{...request,requestId:'replacement'}),/receipt_pending/);assert.equal(s.state.submits,1);
   assert.equal((await r.request('access.receipt',{requestId:'request-one'}) as any).state,'unknown');assert.equal((await r.request('read',{url,operation:'documents.fetch'}) as any).readable,true);

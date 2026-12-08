@@ -21,9 +21,9 @@ Workbench 的设置菜单新增「工作区技能」。选择目标 Workspace �
 | 状态 | 证明与限制 |
 | --- | --- |
 | 自有文件完整 | 清单及文件 SHA-256 匹配，不等于 Agent 已加载 |
-| 已发现 | 本机 Codex app-server 的 `skills/list {cwds:[cwd],forceReload:true}` 返回精确 SKILL.md、repo scope、enabled；独立探测不启动模型回合 |
+| 已找到技能 | 本机 Codex app-server 的 `skills/list {cwds:[cwd],forceReload:true}` 返回精确 SKILL.md、repo scope、enabled；独立探测不启动模型回合 |
 | 调用器已绑定 | 宿主在本修订安装之后的 session-open 绑定了该会话，不证明模型已选择技能 |
-| 宿主已报告技能 | 宿主实时 commands 返回 skill 名称；接口不返回文件路径或内容版本，不据此声称已热加载 |
+| 会话已找到技能 | 宿主实时 commands 返回 skill 名称；接口不返回文件路径或内容版本，不据此声称已热加载 |
 | 尚未核验/其他引擎 | 不推断与 Codex 相同的发现或生效行为 |
 | 账号可用 | capabilities 的账号与绑定匹配且 available；具体文档仍需检查业务状态 |
 
@@ -51,7 +51,7 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 
 策略目前支持 `ask`（默认逐项确认）与 `deny`（禁止申请），不提供未经约束的自动申请模式。
 
-`access.prepare` 校验平台实时 `availableRoles[].roleId` 与 `approvers[].userId/canNotify`，要求明确角色、审批人、理由、requestId、可选通知方式；不默认选第一人、不提高角色、不发送通知。设置的「权限申请」页展示精确链接、账号、会话、角色、审批人、理由、通知方式和 requestId。允许/拒绝只修改该 Agent 的精确草稿，不直接提交。
+`access.prepare` 校验平台实时 `availableRoles[].roleId` 与 `approvers[].userId/canNotify`，要求明确角色、审批人、理由、requestId、可选通知方式；不默认选第一人、不提高角色、不发送通知。设置的「权限申请」页展示精确链接、账号、会话、角色、审批人、理由、通知方式和 requestId。允许/拒绝只修改该 Agent 的精确草稿，不直接提交。默认界面展示文档、权限、审批人姓名（平台提供时）、理由及会话标题；原申请/会话/审批人 ID 和回执放在可展开详情中。已知权限显示中文和原值，无姓名不编造，原身份与提交参数保持不变。
 
 原会话通过 `access.submit {requestId}` 提交已批准草稿；提交前重查平台角色/审批人及宿主执行模式。宿主先把状态持久化为 sending，再跨越网络边界。任何丢失响应、崩溃中的 sending、异常回执均按未知处理，不自动重发；相同资源仍有未决回执时也不能换 requestId 重发。新配置或另一个会话不能读取/批准其他 scope 的材料或草稿。只有 `access.receipt` 查询收到的 operationId，不以本地批准标记认定平台已授权。submitted 仅表示提交，approvalState 仍是 unknown，Agent 需补读验证获权。
 

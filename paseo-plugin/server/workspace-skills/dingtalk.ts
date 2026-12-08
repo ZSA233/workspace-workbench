@@ -62,7 +62,11 @@ export class DingTalkResources {
       if(this.drafts().some(draft=>draft.url===url&&draft.requestId!==requestId&&(['pending','approved','sending','unknown'].includes(draft.state)||draft.state==='received'&&draft.receipt?.submissionState!=='not_submitted')))throw Error('skill_access_receipt_pending_do_not_resubmit');
       const info=await this.read(url,'documents.access_info');
       if(!info.requestable||!info.availableRoles?.some((r:any)=>r.roleId===role)||!approverIds.every(id=>info.approvers?.some((a:any)=>a.userId===id&&a.canNotify===true)))throw Error('skill_platform_access_choices_invalid');
-      const draft:SkillAccessDraft={...details,id:hash(requestId),agentId:this.agentId,sourceAccountId:this.config.sourceAccountId,state:'pending',createdAt:Date.now(),scope:this.scope};
+      // Platform labels are display-only; approval and submission retain the exact original IDs.
+      const platformName=(item:any)=>[item?.name,item?.userName,item?.displayName,item?.roleName].find(value=>typeof value==='string'&&value.trim())?.trim().slice(0,256);
+      const approverNames=Object.fromEntries(approverIds.flatMap(id=>{const name=platformName(info.approvers.find((item:any)=>item.userId===id));return name?[[id,name]]:[];}));
+      const roleName=platformName(info.availableRoles.find((item:any)=>item.roleId===role));
+      const draft:SkillAccessDraft={...details,...(roleName?{roleName}:{}),...(Object.keys(approverNames).length?{approverNames}:{}),id:hash(requestId),agentId:this.agentId,sourceAccountId:this.config.sourceAccountId,state:'pending',createdAt:Date.now(),scope:this.scope};
       this.current();this.saveDraft(draft);return {...draft,nextAction:'ask_user_in_workspace_settings'};
     }
     if(action==='access.submit'){

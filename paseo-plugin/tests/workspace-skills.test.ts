@@ -191,7 +191,18 @@ test('session token, actual cwd, workspace instance and opened configuration are
     await assert.rejects(service.call(input,api),/source_not_configured/);
     assert.ok(withProject({projectConfig:config},()=>bindWorkspaceSkills(route,s.a,'agent-a')));
     store.configure(s.a,row.packageId,row.revision,{sourceId:'s',sourceAccountId:'a',connectionRevision:1,accessPolicy:'deny'});await assert.rejects(service.call(input,api),/reopen_required/);
-    store.disable(s.a,row.packageId);await assert.rejects(service.call(input,api),/disabled_or_modified/);
+    bindWorkspaceSkills(route,s.a,'agent-a');let complete!:(value:unknown)=>void,calls=0,connected=true;
+    service.resource=async(_route,_row,_agent,current)=>({current:()=>{current();if(!connected)throw Error('project_connection_changed');},request:async()=>{calls++;return new Promise(resolve=>{complete=resolve;});}} as any);
+    const read={...input,action:'read',input:{url,operation:'documents.fetch',_workbenchReadProtocol:1}};
+    await assert.rejects(service.call({...read,input:{url,operation:'documents.fetch'}},api),/package_update_required/);assert.equal(calls,0);
+    const started=await service.call(read,api) as any;assert.ok(started.pending.id);
+    const poll={...input,action:'read.result',input:{id:started.pending.id}};
+    assert.ok((await service.call(poll,api) as any).pending);assert.equal(calls,1);
+    writeState('context:second-token',{agentId:'agent-a',cwd:s.a});await assert.rejects(service.call({...poll,token:'second-token'},api),/outside_session/);
+    complete({state:'readable',materialId:'fixture-material'});for(let n=0;n<5;n++)await Promise.resolve();
+    connected=false;await assert.rejects(service.call(poll,api),/connection_changed/);connected=true;
+    assert.deepEqual(await service.call(poll,api),{ok:true,result:{state:'readable',materialId:'fixture-material'}});assert.equal(calls,1);
+    store.disable(s.a,row.packageId);await assert.rejects(service.call(poll,api),/disabled_or_modified/);service.close();
   });
  }finally{if(registry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=registry;rmSync(s.root,{recursive:true,force:true});}
 });

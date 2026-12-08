@@ -4,7 +4,7 @@
 
 Workbench 的设置菜单新增「工作区技能」。选择目标 Workspace 和实际 Agent cwd 后，可安装/更新、配置来源账号与申请策略、核验、停用和移除。界面复用现有设置的 Dialog、Button、Choice、Section、Card、Badge、主题颜色和间距；长路径可换行，移动端使用同一有界对话框。
 
-插件正式包包含 `skill-packages/`。`dingtalk-resources` 是首个包（1.0.1 更新只读回执恢复说明）：manifest、简短 SKILL.md、按需参考和通用调用脚本由 Workbench 维护。另一台机器安装同一版本 Workbench 后即可从设置安装同一个包，不读取开发 checkout，不依赖跨机器复制或全局技能目录。
+插件正式包包含 `skill-packages/`。`dingtalk-resources` 是首个包（1.0.2 支持组合读取的较长等待）：manifest、简短 SKILL.md、按需参考和通用调用脚本由 Workbench 维护。另一台机器安装同一版本 Workbench 后即可从设置安装同一个包，不读取开发 checkout，不依赖跨机器复制或全局技能目录。
 
 安装位置为 `<实际 cwd>/.agents/skills/dingtalk-resources/`。单独选择多仓库容器或各 checkout，不能假定它们是同一 cwd。服务端根据 Workspace roster 和当前宿主会话固定可选目录、canonical cwd 与 Workspace instanceKey，排除其他 Workspace 的共同上级及包含配置 treesRoot 的目录，避免后续创建的工作区继承技能。单仓项目的主 checkout 如果包住受管 worktrees，同样应选择受管工作区或安全的实际子目录。
 
@@ -32,6 +32,8 @@ Workbench 的设置菜单新增「工作区技能」。选择目标 Workspace �
 ## 服务契约与证据材料
 
 Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认证，保留 endpoint 中的网关前缀，使用 `/v2/archive/` envelope 适配服务的 archive API。服务拥有 DWS 登录、当前来源账号、文档读取/下载、平台权限查询与申请、持久操作回执。Workbench 不导入外部服务代码。
+
+仅直接 `read` / `original` 的服务 HTTP 等待设为75秒，适配服务端60秒总预算与逐次准入最多20秒的组合读取；保留 `diagnostic.retryAfterMs`，不自动重读。现有宿主 SDK 单次调用上限60秒，因此调用器先获得属于原会话的短期读取 ID，再通过原网关查询本地结果，最多180秒；查询不重新发起远端读取。每次取回仍核验原 token、Agent、cwd、工作区实例、安装/配置修订与连接有效性。最多4个在途读取、32个保留结果，180秒过期，显式取消或插件卸载会撤销读取；结果只含原材料标识与有界摘要。其他操作的 HTTP40秒、宿主调用时限以及申请提交/未知回执规则不扩大。工作区需更新能力包到1.0.2并重新打开会话；旧调用器会明确要求更新，不把中间读取 ID 当成成功材料。
 
 下面路径相对 `libraries/{lib}/sources/{sourceId}`：
 

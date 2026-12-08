@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ServiceConnection } from '../shared/extensions.ts';
 
+export type ServiceRequestOptions={timeoutMs?:number;signal?:AbortSignal};
 export const DEFAULT_SERVICE_ENDPOINT = 'http://127.0.0.1:47191';
 export function defaultServiceConnection(projectConfig:string):ServiceConnection { return {endpoint:DEFAULT_SERVICE_ENDPOINT,projectId:createHash('sha256').update(projectConfig).digest('hex')}; }
 export function localServiceToken(connection:ServiceConnection):string {
@@ -32,10 +33,10 @@ export class CommunicationsConnection {
         ...(size!==undefined&&Number.isSafeInteger(size)&&size>0?{size}:{})};
     } finally {clearTimeout(timer);this.controller.signal.removeEventListener('abort',cancel);}
   }
-  async bytes(path:string,method='GET',body?:unknown,limit=12*1024*1024):Promise<{bytes:Buffer;mimeType:string}> {
+  async bytes(path:string,method='GET',body?:unknown,limit=12*1024*1024,options:ServiceRequestOptions={}):Promise<{bytes:Buffer;mimeType:string}> {
     if(this.controller.signal.aborted)throw Error('extension_host_unloaded');
     const token=this.token();if(!token)throw Error('独立沟通服务尚未配置 API Token；请先启动服务并配置连接');
-    const controller=new AbortController(),cancel=()=>controller.abort();this.controller.signal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,40000);
+    const controller=new AbortController(),cancel=()=>controller.abort();this.controller.signal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,options.timeoutMs??40000);options.signal?.addEventListener('abort',cancel,{once:true});if(options.signal?.aborted)cancel();
     try {
       const multipart=body instanceof FormData;
       const response=await ioFetch(this.config.endpoint.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${token}`,...(multipart?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)}),signal:controller.signal,redirect:'error'});
@@ -45,15 +46,15 @@ export class CommunicationsConnection {
       if(!response.ok){let error='service_http_'+response.status;try{const data=JSON.parse(result.toString('utf8'));error=data.error||data.message||error;}catch{}throw Error(response.status>=500?'service_unavailable: '+error:error);}
       return {bytes:result,mimeType:(response.headers.get('content-type')||'application/octet-stream').split(';')[0]};
     }catch(error){if(error instanceof TypeError)throw Error('独立沟通服务不可达，请检查服务进程和连接地址');throw error;}
-    finally{clearTimeout(timer);this.controller.signal.removeEventListener('abort',cancel);}
+    finally{clearTimeout(timer);this.controller.signal.removeEventListener('abort',cancel);options.signal?.removeEventListener('abort',cancel);}
   }
-  async request<T=any>(path:string,method='GET',body?:unknown):Promise<T> {
-    const result=await this.bytes(path,method,body);
+  async request<T=any>(path:string,method='GET',body?:unknown,options:ServiceRequestOptions={}):Promise<T> {
+    const result=await this.bytes(path,method,body,undefined,options);
     if(!result.mimeType.includes('application/json'))throw Error('service_unexpected_response');
     return JSON.parse(result.bytes.toString('utf8')) as T;
   }
-  async archive<T>(path:string,method='GET',body?:unknown):Promise<T> {
-    const result=await this.request<{code:number;message:string;data:T}>('/v2/archive/'+path,method,body);
+  async archive<T>(path:string,method='GET',body?:unknown,options:ServiceRequestOptions={}):Promise<T> {
+    const result=await this.request<{code:number;message:string;data:T}>('/v2/archive/'+path,method,body,options);
     if(result.code!==0)throw Error(result.message||'archive_api_incompatible');
     return result.data;
   }

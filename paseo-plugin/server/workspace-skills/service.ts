@@ -1,3 +1,4 @@
+import { WorkspaceSkillReads } from './reads.ts';
 import { actualPlanningState } from '../session-planning.ts';
 import { realpathSync } from '../io/fs.ts';
 import type { PaseoApi, PaseoAgent } from '@getpaseo/client';
@@ -35,6 +36,8 @@ async function activeAgents(api:PaseoApi):Promise<PaseoAgent[]>{
 }
 export class WorkspaceSkills {
   readonly extensions:WorkbenchExtensions;
+  readonly reads=new WorkspaceSkillReads();
+  close(){this.reads.close();}
   constructor(extensions:WorkbenchExtensions){this.extensions=extensions;}
   async targets(route:ProjectRoute,api:PaseoApi):Promise<SkillTarget[]>{
     const response=await withProject({projectConfig:route.configPath},()=>queryObserver({method:'workspace.skill-targets',params:{}}));
@@ -53,10 +56,10 @@ export class WorkspaceSkills {
     return targets.filter(root=>!within(root.cwd,route.treesRoot)&&!roots.some(other=>other.workspaceId!==root.workspaceId&&within(root.cwd,other.cwd))).map(({roots:_roots,...target})=>target);
   }
   scope(route:ProjectRoute,row:SkillInstallation,agentId:string){return digest({project:route.configPath,workspace:row.instanceKey,cwd:row.cwd,packageId:row.packageId,configuration:row.configuration,agentId});}
-  async resource(route:ProjectRoute,row:SkillInstallation,agentId:string,current:()=>void,beforeSubmit?:()=>Promise<void>){
+  async resource(route:ProjectRoute,row:SkillInstallation,agentId:string,current:()=>void,beforeSubmit?:()=>Promise<void>,signal?:AbortSignal){
     if(!row.configuration)throw Error('skill_source_not_configured');
     const source=await this.extensions.skillConnection(route.configPath,row.configuration.connectionRevision);
-    return new DingTalkResources(source.connection,row.configuration,route.stateRoot,this.scope(route,row,agentId),agentId,()=>{source.current();current();},beforeSubmit);
+    return new DingTalkResources(source.connection,row.configuration,route.stateRoot,this.scope(route,row,agentId),agentId,()=>{source.current();current();},beforeSubmit,signal);
   }
   async status(route:ProjectRoute,target:SkillTarget,id:string,api:PaseoApi,verify=false):Promise<SkillStatus>{
     const store=new SkillInstallations(route.stateRoot),row=store.read(target.cwd,id),bundle=skillPackage(id);
@@ -122,8 +125,13 @@ export class WorkspaceSkills {
       const binding=readState<SkillBinding>(skillBindingKey(identity.agentId,input.packageId));
       if(binding?.cwd!==row.cwd||binding.revision!==row.revision)throw Error('skill_session_reopen_required');
       const current=()=>{const live=readState<{agentId:string;cwd:string;revoked?:boolean}>(`context:${input.token}`);if(!live||live.revoked||live.agentId!==identity.agentId||live.cwd!==identity.cwd)throw Error('skill_session_revoked');const now=store.read(row.cwd,row.packageId);if(!now?.enabled||now.revision!==row.revision||store.integrity(now)!=='intact')throw Error('skill_authorization_changed');};
-      const resource=await this.resource(route,row,identity.agentId,current,async()=>{const agent=(await api.agents.ref(identity.agentId).refresh())?.agent;if(!agent||agent.archivedAt||agent.cwd!==identity.cwd)throw Error('skill_session_revoked');if(actualPlanningState(agent)!=='execute')throw Error('skill_access_requires_execution_mode');});
-      return {ok:true,result:await resource.request(input.action,input.input)};
+      const owner=digest({project:route.configPath,packageId:row.packageId,token:input.token,agentId:identity.agentId,cwd:row.cwd,instance:row.instanceKey,revision:row.revision});
+      if(input.action==='read.result'||input.action==='read.cancel')return this.reads.poll(owner,input.input.id,input.action==='read.cancel');
+      const beforeSubmit=async()=>{const agent=(await api.agents.ref(identity.agentId).refresh())?.agent;if(!agent||agent.archivedAt||agent.cwd!==identity.cwd)throw Error('skill_session_revoked');if(actualPlanningState(agent)!=='execute')throw Error('skill_access_requires_execution_mode');};
+      let resourceCurrent=current;
+      const read=async(signal?:AbortSignal)=>{current();const resource=await this.resource(route,row,identity.agentId,current,beforeSubmit,signal);resourceCurrent=resource.current;return resource.request(input.action,input.input);};
+      if(input.action==='read'||input.action==='original'){if(input.input._workbenchReadProtocol!==1)throw Error('skill_package_update_required');return this.reads.start(owner,read,()=>resourceCurrent());}
+      return {ok:true,result:await read()};
     });
   }
 }

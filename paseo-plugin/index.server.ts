@@ -237,5 +237,5 @@ export default function contribute(server: PluginServerContext) {
     return { ...response, result: { ...response.result, hostTransport: host.status() } };
   });
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
+  return async () => { workspaceSkills.close(); htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
 }

@@ -14,7 +14,11 @@ export type IoEvent = IoContext & {
 };
 export interface IoSink {
     record(event: IoEvent): void;
+    /** Reusable aggregate counter; undefined retains detailed recording, null is off. */
+    fileCounter?(context: IoContext, operation: string): IoFileCounter | null | undefined;
 }
+export type IoFileCounter = (durationMs: number, error?: unknown, bytes?: number) => void;
+const noIo = (_error?: unknown, _bytes?: number) => {};
 const scope = new AsyncLocalStorage<{
     sink?: IoSink;
     context: IoContext;
@@ -22,9 +26,9 @@ const scope = new AsyncLocalStorage<{
 }>();
 let fallback: {
     sink: IoSink;
-    project: string;
+    context: IoContext;
 } | undefined;
-export function configureIo(sink?: IoSink, project = '') { fallback = sink ? { sink, project } : undefined; }
+export function configureIo(sink?: IoSink, project = '') { fallback = sink ? { sink, context: {id:randomUUID(),source:'service',trigger:'unknown',project} } : undefined; }
 export function ioContext(): IoContext | undefined { return scope.getStore()?.context; }
 export function ioRecordingPath() { return (scope.getStore()?.sink as {
     path?: string;
@@ -37,7 +41,7 @@ export function ioEnvelope() { const c = ioContext(); return c && scope.getStore
 const label = (value: unknown, max = 100) => typeof value === 'string' ? value.slice(0, max) : '';
 export function withIo<T>(sink: IoSink | undefined, context: Partial<IoContext>, work: () => T): T {
     const old = scope.getStore();
-    const next: IoContext = { id: label(context.id) || old?.context.id || randomUUID(), source: label(context.source) || old?.context.source || 'service', trigger: IO_TRIGGERS.includes(context.trigger!) ? context.trigger! : old?.context.trigger || 'unknown', project: label(context.project, 1000) || old?.context.project || fallback?.project || '', projectName: label(context.projectName) || old?.context.projectName, workspace: label(context.workspace) || old?.context.workspace, repository: label(context.repository, 1000) || old?.context.repository };
+    const next: IoContext = { id: label(context.id) || old?.context.id || randomUUID(), source: label(context.source) || old?.context.source || 'service', trigger: IO_TRIGGERS.includes(context.trigger!) ? context.trigger! : old?.context.trigger || 'unknown', project: label(context.project, 1000) || old?.context.project || fallback?.context.project || '', projectName: label(context.projectName) || old?.context.projectName, workspace: label(context.workspace) || old?.context.workspace, repository: label(context.repository, 1000) || old?.context.repository };
     return scope.run({ sink: sink || old?.sink || fallback?.sink, context: next, silent: old?.silent }, work);
 }
 export function withoutIo<T>(work: () => T): T { return scope.run({ context: scope.getStore()?.context || { id: '', source: '', trigger: 'unknown', project: '' }, silent: true }, work); }
@@ -48,8 +52,21 @@ export function startIo(kind: IoKind, operation: string, extra: {
     const current = scope.getStore();
     const sink = current?.sink || fallback?.sink;
     if (!sink || current?.silent)
-        return (_error?: unknown, _bytes?: number) => { };
-    const context = { ...(current?.context || { id: randomUUID(), source: 'service', trigger: 'unknown' as const, project: fallback?.project || '' }), ...(extra.repository ? { repository: extra.repository } : {}) };
+        return noIo;
+    const inherited = current?.context || fallback!.context;
+    const context = extra.repository ? {...inherited,repository:extra.repository} : inherited;
+    if (kind === 'file' && sink.fileCounter) {
+        let counter: IoFileCounter | null | undefined;
+        try {counter = sink.fileCounter(context, operation);} catch {return noIo;}
+        if (counter === null) return noIo;
+        if (counter) {
+            const started = performance.now(); let ended = false;
+            return (error?: unknown, bytes?: number) => {
+                if (ended) return; ended = true;
+                try { counter(performance.now()-started,error,bytes); } catch { /* fail open */ }
+            };
+        }
+    }
     const start = performance.now();
     let ended = false;
     return (error?: unknown, bytes?: number) => {
@@ -70,7 +87,7 @@ export function ioReuse(kind: IoKind, operation: string, disposition: 'reused' |
     const sink = current?.sink || fallback?.sink;
     if (!sink)
         return;
-    const context = current?.context || { id: randomUUID(), source: 'service', trigger: 'unknown' as const, project: fallback?.project || '' };
+    const context = current?.context || fallback!.context;
     try {
         sink.record({ ...context, at: Date.now(), kind, operation, durationMs: 0, queueMs: 0, disposition, producer: producer?.id });
     }

@@ -71,8 +71,11 @@ try {
     await page.getByTestId('workbench-io-panel').waitFor();
     await pause(1500);
     await shot('02-io-desktop.png');
+    await page.getByRole('button', { name: '频率类别', exact: true }).click();
+    await page.getByRole('button', { name: 'Git 查询', exact: true }).click();
+    assert.match(await page.getByRole('button', { name: '频率类别', exact: true }).innerText(), /Git 查询/);
     const before = await query('observer.health');
-    await pause(1000);
+    await pause(5500);
     const records = await snapshot();
     await pause(2500);
     await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
@@ -87,6 +90,7 @@ try {
     report.checks.push('I/O open/focus/manual refresh executes zero Git and starts no directory enumeration; health probes are measured separately');
     await page.getByRole('button', { name: '记录设置', exact: true }).click();
     await page.getByRole('dialog', { name: '记录设置' }).waitFor();
+    assert.equal(await page.getByRole('switch', { name: '详细采样', exact: true }).getAttribute('aria-checked'), 'false');
     await shot('04-settings-desktop.png');
     await page.getByRole('button', { name: '存储与导出', exact: true }).click();
     await page.getByRole('button', { name: '复制导出记录', exact: true }).click();
@@ -97,15 +101,26 @@ try {
     report.checks.push('the real export RPC and clipboard contain the retained JSON document');
     await page.getByRole('button', { name: '保留时长', exact: true }).click();
     await page.getByRole('button', { name: '3 天', exact: true }).click();
+    await page.getByRole('switch', { name: '详细采样', exact: true }).click();
     await page.getByRole('button', { name: '保存设置', exact: true }).click();
     await page.getByRole('dialog', { name: '记录设置' }).waitFor({ state: 'hidden' });
-    assert.equal((await snapshot()).settings.retentionDays, 3);
+    const saved=await snapshot();
+    assert.equal(saved.settings.retentionDays, 3);assert.ok(saved.settings.detailUntil>Date.now());
+    await page.getByRole('button', { name: '记录设置', exact: true }).click();
+    await page.getByRole('switch', { name: '详细采样', exact: true }).click();
+    await page.getByRole('button', { name: '保存设置', exact: true }).click();
+    await page.getByRole('dialog', { name: '记录设置' }).waitFor({ state: 'hidden' });
+    assert.equal((await snapshot()).settings.detailUntil,0);
     report.checks.push('record settings save through the real plugin RPC and persist across the next read');
     await rpc('workspace.workbench.query', { projectConfig: join(ui.project, 'project.json'), method: 'observer.versions', io: { source: 'git', trigger: 'focus' }, params: { workspaceIds: ['main'], demand: true, forceDemand: true } });
     await pause(1000);
     await panel.getByTestId('workbench-refresh').click();
     await pause(500);
     await page.getByRole('button', { name: '查看明细', exact: true }).click();
+    await page.getByTestId('io-source-summary').waitFor();
+    assert.match(await page.getByTestId('io-source-summary').innerText(), /git status/);
+    await page.getByRole('button', { name: '任务摘要与样例', exact: true }).click();
+    report.checks.push('frequency category switches from recorded data only; source aggregates and task summaries stay available; detailed capture defaults off');
     await pause(200);
     const gitRecord = page.getByRole('dialog', { name: '调用详情' }).getByRole('button').filter({ hasText: 'git status' }).first();
     if (await gitRecord.count()) {

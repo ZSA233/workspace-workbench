@@ -2,9 +2,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, statSync, lstatSync, chmodSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { IO_DEFAULTS, emptyIoCount, type IoSnapshot, type IoSettings, type IoDetail, type IoGroup, type IoCount } from '../../shared/io-activity.ts';
-import { withoutIo, type IoEvent, type IoSink } from './context.ts';
+import { IO_DEFAULTS, emptyIoCount, type IoSnapshot, type IoSettings, type IoDetail, type IoGroup, type IoCount, type IoContext } from '../../shared/io-activity.ts';
+import { withoutIo, type IoEvent, type IoSink, type IoFileCounter } from './context.ts';
 const MINUTE = 60000;
+const FLUSH_MS = 5000;
 const counts = ['actual', 'failures', 'reused', 'joined', 'durationMs', 'queueMs', 'bytes', 'knownBytes'] as const;
 const add = (a: IoCount, b: IoCount) => { for (const k of counts)
     a[k] += b[k]; };
@@ -20,6 +21,10 @@ export class IoStore implements IoSink {
     private coverageFrom = 0;
     private coverageTo = 0;
     private lastFlush = 0;
+    private lastPrune = 0;
+    private rowsSincePrune = 0;
+    private bufferGeneration = 0;
+    private fileCounters = new WeakMap<IoContext, Map<string, IoFileCounter>>();
     private settingsAt = 0;
     private closed = false;
     private activeFrom = 0;
@@ -78,7 +83,7 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
             throw error;
         }
     }
-    private readSettings() { const now = this.clock(); if (now - this.settingsAt < 2000)
+    private readSettings() { const now = this.clock(); if (now - this.settingsAt < FLUSH_MS)
         return; try {
         const row = this.open().prepare('SELECT value FROM settings WHERE id=1').get() as any;
         const previous = this.settings.enabled;
@@ -94,6 +99,60 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
         this.settingsAt = now;
         this.error = 'recording_unavailable';
     } }
+    private scheduleFlush() {
+        if (!this.timer) {
+            this.timer = setTimeout(() => this.flush(), FLUSH_MS);
+            this.timer.unref();
+        }
+    }
+    /** Ordinary file calls update the same minute bucket directly. No event JSON,
+     * UUID, detail object or per-call SQLite access is needed on this hot path.
+     * Timing stays exact and cheap, so historical duration semantics stay valid. */
+    fileCounter(context: IoContext, operation: string): IoFileCounter | null | undefined {
+        if (this.closed) return null;
+        this.readSettings();
+        if (!this.settings.enabled) return null;
+        if (this.settings.detailUntil > this.clock()) return undefined;
+        let operations = this.fileCounters.get(context);
+        if (!operations) this.fileCounters.set(context, operations = new Map());
+        let counter = operations.get(operation);
+        if (counter) return counter;
+        let generation = -1, minute = -1, group: (IoGroup & {minute:number}) | undefined, summary: IoDetail | undefined;
+        counter = (durationMs, error, bytes) => {
+            if (this.closed || !this.settings.enabled) return;
+            const now = this.clock(), bucket = Math.floor(now / MINUTE) * MINUTE;
+            if (generation !== this.bufferGeneration || minute !== bucket || !group) {
+                minute = bucket; generation = this.bufferGeneration;
+                const key = JSON.stringify([minute,context.project,'file',operation,context.source,context.trigger]);
+                group = this.pending.get(key);
+                if (!group) {
+                    if (this.pending.size >= 512) { this.dropped++; this.scheduleFlush(); return; }
+                    group = {minute,project:context.project,kind:'file',operation,source:context.source,trigger:context.trigger,...emptyIoCount()};
+                    this.pending.set(key,group);
+                }
+                const detailKey=JSON.stringify([context.id,context.workspace,context.repository,'file',operation,undefined]);
+                summary=this.details.get(detailKey);
+                if(!summary && this.details.size<256) {
+                    summary={...context,at:now,kind:'file',operation,aggregate:true,consumers:[context.source],...emptyIoCount()};
+                    this.details.set(detailKey,summary);
+                }
+            }
+            if (!this.coverageFrom) this.coverageFrom = now;
+            this.coverageTo = now;
+            group.actual++; group.durationMs += durationMs;
+            if (error) group.failures++;
+            if (bytes !== undefined && Number.isFinite(bytes)) { group.knownBytes++; group.bytes += Math.max(0,bytes); }
+            if(summary) {
+                summary.at=now;summary.actual++;summary.durationMs+=durationMs;
+                if(error) {summary.failures++;summary.error=String((error as any)?.code||'failed').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,64);}
+                if(bytes!==undefined&&Number.isFinite(bytes)){summary.knownBytes++;summary.bytes+=Math.max(0,bytes);}
+            } else this.sampledOut++;
+            this.scheduleFlush();
+        };
+        // Adapter signatures are finite; bound unknown callers as well.
+        if (operations.size < 64) operations.set(operation,counter);
+        return counter;
+    }
     record(e: IoEvent) {
         if (this.closed)
             return;
@@ -135,10 +194,7 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
             }
             else
                 this.sampledOut++;
-            if (!this.timer) {
-                this.timer = setTimeout(() => this.flush(), 750);
-                this.timer.unref();
-            }
+            this.scheduleFlush();
         });
     }
     flush() {
@@ -151,6 +207,7 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
         const groups = [...this.pending.values()], details = [...this.details.values()];
         this.pending.clear();
         this.details.clear();
+        this.bufferGeneration++;
         withoutIo(() => {
             let transaction = false;
             try {
@@ -183,7 +240,9 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
                         this.coverageRow = Number(db.prepare('INSERT INTO coverage(start,end) VALUES(?,?)').run(this.coverageFrom, this.coverageTo).lastInsertRowid);
                     this.coverageFrom = this.coverageTo;
                 }
-                this.prune(db, now);
+                this.rowsSincePrune += groups.length;
+                if (now - this.lastPrune >= MINUTE || this.rowsSincePrune >= Math.max(64,Math.floor(this.settings.maxBytes / 16384)))
+                    this.prune(db, now);
                 const elapsed = performance.now() - started;
                 db.prepare('INSERT INTO overhead VALUES(1,?,?,1,?) ON CONFLICT(id) DO UPDATE SET dropped=dropped+excluded.dropped,sampledOut=sampledOut+excluded.sampledOut,flushes=flushes+1,writeMs=writeMs+excluded.writeMs').run(this.dropped, this.sampledOut, elapsed);
                 db.exec('COMMIT');
@@ -226,6 +285,8 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
         db.exec('DELETE FROM coverage WHERE id IN(SELECT id FROM coverage ORDER BY end DESC LIMIT -1 OFFSET 2048)');
         if (now - this.lastFlush > 60000)
             db.exec('PRAGMA incremental_vacuum(64)');
+        this.lastPrune = now;
+        this.rowsSincePrune = 0;
     }
     update(input: Partial<IoSettings>) {
         return withoutIo(() => {
@@ -279,6 +340,7 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
                 end: number;
             }[];
             const minutes: IoSnapshot['minutes'] = [];
+            const lostMinutes = new Set<number>();
             for (let at = Math.floor(from / MINUTE) * MINUTE; at <= now; at += MINUTE) {
                 const intervals = coverage.filter(c => c.to >= at && c.from < at + MINUTE).map(c => ({ from: Math.max(c.from, at), to: Math.min(c.to, at + MINUTE) })).sort((a, b) => a.from - b.from);
                 let end = at, coveredMs = 0;
@@ -287,8 +349,18 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
                     end = Math.max(end, c.to);
                 }
                 const count = minuteCounts.get(at);
-                minutes.push({ at, actual: losses.some(l => l.start < at + MINUTE && l.end > at) ? null : count?.actual ?? (coveredMs >= 59000 ? 0 : null), failures: count?.failures || 0, coveredMs });
+                const lost=losses.some(l => l.start < at + MINUTE && l.end > at);
+                if(lost)lostMinutes.add(at);
+                minutes.push({ at, actual: lost ? null : count?.actual ?? (coveredMs >= 59000 ? 0 : null), failures: count?.failures || 0, coveredMs });
             }
+            const byKind = new Map<string,Map<number,number>>();
+            for (const row of raw) {
+                let buckets=byKind.get(row.kind);
+                if(!buckets)byKind.set(row.kind,buckets=new Map());
+                buckets.set(row.minute,(buckets.get(row.minute)||0)+row.actual);
+            }
+            const series: IoSnapshot['series'] = Object.fromEntries([...byKind].map(([kind,buckets])=>[kind,
+                minutes.map(m=>({at:m.at,actual:lostMinutes.has(m.at)?null:buckets.get(m.at)??(m.coveredMs>=59000?0:null)}))]));
             const details = (db.prepare(`SELECT value FROM details WHERE at>=?${where} ORDER BY at DESC LIMIT 300`).all(...(project ? [from, project] : [from])) as any[]).flatMap(r => { try {
                 return [JSON.parse(r.value) as IoDetail];
             }
@@ -301,7 +373,7 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
                 bytes = Number(statSync(this.path).size);
             }
             catch { }
-            return { protocol: 1, at: now, from, project, settings: this.settings, totals, peak: Math.max(0, ...[...minuteCounts.values()].map(m => m.actual)), groups: [...groups.values()].sort((a, b) => b.actual - a.actual), details, minutes, coverage, storage: { bytes, limit: this.settings.maxBytes, dropped: (overhead?.dropped || 0) + this.dropped, sampledOut: (overhead?.sampledOut || 0) + this.sampledOut, flushes: overhead?.flushes || 0, writeMs: overhead?.writeMs || 0, pending: this.pending.size, ...(this.error ? { error: this.error } : {}) } };
+            return { protocol: 1, at: now, from, project, settings: this.settings, totals, peak: Math.max(0, ...[...minuteCounts.values()].map(m => m.actual)), groups: [...groups.values()].sort((a, b) => b.actual - a.actual), details, minutes, series, coverage, storage: { bytes, limit: this.settings.maxBytes, dropped: (overhead?.dropped || 0) + this.dropped, sampledOut: (overhead?.sampledOut || 0) + this.sampledOut, flushes: overhead?.flushes || 0, writeMs: overhead?.writeMs || 0, pending: this.pending.size, ...(this.error ? { error: this.error } : {}) } };
         });
     }
     exportRecords(project?: string) {

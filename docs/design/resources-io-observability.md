@@ -47,6 +47,48 @@ refresh. It must not itself demand Git, Workspace activity or cache measurement.
 Space measurement remains an existing finite demand task. Monitor/settings/export
 reads are suppressed from activity recording to avoid self-amplification.
 
+## Low-cost counters (2026-12-09)
+
+Ordinary file adapters reuse per-context/operation counters and update bounded
+minute groups and task summaries in place. They do not create/serialize a full
+event on every call, generate a per-call UUID, or reenter AsyncLocalStorage to
+record the call. Existing duration, failure, byte and attribution semantics stay
+accurate; only the explicit, time-limited detailed mode takes the event path.
+Git/process/network attribution remains available for diagnosing expensive work.
+
+Pending work schedules one five-second flush; snapshots/settings/close can flush
+on demand. No work means no writer timer. Settings are reread at most every five
+seconds during real work (including between processes), not by background polling.
+Retention work runs at most once per active minute unless the batch cardinality
+requires earlier pruning. Memory and database capacity limits stay enforced.
+No database schema replacement or historical data erasure is needed.
+
+The opt-in `scripts/benchmark-io-recording.mjs` uses only an owned temporary cached
+file. Seven rounds of 10,000 calls measured median native 14.19 ms, aggregate
+16.49 ms, and event-path 25.28 ms on this Mac Studio. The added wall time fell
+from 11.09 ms to 2.30 ms (about 79%); this is a microbenchmark, not a CPU-utilization
+claim for the host or a disk throughput measurement. It is not added to release CI.
+
+The I/O view derives per-kind minute series from already-read aggregates. Category
+selection and inspection are local; no Git requests or scanning are added. Peak,
+active minute-bin count and longest consecutive run distinguish bursts from
+sustained activity. Unknown/evicted intervals remain gaps and break a run; there
+is no invented universal high/low threshold. Source summaries remain inspectable
+without enabling detailed capture. The displayed transaction preparation time is
+explicitly separate from full CPU overhead and commit latency.
+
+Validation: typecheck and full Node suite passed (1120 tests, 1119 passed, one
+environment skip). Targeted tests exercise real adapters, rollover/flush accuracy,
+summary attribution, expiry/disable, failure recovery, idle writes and gaps.
+Rendered QA uses the actual plugin in an isolated Paseo home and registry; the
+Browser plugin is unavailable in this session, so local Playwright is used.
+Actual-host desktop (1568×1003) and mobile (430×1000) checks passed, including
+category/source inspection, persisted detail-mode on/off, clipboard export and
+isolated cache cleanup. Monitor focus/manual refresh caused zero Git or directory
+work; no page/console errors or horizontal overflow. Evidence:
+`/tmp/wb-resources-proof-DV2Fqs/report.json` and its eleven screenshots.
+
+
 ## 验收记录（2026-12-08，Mac Studio）
 
 基线：`origin/main` / `5c35f4b6b40b1587f5039d3470d769ee634d73b9`（0.29.1）。

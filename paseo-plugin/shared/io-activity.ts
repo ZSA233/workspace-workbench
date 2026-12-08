@@ -34,6 +34,7 @@ export type IoDetail = IoContext & IoCount & {
     error?: string;
     sampleId?: string;
     consumers: string[];
+    aggregate?: boolean;
 };
 export type IoSettings = {
     enabled: boolean;
@@ -57,6 +58,7 @@ export type IoSnapshot = {
         failures: number;
         coveredMs: number;
     }[];
+    series?: Partial<Record<IoKind, Array<{at:number;actual:number|null}>>>;
     coverage: {
         from: number;
         to: number;

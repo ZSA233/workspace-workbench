@@ -23,6 +23,14 @@ WORKSPACE_WORKBENCH_PLUGIN_ROOT="$PWD/paseo-plugin" node --experimental-strip-ty
 
 正式归档检查要求包含 `server/workspace-skills/reads.ts` 与能力包/通用调用器。没有界面改动，沿用已接受的桌面、手机及详情截图，不重跑 UI。
 
+## 0.31.1 发布前检查
+
+受管发布载体 `dingtalk-read-timeout-release-20261209` 从 `origin/main` 创建并快进到修复 `d9ca736`，没有带入其他 TEST 改动。`make check` 共1116项：1115通过、0失败、1项按条件跳过（未提供独立通讯服务测试二进制）；版本与类型检查通过。
+
+`node paseo-plugin/scripts/verify-live.mjs` 使用独立 Paseo home、项目 registry 和真实临时 Git 仓库，实际插件加载、原网关连续性、重载更换自有 worker、卸载回收及100次连接回收检查通过，无失败或清理失败。此证据为真实宿主生命周期，75秒读边界仍为前述可控夹具证据。正常用户插件没有用于 QA。
+
+正式候选归档确认包含能力包1.0.2、75秒读配置、通用取回调用器及新读取模块；`make release-check TAG=v0.31.1` 通过。本次没有新增截图，复用文案收尾已通过的 `wb-skills-ui-7rLpxX` 三张截图。
+
 ## 外部服务状态
 
 communications-service 的 aee46fb6、b1252931、666a508c 已由其所有者合入 main，并独立部署过；本次不操作服务部署、不发送真实权限申请。服务所有者正在修复并发布组合读取的有界等待与启动顺序，当前提供的健康回退版本为后端/Web0.2.360，下一后端拟为0.2.361、Web保持0.2.360。组合读取的最终真实验收仍待其回执；本页的虚拟时间与契约夹具不是现网读取成功证明。

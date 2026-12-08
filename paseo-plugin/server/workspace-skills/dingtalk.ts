@@ -23,10 +23,11 @@ export class DingTalkResources {
   saveDraft(draft:SkillAccessDraft){mkdirSync(this.root,{recursive:true,mode:0o700});const file=join(this.root,draft.id+'.json'),temp=file+'.tmp';writeFileSync(temp,JSON.stringify(draft),{mode:0o600});renameSync(temp,file);}
   draft(requestId:string){const file=join(this.root,hash(requestId)+'.json');if(!existsSync(file))throw Error('skill_access_request_missing');const value=JSON.parse(readFileSync(file,'utf8')) as SkillAccessDraft;if(value.scope!==this.scope||value.agentId!==this.agentId||value.requestId!==requestId||value.id!==hash(requestId)||value.sourceAccountId!==this.config.sourceAccountId)throw Error('skill_access_scope_changed');return value;}
   drafts(){return existsSync(this.root)?readdirSync(this.root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file)).slice(0,200).map(file=>JSON.parse(readFileSync(join(this.root,file),'utf8')) as SkillAccessDraft):[];}
-  private assertReceipt(draft:SkillAccessDraft,receipt:any,requireRequest=false){
-    if(typeof receipt?.id!=='string'||!receipt.id||receipt.libraryId!==(this.connection.config.libraryId||'default')||receipt.operation!=='documents.request_access'||receipt.sourceId!==this.config.sourceId||receipt.sourceAccountId!==draft.sourceAccountId||receipt.requestId!==draft.requestId||resourceURL(receipt.url)!==draft.url||draft.operationId&&receipt.id!==draft.operationId)throw Error('skill_receipt_scope_changed');
-    const request=receipt.request;
-    if((requireRequest||request!==undefined)&&(!request||request.role!==draft.role||request.reason!==draft.reason||request.notifyMode!==(draft.notifyMode||'')||JSON.stringify(request.approverIds)!==JSON.stringify(draft.approverIds)))throw Error('skill_receipt_request_changed');
+  private assertReceipt(draft:SkillAccessDraft,receipt:any){
+    const request=receipt?.request;
+    if(!['id','libraryId','operation','sourceId','sourceAccountId','requestId','url'].every(key=>typeof receipt?.[key]==='string'&&receipt[key])||!request||typeof request.role!=='string'||typeof request.reason!=='string'||typeof request.notifyMode!=='string'||!Array.isArray(request.approverIds)||!request.approverIds.every((id:unknown)=>typeof id==='string'))throw Error('skill_receipt_service_upgrade_required');
+    if(receipt.libraryId!==(this.connection.config.libraryId||'default')||receipt.operation!=='documents.request_access'||receipt.sourceId!==this.config.sourceId||receipt.sourceAccountId!==draft.sourceAccountId||receipt.requestId!==draft.requestId||resourceURL(receipt.url)!==draft.url||draft.operationId&&receipt.id!==draft.operationId)throw Error('skill_receipt_scope_changed');
+    if(request.role!==draft.role||request.reason!==draft.reason||request.notifyMode!==(draft.notifyMode||'')||JSON.stringify(request.approverIds)!==JSON.stringify(draft.approverIds))throw Error('skill_receipt_request_changed');
   }
   async request(action:string,input:Record<string,unknown>):Promise<unknown>{
     this.current();
@@ -42,7 +43,7 @@ export class DingTalkResources {
         try{receipt=await this.connection.archive<any>(this.path('access-requests/'+encodeURIComponent(draft.requestId)));}
         catch{this.current();return {...draft,nextAction:'retry_receipt_query_do_not_resubmit'};}
       }
-      this.current();this.assertReceipt(draft,receipt,!draft.operationId);
+      this.current();this.assertReceipt(draft,receipt);
       draft.operationId=receipt.id;draft.receipt=receipt;
       draft.state=['submitted','not_submitted'].includes(receipt.submissionState)?'received':'unknown';
       this.saveDraft(draft);return draft;
@@ -93,10 +94,10 @@ export class DingTalkResources {
       if(!info.requestable||!info.availableRoles?.some((r:any)=>r.roleId===draft.role)||!draft.approverIds.every(id=>info.approvers?.some((a:any)=>a.userId===id&&a.canNotify===true)))throw Error('skill_platform_access_choices_changed');
       await this.beforeSubmit();this.current();const latest=this.draft(draft.requestId);if(latest.state!=='approved')return {...latest,nextAction:'query_receipt_do_not_resubmit'};
       // Persist uncertainty before crossing the external mutation boundary. No automatic resend after crash/lost response.
-      draft.state='sending';this.saveDraft(draft);
+      draft.state='sending';this.saveDraft(draft);let receiptDiagnostic:string|undefined;
       try{const receipt=await this.connection.archive<any>(this.path('access-requests'),'POST',{url:draft.url,sourceAccountId:this.config.sourceAccountId,requestId:draft.requestId,role:draft.role,approverIds:draft.approverIds,reason:draft.reason,...(draft.notifyMode?{notifyMode:draft.notifyMode}:{})});this.assertReceipt(draft,receipt);draft.receipt=receipt;draft.operationId=typeof receipt.id==='string'?receipt.id:undefined;draft.state='received';}
-      catch{draft.state='unknown';}
-      this.saveDraft(draft);return {...draft,nextAction:draft.state==='unknown'?'query_receipt_do_not_resubmit':'query_receipt_then_reread'};
+      catch(error){draft.state='unknown';if(error instanceof Error&&error.message.startsWith('skill_receipt_'))receiptDiagnostic=error.message;}
+      this.saveDraft(draft);return {...draft,...(receiptDiagnostic?{receiptDiagnostic}:{}),nextAction:draft.state==='unknown'?'query_receipt_do_not_resubmit':'query_receipt_then_reread'};
     }
     throw Error('skill_action_unavailable');
   }

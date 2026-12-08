@@ -71,7 +71,7 @@ async function service(){
   if(req.url?.endsWith('/read')){assert.equal(input.sourceAccountId,'fixture-account');state.readCalls++;if(input.operation==='documents.access_info'){state.infoCalls++;send({...base,state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',...(state.namedApprover?{name:'示例审批人'}:{}),canNotify:true},{userId:'disabled',canNotify:false}]});return;}
    send({...base,state:state.business,readable:state.business==='readable',textAvailable:state.business==='readable',content:'fixture evidence '+ 'x'.repeat(50000),nodeType:'FILE',version:'fixture-version',diagnostic:state.business==='permission_required'?{code:'document_permission_denied'}:undefined,nextAction:state.business==='permission_required'?'inspect_access':undefined});return;}
   if(req.url?.includes('/original?')){assert.equal(new URL(req.url,'http://fixture').searchParams.get('sourceAccountId'),'fixture-account');res.setHeader('Content-Type','application/octet-stream');res.end(Buffer.from([0,1,2,3]));return;}
-  if(req.url?.endsWith('/access-requests')){state.submits++;state.persistedReceipt={...base,libraryId:'fixture-lib',operation:'documents.request_access',id:'fixture-operation',requestId:input.requestId,request:{role:input.role,approverIds:input.approverIds,reason:input.reason,notifyMode:input.notifyMode||''},submissionState:'submitted',approvalState:'unknown'};if(state.drop){req.socket.destroy();return;}send(state.persistedReceipt);return;}
+  if(req.url?.endsWith('/access-requests')){state.submits++;state.persistedReceipt={...base,libraryId:'fixture-lib',operation:'documents.request_access',id:'fixture-operation',requestId:input.requestId,request:{role:input.role,approverIds:input.approverIds,reason:input.reason,notifyMode:input.notifyMode||''},submissionState:'submitted',approvalState:'unknown'};if(state.drop){req.socket.destroy();return;}send({...state.persistedReceipt,...state.receiptOverride});return;}
   if(req.url?.includes('/access-requests/')){
    assert.equal(req.method,'GET');state.lookups.push(req.url);
    if(state.lookupDrops){req.socket.destroy();return;}
@@ -154,14 +154,25 @@ test('requestId receipt 404, unsupported service and query disconnect preserve u
 test('receipt recovery rejects another library, source, account, URL, operation or request identity without adopting its receipt',async()=>{
  const s=await service();try{
   const r=s.resource(),draft=await r.request('access.prepare',request) as any;saveAccessDraft(s.root,{...draft,state:'approved'});s.state.drop=true;await r.request('access.submit',{requestId:request.requestId});s.state.lookupAvailable=true;
-  for(const override of [{libraryId:'another-lib'},{sourceId:'another-source'},{sourceAccountId:'another-account'},{url:'https://alidocs.dingtalk.com/i/nodes/other'},{requestId:'another-request'},{operation:'records.update'},{id:''}]){
+  for(const override of [{libraryId:'another-lib'},{sourceId:'another-source'},{sourceAccountId:'another-account'},{url:'https://alidocs.dingtalk.com/i/nodes/other'},{requestId:'another-request'},{operation:'records.update'}]){
    s.state.receiptOverride=override;await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/scope_changed/);assert.equal(r.draft(request.requestId).operationId,undefined);assert.equal(r.draft(request.requestId).state,'unknown');assert.equal(s.state.submits,1);
   }
   for(const changed of [{role:'EDITOR'},{approverIds:['different-owner']},{reason:'another application'},{notifyMode:'SINGLE_CHAT'}]){
    s.state.receiptOverride={request:{role:request.role,approverIds:request.approverIds,reason:request.reason,notifyMode:'',...changed}};
    await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/request_changed/);assert.equal(r.draft(request.requestId).operationId,undefined);assert.equal(s.state.submits,1);
   }
-  s.state.receiptOverride={request:undefined};await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/request_changed/);assert.equal(s.state.submits,1);
+  for(const missing of [{request:undefined},{id:''},{sourceAccountId:undefined},{request:{role:'READER',approverIds:['fixture-owner'],reason:request.reason}}]){s.state.receiptOverride=missing;await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/service_upgrade_required/);assert.equal(r.draft(request.requestId).state,'unknown');assert.equal(s.state.submits,1);}
+ }finally{await s.close();}
+});
+test('legacy POST and operationId receipts without request fields stay uncertain and require the new service',async()=>{
+ const s=await service();try{
+  const r=s.resource(),draft=await r.request('access.prepare',request) as any;saveAccessDraft(s.root,{...draft,state:'approved'});s.state.receiptOverride={request:undefined};
+  const submitted=await r.request('access.submit',{requestId:request.requestId}) as any;assert.equal(submitted.state,'unknown');assert.equal(submitted.receiptDiagnostic,'skill_receipt_service_upgrade_required');assert.equal(submitted.operationId,undefined);assert.equal(s.state.submits,1);
+  s.state.lookupAvailable=true;await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/service_upgrade_required/);assert.equal(r.draft(request.requestId).state,'unknown');
+  saveAccessDraft(s.root,{...r.draft(request.requestId),operationId:'fixture-operation'});
+  await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/service_upgrade_required/);assert.match(s.state.lookups.at(-1)!,/capability-operations/);assert.equal(r.draft(request.requestId).state,'unknown');
+  s.state.receiptOverride={request:{role:'EDITOR',approverIds:request.approverIds,reason:request.reason,notifyMode:''}};await assert.rejects(r.request('access.receipt',{requestId:request.requestId}),/request_changed/);
+  await r.request('access.submit',{requestId:request.requestId});assert.equal(s.state.submits,1);assert.equal((await r.request('read',{url,operation:'documents.fetch'}) as any).readable,true);
  }finally{await s.close();}
 });
 test('session token, actual cwd, workspace instance and opened configuration are all required',async()=>{

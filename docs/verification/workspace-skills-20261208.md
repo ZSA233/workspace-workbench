@@ -63,3 +63,5 @@ communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现�
 只运行 typecheck 和 workspace-skills 定向测试（14/14 通过），不重跑无关 UI 或其他套件。新增小型夹具覆盖丢失 POST 响应后重启恢复、原账号已失效/切换仍可核对、requestId 路径编码、找到 ID 后回到原查询路径、404/旧服务/查询断线保持未知、回执身份不符拒绝保存、不同会话不能借用原草稿，以及只读获取不触发第二次 POST。平台姓名与精确批准的原回归继续通过。
 
 维护的 Skill 包版本升为 1.0.1，仅更新按需参考中的恢复说明。服务端路由按协作中提供的实际契约和开发实现核对，仍未上线；本次为契约夹具验证，不作为现网恢复证明，没有发送真实权限申请、修改服务部署或重载正常插件。
+
+后续根据服务端统一 request 投影收紧旧版本处理：三种回执（POST、operationId GET、requestId GET）都要求完整身份及 role/approverIds/reason/notifyMode，本地通知方式以 `||''` 归一；缺字段要求新服务版本，参数不符报告冲突，不采纳回执、不自动重发。原有定向测试补充旧 POST 与旧 operationId 回执缺字段、已知 ID 的参数冲突、缺通知方式等断言，typecheck 和 workspace-skills **15/15** 通过，未重跑 UI。

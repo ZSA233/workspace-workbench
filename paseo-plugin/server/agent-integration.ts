@@ -1,3 +1,4 @@
+import { bindWorkspaceSkills } from './workspace-skills/service.ts';
 import { bindSessionEnvironment, bindSessionRuntime } from './session-environment.ts';
 import { sessionChanged } from "./session-observation.ts";
 import { randomUUID } from "node:crypto";
@@ -113,9 +114,12 @@ export function registerAgentIntegration(server: PluginServerContext): () => voi
         if (prior && prior.token !== token) writeState(`context:${prior.token}`, { agentId: request.agentId, cwd: request.cwd, revoked: true });
         writeState(`context:${token}`, { ...pending, agentId: request.agentId, cwd: request.cwd });
         writeState(`session:${request.agentId}`, { token });
+        const skillEnabled=bindWorkspaceSkills(project,request.cwd,request.agentId);
+        const skillGateway=skillEnabled ? await mcpGatewayConfig(project.configPath,token,'interactive',undefined,{waitForReady:false}) : undefined;
+        const environment={...(request.env||{})};delete environment.WORKBENCH_SKILL_GATEWAY;
         return { ...request,
           ...(mcpConfig || {}),
-          env: { ...(request.env || {}), WORKBENCH_AGENT_ID: request.agentId, WORKBENCH_AGENT_TOKEN: token, WORKBENCH_PROJECT_CONFIG: project.configPath },
+          env: { ...environment, ...(skillGateway ? {WORKBENCH_SKILL_GATEWAY:JSON.stringify(skillGateway)} : {}), WORKBENCH_AGENT_ID: request.agentId, WORKBENCH_AGENT_TOKEN: token, WORKBENCH_PROJECT_CONFIG: project.configPath },
         };
       });
     } catch (error) {

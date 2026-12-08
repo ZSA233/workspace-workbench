@@ -1,0 +1,74 @@
+# 工作区技能分发与钉钉资料读取
+
+## 产品入口与所有权
+
+Workbench 的设置菜单新增「工作区技能」。选择目标 Workspace 和实际 Agent cwd 后，可安装/更新、配置来源账号与申请策略、核验、停用和移除。界面复用现有设置的 Dialog、Button、Choice、Section、Card、Badge、主题颜色和间距；长路径可换行，移动端使用同一有界对话框。
+
+插件正式包包含 `skill-packages/`。`dingtalk-resources` 是首个包（1.0.1 更新只读回执恢复说明）：manifest、简短 SKILL.md、按需参考和通用调用脚本由 Workbench 维护。另一台机器安装同一版本 Workbench 后即可从设置安装同一个包，不读取开发 checkout，不依赖跨机器复制或全局技能目录。
+
+安装位置为 `<实际 cwd>/.agents/skills/dingtalk-resources/`。单独选择多仓库容器或各 checkout，不能假定它们是同一 cwd。服务端根据 Workspace roster 和当前宿主会话固定可选目录、canonical cwd 与 Workspace instanceKey，排除其他 Workspace 的共同上级及包含配置 treesRoot 的目录，避免后续创建的工作区继承技能。单仓项目的主 checkout 如果包住受管 worktrees，同样应选择受管工作区或安全的实际子目录。
+
+清单放在项目 `stateRoot/workspace-skills/`，保存包版本、配置修订、Workspace 实例和逐文件 SHA-256。安装不会接管已有同名用户文件，符号链接不跟随。更新先撤销旧授权，记录自有文件后逐个写入；部分失败保持停用。停用先撤销授权，再只移除摘要仍匹配的自有文件。修改文件及额外文件保留并显示原因；移除不删除历史材料/回执，保留有用户修改的清单。空目录可以保留。保留了用户修改的 SKILL.md 时，原生发现可能仍看见它，但宿主调用已被撤销，界面明确显示这一状态。
+
+## 会话调用与生效证据
+
+沿用已有 session-owned Workbench HTTP 网关和项目/会话身份，不增加工具目录或钉钉专用 MCP。通用脚本读取宿主 session-open 注入的 `WORKBENCH_SKILL_GATEWAY`，通过 JSON-RPC `workbench/skills/call` 访问 `workspace.workbench.skill-call`。地址只接受回环固定 `/mcp`；长期通讯服务密钥、DWS 凭据不出宿主/服务端，不写入技能文件或模型指令。此调用是按需 HTTP 方法，不是工具目录中的隐藏业务 schema。
+
+宿主每次 session-open 为已启用且完整的包记录精确 cwd、Agent ID 和安装/配置修订。安装、更新、重新启用、改配置后，既有 binding 不再匹配。设置显示「需重新打开会话」，用户用宿主原生入口重新打开；插件不自动发消息、不重放任务、不改变模型、thinking、权限预设或规划模式。停用时无需等待会话重开，调用立即拒绝。每次调用重新核验活跃身份、cwd、Workspace 实例、文件摘要、安装修订、连接修订和来源账号；权限提交前再次读取宿主规划状态，仅明确 execute 可提交，plan/unknown 拒绝，只读操作不受此限制。
+
+证据分开显示：
+
+| 状态 | 证明与限制 |
+| --- | --- |
+| 自有文件完整 | 清单及文件 SHA-256 匹配，不等于 Agent 已加载 |
+| 已找到技能 | 本机 Codex app-server 的 `skills/list {cwds:[cwd],forceReload:true}` 返回精确 SKILL.md、repo scope、enabled；独立探测不启动模型回合 |
+| 调用器已绑定 | 宿主在本修订安装之后的 session-open 绑定了该会话，不证明模型已选择技能 |
+| 会话已找到技能 | 宿主实时 commands 返回 skill 名称；接口不返回文件路径或内容版本，不据此声称已热加载 |
+| 尚未核验/其他引擎 | 不推断与 Codex 相同的发现或生效行为 |
+| 账号可用 | capabilities 的账号与绑定匹配且 available；具体文档仍需检查业务状态 |
+
+发现探测有时间、输出预算并回收自己的子进程；会话查询有分页及超时，不轮询、不扫描全量 Git 状态。未启用工作区没有此技能或调用器授权。
+
+## 服务契约与证据材料
+
+Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认证，保留 endpoint 中的网关前缀，使用 `/v2/archive/` envelope 适配服务的 archive API。服务拥有 DWS 登录、当前来源账号、文档读取/下载、平台权限查询与申请、持久操作回执。Workbench 不导入外部服务代码。
+
+下面路径相对 `libraries/{lib}/sources/{sourceId}`：
+
+- GET `dingtalk/capabilities`：当前 sourceAccountId、available、operations、inputSchema；只在设置核验或能力调用时读取，不访问文档。
+- POST `dingtalk/read`：宿主固定 sourceAccountId，Agent 传 url、operation、input。只接受 inspect/fetch/elements/access_info、sheets.list/read_range、tables.list/describe、records.list/read 十个只读操作。表格范围最多 10,000 单元格、记录分页最多100等具体输入由服务返回的 schema 和服务验证负责；Agent 按需选取操作和范围。
+- GET `dingtalk/original`：传 URL/固定账号，最多20 MiB，按原始字节保存，不向模型暴露签名下载地址或请求头。
+- POST `dingtalk/access-requests`：独立申请，不能经 read 绕过。
+- GET `libraries/{lib}/capability-operations/{id}`：已知 operationId 时只读查询原操作回执。
+- GET `dingtalk/access-requests?requestId=…`（ReadSourceDocumentAccessRequest）：缺 operationId 时，以原 lib/sourceId/requestId 查持久申请回执，使用 URLSearchParams 将原 requestId 编码为 query 参数，不拼入路径，以保留斜线、点段、加号和中文；不重新查询平台或依赖来源当前启用/登录状态。
+
+只支持服务契约接受的 `https://alidocs.dingtalk.com/i/nodes/<node>` 资源链接，查询/fragment 不改变权限申请目标。其他类型链接返回明确缺口。
+
+每次 read 冻结返回的原始 JSON（包括失败状态），每次 original 冻结字节，保存在 stateRoot 下按配置/账号/Agent 隔离的材料目录。返回 materialId、摘要、哈希、原 URL、sourceId、sourceAccountId、节点、version/updateTime、观察时间和业务状态。正文摘要有界，大材料通过 `material` 按 ID 读取最多24 KiB base64 分块；没有任意路径读取。材料是源证据，不混入模型解读；刷新新读产生新 materialId，不扩展已有材料选择。可由采集 Agent 关联到蓝湖任务或通过通用文件工具解析原件。
+
+`state/readable/diagnostic/nextAction` 决定结果：permission_required 是文档访问问题，app_permission_required 是应用缺权，login_required 是来源登录失效，unsupported_type 保留未支持缺口，file_available/textAvailable=false 需下载原件。HTTP 200 本身不代表已读。缺口不阻止处理其他材料；获权后重新读取原链接补齐，旧证据保留。
+
+## 独立权限申请
+
+策略目前支持 `ask`（默认逐项确认）与 `deny`（禁止申请），不提供未经约束的自动申请模式。
+
+`access.prepare` 校验平台实时 `availableRoles[].roleId` 与 `approvers[].userId/canNotify`，要求明确角色、审批人、理由、requestId、可选通知方式；不默认选第一人、不提高角色、不发送通知。设置的「权限申请」页展示精确链接、账号、会话、角色、审批人、理由、通知方式和 requestId。允许/拒绝只修改该 Agent 的精确草稿，不直接提交。默认界面展示文档、权限、审批人姓名（平台提供时）、理由及会话标题；原申请/会话/审批人 ID 和回执放在可展开详情中。已知权限显示中文和原值，无姓名不编造，原身份与提交参数保持不变。
+
+原会话通过 `access.submit {requestId}` 提交已批准草稿；提交前重查平台角色/审批人及宿主执行模式。宿主先把状态持久化为 sending，再跨越网络边界。任何丢失响应、崩溃中的 sending、异常回执均按未知处理，不自动重发；相同资源仍有未决回执时也不能换 requestId 重发。新配置或另一个会话不能读取/批准其他 scope 的材料或草稿。只有 `access.receipt` 进行只读回执查询，不以本地批准标记认定平台已授权。submitted 仅表示提交，approvalState 仍是 unknown，Agent 需补读验证获权。
+
+在网络中断且未收到 operationId 的情况下，`access.receipt` 对原来源调用 GET `dingtalk/access-requests?requestId=…`；已知 operationId 继续使用 capability-operations 路径。查询核验原资料库、来源、账号、URL、requestId、申请操作类型、原角色/审批人/理由/通知方式及已有操作 ID，所有 POST、operationId GET、requestId GET 回执均要求完整身份及 request 参数；本地 notifyMode 以 `||''` 归一。缺字段报告 `skill_receipt_service_upgrade_required`，需更新服务后只读查询；字段不符报告身份或申请参数冲突，均不采纳为本次成功。匹配后保存原 ID 和回执。原会话的本地草稿、授权范围和身份仍须匹配；查到回执不产生新的用户批准，也不授予其他会话提交权限。回执查询不调用 capabilities，因此当前来源已停用、账号失效或切换不妨碍核对原申请；普通资料读取继续校验当前账号。HTTP 404、v2 HTTP 200 但业务 code=404/message=document_access_request_missing、旧服务不支持或网络失败仍保留 unknown，不能推断未提交；只可稍后重查 GET，绝不重复 POST。服务回执自身仍是 pending/unknown 时，本地也保持 unknown，不推断已提交或获批。
+
+## 发布依赖与验证
+
+此实现不启动/部署或重配 communications-service。依赖服务端 aee46fb6（API）、b1252931（接入说明）及 666a508c（ReadSourceDocumentAccessRequest 只读恢复和完整 request 投影）的兼容发布；在其未上线的环境，capabilities 404 作为真实不可用状态呈现，不能把旧现网连接成功解释为新接口已支持。
+
+验证命令：
+
+```sh
+npm --prefix paseo-plugin run typecheck
+node --experimental-strip-types --test paseo-plugin/tests/workspace-skills.test.ts paseo-plugin/tests/mcp-router.test.ts paseo-plugin/tests/mcp-tools.test.ts paseo-plugin/tests/session-environment.test.ts paseo-plugin/tests/agent-identity.test.ts paseo-plugin/tests/mcp-configuration.test.ts paseo-plugin/tests/basic-reads.test.ts
+node --experimental-strip-types paseo-plugin/scripts/verify-workspace-skills-ui.mjs
+cd paseo-plugin && npm pack --dry-run --json
+```
+
+`verify-workspace-skills-ui.mjs` 复用实际插件的隔离 Paseo home/registry/Git 仓库验收，服务及 Agent 使用夹具。它不加载正常用户插件、不触碰正常项目注册表，也不提交真实权限申请。实际本地 Codex 的 repo discovery 与宿主模拟 Agent 的 commands 是不同证据；当前未宣称真实模型自动选技、已有运行会话热加载、其他引擎或真实钉钉全链路联调已通过。

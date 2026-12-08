@@ -76,7 +76,7 @@ const READ_METHODS = new Set<string>([
   'cache.list', 'cache.task',
   "notes.read",
   "organizer.versions", "organizer.materials",
-  "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify",
+  "observer.versions", "workspace.list", "workspace.skill-targets", "workspace.activity", "workspace.detail", "workspace.identify",
   "workspace.operation.status",
   "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary",
 ]);
@@ -89,7 +89,7 @@ const READ_METHODS = new Set<string>([
 // process itself.
 const SERVER_BUILD_ID = "observer-bridge-v2";
 // Environment preparation uses a durable, declaration-scoped request identity.
-const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
+const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.skill-targets", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
 replayableMethods.add('cache.list'); replayableMethods.add('cache.task'); replayableMethods.add('html.locate');
 replayableMethods.add('workflow.settings.get'); replayableMethods.add('workspace.usage.get'); replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');
 

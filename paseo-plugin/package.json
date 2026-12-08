@@ -8,6 +8,7 @@
     "client",
     "server",
     "shared",
+    "skill-packages",
     "backend",
     "index.client.tsx",
     "index.server.ts",

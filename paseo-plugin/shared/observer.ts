@@ -9,6 +9,7 @@ export const observerMethods = [
   "observer.versions",
   "observer.reload",
   "workspace.list",
+  "workspace.skill-targets",
   "workspace.activity",
   "workspace.detail",
   "workspace.identify",

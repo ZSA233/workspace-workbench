@@ -5,7 +5,7 @@ mkdirSync,
 readdirSync,
 realpathSync,
 statSync
-} from "node:fs";
+} from '../io/fs.ts';
 import { homedir } from "node:os";
 import { basename,delimiter,dirname,join,resolve } from "node:path";
 import { repositoryPath,type Config } from "./config.ts";

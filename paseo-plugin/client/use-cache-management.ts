@@ -6,7 +6,7 @@ import type { CacheCleanupPreview, CacheListResult, CacheTask } from '../shared/
 import { cacheTaskActive } from '../shared/cache-management';
 import { uncertainControlFailure } from '../shared/task-state';
 
-type Rpc = (input: { method: ObserverMethod; params: Record<string, unknown> }) => Promise<ObserverResponse>;
+type Rpc = (input: { method: ObserverMethod; params: Record<string, unknown>;io?:{source:'space';trigger:'open'|'focus'|'manual'|'selection'|'mutation'|'task'} }) => Promise<ObserverResponse>;
 type Operation = { project: string; requestId: string; at: number };
 export function useCacheManagement({ project, workspaceId, enabled, foreground, visible, watching, rpc }: {
   project: string; workspaceId: string; enabled: boolean; foreground: boolean; visible: boolean; watching: boolean; rpc: Rpc;
@@ -19,7 +19,7 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
   const [busy, setBusy] = useState(false);
   const view = useRef<{ project: string; id: string } | null>(null);
   const selected = useRef(workspaceId); selected.current = workspaceId;
-  const tick = useRef<(() => void) | null>(null);
+  const tick = useRef<((trigger?:'open'|'focus'|'selection') => void) | null>(null);
   const request = useCallback(async <T,>(method: ObserverMethod, params: Record<string, unknown>): Promise<T> => {
     const response = await call.current({ method, params });
     if (!response.ok) throw Object.assign(new Error(response.error?.message || 'Cache request failed'), { code: response.error?.code });
@@ -47,7 +47,7 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
   useEffect(() => {
     if (!enabled || !foreground || !workspaceId) return;
     // Selection/foreground transitions are real use; polling never records use.
-    void call.current({ method: 'cache.scan', params: { action: 'activity', workspaceId } }).catch(() => {});
+    void call.current({ method: 'cache.scan', io:{source:'space',trigger:'selection'},params: { action: 'activity', workspaceId } }).catch(() => {});
   }, [enabled, foreground, project, workspaceId]);
   useEffect(() => {
     if (!enabled || !foreground || !visible) return;
@@ -55,10 +55,10 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
     const id = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let stopped = false, inFlight = false;
     view.current = { project, id };
-    const update = () => {
+    const update = (trigger:'open'|'focus'|'selection'='open') => {
       if (stopped || inFlight) return;
       inFlight = true;
-      void rpc({ method: 'cache.scan', params: { action: 'start', automatic: true, force: false, viewId: id, workspaceId: selected.current } })
+      void rpc({ method: 'cache.scan',io:{source:'space',trigger},params: { action: 'start', automatic: true, force: false, viewId: id, workspaceId: selected.current } })
         .then(response => {
           if (stopped || scope.current !== captured) return;
           if (!response.ok) setError(response.error?.message || 'Cache request failed');
@@ -74,8 +74,8 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
       void rpc({ method: 'cache.scan', params: { action: 'pause', viewId: id } }).catch(() => {});
     };
   }, [enabled, foreground, visible, project, refetch]);
-  useRefreshOnForeground(enabled&&foreground&&visible,()=>tick.current?.());
-  useEffect(()=>{if(visible&&foreground)tick.current?.();},[workspaceId]);
+  useRefreshOnForeground(enabled&&foreground&&visible,()=>tick.current?.('focus'));
+  useEffect(()=>{if(visible&&foreground)tick.current?.('selection');},[workspaceId]);
   useEffect(() => {
     if (receipt.data && receipt.data.state !== 'idle' && !cacheTaskActive(receipt.data as CacheTask)) void refetch({ cancelRefetch: false });
   }, [receipt.data, refetch]);

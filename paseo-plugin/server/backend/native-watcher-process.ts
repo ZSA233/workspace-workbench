@@ -1,4 +1,4 @@
-import {fork,type ChildProcess} from 'node:child_process';
+import {fork,type ChildProcess} from '../io/child-process.ts';
 import type {AsyncSubscription,Options,SubscribeCallback} from '@parcel/watcher';
 import {WorkbenchError} from './storage.ts';
 

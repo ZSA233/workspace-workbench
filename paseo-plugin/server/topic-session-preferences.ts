@@ -1,4 +1,4 @@
-import {existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from './io/fs.ts';
 import {dirname,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {topicSessionPreferencesSchema,type TopicSessionPreferences} from '../shared/extensions/project-communications/topics.ts';

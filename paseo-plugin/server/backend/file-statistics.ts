@@ -1,6 +1,6 @@
 import { gitQueue } from './git-scheduler.ts';
-import { constants } from 'node:fs';
-import { lstat, open, readlink } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { lstat, open, readlink } from '../io/fs-promises.ts';
 import { dirname } from 'node:path';
 import { setImmediate as yieldTurn, setTimeout as pause } from 'node:timers/promises';
 import { inside, WorkbenchError } from './storage.ts';

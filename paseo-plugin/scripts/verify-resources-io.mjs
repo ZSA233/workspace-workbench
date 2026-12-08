@@ -1,0 +1,188 @@
+/** Reproducible actual-host Resources/I/O QA. Isolated home, registry and cache paths.
+ * Browser fallback: caller verifies Browser/IAB availability before using this opt-in script. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { createRequire } from 'node:module';
+import {fileURLToPath} from 'node:url';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+const plugin = fileURLToPath(new URL('..',import.meta.url)).replace(/[\\/]$/,'');
+const require = createRequire(plugin + '/package.json');
+const { chromium } = require('playwright');
+const { DaemonClient } = await import(require.resolve('@getpaseo/client/internal/daemon-client'));
+const { default: WebSocket } = await import(require.resolve('ws'));
+const { openIsolatedWorkbench } = await import(plugin + '/scripts/ui-project-selection.mjs');
+const output = mkdtempSync('/tmp/wb-resources-proof-');
+const report = { output, checks: [], measurements: {}, pageErrors: [], console: [], screenshots: [] };
+let hostLog = '', host, hostExit, ui, browser, page, client;
+try {
+    host = spawn(process.execPath, [plugin + '/scripts/verify-live.mjs'], { env: { ...process.env, WORKBENCH_LIVE_UI: '1', WORKBENCH_LIVE_CACHE: '1', WORKBENCH_VERIFY_OUTPUT: output }, stdio: ['ignore', 'pipe', 'pipe'] });
+    hostExit = new Promise(r => host.once('exit', r));
+    host.stderr.on('data', b => hostLog += b);
+    ui = await new Promise((yes, no) => { const timer = setTimeout(() => no(Error('isolated host readiness timeout')), 120000); createInterface({ input: host.stdout }).on('line', line => { hostLog += line + '\n'; try {
+        const value = JSON.parse(line);
+        if (value.kind === 'ui-ready') {
+            clearTimeout(timer);
+            yes(value);
+        }
+    }
+    catch { } }); void hostExit.then(code => { clearTimeout(timer); no(Error('isolated host exited ' + code)); }); });
+    assert.match(ui.project, /^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);
+    const cacheFixture = join(ui.project, 'state', 'cache', 'shared');
+    for (const name of ['go-build', 'go-mod'])
+        mkdirSync(join(cacheFixture, name), { recursive: true });
+    mkdirSync(join(cacheFixture, 'go-build', '00'));
+    writeFileSync(join(cacheFixture, 'go-build', '00', '0'.repeat(64) + '-a'), 'isolated cache fixture');
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    let executablePath = chromium.executablePath();
+    if (!existsSync(executablePath)) {
+        const cache = join(homedir(), process.platform === 'darwin' ? 'Library/Caches/ms-playwright' : '.cache/ms-playwright');
+        for (const n of readdirSync(cache).filter(n => n.startsWith('chromium_headless_shell-')).sort().reverse()) {
+            const p = join(cache, n, process.platform === 'darwin' ? 'chrome-headless-shell-mac-arm64/chrome-headless-shell' : 'chrome-headless-shell-linux64/chrome-headless-shell');
+            if (existsSync(p)) {
+                executablePath = p;
+                break;
+            }
+        }
+    }
+    browser = await chromium.launch({ headless: true, executablePath });
+    page = await browser.newPage({ viewport: { width: 1568, height: 1003 }, colorScheme: 'dark' });
+    client = new DaemonClient({ url: ui.url.replace('http:', 'ws:') + '/ws', clientId: 'resources-proof', clientType: 'mcp', reconnect: { enabled: false }, webSocketFactory: (url, options) => new WebSocket(url, options?.protocols, { headers: options?.headers }) });
+    const rpc = async (name, input) => { const r = await client.invokePluginRpc('workspace-workbench-paseo', name, input); if (r.error)
+        throw Error(r.error); return r; };
+    const query = async (method, params = {}) => { const r = await rpc('workspace.workbench.query', { projectConfig: join(ui.project, 'project.json'), method, params: { ...params, proof: Date.now() } }); if (!r.ok)
+        throw Error(JSON.stringify(r.error)); return r.result; };
+    const snapshot = () => rpc('workspace.workbench.io-activity', { projectConfig: join(ui.project, 'project.json'), scope: 'project', minutes: 15, action: 'snapshot' });
+    const shot = async (name) => { await page.screenshot({ path: join(output, name), fullPage: true }); report.screenshots.push(name); };
+    page.on('pageerror', e => report.pageErrors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error')
+        report.console.push(m.text()); });
+    await client.connect();
+    await openIsolatedWorkbench(page, ui.url, 'a');
+    const panel = page.getByTestId('workbench-project-panel').filter({ visible: true }).last();
+    await panel.getByRole('tab', { name: '资源', exact: true }).click();
+    await page.getByTestId('workbench-cache-panel').waitFor();
+    await pause(3000);
+    await shot('01-space-desktop.png');
+    await panel.getByRole('tab', { name: 'I/O 活动', exact: true }).click();
+    await page.getByTestId('workbench-io-panel').waitFor();
+    await pause(1500);
+    await shot('02-io-desktop.png');
+    const before = await query('observer.health');
+    await pause(1000);
+    const records = await snapshot();
+    await pause(2500);
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
+    await pause(1000);
+    await panel.getByTestId('workbench-refresh').click();
+    await pause(1000);
+    const recordsAfter = await snapshot(), after = await query('observer.health');
+    report.measurements.ioGitCommands = after.git.commands - before.git.commands;
+    assert.equal(report.measurements.ioGitCommands, 0);
+    report.measurements.recordDelta = recordsAfter.groups.map(g => ({ ...g, delta: g.actual - (records.groups.find(b => b.kind === g.kind && b.operation === g.operation && b.source === g.source && b.trigger === g.trigger)?.actual || 0) })).filter(g => g.delta);
+    assert.ok(!report.measurements.recordDelta.some(g => ['git'].includes(g.kind) || ['opendir', 'directory.read', 'lstat'].includes(g.operation)), JSON.stringify(report.measurements.recordDelta));
+    report.checks.push('I/O open/focus/manual refresh executes zero Git and starts no directory enumeration; health probes are measured separately');
+    await page.getByRole('button', { name: '记录设置', exact: true }).click();
+    await page.getByRole('dialog', { name: '记录设置' }).waitFor();
+    await shot('04-settings-desktop.png');
+    await page.getByRole('button', { name: '保留时长', exact: true }).click();
+    await page.getByRole('button', { name: '3 天', exact: true }).click();
+    await page.getByRole('button', { name: '保存设置', exact: true }).click();
+    await page.getByRole('dialog', { name: '记录设置' }).waitFor({ state: 'hidden' });
+    assert.equal((await snapshot()).settings.retentionDays, 3);
+    report.checks.push('record settings save through the real plugin RPC and persist across the next read');
+    await rpc('workspace.workbench.query', { projectConfig: join(ui.project, 'project.json'), method: 'observer.versions', io: { source: 'git', trigger: 'focus' }, params: { workspaceIds: ['main'], demand: true, forceDemand: true } });
+    await pause(1000);
+    await panel.getByTestId('workbench-refresh').click();
+    await pause(500);
+    await page.getByRole('button', { name: '查看明细', exact: true }).click();
+    await pause(200);
+    const gitRecord = page.getByRole('dialog', { name: '调用详情' }).getByRole('button').filter({ hasText: 'git status' }).first();
+    if (await gitRecord.count()) {
+        await gitRecord.click();
+        await shot('04-call-desktop.png');
+    }
+    await shot('04-details-desktop.png');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 430, height: 1000 });
+    await pause(400);
+    await shot('05-io-mobile.png');
+    await page.getByRole('button', { name: '记录设置', exact: true }).click();
+    await shot('05-settings-mobile.png');
+    await page.getByRole('button', { name: '取消', exact: true }).last().click();
+    await panel.getByRole('tab', { name: '空间', exact: true }).click();
+    await pause(1000);
+    await shot('05-space-mobile.png');
+    await page.setViewportSize({ width: 1568, height: 1003 });
+    await pause(300);
+    await page.getByRole('button', { name: /^查看全部/ }).click();
+    const search = page.getByRole('textbox', { name: '搜索 Workspace' });
+    await search.fill('sample');
+    await shot('03-workspaces-search.png');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('resource-row-project').click();
+    await page.getByRole('dialog').getByRole('button').filter({ hasText: /编译缓存/ }).first().click();
+    const clean = page.getByRole('dialog').getByRole('button').filter({ hasText: /清理/ }).first();
+    if (await clean.count() && await clean.isEnabled()) {
+        await clean.click();
+        await page.getByRole('dialog', { name: '清理预览' }).waitFor();
+        await shot('03-cleanup-desktop.png');
+        await page.setViewportSize({ width: 430, height: 1000 });
+        await pause(250);
+        await shot('03-cleanup-mobile.png');
+        await page.setViewportSize({ width: 1568, height: 1003 });
+        await pause(250);
+        const config = join(ui.project, 'project.json');
+        const preview = await query('cache.list');
+        assert.ok(preview.resources.filter(r => r.scope === 'project').every(r => r.paths.every(p => p.includes('wb-live-'))));
+        await page.getByTestId('cache-confirm-cleanup').click();
+        await page.getByRole('dialog', { name: '清理预览' }).waitFor({ state: 'hidden' });
+        let receipt;
+        for (let i = 0; i < 100; i++) {
+            receipt = await query('cache.task');
+            if (!['queued', 'running'].includes(receipt.state))
+                break;
+            await pause(100);
+        }
+        assert.equal(receipt.kind, 'cleanup');
+        assert.equal(receipt.state, 'complete', receipt.error);
+        report.cleanupReceipt = receipt;
+        report.checks.push('native cache cleanup preview, confirmation and completed durable receipt operate only on isolated fixture paths');
+    }
+    else
+        throw Error('isolated project build cache must support native cleanup');
+    report.dom = { url: page.url(), title: await page.title(), text: (await panel.innerText()).slice(0, 1500), overflow: await page.evaluate(() => document.documentElement.scrollWidth > innerWidth) };
+    assert.equal(report.dom.overflow, false);
+    assert.equal(await page.locator('vite-error-overlay,#webpack-dev-server-client-overlay').count(), 0);
+    assert.deepEqual(report.pageErrors, []);
+    report.ok = true;
+}
+catch (error) {
+    report.ok = false;
+    report.error = error.stack;
+    if (page) {
+        await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => { });
+        report.screenshots.push('failure.png');
+    }
+    process.exitCode = 1;
+}
+finally {
+    await client?.close();
+    await browser?.close();
+    if (ui)
+        writeFileSync(ui.continueFile, 'done');
+    let timer;
+    report.hostExit = await Promise.race([hostExit || Promise.resolve('not-started'), new Promise(r => { timer = setTimeout(() => r('timeout'), 60000); })]);
+    clearTimeout(timer);
+    if (report.hostExit !== 0) {
+        report.ok = false;
+        process.exitCode = 1;
+        if (report.hostExit === 'timeout')
+            host?.kill('SIGTERM');
+    }
+    writeFileSync(join(output, 'host.log'), hostLog);
+    writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(report, null, 2));
+}

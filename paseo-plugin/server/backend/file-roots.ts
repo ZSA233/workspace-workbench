@@ -1,5 +1,5 @@
-import { constants } from 'node:fs';
-import { lstat, realpath, mkdir, open } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { lstat, realpath, mkdir, open } from '../io/fs-promises.ts';
 import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { hash, WorkbenchError, type Json } from './storage.ts';

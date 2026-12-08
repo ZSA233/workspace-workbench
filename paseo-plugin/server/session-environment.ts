@@ -1,4 +1,4 @@
-import { lstat,readFile,realpath } from 'node:fs/promises';
+import { lstat,readFile,realpath } from './io/fs-promises.ts';
 import { delimiter,isAbsolute,join,relative } from 'node:path';
 import { publishEnvironmentSnapshot } from './backend/environment-snapshots.ts';
 import { queryObserver } from './observer.ts';

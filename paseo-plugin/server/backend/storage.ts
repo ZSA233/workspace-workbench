@@ -10,10 +10,10 @@ import {
   openSync,
   closeSync,
   fsyncSync,
-} from "node:fs";
+} from '../io/fs.ts';
 import { dirname, resolve, relative, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
-import { realpath } from 'node:fs/promises';
+import { realpath } from '../io/fs-promises.ts';
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const canonicalSnapshot = new AsyncLocalStorage<Map<string, string>>();

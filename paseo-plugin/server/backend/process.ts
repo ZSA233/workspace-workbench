@@ -1,3 +1,4 @@
+import { startIo } from "../io/context.ts";
 import { spawn } from "node:child_process";
 import { WorkbenchError } from "./storage.ts";
 export async function command(
@@ -12,10 +13,16 @@ export async function command(
     signal?: AbortSignal;
     /** Bounded UTF-8 stdin for NUL-delimited read commands. */
     input?: string;
+    ioQueueMs?: number;
+    ioAcceptExit?: boolean;
   },
 ) {
   if (options.signal?.aborted) throw new WorkbenchError("observer_cancelled", `${executable} cancelled before spawn`);
   if (options.input !== undefined && Buffer.byteLength(options.input) > 64 * 1024) throw new WorkbenchError('input_limit', 'Command input exceeded limit');
+  const gitCommand=args.find(a => !a.startsWith('-') && !a.includes('/') && a!=='core.fsmonitor=false');
+  const knownGit=new Set(['status','rev-parse','rev-list','for-each-ref','show-ref','diff','diff-tree','log','show','cat-file','ls-files','ls-tree','check-ignore','symbolic-ref','merge-base','worktree','branch','fetch','config','add','commit','reset','restore','checkout','switch','merge','update-ref','clean','init','remote']);
+  const signature=executable==='git'?'git '+(knownGit.has(gitCommand||'')?gitCommand:'command'):executable.split(/[\\/]/).at(-1)||'process';
+  const endIo = startIo(executable === "git" ? "git" : "process", signature, { repository: options.cwd, queueMs: options.ioQueueMs });
   return new Promise<{ stdout: string; stderr: string; code: number; truncated: boolean; bytes: number }>(
     (resolve, reject) => {
       const child = spawn(executable, args, {
@@ -74,6 +81,7 @@ export async function command(
         settled = true;
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", onAbort);
+        endIo({ code: "process_unavailable" });
         reject(new WorkbenchError("process_unavailable", error.message));
       });
       // Resolve only on close: no caller starts a replacement while a timed-out
@@ -82,6 +90,7 @@ export async function command(
         settled = true;
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", onAbort);
+        endIo(failure || (code && !options.ioAcceptExit ? { code: "exit_" + code } : undefined), bytes);
         if (failure) reject(failure);
         else
           resolve({

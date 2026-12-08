@@ -2,7 +2,7 @@ import {readActivityHead,readActivityReferenceState} from './activity-head.ts';
 import {Git,withBackgroundGit} from './git.ts';
 import {hash,stable,type Json} from './storage.ts';
 import type {Observation} from './observation.ts';
-import {lstat} from 'node:fs/promises';
+import {lstat} from '../io/fs-promises.ts';
 import {join} from 'node:path';
 import {workspaceInstanceKey} from '../../shared/workspace-lineage.ts';
 import {checkReadActive,awaitSharedRead} from './read-cancellation.ts';

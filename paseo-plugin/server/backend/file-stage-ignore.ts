@@ -1,5 +1,5 @@
-import { constants } from 'node:fs';
-import { lstat, mkdir, open } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { lstat, mkdir, open } from '../io/fs-promises.ts';
 import { dirname, join, relative, resolve, sep, isAbsolute } from 'node:path';
 import { Git, withBackgroundGit } from './git.ts';
 import { canonicalAsync, WorkbenchError } from './storage.ts';

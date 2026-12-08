@@ -1,4 +1,4 @@
-import { access, link, mkdir, open, unlink } from 'node:fs/promises';
+import { access, link, mkdir, open, unlink } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, stable, type Json } from './storage.ts';

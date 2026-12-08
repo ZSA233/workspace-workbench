@@ -1,3 +1,4 @@
+import { ioReuse } from "../io/context.ts";
 import { join, resolve } from "node:path";
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { type Config } from "./config.ts";
@@ -148,6 +149,7 @@ export class ObservationCache {
       observation.lastObservedAt = observedAt;
     if (!observation.lastSuccessfulAt && observationState === "ready")
       observation.lastSuccessfulAt = observedAt;
+    ioReuse('file','observation snapshot','reused');
     return {
       ...entry.value,
       cache: {
@@ -162,7 +164,7 @@ export class ObservationCache {
   private produce(key: string, fingerprint: Fingerprint, work: () => Promise<Json>, scope?: CachePublication) {
     if (this.closed) throw new WorkbenchError("observer_closed", "observation cache is closed");
     const active = this.flights.get(key);
-    if (active) return active;
+    if (active) {ioReuse('file','observation snapshot','joined');return active;}
     if (this.flights.size >= 32) throw new WorkbenchError("observer_busy", "snapshot computation limit reached");
     const generation = this.generation;
     const workspaceGeneration = scope?.workspaceId ? this.workspaceEpoch(scope.workspaceId) : 0;

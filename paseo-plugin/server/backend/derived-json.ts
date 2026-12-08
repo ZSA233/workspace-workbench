@@ -1,4 +1,4 @@
-import { mkdir, open, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, rename, unlink } from '../io/fs-promises.ts';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 

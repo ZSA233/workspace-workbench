@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync } from '../io/fs.ts';
 import { readWorkspaceUsage, workflowSettingsSchema, type WorkflowSettings, type WorkspaceContribution, type WorkspaceUsage, type WorkflowAdvisory } from '../../shared/workspace-usage.ts';
 import { workspaceInstanceKey, workspaceSource } from '../../shared/workspace-lineage.ts';
 import { atomicJson, canonical, hash, readJson, stable, WorkbenchError, type Json } from './storage.ts';

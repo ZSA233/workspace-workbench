@@ -1,7 +1,7 @@
-import { constants } from 'node:fs';
-import type { Stats } from 'node:fs';
+import { constants } from '../io/fs.ts';
+import type { Stats } from '../io/fs.ts';
 import { Readable, Writable } from 'node:stream';
-import { open, mkdir, rename, rm, readdir, lstat, readlink, symlink, statfs, realpath, link } from 'node:fs/promises';
+import { open, mkdir, rename, rm, readdir, lstat, readlink, symlink, statfs, realpath, link } from '../io/fs-promises.ts';
 import { dirname, join, basename, relative, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';

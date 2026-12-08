@@ -1,3 +1,4 @@
+import { withIo } from "../io/context.ts";
 import { remainingMs } from "../../shared/request-deadline.mjs";
 import { acquireProjectLease } from "./lease.ts";
 import { createServer, createConnection, type Socket } from "node:net";
@@ -7,7 +8,7 @@ import {
   lstatSync,
   mkdirSync,
   unlinkSync,
-} from "node:fs";
+} from '../io/fs.ts';
 import { dirname } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -74,11 +75,11 @@ export async function response(service: Service, raw: string, signal?: AbortSign
     return {
       id,
       ok: true,
-      result: await service.handle(
+      result: await withIo(service.io, request.io || {source:request.method,trigger:"unknown"},()=>service.handle(
         String(request.method || ""),
         request.params || {},
         signal,
-      ),
+      )),
     };
   } catch (error) {
     return { id, ok: false, error: issue(error) };

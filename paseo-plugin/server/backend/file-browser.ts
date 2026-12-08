@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { opendir, realpath, stat } from 'node:fs/promises';
+import { existsSync } from '../io/fs.ts';
+import { opendir, realpath, stat } from '../io/fs-promises.ts';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import type { FileBrowserSettings, DirectoryChoices } from '../../shared/file-browser.ts';
 import type { Config } from './config.ts';

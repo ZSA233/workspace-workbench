@@ -1,3 +1,7 @@
+import { ioActivityRpc } from './shared/io-rpc';
+import { handleIoActivity } from './server/io/rpc';
+import { sharedIoStore,closeIoStore } from './server/io/store';
+import { configureIo,withIo,withoutIo } from './server/io/context';
 import {htmlPreviewRpc} from './shared/html-preview-rpc';
 import { registerWorkspaceIntegration } from './server/workspace-integration';
 import {createHtmlPreviewHandler} from './server/html-preview';
@@ -52,12 +56,13 @@ import { communicationsRpc, communicationsDeliveryRpc } from './shared/extension
 import { WorkbenchExtensions } from './server/extensions';
 
 export default function contribute(server: PluginServerContext) {
+  const io=sharedIoStore();configureIo(io);
   const extensions = new WorkbenchExtensions();
   extensions.restore();
   const host = new HostConnection();
   const htmlPreviews=createHtmlPreviewHandler(host);
   const organizer = new OrganizerService({ api: () => host.api(),legacyBranches:async()=>{if(!displaySettings?.read)return{};const state=await displaySettings.read();if(state.status!=='ready')throw Error('organizer_production_settings_unavailable');return state.values.productionBranches;} });
-  const cleanupOrganizer = registerOrganizer(server, organizer);
+
   const metrics = new RpcMetrics();
   const gateway = new McpGatewayManager(defaultMcpGatewayEntry);
   setMcpGateway(gateway);
@@ -73,9 +78,15 @@ export default function contribute(server: PluginServerContext) {
     handle: (contract, handler) => server.handle(contract, (input, context) => {
       const submethod = contract.name === "workspace.workbench.query" && typeof (input as { method?: unknown }).method === "string"
         ? `:${(input as { method: string }).method}` : "";
-      return metrics.track(contract.name + submethod, () => handler(input, context));
+      const operation=()=>metrics.track(contract.name + submethod, () => handler(input, context));
+      if(contract.name==='workspace.workbench.io-activity')return withoutIo(operation);
+      const v=input as any, method=v.method||v.request?.action||contract.name;
+      const source=v.io?.source||({ 'session.observe':'sessions','cache.scan':'space','files.request':'files','observer.versions':'git' } as Record<string,string>)[method]||contract.name.replace('workspace.workbench.','');
+      return withIo(io,{source,trigger:v.io?.trigger||(/(?:save|create|delete|cleanup|write|remove|restore|prepare)/.test(method)?'mutation':'unknown'),project:v.projectConfig,workspace:v.params?.workspaceId||v.request?.workspaceId},operation);
     }),
   };
+  measured.handle(ioActivityRpc,handleIoActivity);
+  const cleanupOrganizer = registerOrganizer(measured, organizer);
   const readOnlyHostMethods = new Set(["workspace.workbench.agent_context"]);
   registerWorkspaceIntegration(measured, host);
   const withHost: PluginServerContext = {
@@ -221,5 +232,5 @@ export default function contribute(server: PluginServerContext) {
     return { ...response, result: { ...response.result, hostTransport: host.status() } };
   });
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); };
+  return async () => { htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
 }

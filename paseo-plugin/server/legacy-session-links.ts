@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from './io/fs.ts';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { currentProject } from './projects.ts';

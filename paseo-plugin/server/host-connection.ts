@@ -1,3 +1,4 @@
+import { startIo } from "./io/context.ts";
 import { localPaseoEndpoint } from "./paseo-endpoint.mjs";
 import { randomUUID } from "node:crypto";
 import type { PaseoApi } from "@getpaseo/client";
@@ -23,7 +24,14 @@ function createManaged(endpoint: string): Managed {
     clientType: "cli",
     reconnect: { enabled: true, baseDelayMs: 250, maxDelayMs: 5_000 },
     connectTimeoutMs: 5_000,
-    webSocketFactory: nativeWebSocketFactory,
+    webSocketFactory: (url,options)=>{
+      const end=startIo('connection','Paseo WebSocket connect');
+      try{const socket=nativeWebSocketFactory(url,options);
+        const cleanup=()=>{socket.removeEventListener?.('open',onOpen);socket.removeEventListener?.('error',onError);socket.removeEventListener?.('close',onClose);};
+        const onOpen=()=>{cleanup();end();},onError=()=>{cleanup();end({code:'connection_failed'});},onClose=()=>{cleanup();end({code:'connection_closed'});};
+        socket.addEventListener?.('open',onOpen);socket.addEventListener?.('error',onError);socket.addEventListener?.('close',onClose);return socket;
+      }catch(error){end(error);throw error;}
+    },
   });
   return { client, api: createPaseoApi(client), endpoint };
 }

@@ -1,5 +1,5 @@
 import type { PaseoAgent, PaseoWorkspace } from '@getpaseo/client';
-import { realpathSync } from 'node:fs';
+import { realpathSync } from './io/fs.ts';
 import { basename, sep } from 'node:path';
 import type { AgentContext } from './session-context.ts';
 import type { ProjectRoute } from './projects.ts';

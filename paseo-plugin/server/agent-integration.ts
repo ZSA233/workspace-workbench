@@ -1,7 +1,7 @@
 import { bindSessionEnvironment, bindSessionRuntime } from './session-environment.ts';
 import { sessionChanged } from "./session-observation.ts";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync } from './io/fs.ts';
 
 import type { PluginBeforeRequests, PluginServerContext } from "@getpaseo/plugin/server";
 import { registeredProjects, resolveProject, withProject } from "./projects.ts";

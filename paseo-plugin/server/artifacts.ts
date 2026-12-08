@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
 import { homedir } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { currentProject } from "./projects.ts";

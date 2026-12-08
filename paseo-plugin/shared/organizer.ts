@@ -35,7 +35,7 @@ const action = <const T extends string>(name: T) => z.literal(name);
 const ids = z.array(z.string().min(1)).max(200);
 export const organizerRpc = defineRpc({
   name: 'workspace.workbench.organizer',
-  input: z.object({ projectConfig: z.string().optional(), request: z.discriminatedUnion('action', [
+  input: z.object({ projectConfig: z.string().optional(),io:z.object({source:z.literal('sessions'),trigger:z.enum(['open','focus','manual','selection','task','event'])}).optional(),request: z.discriminatedUnion('action', [
     z.object({ action: action('settings.get') }),
     z.object({ action: action('model.status') }),
     z.object({ action: action('model.metrics') }),

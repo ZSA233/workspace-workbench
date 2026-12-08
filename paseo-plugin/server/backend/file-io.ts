@@ -1,5 +1,5 @@
-import { constants } from 'node:fs';
-import { open, realpath, rm, lstat, opendir } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { open, realpath, rm, lstat, opendir } from '../io/fs-promises.ts';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { FILE_CHUNK_BYTES } from '../../shared/files.ts';

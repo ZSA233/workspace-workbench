@@ -1,4 +1,4 @@
-import { opendir } from 'node:fs/promises';
+import { opendir } from '../io/fs-promises.ts';
 import { hash } from './storage.ts';
 import type { ObservationCache } from './cache.ts';
 export type DirectoryName = { name:string; directory:boolean };

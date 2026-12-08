@@ -1,4 +1,4 @@
-import { lstat, opendir, realpath, stat } from "node:fs/promises";
+import { lstat, opendir, realpath, stat } from '../io/fs-promises.ts';
 import { join, relative, resolve, isAbsolute } from "node:path";
 
 export type ScanResult = { roots: string[]; incomplete: boolean; reason?: "directory_limit" | "entry_limit" | "time_limit" | "cancelled"; scannedDirectories: number };

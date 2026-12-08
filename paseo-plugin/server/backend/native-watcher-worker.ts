@@ -1,5 +1,5 @@
 import * as watcher from '@parcel/watcher';
-import {readdirSync} from 'node:fs';
+import {readdirSync} from '../io/fs.ts';
 
 const subscriptions=new Map<string,watcher.AsyncSubscription>();
 let checking=false,closing=false;

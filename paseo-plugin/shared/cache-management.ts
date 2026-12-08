@@ -6,7 +6,7 @@ export type CacheReference = { projectConfig: string; workspaceId: string; insta
 export type CacheResource = {
   id: string; providerId: string; providerLabel: CacheLabel; kind: string; kindLabel: CacheLabel;
   scope: CacheScope; displayPath: string; paths: string[]; references: CacheReference[];
-  cleanup: { action: string; label: CacheLabel; available: boolean; reason?: string };
+  cleanup: { action: string; label: CacheLabel; available: boolean; command?:string; reason?: string };
   usage: CacheUsage;
 };
 export type CacheWorkspaceUsage = { id: string; instance: string; displayName: string; path: string; state: string; usage: CacheUsage; resourceIds: string[] };

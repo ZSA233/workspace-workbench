@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import { WorkbenchError, type Json } from './storage.ts';
 type Version = {

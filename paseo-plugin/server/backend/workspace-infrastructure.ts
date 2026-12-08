@@ -1,4 +1,4 @@
-import * as files from 'node:fs';
+import * as files from '../io/fs.ts';
 import * as storage from './storage.ts';
 import { Git } from './git.ts';
 /** Infrastructure is injected once; mutation and observation owners retain separate lifecycles. */

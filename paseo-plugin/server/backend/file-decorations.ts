@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, realpath } from '../io/fs-promises.ts';
 import { join, relative, isAbsolute, sep, dirname } from 'node:path';
 import { directoryGitMark, emptyGitCounts, gitCountKey, gitMark, type FileDecoration, type FileDecorations, type GitMark } from '../../shared/file-decorations.ts';
 import { FileRoots, type FileRoot } from './file-roots.ts';

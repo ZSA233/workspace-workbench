@@ -1,6 +1,6 @@
 import {buildComparisonCatalog,savedComparison} from './change-note-catalog.ts';
 import {comparisonKey} from '../../shared/comparison.ts';
-import {readFile} from 'node:fs/promises';
+import {readFile} from '../io/fs-promises.ts';
 import {join} from 'node:path';
 import {Git} from './git.ts';
 import {hash,stable,WorkbenchError,type Json} from './storage.ts';

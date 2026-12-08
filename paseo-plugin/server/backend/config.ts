@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { dirname, join, basename, resolve, relative } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync } from '../io/fs.ts';
 import { homedir } from "node:os";
 import { scanGitRoots } from "./discovery-scan.ts";
 import {

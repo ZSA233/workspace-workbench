@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { CommunicationsConnection } from './communications-connection.ts';

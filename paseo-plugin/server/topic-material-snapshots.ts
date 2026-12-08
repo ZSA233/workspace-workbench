@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from './io/fs.ts';
 import { dirname, join } from 'node:path';
 import type { ArchiveAsset, ArchiveMessage } from '../shared/extensions/project-communications/topics.ts';
 import { artifactByteLimit } from '../shared/artifact-limits.ts';

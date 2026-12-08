@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from '../io/fs.ts';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { IntegrationRecord } from '../../shared/workspace-integration.ts';
 import { writeOperation } from './operation-storage.ts';

@@ -1,5 +1,5 @@
-import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { constants } from './io/fs.ts';
+import { lstat, open, realpath } from './io/fs-promises.ts';
 import { resolve, relative, isAbsolute, join, sep } from 'node:path';
 import type { HostConnection } from './host-connection.ts';
 import type { HtmlSource, HtmlOperation } from '../shared/html-preview.ts';

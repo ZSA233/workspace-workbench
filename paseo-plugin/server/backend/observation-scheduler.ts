@@ -1,7 +1,7 @@
 import { OBSERVATION_POLICY } from '../../shared/observation-policy.ts';
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { access } from '../io/fs-promises.ts';
 import { resolve, join, relative, isAbsolute } from 'node:path';
 import * as watcher from '@parcel/watcher';
 import { Git, withBackgroundGit } from './git.ts';

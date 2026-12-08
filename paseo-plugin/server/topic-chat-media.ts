@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync} from './io/fs.ts';
 import {join} from 'node:path';
 import type {AgentContext} from './session-context.ts';
 import type {ProjectRoute} from './projects.ts';

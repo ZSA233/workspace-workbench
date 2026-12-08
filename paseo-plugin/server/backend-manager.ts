@@ -1,6 +1,6 @@
 import { readerGeneration } from "./reader-identity.ts";
 import { DIFF_READ_BUILD, DIFF_READ_PROTOCOL } from "../shared/diff-read.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from './io/fs.ts';
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveProject, type ProjectRoute } from "./projects.ts";

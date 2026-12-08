@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, chmodSync } from "node:fs";
+import { existsSync, lstatSync, chmodSync } from '../io/fs.ts';
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from '../io/sqlite.ts';
 import { WorkbenchError } from "./storage.ts";
 
 /** Kernel-backed project lease. SQLite releases it on process death, without

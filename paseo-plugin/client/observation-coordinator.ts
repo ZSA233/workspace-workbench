@@ -1,3 +1,4 @@
+import type { IoTrigger } from "../shared/io-activity.ts";
 import { OBSERVATION_POLICY as policy } from '../shared/observation-policy.ts';
 import type { ObserverResponse } from '../shared/observer.ts';
 import { shouldRefreshVersionedQuery, versionDelta, type Versions } from './version-invalidation.ts';
@@ -29,7 +30,7 @@ export type QueryView = {
 };
 export type CoordinatorHost = {
   queries(): QueryView[];
-  read(ids: string[],force?:boolean): Promise<ObserverResponse>;
+  read(ids: string[],force?:boolean,trigger?:IoTrigger): Promise<ObserverResponse>;
   issue(value: string | null): void;
   pending?(value:boolean):void;
 };
@@ -49,6 +50,7 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
   let timer: unknown;
   let pollAt = Infinity;
   let pollRunning = false;
+  let demandTrigger:IoTrigger='open';
   let validatedAt = -Infinity;
   let validatedIds = new Set<string>();
   let failures = 0;
@@ -155,13 +157,14 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
     if(!enabled())return Promise.resolve();
     if(!versioned())return refresh();
     const waiting=new Promise<void>(resolve=>demandWaiters.add(resolve));
-    forceDemand=true;pollAt=time.now();arm();return waiting;
+    demandTrigger='manual';forceDemand=true;pollAt=time.now();arm();return waiting;
   }
   /** A focus is an intent boundary. Several host/browser events share one read. */
   function focus(){
     if(!enabled()||pollRunning)return;
     const ids=[...new Set([...subscriptions.values()].flatMap(s=>s.ids))];
     if(time.now()-validatedAt<1500&&ids.every(id=>validatedIds.has(id))){counters.merged++;return;}
+    demandTrigger='focus';
     if(versioned())pollAt=time.now();
     else for(const q of host.queries())if(q.active&&!q.eventOnly){const e=entries.get(q.id);if(e)enqueue(e,0,'focus');}
     changed();arm();
@@ -218,12 +221,13 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
   }
   async function poll() {
     pollRunning = true; pollAt = Infinity;
+    const trigger=demandTrigger;demandTrigger='selection';
     const forced=forceDemand;forceDemand=false;const waiters=[...demandWaiters];demandWaiters.clear();host.pending?.(true);
     const pollGeneration = generation;
     const ids = [...new Set([...subscriptions.values()].flatMap(s => s.ids))].sort();
     counters.versionReads++;
     try {
-      const response = await host.read(ids,forced);
+      const response = await host.read(ids,forced,trigger);
       if (!enabled() || pollGeneration !== generation) return;
       if (!response.ok) throw new Error(response.error?.code || 'observer_unavailable');
       const value = response.result as Versions, now = time.now();

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { currentProject } from "./projects.ts";

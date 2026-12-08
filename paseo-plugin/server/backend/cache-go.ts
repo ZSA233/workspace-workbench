@@ -1,5 +1,5 @@
-import { access, lstat, readFile, readdir } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { access, lstat, readFile, readdir } from '../io/fs-promises.ts';
+import { constants } from '../io/fs.ts';
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import type { CacheResource, CacheReference, CacheScope } from '../../shared/cache-management.ts';
@@ -110,7 +110,7 @@ export class GoCacheProvider implements CacheProvider {
       }
       const external = scope === 'global' && kind === 'build' && !!globals.GOCACHEPROG;
       values.push({ kind, kindLabel: labels[kind], scope, displayPath, paths: [...new Set(paths)].sort(), references,
-        cleanup: { action: 'clear', label: kind === 'build' ? { en: 'Clean build cache', zh: '清理编译缓存' } : { en: 'Clean module cache', zh: '清理模块缓存' },
+        cleanup: { action: 'clear',command:kind==='build'?'go clean -cache':'go clean -modcache', label: kind === 'build' ? { en: 'Clean build cache', zh: '清理编译缓存' } : { en: 'Clean module cache', zh: '清理模块缓存' },
           available: safe && existing && !unavailable && !external,
           ...(!safe ? { reason: 'Path overlaps protected project data' } : external ? { reason: 'External Go cache program owns this cache' } : unavailable ? { reason: unavailable } : !existing ? { reason: 'Cache directory does not exist' } : {}) } });
     };

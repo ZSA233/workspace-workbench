@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from './io/fs.ts';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { RequirementRef, RequirementUpdate } from '../shared/extensions/project-communications/requirements.ts';

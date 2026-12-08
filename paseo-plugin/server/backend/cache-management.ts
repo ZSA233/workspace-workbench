@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { CacheCleanupPreview, CacheListResult, CacheResource, CacheSnapshot, CacheTask, CacheUsage } from '../../shared/cache-management.ts';
@@ -454,11 +454,11 @@ export class CacheManagement {
         if (!remaining().length) break;
       }
       const group = remaining()[0], unit = new AbortController();
-      let cleanupYield = false;
+      let cleanupYield = false, viewPaused = false;
       let coordinationFailure: unknown;
       const abort = () => unit.abort(); signal.addEventListener('abort', abort, { once: true });
       const timer = setInterval(() => {
-        try { if (control.cleanupPending()) { cleanupYield = true; unit.abort(); } }
+        try { if (!this.wanted(task)) { viewPaused=true;unit.abort(); } else if (control.cleanupPending()) { cleanupYield = true; unit.abort(); } }
         catch (error) { coordinationFailure = error; unit.abort(); }
       }, 50); timer.unref();
       try {
@@ -467,7 +467,7 @@ export class CacheManagement {
           if (control.cleanupPending()) throw yielded();
           await this.applyInvalidations();
           const values: CacheUsage[] = [], union = new Set<string>();
-          const foreground = async () => { while (gitQueue.health().byIntent.interactive > 0 && !unit.signal.aborted) await pause(25); };
+          const foreground = async () => { if(!this.wanted(task)){viewPaused=true;unit.abort();throw new WorkbenchError('cache_scan_paused','Statistics page closed');} while (gitQueue.health().byIntent.interactive > 0 && !unit.signal.aborted) await pause(25); };
           for (const target of group) values.push(await (this.options.measure || measureCachePaths)(target.paths, { signal: unit.signal, union, exclude: target.exclude, yieldToForeground: foreground }));
           if (unit.signal.aborted) throw cleanupYield ? yielded() : new Error('Scan cancelled');
           const current = await this.context(signal);
@@ -488,7 +488,7 @@ export class CacheManagement {
         });
       } catch (error) {
         if (coordinationFailure) throw coordinationFailure;
-        if (!signal.aborted && (error as WorkbenchError).code === 'cache_scan_paused') { await stop('hidden'); return; }
+        if (!signal.aborted && ((error as WorkbenchError).code === 'cache_scan_paused'||viewPaused)) { await stop('hidden'); return; }
         if (!signal.aborted && (cleanupYield || (error as WorkbenchError).code === 'cache_scan_yield')) { await stop('cleanup'); return; }
         throw error;
       } finally { clearInterval(timer); signal.removeEventListener('abort', abort); }

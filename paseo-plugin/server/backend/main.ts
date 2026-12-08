@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { sharedIoStore,closeIoStore } from "../io/store.ts";
+import { configureIo } from "../io/context.ts";
+import { existsSync } from '../io/fs.ts';
 import { randomUUID } from "node:crypto";
 import { executeLocal } from "./local-execution.ts";
 import { loadConfig, discover } from "./config.ts";
@@ -40,7 +42,9 @@ try {
   const version = readJson(
     join(dirname(fileURLToPath(import.meta.url)), "../../package.json"),
   ).version;
-  const service = new Service(config, version);
+  const io=sharedIoStore(process.env.WORKBENCH_IO_FILE||join(config.stateRoot,"io-activity.sqlite")); configureIo(io,config.configPath);
+  const service = new Service(config, version,{io});
+  process.once("exit",()=>closeIoStore());
   if (args[0] === "health") {
     process.stdout.write(JSON.stringify(service.health()) + "\n");
     await service.close();

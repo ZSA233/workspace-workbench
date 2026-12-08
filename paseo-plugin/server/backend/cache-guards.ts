@@ -1,4 +1,4 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import type { CacheResource } from '../../shared/cache-management.ts';
 import { registeredProjects } from '../projects.ts';

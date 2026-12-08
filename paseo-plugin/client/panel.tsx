@@ -1,3 +1,4 @@
+import { cacheTaskActive } from "../shared/cache-management";
 import {WorkspaceWorkflowDialog} from './workspace-workflow-dialog';
 import {projectNavigationKey,sessionSelectionKey,projectTab,rememberProjectTab,type WorkbenchTab} from './session-navigation';
 import { WORKSPACE_ACTIVITY_PROTOCOL } from '../shared/workspace-activity';
@@ -100,7 +101,8 @@ import { ProjectRuntimeMenu } from "./components/project-runtime";
 import { ProjectSetup } from "./components/project-setup";
 import { ProjectStorageMenu } from "./components/project-storage";
 import { useCacheManagement } from './use-cache-management';
-import { CacheManagementPanel } from './components/cache-management';
+import { ResourcesPanel } from './resources/panel';
+import { useIoActivity } from './resources/use-io-activity';
 import { SectionAllocationContext,stableScrollbarStyle } from "./components/ui";
 import { WorkspaceBatchPanel } from "./components/workspace-batch";
 import { WorkspaceDeletionPanel } from "./components/workspace-deletion";
@@ -288,7 +290,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const queryClient = useQueryClient();
   const rawRpc = useRpc(observerQuery);
   reportNativeDiagnostic("project-panel-observer-rpc-ready");
-  const rpc = (input: Parameters<typeof rawRpc>[0]) => rawRpc({ ...input, projectConfig });
+  const rpc = (input: Parameters<typeof rawRpc>[0]) => rawRpc({ ...input, projectConfig,io:input.io||{source:input.method.startsWith('cache.')?'space':input.method.startsWith('files.')?'files':input.method.startsWith('repository.')?'git':'workspace',trigger:/(?:cleanup|save|write|remove|restore|delete|create|fetch|prepare)$/.test(input.method)?'mutation':input.method==='cache.scan'?'manual':input.method.endsWith('.task')||input.params?.action==='status'?'task':'open'} });
   const rpcRef = useRef(rpc);
   rpcRef.current = rpc;
   let getStorage;
@@ -359,6 +361,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       q.key[3] === selectedWorkspaceId && (kind === "workspace-detail" || q.key[4] === selectedRepoPath))),
     [queryClient, projectConfig, selectedWorkspaceId, selectedRepoPath]);
   const [tab,setTab]=useState<WorkbenchTab>(()=>projectTab(navigationKey));
+  const [resourceView,setResourceView]=useState<'space'|'io'>('space');
+  const ioVisible=tab==='cache'&&resourceView==='io';
+  const ioActivity=useIoActivity(projectConfig,foreground&&backendReady&&ioVisible,0);
   const [workflowDialog,setWorkflowDialog]=useState<{mode:'settings'|'usage';workspace?:WorkspaceSummary}|null>(null);
   const [integrationOpen, setIntegrationOpen] = useState(false);
   const [modelSettingsOpen,setModelSettingsOpen]=useState(false),[sessionRefreshNonce,setSessionRefreshNonce]=useState(0);
@@ -389,12 +394,12 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' ? current : "workspace");},[]);
   const onWorkspaceSelectionLost=useCallback(()=>{setSelectedRepoPath("");setSelectedCommit("");setSelectedFile("");scopeRepositoryIdentity.current="";},[]);
   const activityCapable = backendQuery.data?.readCapabilities?.workspaceActivityProtocol === WORKSPACE_ACTIVITY_PROTOCOL;
-  const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
+  const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
   const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen,props.host.id);
   const cacheCapable = backendQuery.data?.readCapabilities?.cacheManagementProtocol === 1;
-  const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady, foreground, visible: tab === 'cache', watching: selectorOpen, rpc });
+  const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady && !ioVisible, foreground, visible: tab === 'cache' && resourceView === 'space', watching: selectorOpen, rpc });
   const {mainRepositoriesOpen, setMainRepositoriesOpen, mainRepositoryFilter, setMainRepositoryFilter, mainRepositoryDraft, setMainRepositoryDraft, savingMainRepositories, linkedWorkspacesOpen, setLinkedWorkspacesOpen, linkedWorkspaceFilter, setLinkedWorkspaceFilter, linkedWorkspaceDraft, setLinkedWorkspaceDraft, savingLinkedWorkspaces, orphanId, setOrphanId, orphanBranches, setOrphanBranches, adoptingOrphan, orphanError, orphanPreviewQuery, orphanPreview, mainRepositoriesQuery, mainRepositories, linkedWorkspacesQuery, linkedWorkspaces, saveMainRepositories, saveLinkedWorkspaces, adoptSelectedOrphan}=useWorkspaceCatalog({projectConfig,backendReady,rpc,localizedCopy,refreshArea,onAdopted:selectCreatedWorkspace});
-  const sessionDemand=useSessionDemand(projectConfig,hostWorkspaceId,foreground&&backendReady&&listReady&&tab!=='session');
+  const sessionDemand=useSessionDemand(projectConfig,hostWorkspaceId,foreground&&backendReady&&listReady&&tab!=='session'&&!ioVisible);
   const observationVersionsEnabled = backendReady && foreground && (tab==='workspace'||tab==='files');
   const {issue:observationIssue,pending:demandPending} = useObservationDemand(projectConfig, [tab==='files'?fileView?.id||selectedWorkspaceId:selectedWorkspaceId], observationVersionsEnabled,tab==='workspace');
   const [fileRefreshNonce,setFileRefreshNonce]=useState(0);
@@ -532,14 +537,14 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const refreshAll = useCallback(() => {
     if(tab==='session'){setSessionRefreshNonce(n=>n+1);return;}
     if (tab === 'communications') { void communications.refresh(); return; }
-    if (tab === 'cache') { void cacheManagement.scan(); return; }
+    if (tab === 'cache') { if(resourceView==='io')ioActivity.refresh();else void cacheManagement.scan(); return; }
     if(tab==='files'){setFileRefreshNonce(n=>n+1);void demandObservations(queryClient,projectConfig);return;}
     void sessionDemand.refresh();
     refreshWorkspaceActivity();
     if (!refreshCapable) return refreshLegacy();
     if(manualDemand.current)return;
     const promise=demandObservations(queryClient,projectConfig).finally(()=>{if(manualDemand.current===promise)manualDemand.current=undefined;});manualDemand.current=promise;
-  }, [tab, communications.refresh, cacheManagement.scan, refreshWorkspaceActivity, refreshCapable, refreshLegacy,queryClient,projectConfig,sessionDemand.refresh]);
+  }, [tab, resourceView, ioActivity.refresh, communications.refresh, cacheManagement.scan, refreshWorkspaceActivity, refreshCapable, refreshLegacy,queryClient,projectConfig,sessionDemand.refresh]);
 
 
   // Source checks follow foreground demand; bootstrap alone needs a direct read.
@@ -549,9 +554,13 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   });
 
   const refreshFailed=Boolean(observerError||observationIssue||sessionDemand.failed||tab==='session'&&sessionRefresh.failed);
-  const observationLabel = locale==='zh-CN'?(observationRefreshing?'刷新中':refreshFailed?'刷新失败':'刷新'):(observationRefreshing?'Refreshing':refreshFailed?'Refresh failed':'Refresh');
+  const resourceRefreshing=ioVisible?ioActivity.loading:cacheManagement.busy||cacheTaskActive(cacheManagement.data?.task);
+  const resourceFailed=ioVisible?Boolean(ioActivity.error):Boolean(cacheManagement.error);
+  const resourceStale=ioVisible?Boolean(ioActivity.data?.storage.error||ioActivity.data?.storage.dropped||ioActivity.data&&!ioActivity.data.settings.enabled):Boolean(cacheManagement.data?.stale);
+  const refreshBusy=tab==='cache'?resourceRefreshing:observationRefreshing, refreshError=tab==='cache'?resourceFailed:refreshFailed;
+  const observationLabel = locale==='zh-CN'?(refreshBusy?'刷新中':refreshError?'刷新失败':'刷新'):(refreshBusy?'Refreshing':refreshError?'Refresh failed':'Refresh');
   const observationIcon = 'RefreshCw';
-  const observationColor = refreshFailed ? theme.colors.statusDanger : observationRefreshing ? theme.colors.accent : observationExpired || observationDegraded ? theme.colors.statusWarning : theme.colors.foregroundMuted;
+  const observationColor = tab==='cache'?(resourceFailed?theme.colors.statusWarning:resourceRefreshing?theme.colors.accent:resourceStale?theme.colors.statusWarning:theme.colors.foregroundMuted):refreshFailed ? theme.colors.statusDanger : observationRefreshing ? theme.colors.accent : observationExpired || observationDegraded ? theme.colors.statusWarning : theme.colors.foregroundMuted;
 
   const {batch, batchState, lifecycleWorkspaceId,lifecycleWorkspace,lifecycleMode,lifecycleResponse,lifecycleError,lifecycleBusyWorkspaceIds,
     closeLifecycle,inspectWorkspaceLifecycle,removeWorkspace,restoreWorkspace,permanentDeleteWorkspace} =
@@ -700,7 +709,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         cacheInventory={cacheManagement.data}
         onOpenLayoutMenu={() => { if (selectorOpen) closeWorkspaceSelector(); openLayoutMenu(); }}
         statusControl={<IconButton testID="workbench-refresh" label={observationLabel} icon={observationIcon}
-          busy={observationRefreshing}
+          busy={refreshBusy}
           color={observationColor}
           onPress={() => { setLayoutMenuOpen(false); setStatusMenuOpen(false); refreshAll(); }} onLongPress={()=>{setLayoutMenuOpen(false);setStatusMenuOpen(true);}} />}
         workspaces={allWorkspaces}
@@ -744,7 +753,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         <TabButton active={tab === "files"} label={locale === "zh-CN" ? "文件" : "Files"} onPress={() => setTab("files")} theme={theme} styles={styles} />
         <TabButton active={tab==='session'} label={locale==='zh-CN'?'会话':'Session'} onPress={()=>{closeWorkspaceSelector();setTab('session');}} theme={theme} styles={styles}/>
         <TabButton active={tab==='communications'} label="话题" onPress={()=>{closeWorkspaceSelector();setTab('communications');}} theme={theme} styles={styles}/>
-        {cacheCapable ? <TabButton active={tab === 'cache'} label={locale === 'zh-CN' ? '缓存与空间' : 'Caches & space'} onPress={() => { closeWorkspaceSelector(); setTab('cache'); }} theme={theme} styles={styles} /> : null}
+        {cacheCapable ? <TabButton active={tab === 'cache'} label={locale === 'zh-CN' ? '资源' : 'Resources'} onPress={() => { closeWorkspaceSelector(); setTab('cache'); }} theme={theme} styles={styles} /> : null}
       </ScrollView>
       <View
         style={styles.bodyShell}
@@ -819,7 +828,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               styles={styles}
             />
             </View></View>
-          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <CacheManagementPanel cache={cacheManagement} theme={theme} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
+          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <ResourcesPanel key={projectConfig} view={resourceView} onView={setResourceView} cache={cacheManagement} io={ioActivity} theme={theme} width={panelWidth} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
 
         </BodyContainer>
         </SectionAllocationContext.Provider>

@@ -1,7 +1,7 @@
 import {workspaceInstanceKey} from '../../shared/workspace-lineage.ts';
 import {contextRequest,readDiffContext} from './diff-context.ts';
 import { comparisonKey } from '../../shared/comparison.ts';
-import { lstat } from 'node:fs/promises';
+import { lstat } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import { Git, withBackgroundGit } from './git.ts';
 import { validateDiffPath } from './file-diff.ts';

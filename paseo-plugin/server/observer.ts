@@ -1,3 +1,4 @@
+import { ioEnvelope,ioReuse } from "./io/context.ts";
 import { readerGeneration } from "./reader-identity.ts";
 import { EventLoopMetrics } from "./event-loop-metrics.ts";
 import { DIFF_READ_BUILD } from "../shared/diff-read.ts";
@@ -6,7 +7,7 @@ import { sessionRevision } from "./session-observation.ts";
 import { withWorkspaceScope } from "./workspace-scope.ts";
 import type { AgentContext } from "./session-context.ts";
 import { createConnection, type Socket } from "node:net";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from './io/fs.ts';
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
@@ -37,6 +38,7 @@ type QueryInput = {
 type SocketRequest = {
   id: string;
   deadline?: number;
+  io?: ReturnType<typeof ioEnvelope>;
   method: QueryInput["method"];
   params: Record<string, unknown>;
 };
@@ -298,15 +300,15 @@ export class ObserverBridge {
     const projectPrefix = `${configuredSocketPath()}:`;
     this.trimCache();
     const cached = versionedMethods.has(input.method) || mutationMethods.has(input.method) ? undefined : this.cache.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.response;
+    if (cached && cached.expiresAt > Date.now()) {ioReuse('connection','backend response','reused');return cached.response;}
     this.cache.delete(key);
     const active = this.inFlight.get(key);
-    if (active) return active;
+    if (active) {ioReuse('connection','backend request','joined');return active;}
     const control = ["observer.health", "observer.versions", 'organizer.versions', 'cache.task'].includes(input.method) || ["observer.refresh", "repository.diff.read", "workspace.prepare.task"].includes(input.method) && ["status", "release"].includes(String(input.params.action))
       || input.method === "workspace.activity" && ["view", "status", "cancel"].includes(String(input.params.action));
     if (this.inFlight.size >= (control ? 64 : BRIDGE_IN_FLIGHT))
       return { ok: false, error: { code: "observer_busy", message: "observer request limit reached; retry" } };
-    const request: SocketRequest = { id: `${process.pid}:${++this.sequence}`, method: input.method, params };
+    const request: SocketRequest = { id: `${process.pid}:${++this.sequence}`, method: input.method, params, io:ioEnvelope() };
     const timeout = configuredBridgeTimeoutMs(input.method);
     if (READ_METHODS.has(input.method)) request.deadline = boundedDeadline(undefined, timeout - OBSERVATION_TIMING_DEFAULTS.cleanupReserveMs);
     const pending = this.request(request, timeout)

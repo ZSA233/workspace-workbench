@@ -1,8 +1,9 @@
+import { ioEnvelope,ioReuse } from "../io/context.ts";
 import { Worker } from 'node:worker_threads';
 import type { Config } from './config.ts';
 import { stable, WorkbenchError, type Json } from './storage.ts';
 
-type Pending = { id: number; key: string; operation: string; input: Json; config: Config; acceptedAt: number; startedAt?: number; resolve(value: any): void; reject(error: unknown): void; promise: Promise<any> };
+type Pending = { io?:ReturnType<typeof ioEnvelope>; id: number; key: string; operation: string; input: Json; config: Config; acceptedAt: number; startedAt?: number; resolve(value: any): void; reject(error: unknown): void; promise: Promise<any> };
 const emptySupplement = () => ({ orphanScan: {state:'scanning',candidates:[],scannedDirectories:0}, discovered: {state:'scanning',repositories:[],incomplete:true,scannedDirectories:0} });
 /** Bounded metadata reader; optional directory scans use a separate worker. */
 export class ObservationRecords {
@@ -46,7 +47,7 @@ export class ObservationRecords {
     const config = this.config(), key = stable({ operation, input, config });
     const existing = this.flights.get(key);
     if (existing) {
-      this.merged++;
+      this.merged++;ioReuse('file','metadata read','joined');
       if (!background && operation !== 'list') {
         const index = this.queue.indexOf(existing);
         if (index > 0) { this.queue.splice(index, 1); this.queue.unshift(existing); }
@@ -56,7 +57,7 @@ export class ObservationRecords {
     if (this.flights.size >= 32) return Promise.reject(new WorkbenchError('observer_busy', 'Metadata read queue is full'));
     let resolve!: Pending['resolve'], reject!: Pending['reject'];
     const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-    const item = { id: ++this.sequence, key, operation, input, config, acceptedAt: Date.now(), resolve, reject, promise };
+    const item = { io:ioEnvelope(),id: ++this.sequence, key, operation, input, config, acceptedAt: Date.now(), resolve, reject, promise };
     this.flights.set(key, item);
     if (background || operation === 'list') this.queue.push(item); else this.queue.unshift(item);
     this.dispatch(); return promise;
@@ -89,7 +90,7 @@ export class ObservationRecords {
     this.active = this.queue.shift(); this.worker.ref();
     this.active!.startedAt = Date.now();
     const { id, operation, input, config } = this.active!;
-    try { this.worker.postMessage({ id, operation, input, config }); }
+    try { this.worker.postMessage({ id, operation, input, config, ...(this.active!.io?{io:this.active!.io}:{}) }); }
     catch (error) { const worker = this.worker; this.worker = undefined; this.fail(error); void worker.terminate(); }
   }
   private fail(error: unknown) {

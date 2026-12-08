@@ -1,7 +1,7 @@
 import { resolveRuntimeDeclarations } from './runtime-declarations.ts';
 import { Runtime } from './runtime.ts';
 import { runtimeIdentity } from "./identity.ts";
-import { spawn } from "node:child_process";
+import { spawn } from '../io/child-process.ts';
 import { delimiter } from "node:path";
 import { Service } from "./service.ts";
 import { WorkbenchError } from "./storage.ts";

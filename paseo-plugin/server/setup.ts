@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { execFile } from './io/child-process.ts';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from './io/fs.ts';
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";

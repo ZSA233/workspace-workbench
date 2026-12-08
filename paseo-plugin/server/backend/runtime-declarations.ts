@@ -1,4 +1,4 @@
-import { readFile, lstat } from 'node:fs/promises';
+import { readFile, lstat } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import type { Config } from './config.ts';

@@ -1,6 +1,6 @@
-import {spawn} from 'node:child_process';
+import {spawn} from './io/child-process.ts';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from './io/fs.ts';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import type {TopicVideoPreview} from '../shared/topic-video.ts';

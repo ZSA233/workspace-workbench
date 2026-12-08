@@ -1,5 +1,5 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, chmodSync, lstatSync, existsSync } from 'node:fs';
+import { DatabaseSync } from '../io/sqlite.ts';
+import { mkdirSync, chmodSync, lstatSync, existsSync } from '../io/fs.ts';
 import { join } from 'node:path';
 import type { FileTask } from '../../shared/files.ts';
 import { WorkbenchError, type Json, hash } from './storage.ts';

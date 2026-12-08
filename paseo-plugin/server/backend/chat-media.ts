@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, realpath, unlink, writeFile } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { link, lstat, mkdir, open, realpath, unlink, writeFile } from '../io/fs-promises.ts';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { CHAT_MEDIA_CHUNK_BYTES } from '../../shared/chat-media-limits.ts';

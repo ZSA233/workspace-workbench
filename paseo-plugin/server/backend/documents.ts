@@ -1,4 +1,4 @@
-import type { FileHandle } from 'node:fs/promises';
+import type { FileHandle } from '../io/fs-promises.ts';
 import { SYNTAX_PROTOCOL, SYNTAX_SOURCE_BYTES, languageForPath } from '../../shared/code-syntax.ts';
 import type { DocumentPage, DocumentSyntax } from '../../shared/document.ts';
 import { FileRoots, fileVersion, type FileRoot } from './file-roots.ts';

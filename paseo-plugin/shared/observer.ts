@@ -53,7 +53,7 @@ export const observerResponse = z.object({
 
 export const observerQuery = defineRpc({
   name: "workspace.workbench.query",
-  input: z.object({ method: observerMethod, params: z.record(z.string(), z.unknown()).default({}), projectConfig: z.string().optional(), directory: z.string().optional() }),
+  input: z.object({ method: observerMethod, params: z.record(z.string(), z.unknown()).default({}), projectConfig: z.string().optional(), directory: z.string().optional(), io:z.object({source:z.enum(['git','files','sessions','topics','space','workspace','mcp','setup']),trigger:z.enum(['open','focus','manual','selection','mutation','task','event','unknown'])}).optional() }),
   output: observerResponse,
 });
 

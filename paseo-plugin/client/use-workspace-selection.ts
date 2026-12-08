@@ -11,9 +11,10 @@ import { observationQueryOptions } from './observation-content';
 import { queryDiagnosticDetails } from './panel/observation-display';
 import type { useObserverPreferences } from './preferences';
 import { useWorkspaceActivity } from './use-workspace-activity';
-export function useWorkspaceSelection({ projectConfig, foreground, backendReady, activityCapable, rpc, preferences, selectionScopeKey, workspaceDirectory, observationTiming, localizedCopy, onProjectReady, refreshArea, onSelect, onSelectionLost }: {
+export function useWorkspaceSelection({ projectConfig, foreground, observeActivity=true, backendReady, activityCapable, rpc, preferences, selectionScopeKey, workspaceDirectory, observationTiming, localizedCopy, onProjectReady, refreshArea, onSelect, onSelectionLost }: {
     projectConfig: string;
     foreground: boolean;
+    observeActivity?:boolean;
     backendReady: boolean;
     activityCapable: boolean;
     rpc: (input: {
@@ -66,7 +67,7 @@ export function useWorkspaceSelection({ projectConfig, foreground, backendReady,
     const snapshot = listResult?.activitySnapshot;
     const reloadRoster = useCallback(() => refreshArea('workspace-list'), [refreshArea]);
     const activity = useWorkspaceActivity({
-        project: projectConfig, enabled: foreground && backendReady && activityCapable && Boolean(snapshot),
+        project: projectConfig, enabled: foreground && (observeActivity||selectorOpen) && backendReady && activityCapable && Boolean(snapshot),
         open: selectorOpen, selectedWorkspaceId, snapshot, rpc, reloadRoster,
     });
     const refreshWorkspaceActivity = useCallback((force = false) => activity.control(force), [activity.control]);

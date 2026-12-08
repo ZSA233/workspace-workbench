@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { existsSync, lstatSync, readdirSync } from '../io/fs.ts';
+import { readdir } from '../io/fs-promises.ts';
 import { basename, join, relative, resolve } from "node:path";
 import { type Config, repositoryPath } from "./config.ts";
 import { Git } from "./git.ts";

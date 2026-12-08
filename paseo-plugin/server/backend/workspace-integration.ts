@@ -1,4 +1,4 @@
-import { constants, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, readFileSync } from '../io/fs.ts';
 import { dirname, join, resolve, sep } from 'node:path';
 import { integrationExperimentEnabled } from '../integration-experiment.mjs';
 import { integrationRequest, type IntegrationRecord, type IntegrationRepository, type IntegrationSession, type IntegrationSource } from '../../shared/workspace-integration.ts';
@@ -7,7 +7,7 @@ import type { Workspaces } from './workspaces.ts';
 import { Git, withMutationGit } from './git.ts';
 import { canonical, hash, stable, WorkbenchError, type Json } from './storage.ts';
 import { IntegrationStorage } from './integration-storage.ts';
-import { open } from 'node:fs/promises';
+import { open } from '../io/fs-promises.ts';
 
 const terminal = (r: IntegrationRecord) => ['completed', 'cancelled'].includes(r.state);
 const fail = (code: string, message: string): never => { throw new WorkbenchError(code, message); };

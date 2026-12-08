@@ -3,7 +3,7 @@ import { countFile, type FileStatistics } from "./file-statistics.ts";
 import { readSingleDiff } from "./file-diff.ts";
 import { gitQueue, gitIntent } from "./git-scheduler.ts";
 export { withBackgroundGit, withInteractiveGit, withMutationGit } from "./git-scheduler.ts";
-import { existsSync } from "node:fs";
+import { existsSync } from '../io/fs.ts';
 import { join } from "node:path";
 import { canonical, canonicalAsync, WorkbenchError, type Json } from "./storage.ts";
 import { command } from "./process.ts";
@@ -40,6 +40,7 @@ export class Git {
     let result;
     try {
       const scheduling = gitIntent(args);
+      const queuedAt = performance.now();
       result = await gitQueue.run(() =>
         {
           const remaining = this.deadline === undefined
@@ -52,6 +53,8 @@ export class Git {
             [...(args[0] === 'check-ignore' ? [] : ["--literal-pathspecs"]), "-c", "core.fsmonitor=false", "-C", this.path, ...args],
             {
               cwd: this.path,
+              ioQueueMs: performance.now() - queuedAt,
+              ioAcceptExit: !check,
               timeout: Math.max(1, Math.min(this.timeout, remaining)),
               env: {
                 ...process.env,

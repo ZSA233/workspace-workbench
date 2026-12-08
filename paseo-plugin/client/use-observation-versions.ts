@@ -1,3 +1,4 @@
+import type { IoTrigger } from "../shared/io-activity";
 import { observationQueries } from './observation-query-cache.ts';
 import { OBSERVATION_POLICY } from '../shared/observation-policy.ts';
 import { useEffect, useRef, useState } from 'react';
@@ -9,13 +10,13 @@ import {useRefreshOnForeground} from './foreground-refresh';
 
 
 const controllers = new WeakMap<QueryClient, Map<string, Controller>>();
-type Subscriber = { ids: string[]; refs: boolean; reader: (ids: string[],force:boolean,refs:boolean) => Promise<ObserverResponse>; issue(value: string | null): void; pending(value:boolean):void };
+type Subscriber = { ids: string[]; refs: boolean; reader: (ids: string[],force:boolean,refs:boolean,trigger?:IoTrigger) => Promise<ObserverResponse>; issue(value: string | null): void; pending(value:boolean):void };
 function createController(project: string, client: QueryClient, remove: () => void) {
   const subscribers = new Set<Subscriber>();
   let disposal: ReturnType<typeof setTimeout> | undefined;
   const coordinator = createObservationCoordinator(project, {
     queries: () => observationQueries(client, project),
-    read: (ids,force=false) => subscribers.values().next().value!.reader(ids,force,[...subscribers].some(s=>s.refs)),
+    read: (ids,force=false,trigger) => subscribers.values().next().value!.reader(ids,force,[...subscribers].some(s=>s.refs),trigger),
     pending: value => { for (const subscriber of subscribers) subscriber.pending(value); },
     issue: value => { for (const subscriber of subscribers) subscriber.issue(value); },
   });
@@ -68,7 +69,7 @@ export function useObservationDemand(projectConfig: string | undefined, workspac
       projects.set(projectConfig, controller);
     }
     const remove = controller.add({ ids: JSON.parse(idsKey), refs, issue: setIssue, pending:setPending,
-      reader: async (ids,force,refs) => {const response=await rpcRef.current({ projectConfig, method: 'observer.versions', params: { workspaceIds: ids,demand:true,demandRefs:refs,forceDemand:force } });const revision=(response.result as {notesRevision?:string}|undefined)?.notesRevision;if(revision&&noteRevision.current!==revision){noteRevision.current=revision;void client.invalidateQueries({queryKey:['change-notes',projectConfig]});}return response;} });
+      reader: async (ids,force,refs,trigger) => {const response=await rpcRef.current({ projectConfig, io:{source:refs?'git':'files',trigger:trigger||'selection'},method: 'observer.versions', params: { workspaceIds: ids,demand:true,demandRefs:refs,forceDemand:force } });const revision=(response.result as {notesRevision?:string}|undefined)?.notesRevision;if(revision&&noteRevision.current!==revision){noteRevision.current=revision;void client.invalidateQueries({queryKey:['change-notes',projectConfig]});}return response;} });
     return () => { remove(); setIssue(null);setPending(false); };
   }, [projectConfig, idsKey, enabled, client,refs]);
   return {issue,pending};

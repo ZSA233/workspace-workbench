@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, lstatSync, readlinkSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, readlinkSync } from '../io/fs.ts';
 import { createHash } from "node:crypto";
 import { join, isAbsolute } from "node:path";
 import { Git } from "./git.ts";

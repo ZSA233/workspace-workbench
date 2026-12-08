@@ -1,5 +1,5 @@
 import * as watcher from '@parcel/watcher';
-import {mkdtemp,opendir,realpath,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,opendir,realpath,rm,writeFile} from '../io/fs-promises.ts';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {WorkbenchError} from './storage.ts';

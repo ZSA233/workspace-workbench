@@ -1,6 +1,7 @@
+import { withIo } from "./io/context.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from './io/fs.ts';
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 
@@ -98,5 +99,6 @@ export function resolveProject(input: { projectConfig?: string; directory?: stri
 
 export function currentProject(): ProjectRoute | undefined { return current.getStore(); }
 export function withProject<T>(input: { projectConfig?: string; directory?: string }, operation: () => T): T {
-  return current.run(resolveProject(input), operation);
+  const route=resolveProject(input);
+  return current.run(route, () => withIo(undefined,{project:route.configPath,projectName:route.displayName},operation));
 }

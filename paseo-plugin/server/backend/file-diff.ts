@@ -1,5 +1,5 @@
 import { isAbsolute, join, dirname } from 'node:path';
-import { lstat, readlink } from 'node:fs/promises';
+import { lstat, readlink } from '../io/fs-promises.ts';
 import { inside, WorkbenchError } from './storage.ts';
 import type { Git } from './git.ts';
 

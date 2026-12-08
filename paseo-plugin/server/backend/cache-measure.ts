@@ -1,4 +1,4 @@
-import { lstat, opendir } from 'node:fs/promises';
+import { lstat, opendir } from '../io/fs-promises.ts';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { WorkbenchError } from './storage.ts';

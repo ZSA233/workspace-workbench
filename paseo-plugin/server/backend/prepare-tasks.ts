@@ -1,8 +1,9 @@
+import { ioEnvelope } from "../io/context.ts";
 import { resolveRuntimeDeclarations } from './runtime-declarations.ts';
 import { taskIdentity } from "../../shared/task-state.ts";
 import { Worker, type WorkerOptions } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 import { writeOperation } from './operation-storage.ts';
 import { issue, stable, WorkbenchError, type Json } from './storage.ts';
@@ -33,7 +34,7 @@ export class PrepareTasks {
                     record.phase = 'reconcile';
                     record.error = { code: 'operation_interrupted', message: 'Preparation interrupted; verify completed steps before continuing' };
                     const verified = await new Promise<Json[]>((resolve, reject) => {
-                        const worker = this.workerFactory({ execArgv: ['--experimental-strip-types'], workerData: { config: record.config, workspace: record.workspace, inspect: true } });
+                        const worker = this.workerFactory({ execArgv: ['--experimental-strip-types'], workerData: { io:ioEnvelope(),config: record.config, workspace: record.workspace, inspect: true } });
                         let received = false;
                         worker.once('message', message => { received = true; message.error ? reject(new Error(message.error.message)) : resolve(message.result); });
                         worker.once('error', reject);
@@ -157,7 +158,7 @@ export class PrepareTasks {
             record.updatedAt = Date.now();
             await this.save(record);
             const result = await new Promise<Json>((resolve, reject) => {
-                const worker = this.workerFactory({ execArgv: ['--experimental-strip-types'], workerData: { config: record.config, workspace: current, repositoryId: repo.id } });
+                const worker = this.workerFactory({ execArgv: ['--experimental-strip-types'], workerData: { io:ioEnvelope(),config: record.config, workspace: current, repositoryId: repo.id } });
                 this.worker = worker;
                 if (this.closed)
                     worker.postMessage("close");

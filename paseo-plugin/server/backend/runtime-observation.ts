@@ -1,5 +1,5 @@
-import { access, stat, readFile, mkdir } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { access, stat, readFile, mkdir } from '../io/fs-promises.ts';
+import { constants } from '../io/fs.ts';
 import { dirname, join, delimiter, relative, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import type { Config } from './config.ts';

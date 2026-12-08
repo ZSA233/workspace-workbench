@@ -623,3 +623,13 @@ test('late status cannot revive a closed statistics view',async()=>{
  try{const task=await f.manager.scan({action:'start',viewId:'closed-statistics',automatic:true}) as CacheTask;while(!measured)await pause(5);await f.manager.scan({action:'pause',viewId:'closed-statistics'});at+=86400000;await f.service.handle('cache.list',{viewId:'closed-statistics'});assert.equal((f.manager as any).views.has('closed-statistics'),false);release();assert.equal((await settle(f.manager,task)).state,'paused');}
  finally{release();await f.close();}
 });
+
+test('leaving the last visible space view interrupts the current large directory unit before it completes', async()=>{
+ let entered!:()=>void,walks=0,first=true;const running=new Promise<void>(r=>entered=r);
+ const f=await fixture({measure:async(paths,options)=>{
+  if(first){first=false;entered();for(let i=0;i<1000;i++){walks++;await pause(5);if(options.signal.aborted)throw Error('aborted');await options.yieldToForeground?.();}}
+  return measureCachePaths(paths,options);
+ }});
+ try{const task=await f.manager.scan({action:'start',automatic:true,viewId:'visible-space'}) as CacheTask;await running;const at=Date.now();await f.manager.scan({action:'pause',viewId:'visible-space'});const stopped=await settle(f.manager,task);assert.equal(stopped.state,'paused');assert.ok(Date.now()-at<1500);assert.ok(walks<50,'does not finish the hidden directory walk');const before=walks;await pause(100);assert.equal(walks,before);const resumed=await f.manager.scan({action:'start',automatic:true,viewId:'new-space-view'}) as CacheTask;assert.equal((await settle(f.manager,resumed)).state,'complete');}
+ finally{await f.close();}
+});

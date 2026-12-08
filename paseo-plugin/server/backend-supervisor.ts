@@ -1,6 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { join } from "node:path";
+import { ioRecordingPath } from "./io/context.ts";
+import { spawn, type ChildProcess } from './io/child-process.ts';
 import { createConnection } from "node:net";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from './io/fs.ts';
 import { randomUUID } from "node:crypto";
 import {
   canonical,
@@ -311,6 +313,7 @@ export class BackendSupervisor {
         cwd: route.sourceRoot,
         env: {
           ...process.env,
+          WORKBENCH_IO_FILE: ioRecordingPath() || join(route.stateRoot,"io-activity.sqlite"),
           WORKBENCH_BACKEND_TOKEN: token,
           WORKBENCH_BACKEND_PARENT_PID: String(process.pid),
         },

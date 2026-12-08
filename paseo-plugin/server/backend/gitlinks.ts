@@ -1,5 +1,5 @@
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync } from '../io/fs.ts';
 import { Git } from "./git.ts";
 import { scanGitRoots } from "./discovery-scan.ts";
 import { canonical, inside, WorkbenchError } from "./storage.ts";

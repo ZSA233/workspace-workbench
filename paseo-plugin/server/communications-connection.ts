@@ -1,5 +1,6 @@
+import { ioFetch } from './io/network.ts';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from './io/fs.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ServiceConnection } from '../shared/extensions.ts';
@@ -24,7 +25,7 @@ export class CommunicationsConnection {
     const controller=new AbortController(),cancel=()=>controller.abort(),timer=setTimeout(cancel,5000);
     this.controller.signal.addEventListener('abort',cancel,{once:true});
     try {
-      const response=await fetch(this.config.endpoint.replace(/\/$/,'')+path,{method:'HEAD',headers:{Authorization:`Bearer ${token}`},signal:controller.signal,redirect:'error'});
+      const response=await ioFetch(this.config.endpoint.replace(/\/$/,'')+path,{method:'HEAD',headers:{Authorization:`Bearer ${token}`},signal:controller.signal,redirect:'error'});
       if(!response.ok)throw Error('service_http_'+response.status);
       const length=response.headers.get('content-length'),size=length===null?undefined:Number(length);
       return {mimeType:(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),
@@ -37,7 +38,7 @@ export class CommunicationsConnection {
     const controller=new AbortController(),cancel=()=>controller.abort();this.controller.signal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,40000);
     try {
       const multipart=body instanceof FormData;
-      const response=await fetch(this.config.endpoint.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${token}`,...(multipart?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)}),signal:controller.signal,redirect:'error'});
+      const response=await ioFetch(this.config.endpoint.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${token}`,...(multipart?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)}),signal:controller.signal,redirect:'error'});
       const reader=response.body?.getReader();if(!reader)throw Error('service_empty_response');let bytes=0;const chunks:Uint8Array[]=[];
       try{while(true){const next=await reader.read();if(next.done)break;bytes+=next.value.length;if(bytes>limit)throw Error('service_response_too_large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
       const result=Buffer.concat(chunks);

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from './io/fs.ts';
 import { join } from 'node:path';
 import type { TopicMaterialPreview, TopicSelection, ArchiveMessage, ArchiveAsset, ArchiveTopicDetail } from '../shared/extensions/project-communications/topics.ts';
 import { messageText, topicTitle, topicNoteSchema, type TopicTarget, type TopicNewSession } from '../shared/extensions/project-communications/topics.ts';

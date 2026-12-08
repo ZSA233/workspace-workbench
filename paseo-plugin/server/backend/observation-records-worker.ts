@@ -1,9 +1,12 @@
+import { IoStore } from "../io/store.ts";
+import { withIo } from "../io/context.ts";
+let ioStore:IoStore|undefined;
 import { parentPort } from 'node:worker_threads';
 import { Workspaces } from './workspaces.ts';
 import { canonical, issue, stable, withCanonicalSnapshot } from './storage.ts';
 let workspaces: Workspaces | undefined;
 let configuration = '';
-parentPort!.on('message', async ({ id, operation, input, config, event }) => {
+parentPort!.on('message', async ({ id, operation, input, config, event,io }) => {if(io&&!ioStore)ioStore=new IoStore(io.recordingPath);return withIo(io?ioStore:undefined,io||{},async()=>{
   try {
     if (event === 'invalidate') { workspaces?.invalidateOrphanScan(); return; }
     const next = stable(config);
@@ -29,4 +32,5 @@ parentPort!.on('message', async ({ id, operation, input, config, event }) => {
     });
     parentPort!.postMessage({ id, value, ...(operation === 'roster' ? {recordReads:workspaces!.recordReadHealth()} : {}) });
   } catch (error) { parentPort!.postMessage({ id, error: issue(error) }); }
-});
+  finally{if(io)ioStore?.flush();}
+});});

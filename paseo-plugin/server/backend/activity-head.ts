@@ -1,5 +1,5 @@
-import { constants } from 'node:fs';
-import { lstat, open, realpath, stat } from 'node:fs/promises';
+import { constants } from '../io/fs.ts';
+import { lstat, open, realpath, stat } from '../io/fs-promises.ts';
 import { join, resolve } from 'node:path';
 import { hash } from './storage.ts';
 

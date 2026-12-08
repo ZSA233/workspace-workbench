@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
+import { realpath } from '../io/fs-promises.ts';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WORKSPACE_ACTIVITY_LEASE_MS, WORKSPACE_ACTIVITY_VISIBLE_LIMIT, type WorkspaceActivityScan, type WorkspaceActivitySummary, type WorkspaceActivityUpdate, type WorkspaceActivityView } from '../../shared/workspace-activity.ts';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';

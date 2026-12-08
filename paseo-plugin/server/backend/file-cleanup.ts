@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { rm } from '../io/fs-promises.ts';
 import { fileStat } from './file-roots.ts';
 import type { FileJournal, StoredTask } from './file-journal.ts';
 import { removeTemporary } from './file-io.ts';

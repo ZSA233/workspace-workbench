@@ -1,3 +1,4 @@
+import { ioFetch } from '../io/network.ts';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import type { ModelProfile, OrganizerEvidence, OrganizerItem, OrganizerPolicy, OrganizerRun, OrganizerModelPhase } from '../../shared/organizer.ts';
@@ -51,7 +52,7 @@ export async function checkOrganizerModel(profile: ModelProfile, secret: string,
   const gateway = modelContext()?.gateway;
   const readCatalog = async () => {
     const url = new URL(profile.baseUrl); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('organizer_model_url_invalid');
-    const response = await fetch(profile.baseUrl.replace(/\/$/, '') + '/models', { headers: secret ? { Authorization: 'Bearer ' + secret } : {}, redirect: 'error', signal: aborts.any([aborts.timeout(Math.min(profile.timeoutMs, 20_000)), ...(signal ? [signal] : [])]) });
+    const response = await ioFetch(profile.baseUrl.replace(/\/$/, '') + '/models', { headers: secret ? { Authorization: 'Bearer ' + secret } : {}, redirect: 'error', signal: aborts.any([aborts.timeout(Math.min(profile.timeoutMs, 20_000)), ...(signal ? [signal] : [])]) });
     if (!response.ok) throw Error(`organizer_model_http_${response.status}`);
     const value = await boundedJson(response, 256 * 1024);
     const entries: ListedModel[] = (value.data || []).filter((m: { id?: unknown }) => typeof m?.id === 'string');
@@ -97,7 +98,7 @@ export async function requestOrganizerJson<T>(profile:ModelProfile,secret:string
     if(availability.sushi&&!availability.selectedAvailable)throw Error('organizer_sushi_model_not_loaded');
     const url = new URL(profile.baseUrl); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('organizer_model_url_invalid');
     if(requestSignal.aborted)throw Error('organizer_cancelled');run.requestedAt=new Date().toISOString();phase('requesting');
-    const response = await fetch(profile.baseUrl.replace(/\/$/, '') + '/chat/completions', { method: 'POST', redirect: 'error', signal: requestSignal, headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: 'Bearer ' + secret } : {}) }, body: JSON.stringify({ model: profile.model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: input }], temperature: 0.1, max_tokens: profile.outputTokens, enable_thinking: false, response_format: { type: 'json_object' }, stream: false }) });
+    const response = await ioFetch(profile.baseUrl.replace(/\/$/, '') + '/chat/completions', { method: 'POST', redirect: 'error', signal: requestSignal, headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: 'Bearer ' + secret } : {}) }, body: JSON.stringify({ model: profile.model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: input }], temperature: 0.1, max_tokens: profile.outputTokens, enable_thinking: false, response_format: { type: 'json_object' }, stream: false }) });
     if (!response.ok) {const after=response.headers.get('retry-after'),seconds=Number(after),until=after?(Number.isFinite(seconds)?Date.now()+Math.max(0,seconds)*1000:Date.parse(after)):NaN;throw Object.assign(Error(`organizer_model_http_${response.status}`),{retryAt:Number.isFinite(until)?Math.min(Date.now()+86400_000,until):undefined});}
     const result = await boundedJson(response, 256 * 1024);
     run.output = String(result.choices?.[0]?.message?.content || ''); run.usage = result.usage;

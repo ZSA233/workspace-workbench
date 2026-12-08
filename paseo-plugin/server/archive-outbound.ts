@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { File as NodeFile } from 'node:buffer';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
 import { join } from 'node:path';
 import type { CommunicationsConnection } from './communications-connection.ts';
 import type { OutboundDelivery, OutboundFile, OutboundPage, OutboundPreparation, OutboundPreview, OutboundRequest, OutboundSource } from '../shared/outbound.ts';

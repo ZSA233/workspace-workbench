@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { ioFetch } from './io/network.ts';
+import { spawn, type ChildProcess } from './io/child-process.ts';
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from './io/fs.ts';
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createDiagnosticSink, type DiagnosticSink } from "./diagnostics-runtime.mjs";
@@ -67,7 +68,7 @@ async function fetchBounded(url: string, headers: Record<string, string>, timeou
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, {once:true});
   if (signal?.aborted) controller.abort();
-  try { return await fetch(url, { headers, signal: controller.signal }); }
+  try { return await ioFetch(url, { headers, signal: controller.signal }); }
   finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 async function acquireStateLock(): Promise<() => void> {

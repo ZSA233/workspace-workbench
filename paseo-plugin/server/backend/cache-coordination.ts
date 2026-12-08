@@ -1,5 +1,5 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdir } from 'node:fs/promises';
+import { DatabaseSync } from '../io/sqlite.ts';
+import { mkdir } from '../io/fs-promises.ts';
 import { join } from 'node:path';
 
 /** Short control transactions live separately from the filesystem-operation

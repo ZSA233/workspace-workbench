@@ -1,97 +1,50 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import { Pressable, Text, View, type ViewStyle } from 'react-native';
-import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
-import { cacheLabel, cacheTaskActive, type CacheResource } from '../../shared/cache-management';
-import { Modal, ScrollView, Icon } from '../native-components';
+import { useMemo, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { cacheLabel, cacheTaskActive, type CacheResource, type CacheWorkspaceUsage } from '../../shared/cache-management';
+import { Icon, ScrollView, TextInput } from '../native-components';
 import { useWorkbenchLocale } from '../i18n';
-import { cacheBytes, cacheRelationship, cacheUsageText } from '../cache-presentation';
+import { cacheBytes, cacheUsageText } from '../cache-presentation';
 import type { useCacheManagement } from '../use-cache-management';
+import { IconButton } from './icon-button';
+import { CopyValue, Meter, Pair, RButton, ResourceDrawer, RText, Rule, type ResourceTheme } from '../resources/ui';
 
-type Theme = PluginWorkspacePanelProps['theme'];
-export function CacheManagementPanel({ cache, theme }: { cache: ReturnType<typeof useCacheManagement>; theme: Theme }) {
-  const locale = useWorkbenchLocale(), zh = locale === 'zh-CN', c = theme.colors;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const resources = cache.data?.resources || [], workspaces = cache.data?.workspaces || [];
-  const groups = useMemo(() => {
-    const values = new Map<string, { label: string; resources: CacheResource[] }>();
-    for (const resource of resources) {
-      const key = `${resource.scope === 'global' ? 'global' : 'project'}:${resource.providerId}`;
-      const label = resource.scope === 'global' ? zh ? `全局 ${cacheLabel(resource.providerLabel, locale)} 缓存` : `Global ${cacheLabel(resource.providerLabel, locale)} caches`
-        : zh ? `项目 ${cacheLabel(resource.providerLabel, locale)} 缓存` : `Project ${cacheLabel(resource.providerLabel, locale)} caches`;
-      if (!values.has(key)) values.set(key, { label, resources: [] });
-      values.get(key)!.resources.push(resource);
-    }
-    return [...values].sort(([a],[b]) => a.localeCompare(b));
-  }, [resources, locale, zh]);
-  const text = { color: c.foreground, fontSize: 11 };
-  const muted = { color: c.foregroundMuted, fontSize: 10 };
-  const row: ViewStyle = { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9, borderBottomColor: c.border, borderBottomWidth: 1 };
-  const action = (label: string, onPress: () => void, disabled = false, id?: string) => <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} accessibilityState={{ disabled }} onPress={onPress} style={{ paddingHorizontal: 7, paddingVertical: 5, borderRadius: 4, borderWidth: 1, borderColor: c.border, opacity: disabled ? 0.45 : 1 }}><Text style={text}>{label}</Text></Pressable>;
-  const section = (key: string, title: string, body: ReactNode) => <View key={key}>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: !collapsed.has(key) }} onPress={() => setCollapsed(previous => { const next = new Set(previous); next.has(key) ? next.delete(key) : next.add(key); return next; })} style={{ ...row, borderBottomWidth: 0, marginTop: 9 }}>
-      <Icon name={collapsed.has(key) ? 'ChevronRight' : 'ChevronDown'} size={12} color={c.accent} /><Text style={{ ...text, fontSize: 12, fontWeight: '600' }}>{title}</Text>
-    </Pressable>{collapsed.has(key) ? null : body}
-  </View>;
-  const totals = new Map<string, { label: string; bytes: number }>();
-  for (const resource of resources) {
-    if (resource.usage.bytes === null) continue;
-    const key = `${resource.providerId}:${resource.kind}`, old = totals.get(key);
-    totals.set(key, { label: `${cacheLabel(resource.providerLabel, locale)} ${cacheLabel(resource.kindLabel, locale)}`, bytes: (old?.bytes || 0) + (resource.usage.uniqueBytes ?? resource.usage.bytes) });
-  }
-  const active = cacheTaskActive(cache.data?.task);
-  const taskLabels: Record<string, string> = zh ? { queued: '等待中', running: '更新中', paused: '已暂停', complete: '已完成', partial: '部分完成', failed: '失败', cancelled: '已取消', interrupted: '已中断' } : {};
-  return <ScrollView testID="workbench-cache-panel" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 15, paddingBottom: 20 }}>
-    <View style={[row, { backgroundColor: c.surface2, marginTop: 10, paddingHorizontal: 7, flexWrap: 'wrap' }]}>
-      <Text style={{ ...text, flex: 1 }}>{totals.size ? [...totals.values()].map(value => `${value.label} ${cacheBytes(value.bytes)}`).join(' · ') : zh ? '缓存占用待统计' : 'Cache usage pending'}</Text>
-      {action(zh ? '刷新' : 'Refresh', () => { void cache.scan(); }, false, 'cache-refresh')}
-      {action(zh ? '全量重新统计' : 'Rescan all', () => { void cache.scan(true); }, false, 'cache-refresh-all')}
-      {active && cache.data?.task?.kind === 'scan' ? action(zh ? '取消扫描' : 'Cancel scan', () => { void cache.cancelScan(); }) : null}
-    </View>
-    {cache.data?.workspaceTotalBytes !== null && cache.data?.workspaceTotalBytes !== undefined ? <Text style={{ ...muted, marginTop: 5 }}>Workspace {zh ? '目录合计' : 'directories'} {cacheBytes(cache.data.workspaceTotalBytes)} · {workspaces.length} Workspace</Text> : null}
-    <Text style={{ ...muted, marginTop: 5 }}>{cache.data?.observedAt ? `${zh ? '最近更新' : 'Last updated'} ${new Date(cache.data.observedAt).toLocaleTimeString(locale)}` : zh ? '尚未完成统计' : 'Not measured yet'}{active ? ` · ${zh ? '后台更新中' : 'Updating in background'} ${cache.data?.task?.total ? `${cache.data.task.completed}/${cache.data.task.total}` : ''}` : ''}{cache.data?.state === 'partial' ? ` · ${zh ? '部分结果，已有数据仍可查看' : 'Partial results; previous data retained'}` : ''}</Text>
-    {cache.loading ? <Text style={[muted, { marginTop: 8 }]}>{zh ? '正在读取统计快照…' : 'Loading usage snapshot…'}</Text> : null}
-    {cache.error ? <Text selectable style={{ ...muted, color: c.statusWarning, marginTop: 7 }}>{cache.error}</Text> : null}
-    {cache.task?.kind === 'cleanup' ? <View style={{ marginTop: 8, gap: 4 }}><Text style={text}>{zh ? '清理任务' : 'Cleanup'} · {taskLabels[cache.task.state] || cache.task.state} · {cache.task.completed}/{cache.task.total}</Text>{cache.task.error ? <Text selectable style={{ ...muted, color: c.statusWarning }}>{cache.task.error}</Text> : null}</View> : null}
-    {cache.uncertain ? <View style={{ marginTop: 8, gap: 5 }}><Text style={muted}>{zh ? '清理响应未确认，尚未查到操作记录；不会自动重复清理。' : 'Cleanup response unconfirmed; no receipt found. Cleanup will not be replayed.'}</Text>{action(zh ? '核对操作状态' : 'Check operation status', () => { void cache.checkReceipt(); })}</View> : null}
-    {groups.map(([key, group]) => section(key, group.label, <View>
-      {group.resources.map(resource => <View key={resource.id} testID={`cache-resource-${resource.providerId}-${resource.kind}-${resource.scope}`} style={row}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 9 }}><Text style={text}>{cacheLabel(resource.kindLabel, locale)}</Text><Text style={{ ...text, fontFamily: 'monospace' }}>{cacheUsageText(resource.usage, zh)}</Text></View>
-          <Text selectable style={{ ...muted, fontFamily: 'monospace' }}>{resource.displayPath}</Text>
-          {resource.usage.observedAt ? <Text style={muted}>{zh ? '统计于' : 'Measured'} {new Date(resource.usage.observedAt).toLocaleString(locale)}{resource.usage.invalidatedAt ? ` · ${zh ? '待更新' : 'Update pending'}` : ''}</Text> : null}
-          {resource.scope !== 'global' ? <Text numberOfLines={1} style={muted}>{resource.scope === 'project' ? zh ? '项目共享 · 共享缓存只计一次' : 'Project shared · counted once' : resource.references.map(ref => ref.displayName).join(', ') || (zh ? '未关联 Workspace 的保留缓存' : 'Retained cache without a Workspace')}</Text> : <Text style={muted}>{zh ? '全局共享，无法准确分摊到单个 Workspace' : 'Globally shared; cannot attribute bytes to individual Workspaces'}</Text>}
-          {resource.usage.error ? <Text numberOfLines={2} style={{ ...muted, color: c.statusWarning }}>{resource.usage.error}</Text> : null}
-          {!resource.cleanup.available && resource.cleanup.reason ? <Text numberOfLines={2} style={muted}>{resource.cleanup.reason}</Text> : null}
-        </View>
-        {action(cacheLabel(resource.cleanup.label, locale), () => { void cache.inspectCleanup(resource.id); }, !resource.cleanup.available || cache.busy, `cache-clean-${resource.id}`)}
-      </View>)}
-    </View>))}
-    {section('workspaces', zh ? 'Workspace 空间' : 'Workspace space', <View>
-      <View style={[row, { backgroundColor: c.surface2, paddingHorizontal: 5 }]}><Text style={{ ...muted, flex: 1 }}>Workspace</Text><Text style={{ ...muted, width: 85 }}>{zh ? '目录占用' : 'Directory'}</Text><Text style={{ ...muted, width: 85 }}>{zh ? '缓存' : 'Caches'}</Text></View>
-      {workspaces.map(workspace => {
-        const linked = resources.filter(resource => workspace.resourceIds.includes(resource.id));
-        return <View key={workspace.instance}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: expanded === workspace.instance }} onPress={() => setExpanded(expanded === workspace.instance ? null : workspace.instance)} style={row}>
-            <Text numberOfLines={1} style={{ ...text, flex: 1 }}>{workspace.displayName}</Text><Text style={{ ...text, width: 85 }}>{cacheUsageText(workspace.usage, zh)}</Text><Text style={{ ...muted, width: 85 }}>{cacheRelationship(linked, zh)}</Text><Icon name={expanded === workspace.instance ? 'ChevronDown' : 'ChevronRight'} size={12} color={c.foregroundMuted} />
-          </Pressable>
-          {expanded === workspace.instance ? <View style={{ gap: 5, paddingVertical: 8, paddingLeft: 10 }}><Text selectable style={muted}>{workspace.path}</Text>{workspace.usage.observedAt ? <Text style={muted}>{zh ? '统计于' : 'Measured'} {new Date(workspace.usage.observedAt).toLocaleString(locale)}</Text> : null}{linked.map(resource => <Text selectable key={resource.id} style={muted}>{cacheLabel(resource.providerLabel, locale)} · {cacheLabel(resource.kindLabel, locale)} · {resource.scope === 'workspace' ? cacheUsageText(resource.usage, zh) : zh ? '共享引用' : 'Shared reference'}{`\n${resource.displayPath}`}</Text>)}{workspace.usage.error ? <Text style={{ ...muted, color: c.statusWarning }}>{workspace.usage.error}</Text> : null}</View> : null}
-        </View>;
-      })}
-      {!workspaces.length ? <Text style={{ ...muted, paddingVertical: 12 }}>{zh ? '打开本页后将在后台统计 Workspace 空间。' : 'Workspace space will be measured in the background.'}</Text> : null}
-    </View>)}
-    <Text style={{ ...muted, marginTop: 12 }}>{zh ? '空间为磁盘分配占用估算；共享缓存仅计一次。' : 'Allocated disk usage is an estimate; shared caches are counted once.'}{cache.data?.totalsEstimated ? zh ? ' 合计来自不同时间的统计，供估算参考。' : ' Totals combine measurements from different times.' : ''}</Text>
-    {cache.data?.errors.map((error, index) => <Text selectable key={index} style={{ ...muted, color: c.statusWarning }}>{error}</Text>)}
-    {cache.preview ? <Modal open title={zh ? '确认清理缓存' : 'Confirm cache cleanup'} onOpenChange={open => { if (!open && !cache.busy) cache.closePreview(); }}>
-      <Modal.Content scrollable style={{ maxHeight: 540 }} contentContainerStyle={{ padding: 14, gap: 12 }}>
-        <Text style={text}>{cacheLabel(cache.preview.resource.providerLabel, locale)} · {cacheLabel(cache.preview.resource.kindLabel, locale)} · {cacheUsageText(cache.preview.resource.usage, zh)}</Text>
-        {cache.preview.resource.paths.map(path => <Text selectable key={path} style={{ ...muted, fontFamily: 'monospace' }}>{path}</Text>)}
-        <Text style={muted}>{cache.preview.resource.scope === 'global' ? zh ? '此操作影响这台主机上使用该全局缓存的项目。' : 'This affects projects using this global cache on this host.' : zh ? '此操作影响所有引用该缓存的 Workspace。' : 'This affects every Workspace referencing this cache.'}</Text>
-        {cache.preview.resource.references.length ? <Text style={muted}>Workspace: {cache.preview.resource.references.map(ref => ref.displayName).join(', ')}</Text> : null}
-        {cache.preview.affectedProjects.map(path => <Text selectable key={path} style={muted}>{path}</Text>)}
-        <Text style={muted}>{zh ? '预计释放量以上次统计为参考；将使用工具自身的清理命令。' : 'Reclaim estimate uses the last measurement; the tool’s native cleanup command will run.'}</Text>
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{action(zh ? '取消' : 'Cancel', cache.closePreview, cache.busy)}{action(cache.busy ? zh ? '正在提交…' : 'Submitting…' : zh ? '确认清理' : 'Confirm cleanup', () => { void cache.confirmCleanup(); }, cache.busy, 'cache-confirm-cleanup')}</View>
-      </Modal.Content>
-    </Modal> : null}
-  </ScrollView>;
+type Cache=ReturnType<typeof useCacheManagement>;
+export function CacheManagementPanel({cache,theme,mobile=false}:{cache:Cache;theme:ResourceTheme;mobile?:boolean}){
+ const locale=useWorkbenchLocale(),zh=locale==='zh-CN',c=theme.colors;
+ const [inspector,setInspector]=useState<'info'|'all'|'project'|'global'|'workspace'|CacheResource|CacheWorkspaceUsage|null>(null);
+ const [search,setSearch]=useState(''),[ascending,setAscending]=useState(false);
+ const resources=cache.data?.resources||[],workspaces=cache.data?.workspaces||[];
+ const ranked=useMemo(()=>[...workspaces].sort((a,b)=>(b.usage.bytes??-1)-(a.usage.bytes??-1)),[workspaces]);
+ const scopes=useMemo(()=>(['project','global','workspace'] as const).map(scope=>{const rows=resources.filter(r=>r.scope===scope);return{scope,rows,bytes:rows.some(r=>r.usage.bytes!==null)?rows.reduce((n,r)=>n+(r.usage.uniqueBytes??r.usage.bytes??0),0):null};}).filter(g=>g.rows.length),[resources]);
+ const scopeLabel=(scope:string)=>zh?({project:'项目共享缓存',global:'全局共享缓存',workspace:'Workspace 专属缓存'} as Record<string,string>)[scope]:({project:'Project shared caches',global:'Global shared caches',workspace:'Workspace caches'} as Record<string,string>)[scope];
+ const title=inspector==='info'?(zh?'空间详情':'Space details'):inspector==='all'?(zh?'全部 Workspace':'All Workspaces'):typeof inspector==='string'?scopeLabel(inspector):inspector&&'providerId'in inspector?cacheLabel(inspector.kindLabel,locale):inspector?.displayName||'';
+ const resource=inspector&&typeof inspector!=='string'&&'providerId'in inspector?inspector:null;
+ const workspace=inspector&&typeof inspector!=='string'&&'resourceIds'in inspector?inspector:null;
+ const preview=cache.preview,usage=preview?.resource.usage;
+ const incomplete=resources.some(r=>r.usage.bytes===null);
+ const total=incomplete&&!(cache.data?.totalBytes)?null:cache.data?.totalBytes??null,maxScope=Math.max(1,...scopes.map(g=>g.bytes||0));
+ const row=(key:string,label:string,bytes:number|null,press:()=>void,icon?:string,sub?:string,max=1)=> <Pressable key={key} testID={`resource-row-${key}`} accessibilityRole="button" onPress={press} style={({pressed})=>({minHeight:mobile?68:62,paddingHorizontal:mobile?4:20,paddingVertical:10,flexDirection:'row',alignItems:'center',gap:mobile?12:22,borderBottomWidth:1,borderColor:c.border,backgroundColor:pressed||key===(preview?.resource.scope||(typeof inspector==='string'?inspector:inspector&&'scope'in inspector?inspector.scope:null))?c.accent+'16':'transparent'})}>
+  <Icon name={icon||'ChevronRight'} size={icon?24:18} color={c.foregroundMuted}/><View style={{flex:1,minWidth:0}}><Text numberOfLines={1} style={{color:c.foreground,fontSize:14,fontWeight:icon?'600':'400'}}>{label}</Text>{sub?<RText theme={theme} muted size={12}>{sub}</RText>:null}</View>
+  {!mobile?<View style={{width:'32%',maxWidth:350}}><Meter theme={theme} value={bytes} max={max}/></View>:null}<View style={{minWidth:80,alignItems:'flex-end'}}><RText theme={theme}>{cacheBytes(bytes)}</RText></View>{icon?<Icon name="ChevronRight" size={18} color={c.foregroundMuted}/>:null}
+ </Pressable>;
+ return <View testID="workbench-cache-panel" style={{flex:1,minHeight:0}}><ScrollView style={{flex:1}} contentContainerStyle={{padding:mobile?20:24,paddingBottom:36}}>
+  <View style={{flexDirection:'row',alignItems:'center',gap:16,marginBottom:20}}><RText theme={theme} size={24} bold>{zh?'空间':'Space'}</RText>{!mobile?<RText theme={theme} muted>{zh?'当前项目':'Current project'}</RText>:null}<View style={{flex:1}}/>{!mobile&&cache.data?.observedAt?<RText theme={theme} size={12} muted>{zh?'最近测量：':'Measured: '}{new Date(cache.data.observedAt).toLocaleString(locale)}</RText>:null}<IconButton label={zh?'空间详情':'Space details'} icon="Info" color={cache.error?c.statusWarning:c.foregroundMuted} touch={mobile} onPress={()=>setInspector('info')}/></View>
+  <View style={{flexDirection:'row',paddingVertical:20,paddingHorizontal:mobile?16:28,backgroundColor:c.surface1,borderRadius:8,marginBottom:28}}>
+   {[{label:zh?'缓存占用':'Cache usage',value:total},{label:zh?'Workspace 目录':'Workspace directories',value:cache.data?.workspaceTotalBytes??null}].map((item,i)=><View key={item.label} style={{flex:1,paddingLeft:i?mobile?16:40:0,borderLeftWidth:i?1:0,borderColor:c.border,gap:4}}><RText theme={theme} size={mobile?12:14} muted>{item.label}</RText><RText theme={theme} size={mobile?25:30} bold>{i===0&&incomplete&&item.value?`≥ ${cacheBytes(item.value)}`:cacheBytes(item.value)}</RText></View>)}
+  </View>
+  <RText theme={theme} size={20} bold>{zh?'缓存':'Caches'}</RText><View style={{borderTopWidth:1,borderColor:c.border,marginTop:14}}>{scopes.map(g=>row(g.scope,scopeLabel(g.scope),g.bytes,()=>setInspector(g.scope),g.scope==='global'?'Globe':g.scope==='workspace'?'Folder':'Layers',zh?(g.scope==='global'?'本机共享':g.scope==='project'?'当前项目':`${g.rows.length} 项`):g.scope,g.scope==='workspace'?maxScope:maxScope))}{!scopes.length?<View style={{paddingVertical:24}}><RText theme={theme} muted>{cache.loading?(zh?'正在读取…':'Loading…'):(zh?'暂无缓存记录':'No caches recorded')}</RText></View>:null}</View>
+  <View style={{flexDirection:'row',gap:12,alignItems:'center',marginTop:28,marginBottom:14}}><View style={{flex:1}}><RText theme={theme} size={mobile?17:20} bold>{zh?'占用最多的 Workspace':'Largest Workspaces'}</RText></View><Pressable accessibilityRole="button" onPress={()=>{setSearch('');setInspector('all');}} style={{minHeight:44,justifyContent:'center'}}><Text style={{fontSize:13,color:c.accent}}>{zh?'查看全部':'View all'} {workspaces.length}</Text></Pressable></View>
+  <View style={{borderWidth:1,borderColor:c.border,borderRadius:6,overflow:'hidden'}}>{!mobile?<View style={{flexDirection:'row',paddingHorizontal:40,paddingVertical:10,backgroundColor:c.surface1}}><View style={{flex:1}}><RText theme={theme} muted size={12}>Workspace</RText></View><RText theme={theme} muted size={12}>{zh?'目录占用':'Directory usage'}</RText></View>:null}{ranked.slice(0,3).map(w=>row(w.instance,w.displayName,w.usage.bytes,()=>setInspector(w),undefined,undefined,ranked[0]?.usage.bytes||1))}{!workspaces.length?<View style={{padding:20}}><RText theme={theme} muted>{zh?'暂无 Workspace 统计':'No Workspace measurements'}</RText></View>:null}</View>
+ </ScrollView>
+ {inspector&&!preview?<ResourceDrawer title={title} mobile={mobile} theme={theme} onClose={()=>setInspector(null)} footer={resource?<RButton label={cacheLabel(resource.cleanup.label,locale)} theme={theme} disabled={!resource.cleanup.available||cache.busy} onPress={()=>{void cache.inspectCleanup(resource.id);}}/>:undefined}>
+   {inspector==='all'?<><TextInput accessibilityLabel={zh?'搜索 Workspace':'Search Workspaces'} placeholder={zh?'搜索 Workspace':'Search Workspaces'} value={search} onChangeText={setSearch} style={{height:44,borderWidth:1,borderColor:c.border,borderRadius:6,paddingHorizontal:12,fontSize:14,marginBottom:10}}/><RButton theme={theme} label={ascending?(zh?'按占用升序':'Smallest first'):(zh?'按占用降序':'Largest first')} onPress={()=>setAscending(!ascending)}/>{(ascending?[...ranked].reverse():ranked).filter(w=>w.displayName.toLowerCase().includes(search.toLowerCase())).map(w=>row(w.instance,w.displayName,w.usage.bytes,()=>setInspector(w)))}</>:null}
+   {typeof inspector==='string'&&['project','global','workspace'].includes(inspector)?resources.filter(r=>r.scope===inspector).map(r=><View key={r.id}>{row(r.id,cacheLabel(r.kindLabel,locale),r.usage.bytes,()=>setInspector(r))}</View>):null}
+   {resource?<><RText theme={theme} size={28} bold>{cacheUsageText(resource.usage,zh)}</RText><Rule theme={theme}/><Pair label={zh?'范围':'Scope'} theme={theme}>{scopeLabel(resource.scope)}</Pair><Pair label="Workspace" theme={theme}>{[...new Set(resource.references.map(r=>r.displayName))].join('、')||'—'}</Pair>{resource.paths.map(path=><Pair key={path} label={zh?'目录':'Directory'} theme={theme}><CopyValue value={path} theme={theme}/></Pair>)}<Pair label={zh?'最近统计':'Measured'} theme={theme}>{resource.usage.observedAt?new Date(resource.usage.observedAt).toLocaleString(locale):'—'}</Pair><Pair label={zh?'统计状态':'State'} theme={theme}>{resource.usage.state}</Pair>{resource.usage.error?<RText theme={theme} muted>{resource.usage.error}</RText>:null}{!resource.cleanup.available&&resource.cleanup.reason?<RText theme={theme} muted>{resource.cleanup.reason}</RText>:null}</>:null}
+   {workspace?<><RText theme={theme} size={28} bold>{cacheUsageText(workspace.usage,zh)}</RText><Rule theme={theme}/><Pair label={zh?'目录':'Directory'} theme={theme}><CopyValue value={workspace.path} theme={theme}/></Pair><Pair label={zh?'最近统计':'Measured'} theme={theme}>{workspace.usage.observedAt?new Date(workspace.usage.observedAt).toLocaleString(locale):'—'}</Pair><Pair label={zh?'统计状态':'State'} theme={theme}>{workspace.usage.state}</Pair>{resources.filter(r=>workspace.resourceIds.includes(r.id)).map(r=>row(r.id,`${cacheLabel(r.kindLabel,locale)} · ${scopeLabel(r.scope)}`,r.usage.bytes,()=>setInspector(r)))}{workspace.usage.error?<RText theme={theme} muted>{workspace.usage.error}</RText>:null}</>:null}
+   {inspector==='info'?<><Pair label={zh?'最近测量':'Measured'} theme={theme}>{cache.data?.observedAt?new Date(cache.data.observedAt).toLocaleString(locale):'—'}</Pair><Pair label={zh?'任务状态':'Task'} theme={theme}>{cache.task?`${cache.task.kind} · ${cache.task.state} · ${cache.task.completed}/${cache.task.total}`:'—'}</Pair><RText theme={theme} muted size={12}>{zh?'磁盘分配占用估算；共享缓存只计一次。缓存与 Workspace 目录可能重叠，不相加。':'Allocated usage estimates; shared caches counted once. Cache and Workspace totals can overlap.'}</RText>{cache.data?.totalsEstimated?<RText theme={theme} muted size={12}>{zh?'合计来自不同时间的统计。':'Totals combine measurements from different times.'}</RText>:null}<Rule theme={theme}/><View style={{gap:12}}><RButton theme={theme} label={zh?'刷新统计':'Refresh measurements'} onPress={()=>{void cache.scan();}}/><RButton theme={theme} label={zh?'全量重新统计':'Rescan all'} onPress={()=>{void cache.scan(true);}}/>{cacheTaskActive(cache.data?.task)&&cache.data?.task?.kind==='scan'?<RButton theme={theme} label={zh?'取消统计':'Cancel measurement'} onPress={()=>{void cache.cancelScan();}}/>:null}</View>{cache.uncertain?<><Rule theme={theme}/><RText theme={theme} muted>{zh?'清理结果待核对，不会重复提交。':'Cleanup result unconfirmed; it will not be repeated.'}</RText><RButton theme={theme} label={zh?'核对操作状态':'Check operation'} onPress={()=>{void cache.checkReceipt();}}/></>:null}{[cache.error,cache.task?.error,...(cache.data?.errors||[])].filter(Boolean).map((error,i)=><RText key={i} theme={theme} muted>{error}</RText>)}</>:null}
+ </ResourceDrawer>:null}
+ {preview?<ResourceDrawer title={zh?'清理预览':'Cleanup preview'} mobile={mobile} theme={theme} onClose={()=>{if(!cache.busy)cache.closePreview();}} footer={<><RButton theme={theme} label={zh?'取消':'Cancel'} disabled={cache.busy} onPress={cache.closePreview}/><RButton id="cache-confirm-cleanup" theme={theme} primary label={cache.busy?(zh?'正在提交…':'Submitting…'):(zh?'确认清理':'Confirm cleanup')} disabled={cache.busy} onPress={()=>{void cache.confirmCleanup();}}/></>}>
+  <RText theme={theme} muted>{scopeLabel(preview.resource.scope)} › {cacheLabel(preview.resource.kindLabel,locale)}</RText><View style={{marginTop:20}}><RText theme={theme} size={32} bold>{usage?.state==='ready'?cacheBytes(usage.bytes):'—'}</RText><RText theme={theme} muted size={12}>{zh?'预计释放 · 估算':'Estimated reclaim'}</RText></View><Rule theme={theme}/><Pair label={zh?'清理对象':'Resource'} theme={theme}>{cacheLabel(preview.resource.kindLabel,locale)}</Pair><Pair label={zh?'已知引用':'Known references'} theme={theme}>{`${new Set(preview.resource.references.map(r=>r.projectConfig+'\0'+r.workspaceId)).size} Workspace`}</Pair>{preview.resource.paths.map(path=><Pair key={path} label={zh?'目录':'Directory'} theme={theme}><CopyValue value={path} theme={theme}/></Pair>)}<Pair label={zh?'执行方式':'Action'} theme={theme}>{preview.resource.cleanup.command||cacheLabel(preview.resource.cleanup.label,locale)}</Pair><Pair label={zh?'最近统计':'Measured'} theme={theme}>{usage?.observedAt?new Date(usage.observedAt).toLocaleString(locale):'—'}</Pair><Rule theme={theme}/><RText theme={theme} size={18} bold>{zh?'清理后':'After cleanup'}</RText><Pair label={zh?'缓存':'Caches'} theme={theme}>{zh?'按需重建':'Rebuilt on demand'}</Pair><Pair label={zh?'源码与提交':'Source & commits'} theme={theme}>{zh?'保留':'Preserved'}</Pair>{preview.resource.scope==='global'?<RText theme={theme} muted size={12}>{zh?'本机其他项目也可能引用此全局缓存。':'Other local projects may reference this global cache.'}</RText>:null}{cache.error?<RText theme={theme} muted>{cache.error}</RText>:null}
+ </ResourceDrawer>:null}
+ </View>;
 }

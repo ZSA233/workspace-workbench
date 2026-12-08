@@ -1,9 +1,13 @@
+import { IoStore } from "../io/store.ts";
+import { withIo } from "../io/context.ts";
 import { parentPort, workerData } from 'node:worker_threads';
 import { Runtime } from './runtime.ts';
 import { issue } from './storage.ts';
 const abort = new AbortController();
 parentPort!.on('message', message => { if (message === 'close')
     abort.abort(); });
+const ioStore=workerData.io?new IoStore(workerData.io.recordingPath):undefined;
+await withIo(ioStore,workerData.io||{},async()=>{
 try {
     const runtime = new Runtime(workerData.config);
     runtime.signal = abort.signal;
@@ -21,3 +25,5 @@ catch (error) {
 finally {
     parentPort!.close();
 }
+
+});ioStore?.close();

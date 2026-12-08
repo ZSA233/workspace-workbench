@@ -1,7 +1,7 @@
 import { DirectoryOrder, type DirectoryName } from './directory-order.ts';
 import { readOutboundFile } from './outbound-file.ts';
-import { watch, type FSWatcher } from 'node:fs';
-import { opendir, lstat, mkdir } from 'node:fs/promises';
+import { watch, type FSWatcher } from '../io/fs.ts';
+import { opendir, lstat, mkdir } from '../io/fs-promises.ts';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileRequest, type DirectoryPage, type FileEntry } from '../../shared/files.ts';

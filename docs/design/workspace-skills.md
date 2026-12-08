@@ -4,7 +4,7 @@
 
 Workbench 的设置菜单新增「工作区技能」。选择目标 Workspace 和实际 Agent cwd 后，可安装/更新、配置来源账号与申请策略、核验、停用和移除。界面复用现有设置的 Dialog、Button、Choice、Section、Card、Badge、主题颜色和间距；长路径可换行，移动端使用同一有界对话框。
 
-插件正式包包含 `skill-packages/`。`dingtalk-resources` 1.0.0 是首个包：manifest、简短 SKILL.md、按需参考和通用调用脚本由 Workbench 维护。另一台机器安装同一版本 Workbench 后即可从设置安装同一个包，不读取开发 checkout，不依赖跨机器复制或全局技能目录。
+插件正式包包含 `skill-packages/`。`dingtalk-resources` 是首个包（1.0.1 更新只读回执恢复说明）：manifest、简短 SKILL.md、按需参考和通用调用脚本由 Workbench 维护。另一台机器安装同一版本 Workbench 后即可从设置安装同一个包，不读取开发 checkout，不依赖跨机器复制或全局技能目录。
 
 安装位置为 `<实际 cwd>/.agents/skills/dingtalk-resources/`。单独选择多仓库容器或各 checkout，不能假定它们是同一 cwd。服务端根据 Workspace roster 和当前宿主会话固定可选目录、canonical cwd 与 Workspace instanceKey，排除其他 Workspace 的共同上级及包含配置 treesRoot 的目录，避免后续创建的工作区继承技能。单仓项目的主 checkout 如果包住受管 worktrees，同样应选择受管工作区或安全的实际子目录。
 
@@ -39,7 +39,8 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 - POST `dingtalk/read`：宿主固定 sourceAccountId，Agent 传 url、operation、input。只接受 inspect/fetch/elements/access_info、sheets.list/read_range、tables.list/describe、records.list/read 十个只读操作。表格范围最多 10,000 单元格、记录分页最多100等具体输入由服务返回的 schema 和服务验证负责；Agent 按需选取操作和范围。
 - GET `dingtalk/original`：传 URL/固定账号，最多20 MiB，按原始字节保存，不向模型暴露签名下载地址或请求头。
 - POST `dingtalk/access-requests`：独立申请，不能经 read 绕过。
-- GET `libraries/{lib}/capability-operations/{id}`：只读查询原操作回执。
+- GET `libraries/{lib}/capability-operations/{id}`：已知 operationId 时只读查询原操作回执。
+- GET `dingtalk/access-requests/{requestId}`（ReadSourceDocumentAccessRequest）：缺 operationId 时，以原 lib/sourceId/requestId 查持久申请回执，不重新查询平台或依赖来源当前启用/登录状态。
 
 只支持服务契约接受的 `https://alidocs.dingtalk.com/i/nodes/<node>` 资源链接，查询/fragment 不改变权限申请目标。其他类型链接返回明确缺口。
 
@@ -53,13 +54,13 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 
 `access.prepare` 校验平台实时 `availableRoles[].roleId` 与 `approvers[].userId/canNotify`，要求明确角色、审批人、理由、requestId、可选通知方式；不默认选第一人、不提高角色、不发送通知。设置的「权限申请」页展示精确链接、账号、会话、角色、审批人、理由、通知方式和 requestId。允许/拒绝只修改该 Agent 的精确草稿，不直接提交。默认界面展示文档、权限、审批人姓名（平台提供时）、理由及会话标题；原申请/会话/审批人 ID 和回执放在可展开详情中。已知权限显示中文和原值，无姓名不编造，原身份与提交参数保持不变。
 
-原会话通过 `access.submit {requestId}` 提交已批准草稿；提交前重查平台角色/审批人及宿主执行模式。宿主先把状态持久化为 sending，再跨越网络边界。任何丢失响应、崩溃中的 sending、异常回执均按未知处理，不自动重发；相同资源仍有未决回执时也不能换 requestId 重发。新配置或另一个会话不能读取/批准其他 scope 的材料或草稿。只有 `access.receipt` 查询收到的 operationId，不以本地批准标记认定平台已授权。submitted 仅表示提交，approvalState 仍是 unknown，Agent 需补读验证获权。
+原会话通过 `access.submit {requestId}` 提交已批准草稿；提交前重查平台角色/审批人及宿主执行模式。宿主先把状态持久化为 sending，再跨越网络边界。任何丢失响应、崩溃中的 sending、异常回执均按未知处理，不自动重发；相同资源仍有未决回执时也不能换 requestId 重发。新配置或另一个会话不能读取/批准其他 scope 的材料或草稿。只有 `access.receipt` 进行只读回执查询，不以本地批准标记认定平台已授权。submitted 仅表示提交，approvalState 仍是 unknown，Agent 需补读验证获权。
 
-在网络中断且未收到 operationId 的情况下，界面保留 unknown 和原 requestId，提示在服务管理端核查；当前服务没有按 requestId 查询的公开路由，Workbench 不伪造 operationId、不重发来获取 ID。此限制不阻止其他只读调用。
+在网络中断且未收到 operationId 的情况下，`access.receipt` 对原来源调用 GET `dingtalk/access-requests/{requestId}`；已知 operationId 继续使用 capability-operations 路径。查询核验原资料库、来源、账号、URL、requestId、申请操作类型、原角色/审批人/理由/通知方式及已有操作 ID，匹配后保存原 ID 和回执。原会话的本地草稿、授权范围和身份仍须匹配；查到回执不产生新的用户批准，也不授予其他会话提交权限。回执查询不调用 capabilities，因此当前来源已停用、账号失效或切换不妨碍核对原申请；普通资料读取继续校验当前账号。404（document_access_request_missing）、旧服务不支持或网络失败仍保留 unknown，不能推断未提交；只可稍后重查 GET，绝不重复 POST。服务回执自身仍是 pending/unknown 时，本地也保持 unknown，不推断已提交或获批。
 
 ## 发布依赖与验证
 
-此实现不启动/部署或重配 communications-service。依赖服务端 aee46fb6（API）与 b1252931（接入说明）或后续兼容发布；在其未上线的环境，capabilities 404 作为真实不可用状态呈现，不能把旧现网连接成功解释为新接口已支持。
+此实现不启动/部署或重配 communications-service。依赖服务端 aee46fb6（API）、b1252931（接入说明）及新增 ReadSourceDocumentAccessRequest 只读恢复路由的兼容发布；在其未上线的环境，capabilities 404 作为真实不可用状态呈现，不能把旧现网连接成功解释为新接口已支持。
 
 验证命令：
 

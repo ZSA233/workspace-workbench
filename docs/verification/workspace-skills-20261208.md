@@ -46,7 +46,7 @@
 
 communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现以对应实际 API 文档/模型/路由为契约，不改服务、模型或 gateway 部署做 QA。真实 DWS 全资源类型、权限申请审批与蓝湖真实任务端到端需要服务发布后的独立联调；本次没有私有文档 URL、账号或正文进入 Git。
 
-安装/配置后已有会话需由用户通过宿主原生入口重新打开。发现刷新不证明运行会话热加载；宿主命令接口只报告名称，不能证明内容版本。其他引擎发现/加载尚未验证，界面明确标注。未收到 operationId 的未知提交只能保留 requestId 并由服务管理端核查；没有按 requestId 的公开回执查询接口，绝不通过重发来找回 ID。
+安装/配置后已有会话需由用户通过宿主原生入口重新打开。发现刷新不证明运行会话热加载；宿主命令接口只报告名称，不能证明内容版本。其他引擎发现/加载尚未验证，界面明确标注。首次交付时缺 operationId 的未知提交仅能保留 requestId；此缺口现由下文新增的只读恢复接入补齐，仍不通过重发找回 ID。
 
 ## 产品文案收尾复核
 
@@ -55,3 +55,11 @@ communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现�
 本次只运行 typecheck、原有 workspace-skills 的 11 项定向测试，以及既有隔离 UI 脚本的 7 项检查，均通过。UI 复核增加了当前页面默认不含技术术语/会话 UUID、原标识默认隐藏、详情展开后原标识可见、收起后隐藏的断言；平台姓名展示与无姓名回退复用原有契约测试。没有扩大到全量套件或重载正常用户插件。
 
 新 QA 输出目录为 Git 外的 `wb-skills-ui-7rLpxX`，包含 report.json、skills-desktop.png、skills-mobile.png、skills-mobile-details.png。桌面 1440×1000、手机 390×844 截图已查看；折叠/展开均无裁切或重叠，页面异常为零，仅保留原宿主 Animated 降级提示。服务端新 API 仍待发布，本次仍使用隔离夹具，没有真实权限申请。
+
+## 丢失申请回执的只读恢复接入
+
+文案收尾之后接入新增 GET `libraries/{lib}/sources/{sourceId}/dingtalk/access-requests/{requestId}`（operation_id=ReadSourceDocumentAccessRequest），继续复用原 v2 archive 包装、网关前缀和服务认证。缺 operationId 的 unknown / 中断 sending 按原 requestId 查询；已有 ID 仍使用 capability-operations 原路径。回执查询不访问 capabilities 或平台，不因来源当前停用或账号切换而阻断，但仍要求本地原会话草稿和范围匹配，并复核返回的资料库、来源、原账号、URL、requestId、操作类型、request 中原角色/审批人/理由/通知方式及已有 ID。匹配后保存原 ID 与回执；pending/unknown 不认定提交或批准。404、未部署或查询断线保持 unknown，重查只发 GET，不自动重复 POST。
+
+只运行 typecheck 和 workspace-skills 定向测试（14/14 通过），不重跑无关 UI 或其他套件。新增小型夹具覆盖丢失 POST 响应后重启恢复、原账号已失效/切换仍可核对、requestId 路径编码、找到 ID 后回到原查询路径、404/旧服务/查询断线保持未知、回执身份不符拒绝保存、不同会话不能借用原草稿，以及只读获取不触发第二次 POST。平台姓名与精确批准的原回归继续通过。
+
+维护的 Skill 包版本升为 1.0.1，仅更新按需参考中的恢复说明。服务端路由按协作中提供的实际契约和开发实现核对，仍未上线；本次为契约夹具验证，不作为现网恢复证明，没有发送真实权限申请、修改服务部署或重载正常插件。

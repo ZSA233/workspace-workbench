@@ -15,6 +15,6 @@
 
 用户选择真实角色与审批人后，`access.prepare` 的 input 为 `{url,requestId,role,approverIds,reason,notifyMode?}`；宿主校验平台返回值并生成待确认项，不提交。ask 策略下提示用户打开「设置 → 工作区技能 → 权限申请」确认；deny 策略不允许申请。
 
-`access.submit` 仅传 `{requestId}`，提交已由用户批准的精确内容。`access.receipt` 仅传 `{requestId}` 查询原操作；未知回执不重发，缺 operationId 时保留未知并由服务管理端核查。没有申请回执不阻止只读查询。submitted 不等于批准；获权后补读原 URL。
+`access.submit` 仅传 `{requestId}`，提交已由用户批准的精确内容。`access.receipt` 仅传 `{requestId}` 查询原操作；未知回执不重发。已知 operationId 时查询原操作；缺 operationId 的未知提交按原来源和 requestId 只读找回。查询不要求当前来源仍启用或账号仍有效，但返回的原来源、账号、链接和申请身份必须匹配。404、旧服务未支持或断线仍保留未知，稍后只能再次只读查询，不能用重复 POST 恢复。没有申请回执不阻止只读查询。submitted 不等于批准；获权后补读原 URL。
 
 提示 `skill_access_requires_execution_mode` 时，当前宿主处于规划模式或不能证明可执行；请用户通过原生界面选择执行后再提交已确认的草稿，不替用户切换模式。只读操作仍可继续。

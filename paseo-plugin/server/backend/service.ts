@@ -145,7 +145,7 @@ export class Service {
     }
     if (method === 'organizer.materials') return workspaceMaterials(this.observation, params, signal);
     if (method === 'organizer.versions') return {...await organizerVersions(this.observation,params,signal),notesRevision:this.notes.revision};
-    if (method === 'cache.list') return this.cacheManagement.list();
+    if (method === 'cache.list') return this.cacheManagement.list(params);
     if (method === 'cache.scan') return this.cacheManagement.scan(params);
     if (method === 'cache.task') return this.cacheManagement.task(params);
     if (method === 'cache.cleanup') return this.cacheManagement.cleanup(params);

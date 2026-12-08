@@ -168,8 +168,12 @@ export class CacheManagement {
     this.invalidationRevision = changes.at(-1)!.revision;
     this.checkpoint();
   }
-  async list(): Promise<CacheListResult> {
+  async list(params:Json={}): Promise<CacheListResult> {
     await this.load();
+    // Only a live consumer of an already accepted scan renews its lease. This
+    // status read cannot create work or revive a retired/closed view.
+    const view=typeof params.viewId==='string'?this.views.get(params.viewId):undefined;
+    if(view&&[...this.tasks.values()].some(task=>task.kind==='scan'&&cacheTaskActive(task)&&task.viewIds?.includes(params.viewId)))view.expires=this.now()+VIEW_LEASE;
     let coordinationError: string | undefined;
     try { await this.applyInvalidations(); } catch (error) { coordinationError = `Cache coordination unavailable: ${String(error)}`; }
     const task = [...this.tasks.values()].find(cacheTaskActive) || (this.latest ? this.tasks.get(this.latest) : undefined);

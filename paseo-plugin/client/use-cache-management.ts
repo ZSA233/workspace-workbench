@@ -26,7 +26,7 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
     return response.result as T;
   }, []);
   const query = useQuery({ queryKey: ['workspace-workbench', project, 'cache-inventory'],
-    queryFn: () => request<CacheListResult>('cache.list', {}), enabled: enabled && foreground,
+    queryFn: () => request<CacheListResult>('cache.list', visible&&view.current?.project===project?{viewId:view.current.id}:{}), enabled: enabled && foreground,
     retry: false, refetchOnWindowFocus: false, staleTime: 1000,
     refetchInterval: current => foreground && enabled && cacheTaskActive(current.state.data?.task) ? 1000 : false,
     refetchIntervalInBackground: false,

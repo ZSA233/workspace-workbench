@@ -607,3 +607,19 @@ test('read refreshes and statistics publications do not manufacture Workspace ac
     assert.deepEqual(changes, [['workspace']], 'an observed source change is actual activity');
   } finally { await scheduler.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+test('active scan status renews only its existing view and never starts another scan',async()=>{
+ let at=Date.now(),release!:()=>void,measured=false,calls=0;const gate=new Promise<void>(r=>release=r);
+ const f=await fixture({clock:()=>at,measure:async(paths,options)=>{calls++;if(!measured){measured=true;await gate;}return measureCachePaths(paths,options);}});
+ try{
+  const task=await f.manager.scan({action:'start',viewId:'live-statistics',automatic:true}) as CacheTask;while(!measured)await pause(5);
+  const views=(f.manager as any).views as Map<string,{expires:number}>,first=views.get('live-statistics')!.expires;at=first-1;await f.service.handle('cache.list',{viewId:'live-statistics'});assert.ok(views.get('live-statistics')!.expires>first);at=first+1;
+  release();const finished=await settle(f.manager,task);assert.ok(['complete','partial'].includes(finished.state),finished.error);const count=calls;at+=86400000;for(let i=0;i<10;i++)await f.manager.list({viewId:'live-statistics'});assert.equal(calls,count);assert.equal((await f.manager.task({taskId:task.taskId})).state,finished.state);
+ }finally{release();await f.close();}
+});
+test('late status cannot revive a closed statistics view',async()=>{
+ let at=Date.now(),release!:()=>void,measured=false;const gate=new Promise<void>(r=>release=r);
+ const f=await fixture({clock:()=>at,measure:async(paths,options)=>{if(!measured){measured=true;await gate;}return measureCachePaths(paths,options);}});
+ try{const task=await f.manager.scan({action:'start',viewId:'closed-statistics',automatic:true}) as CacheTask;while(!measured)await pause(5);await f.manager.scan({action:'pause',viewId:'closed-statistics'});at+=86400000;await f.service.handle('cache.list',{viewId:'closed-statistics'});assert.equal((f.manager as any).views.has('closed-statistics'),false);release();assert.equal((await settle(f.manager,task)).state,'paused');}
+ finally{release();await f.close();}
+});

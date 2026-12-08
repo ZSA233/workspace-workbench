@@ -1,4 +1,5 @@
 const messages:Record<string,string>={
+ organizer_background_refresh_paused:'后台自动刷新已暂停，请使用手动操作',
  organizer_model_backoff:'本次生成失败，稍后重试',organizer_model_cooling:'模型连接冷却中',organizer_model_retry_paused:'连续失败，已暂停自动重试',
  organizer_model_probe_invalid:'模型返回了意外的测试结果',organizer_model_probe_timeout:'模型连接检测超时',
  organizer_title_write_uncertain:'上次标题写入结果待核对，请先预览确认',

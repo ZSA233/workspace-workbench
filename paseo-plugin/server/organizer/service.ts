@@ -4,7 +4,7 @@ import {ModelGateway,withModelContext,type ModelContext} from './model-gateway.t
 import { randomUUID } from 'node:crypto';
 import type { PaseoApi, PaseoAgent } from '@getpaseo/client';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { organizerRpc, aggregateProduction, aggregateRepositoryCoverage, hasWorkingChanges, representativeWorkspace, formatOrganizerTitle, stripOrganizerMarker, type OrganizerInput, type OrganizerSnapshot, type OrganizerTarget, type WorkspaceMaterial, type WorkspaceAnalysis, type OrganizerEvidence, type ConversationAnalysis, type OrganizerJob, type OrganizerJobOptions, type OrganizerPolicy, type OrganizerRun } from '../../shared/organizer.ts';
+import { organizerAutomaticRefreshPaused, organizerRpc, aggregateProduction, aggregateRepositoryCoverage, hasWorkingChanges, representativeWorkspace, formatOrganizerTitle, stripOrganizerMarker, type OrganizerInput, type OrganizerSnapshot, type OrganizerTarget, type WorkspaceMaterial, type WorkspaceAnalysis, type OrganizerEvidence, type ConversationAnalysis, type OrganizerJob, type OrganizerJobOptions, type OrganizerPolicy, type OrganizerRun } from '../../shared/organizer.ts';
 import { resolveProject, registeredProjects, withProject, type ProjectRoute } from '../projects.ts';
 import { queryObserver } from '../observer.ts';
 import { allAgentBindings } from '../legacy-session-links.ts';
@@ -15,7 +15,7 @@ import {organizerProgress,type OrganizerProgress} from './jobs.ts';
 import {SessionOrganizer} from './session-service.ts';
 import {eligibleAssociationWorkspaces,syncSessionAssociations} from './session-associations.ts';
 
-type Dependencies = { api(): Promise<PaseoApi>; query?: typeof queryObserver; settings?: OrganizerSettings;legacyBranches?():Promise<Record<string,string>> };
+type Dependencies = { api(): Promise<PaseoApi>; query?: typeof queryObserver; settings?: OrganizerSettings;legacyBranches?():Promise<Record<string,string>>; /** Regression fixtures only; production retains the operational pause. */ backgroundRefreshPaused?:boolean };
 type JobOptions = OrganizerJobOptions;
 const now = () => new Date().toISOString();
 const failure = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -36,7 +36,7 @@ export class OrganizerService {
   private tests = new Map<string,AbortController>();
   private closed = false;
   private sessions:SessionOrganizer;
-  constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,id,key,policy,committed)=>this.materials(route,id,key,policy,committed),model:(work,context)=>this.model(work,context)}); }
+  constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({backgroundRefreshPaused:deps.backgroundRefreshPaused,settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,id,key,policy,committed)=>this.materials(route,id,key,policy,committed),model:(work,context)=>this.model(work,context)}); }
   store(route: ProjectRoute) {
     let value = this.stores.get(route.configPath);
     if (!value) { value = new OrganizerStore(route, this.settings.root); value.recover(); this.stores.set(route.configPath, value);this.sessions.watch(route); }
@@ -408,7 +408,7 @@ export class OrganizerService {
 export function registerOrganizer(server: PluginServerContext, service: OrganizerService) {
   server.handle(organizerRpc, input => service.request(input));
   service.resumeObservers();
-  const cleanup = server.on('agent.turn_ended', ({ agent }) => {
+  const cleanup = organizerAutomaticRefreshPaused ? () => {} : server.on('agent.turn_ended', ({ agent }) => {
     try { service.changed(resolveProject({ directory: agent.cwd }),agent.id); } catch {}
   });
   return async () => { cleanup(); await service.close(); };

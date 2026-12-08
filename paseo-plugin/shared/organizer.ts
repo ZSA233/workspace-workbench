@@ -2,6 +2,10 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import type {WorkspaceUsage,WorkspaceContribution} from './workspace-usage.ts';
 
+// Operational pause requested by the user. Resuming requires a reviewed refresh
+// design; persisted per-session opt-ins must not restart the retired polling loop.
+export const organizerAutomaticRefreshPaused = true;
+
 export const productionState = z.enum(['deployed', 'partial', 'pending', 'unknown', 'discussion']);
 export type ProductionState = z.infer<typeof productionState>;
 export const defaultMarkers: Record<ProductionState, string> = { deployed: '✓', partial: '◐', pending: '○', unknown: '?', discussion: '·' };
@@ -93,7 +97,7 @@ export type OrganizerJob = { id: string; state: 'queued' | 'running' | 'complete
   intent?:{preview:boolean;title?:boolean;summaries?:number};
   input?:{workspaces:Array<{id:string;name:string;repositories:number;commits:number;notes:number;diffs:number;cached:boolean;materialCached?:boolean;updated?:boolean}>;history:{pages:number;fragments:number;sentFragments?:number;complete:boolean}};
   current?:{workspaceId?:string;name?:string;repository?:string;ref?:string;repositoryCount?:number;agentId?:string;page?:number};
-  model?:{profileId?:string;name?:string;model?:string;state:'not-requested'|'queued'|OrganizerModelPhase;calls:number;completed:number;reason?:'automatic-off'|'production-only'|'cached'|'no-material'|'no-profile'|'interval'|'scope'|'git-pending'|'backoff';runId?:string;requestedAt?:string;timeoutMs?:number};
+  model?:{profileId?:string;name?:string;model?:string;state:'not-requested'|'queued'|OrganizerModelPhase;calls:number;completed:number;reason?:'automatic-off' | 'automatic-paused'|'production-only'|'cached'|'no-material'|'no-profile'|'interval'|'scope'|'git-pending'|'backoff';runId?:string;requestedAt?:string;timeoutMs?:number};
   result?:{analyzed:number;cached:number;skipped:number;failed:number;titleWrites:number;conversations:number;previewReady?:boolean;previewId?:string;previewStale?:boolean};
   diagnostic?:{trigger:string;factsMs?:number;materialsMs?:number;modelMs?:number;writeMs?:number;cacheMisses?:Record<string,string>};
   events?:Array<{at:string;stage:OrganizerStage;workspaceId?:string;message:string;current?:OrganizerJob['current']}>;

@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {requirementScope,sessionRequirementState,sessionRequirementDirty} from '../../shared/requirement-scope.ts';
 import {isIntegrationCarrier,readWorkspaceUsage} from '../../shared/workspace-usage.ts';
 import type {PaseoApi,PaseoAgent} from '@getpaseo/client';
-import {formatOrganizerTitle,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
+import {organizerAutomaticRefreshPaused,formatOrganizerTitle,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
 import {allAgentBindings} from '../legacy-session-links.ts';
 import {withProject,type ProjectRoute} from '../projects.ts';
 import {conversationBatch} from './conversation.ts';
@@ -16,7 +16,7 @@ import {samePublicConversation} from './conversation-head.ts';
 import type {ModelContext} from './model-gateway.ts';
 
 type Request=Extract<OrganizerInput['request'],{action:'session.refresh'|'session.history'|'session.apply'|'session.automatic'|'session.associations'|'session.associations.save'}>;
-type Dependencies={settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
+type Dependencies={backgroundRefreshPaused?:boolean;settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
 const at=()=>new Date().toISOString();
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
 const retryable=(error:unknown)=>['organizer_source_changed','organizer_preview_changed','spawn EBADF'].includes(errorText(error))||['observer_timeout','observation_timeout','observer_busy'].includes((error as {code?:string})?.code||'');
@@ -37,16 +37,18 @@ export class SessionOrganizer {
   private sourceDeadlines=new Map<string,number>();
   private production=new SessionProduction();
   private deps:Dependencies;
-  constructor(deps:Dependencies){this.deps=deps;}
+  private readonly backgroundRefreshPaused:boolean;
+  constructor(deps:Dependencies){this.deps=deps;this.backgroundRefreshPaused=deps.backgroundRefreshPaused??organizerAutomaticRefreshPaused;}
   /** Only opted-in sessions subscribe to existing backend source versions.
    * Polling these stamps does not enumerate commits or call a model. */
   watch(route:ProjectRoute){
-    if(this.closed||this.sourceWatches.has(route.configPath))return;
+    if(this.closed||this.backgroundRefreshPaused||this.sourceWatches.has(route.configPath))return;
     const watch={seen:new Map<string,string>(),timer:undefined as unknown as ReturnType<typeof setTimeout>,flight:undefined as Promise<void>|undefined};
     const tick=()=>{if(this.closed)return;watch.flight=this.checkSources(route,watch.seen).catch(()=>{}).finally(()=>{watch.flight=undefined;if(!this.closed){watch.timer=setTimeout(tick,5000);watch.timer.unref();}});};
     watch.timer=setTimeout(tick,5000);watch.timer.unref();this.sourceWatches.set(route.configPath,watch);
   }
   checkSources(route:ProjectRoute,seen=this.sourceWatches.get(route.configPath)?.seen||new Map<string,string>()){
+    if(this.closed||this.backgroundRefreshPaused)return Promise.resolve();
     const active=this.sourceChecks.get(route.configPath);if(active)return active;
     const flight=this.readSources(route,seen).finally(()=>{if(this.sourceChecks.get(route.configPath)===flight)this.sourceChecks.delete(route.configPath);});
     this.sourceChecks.set(route.configPath,flight);return flight;
@@ -86,6 +88,7 @@ export class SessionOrganizer {
     if(request.action==='session.automatic'){
       const timerKey=route.configPath+':'+request.targetId;
       if(request.enabled){
+        if(this.backgroundRefreshPaused)throw Error('organizer_background_refresh_paused');
         const store=this.deps.store(route),target=store.read().targets[request.targetId];
         if(!target?.workspaceKeys.length)throw Error('organizer_target_missing');
         if(!requirementScope(store.read().workspaces,target.workspaceKeys).modelRows.length)throw Error('organizer_requirement_source_required');
@@ -100,7 +103,11 @@ export class SessionOrganizer {
       for(const run of this.active.values())if(run.project===route.configPath&&run.targetId===request.targetId)run.abort.abort();
       this.deps.store(route).update(l=>{const t=l.targets[request.targetId];if(!t)throw Error('organizer_target_missing');t.session={...t.session,version:1,enabled:false,autoStart:undefined,error:undefined,retryAt:undefined,controlRevision:(t.session?.controlRevision||0)+1};});return this.deps.store(route).read().targets[request.targetId];
     }
+    if(this.backgroundRefreshPaused&&request.action==='session.refresh'&&!request.preview&&!request.force)return this.pausedJob(request.targetId);
     return this.enqueue(route,request.targetId,request.action==='session.history'||request.preview,request.action==='session.refresh'&&request.force,request.action==='session.history');
+  }
+  private pausedJob(targetId:string):OrganizerJob {
+    return {id:randomUUID(),kind:'session',hostWorkspaceId:targetId,intent:{preview:false},state:'complete',stage:'finished',workspaceIds:[],completed:0,total:0,createdAt:at(),updatedAt:at(),model:{state:'not-requested',calls:0,completed:0,reason:'automatic-paused'},result:{analyzed:0,cached:0,skipped:1,failed:0,titleWrites:0,conversations:0}};
   }
   cancel(route:ProjectRoute,id:string){const running=this.active.get(id);if(!running||running.project!==route.configPath)return false;running.abort.abort();organizerProgress(this.deps.store(route),id).update(j=>{j.cancelRequestedAt=at();if(j.state==='queued')j.state='cancelled';});return true;}
   private enqueue(route:ProjectRoute,targetId:string,preview=false,force=false,history=false):OrganizerJob {
@@ -118,7 +125,7 @@ export class SessionOrganizer {
       }catch(error){
         // Reconcile a newer public message or Git revision within this job,
         // reusing unchanged Workspaces. Unknown writes never enter this path.
-        if(preview||attempt>=2||!retryable(error)||abort.signal.aborted||this.closed||!store.read().targets[targetId]?.session?.enabled)throw error;
+        if(this.backgroundRefreshPaused||preview||attempt>=2||!retryable(error)||abort.signal.aborted||this.closed||!store.read().targets[targetId]?.session?.enabled)throw error;
         organizerProgress(store,job.id).stage('retrying');
         await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);abort.signal.removeEventListener('abort',done);resolve();};const timer=setTimeout(done,1000);abort.signal.addEventListener('abort',done,{once:true});});
         if(abort.signal.aborted||this.closed)throw Error('organizer_cancelled');
@@ -349,17 +356,18 @@ export class SessionOrganizer {
     const native=await api.workspaces.ref(targetId).refresh();assertCurrent();if(!native||(native as {archivedAt?:string}).archivedAt)throw Error('organizer_host_workspace_unavailable');
     const live=store.read().targets[targetId];if((live.session?.controlRevision||0)!==control)throw Error('organizer_cancelled');if(live.session?.preview?.id!==previewId)throw Error('organizer_preview_changed');if(!explicit&&!live.session?.enabled)return;
     if(native.title!==expected||!explicit&&(!target.session!.enabled||native.title!==managedTitle(target))){store.update(l=>{const t=l.targets[targetId];t.currentTitle=native?.title||null;t.session!.enabled=false;t.session!.autoStart=undefined;t.session!.paused='标题已在外部修改';});throw Error('organizer_external_title_change');}
-    const finish=()=>store.update(l=>{const t=l.targets[targetId];t.currentTitle=title;t.lastWritten=title;t.state=state;t.hasUncommittedChanges=workingChanges;t.session={...t.session,version:1,enabled:(t.session?.controlRevision||0)===control,autoStart:undefined,acceptedBody:preview.body,...(!statusOnly?{materialFingerprint:preview.sourceFingerprint}:{}),configurationFingerprint:configuration,paused:undefined,error:undefined};if(statusOnly&&t.session.preview)t.session.preview.title=formatOrganizerTitle(t.session.preview.body,state,policy,false,workingChanges);t.policy='preview';delete t.pendingWrite;});
+    const finish=()=>store.update(l=>{const t=l.targets[targetId];t.currentTitle=title;t.lastWritten=title;t.state=state;t.hasUncommittedChanges=workingChanges;t.session={...t.session,version:1,enabled:!this.backgroundRefreshPaused&&(t.session?.controlRevision||0)===control,autoStart:undefined,acceptedBody:preview.body,...(!statusOnly?{materialFingerprint:preview.sourceFingerprint}:{}),configurationFingerprint:configuration,paused:undefined,error:undefined};if(statusOnly&&t.session.preview)t.session.preview.title=formatOrganizerTitle(t.session.preview.body,state,policy,false,workingChanges);t.policy='preview';delete t.pendingWrite;});
     if(title===native.title){finish();return;}
     store.update(l=>{const t=l.targets[targetId];if(t.originalTitle===undefined)t.originalTitle=native.title||null;if(t.pendingWrite)t.uncertainWrites=[...(t.uncertainWrites||[]),t.pendingWrite].slice(-100);t.pendingWrite={id:randomUUID(),from:native.title||null,to:title};});
     try{await api.workspaces.ref(targetId).setTitle(title);store.update(l=>{const t=l.targets[targetId];t.history=[...t.history,{at:at(),from:native.title||null,to:title}].slice(-100);});finish();}
     catch(error){store.update(l=>{const s=l.targets[targetId].session!;s.enabled=false;s.paused='标题写入结果未确认，请重新核对';});throw error;}
   }
   private startAutomatic(route:ProjectRoute,targetId:string){
+    if(this.backgroundRefreshPaused)return;
     try{this.enqueue(route,targetId);}catch(error){if(errorText(error)!=='organizer_queue_full')throw error;this.schedule(route,targetId,1000);}
   }
   private schedule(route:ProjectRoute,targetId:string,delayMs=this.deps.settings.response(route).effective.debounceSeconds*1000){
-    if(this.closed)return;const key=route.configPath+':'+targetId,old=this.timers.get(key);if(old)clearTimeout(old);
+    if(this.closed||this.backgroundRefreshPaused)return;const key=route.configPath+':'+targetId,old=this.timers.get(key);if(old)clearTimeout(old);
     this.sourceDeadlines.set(key,Date.now()+delayMs);
     const timer=setTimeout(()=>{this.timers.delete(key);this.sourceDeadlines.delete(key);if(this.closed||!this.deps.store(route).read().targets[targetId]?.session?.enabled)return;
       const active=[...this.active.values()].find(r=>r.project===route.configPath&&r.targetId===targetId);
@@ -367,7 +375,7 @@ export class SessionOrganizer {
       try{this.startAutomatic(route,targetId);}catch{this.sourceWatches.get(route.configPath)?.seen.delete(targetId);}
     },delayMs);timer.unref();this.timers.set(key,timer);
   }
-  changed(route:ProjectRoute,_agentId?:string){if(!this.closed)void this.checkSources(route).catch(()=>{});}
+  changed(route:ProjectRoute,_agentId?:string){if(!this.closed&&!this.backgroundRefreshPaused)void this.checkSources(route).catch(()=>{});}
   abort(project?:string){for(const active of this.active.values())if(!project||active.project===project)active.abort.abort();}
   reconfigure(){for(const active of this.active.values()){const route={configPath:active.project} as ProjectRoute;if(this.deps.settings.fingerprint(route)!==active.configuration)active.abort.abort();}}
   async close(){this.closed=true;for(const watch of this.sourceWatches.values())clearTimeout(watch.timer);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();this.sourceDeadlines.clear();this.abort();await Promise.allSettled([...this.active.values()].map(r=>r.promise));await Promise.allSettled([...this.sourceWatches.values()].flatMap(w=>w.flight?[w.flight]:[]));this.sourceWatches.clear();await Promise.allSettled([...this.sourceChecks.values(),...this.writing.values()]);}

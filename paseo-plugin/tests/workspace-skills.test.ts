@@ -60,7 +60,7 @@ test('actual local Codex discovery sees A as repo scope and does not expose skil
 });
 
 async function service(){
- const state={account:'fixture-account',available:true,business:'readable',submits:0,drop:false,oldApi:false,revision:1,infoCalls:0,readCalls:0,namedApprover:false,lookupAvailable:false,lookupMissing:false,lookupDrops:false,capabilityCalls:0,lookups:[] as string[],receiptOverride:{} as Record<string,unknown>,persistedReceipt:undefined as Record<string,unknown>|undefined};
+ const state={account:'fixture-account',available:true,business:'readable',submits:0,drop:false,oldApi:false,revision:1,infoCalls:0,readCalls:0,namedApprover:false,lookupAvailable:false,lookupMissing:false,lookupBusinessMissing:false,lookupDrops:false,capabilityCalls:0,lookups:[] as string[],receiptOverride:{} as Record<string,unknown>,persistedReceipt:undefined as Record<string,unknown>|undefined};
  const server=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,'Bearer fixture-token');assert.ok(req.url?.startsWith('/gateway/v2/archive/'));
   let data='';for await(const chunk of req)data+=chunk;const input=data?JSON.parse(data):{};
@@ -71,9 +71,10 @@ async function service(){
   if(req.url?.endsWith('/read')){assert.equal(input.sourceAccountId,'fixture-account');state.readCalls++;if(input.operation==='documents.access_info'){state.infoCalls++;send({...base,state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',...(state.namedApprover?{name:'示例审批人'}:{}),canNotify:true},{userId:'disabled',canNotify:false}]});return;}
    send({...base,state:state.business,readable:state.business==='readable',textAvailable:state.business==='readable',content:'fixture evidence '+ 'x'.repeat(50000),nodeType:'FILE',version:'fixture-version',diagnostic:state.business==='permission_required'?{code:'document_permission_denied'}:undefined,nextAction:state.business==='permission_required'?'inspect_access':undefined});return;}
   if(req.url?.includes('/original?')){assert.equal(new URL(req.url,'http://fixture').searchParams.get('sourceAccountId'),'fixture-account');res.setHeader('Content-Type','application/octet-stream');res.end(Buffer.from([0,1,2,3]));return;}
-  if(req.url?.endsWith('/access-requests')){state.submits++;state.persistedReceipt={...base,libraryId:'fixture-lib',operation:'documents.request_access',id:'fixture-operation',requestId:input.requestId,request:{role:input.role,approverIds:input.approverIds,reason:input.reason,notifyMode:input.notifyMode||''},submissionState:'submitted',approvalState:'unknown'};if(state.drop){req.socket.destroy();return;}send({...state.persistedReceipt,...state.receiptOverride});return;}
-  if(req.url?.includes('/access-requests/')){
-   assert.equal(req.method,'GET');state.lookups.push(req.url);
+  if(req.method==='POST'&&req.url?.endsWith('/access-requests')){state.submits++;state.persistedReceipt={...base,libraryId:'fixture-lib',operation:'documents.request_access',id:'fixture-operation',requestId:input.requestId,request:{role:input.role,approverIds:input.approverIds,reason:input.reason,notifyMode:input.notifyMode||''},submissionState:'submitted',approvalState:'unknown'};if(state.drop){req.socket.destroy();return;}send({...state.persistedReceipt,...state.receiptOverride});return;}
+  if(req.method==='GET'&&new URL(req.url!,'http://fixture').pathname.endsWith('/dingtalk/access-requests')){
+   const lookup=new URL(req.url!,'http://fixture');assert.equal(lookup.searchParams.get('requestId'),state.persistedReceipt?.requestId);assert.equal(lookup.searchParams.size,1);state.lookups.push(req.url!);
+   if(state.lookupBusinessMissing){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:404,message:'document_access_request_missing'}));return;}
    if(state.lookupDrops){req.socket.destroy();return;}
    if(!state.lookupAvailable||state.lookupMissing||!state.persistedReceipt){res.statusCode=404;send({error:state.lookupAvailable?'document_access_request_missing':'route_missing'});return;}
    send({...state.persistedReceipt,...state.receiptOverride});return;
@@ -124,13 +125,13 @@ test('disconnect and restart retain unknown receipt, block resubmission/new iden
 });
 test('lost response recovers by original requestId GET after restart, even when current source account is unavailable',async()=>{
  const s=await service();try{
-  let r=s.resource();const input={...request,requestId:'request/one ?#'};
+  let r=s.resource();const input={...request,requestId:'../节点/./申请+one ?#&=%'};
   const draft=await r.request('access.prepare',input) as any;saveAccessDraft(s.root,{...draft,state:'approved'});s.state.drop=true;
   assert.equal((await r.request('access.submit',{requestId:input.requestId}) as any).state,'unknown');
   s.state.lookupAvailable=true;s.state.available=false;s.state.account='different-account';r=s.resource();const capabilitiesBefore=s.state.capabilityCalls;
   const recovered=await r.request('access.receipt',{requestId:input.requestId}) as any;
   assert.equal(recovered.operationId,'fixture-operation');assert.equal(recovered.receipt.submissionState,'submitted');assert.equal(recovered.receipt.approvalState,'unknown');assert.equal(recovered.sourceAccountId,'fixture-account');
-  assert.match(s.state.lookups[0],/\/gateway\/v2\/archive\/libraries\/fixture-lib\/sources\/fixture-source\/dingtalk\/access-requests\/request%2Fone%20%3F%23$/);
+  const lookup=new URL(s.state.lookups[0],'http://fixture');assert.equal(lookup.pathname,'/gateway/v2/archive/libraries/fixture-lib/sources/fixture-source/dingtalk/access-requests');assert.equal(lookup.searchParams.get('requestId'),input.requestId);assert.equal(lookup.hash,'');
   assert.equal(s.state.capabilityCalls,capabilitiesBefore);assert.equal(s.state.submits,1);
   r=s.resource();await r.request('access.receipt',{requestId:input.requestId});assert.match(s.state.lookups[1],/\/capability-operations\/fixture-operation$/);assert.equal(s.state.capabilityCalls,capabilitiesBefore);assert.equal(s.state.submits,1);
   await assert.rejects(s.resource('scope','agent-b').request('access.receipt',{requestId:input.requestId}),/scope_changed/);
@@ -140,12 +141,13 @@ test('lost response recovers by original requestId GET after restart, even when 
 test('requestId receipt 404, unsupported service and query disconnect preserve unknown and never POST',async()=>{
  const s=await service();try{
   const r=s.resource(),draft=await r.request('access.prepare',request) as any;saveAccessDraft(s.root,{...draft,state:'approved'});s.state.drop=true;await r.request('access.submit',{requestId:request.requestId});
-  for(const variant of ['missing','unsupported','disconnect','old-service']){
-   s.state.lookupAvailable=variant!=='unsupported';s.state.lookupMissing=variant==='missing';s.state.lookupDrops=variant==='disconnect';s.state.oldApi=variant==='old-service';
+  for(const variant of ['missing','business-missing','unsupported','disconnect','old-service']){
+   s.state.lookupAvailable=variant!=='unsupported';s.state.lookupMissing=variant==='missing';s.state.lookupBusinessMissing=variant==='business-missing';s.state.lookupDrops=variant==='disconnect';s.state.oldApi=variant==='old-service';
    const result=await s.resource().request('access.receipt',{requestId:request.requestId}) as any;
    assert.equal(result.state,'unknown',variant);assert.equal(result.operationId,undefined);assert.equal(result.receipt,undefined);assert.equal(result.nextAction,'retry_receipt_query_do_not_resubmit');assert.equal(s.state.submits,1);
+   if(variant==='business-missing')await assert.rejects(s.connection.archive('libraries/fixture-lib/sources/fixture-source/dingtalk/access-requests?'+new URLSearchParams({requestId:request.requestId})),/document_access_request_missing/);
   }
-  s.state.oldApi=false;s.state.lookupMissing=false;s.state.lookupDrops=false;s.state.lookupAvailable=true;s.state.receiptOverride={submissionState:'unknown'};saveAccessDraft(s.root,{...r.draft(request.requestId),state:'sending'});
+  s.state.oldApi=false;s.state.lookupMissing=false;s.state.lookupBusinessMissing=false;s.state.lookupDrops=false;s.state.lookupAvailable=true;s.state.receiptOverride={submissionState:'unknown'};saveAccessDraft(s.root,{...r.draft(request.requestId),state:'sending'});
   const recovered=await s.resource().request('access.receipt',{requestId:request.requestId}) as any;assert.equal(recovered.operationId,'fixture-operation');assert.equal(recovered.state,'unknown');assert.equal(recovered.receipt.approvalState,'unknown');
   await r.request('access.submit',{requestId:request.requestId});assert.equal(s.state.submits,1);
   assert.equal((await r.request('read',{url,operation:'documents.fetch'}) as any).readable,true);

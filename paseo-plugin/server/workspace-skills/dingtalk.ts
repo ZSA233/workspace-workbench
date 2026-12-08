@@ -40,7 +40,7 @@ export class DingTalkResources {
       }else{
         if(!['unknown','sending'].includes(draft.state))return {...draft,nextAction:'review_in_settings'};
         draft.state='unknown';this.saveDraft(draft);
-        try{receipt=await this.connection.archive<any>(this.path('access-requests/'+encodeURIComponent(draft.requestId)));}
+        try{receipt=await this.connection.archive<any>(this.path('access-requests')+'?'+new URLSearchParams({requestId:draft.requestId}));}
         catch{this.current();return {...draft,nextAction:'retry_receipt_query_do_not_resubmit'};}
       }
       this.current();this.assertReceipt(draft,receipt);

@@ -40,7 +40,7 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 - GET `dingtalk/original`：传 URL/固定账号，最多20 MiB，按原始字节保存，不向模型暴露签名下载地址或请求头。
 - POST `dingtalk/access-requests`：独立申请，不能经 read 绕过。
 - GET `libraries/{lib}/capability-operations/{id}`：已知 operationId 时只读查询原操作回执。
-- GET `dingtalk/access-requests/{requestId}`（ReadSourceDocumentAccessRequest）：缺 operationId 时，以原 lib/sourceId/requestId 查持久申请回执，不重新查询平台或依赖来源当前启用/登录状态。
+- GET `dingtalk/access-requests?requestId=…`（ReadSourceDocumentAccessRequest）：缺 operationId 时，以原 lib/sourceId/requestId 查持久申请回执，使用 URLSearchParams 将原 requestId 编码为 query 参数，不拼入路径，以保留斜线、点段、加号和中文；不重新查询平台或依赖来源当前启用/登录状态。
 
 只支持服务契约接受的 `https://alidocs.dingtalk.com/i/nodes/<node>` 资源链接，查询/fragment 不改变权限申请目标。其他类型链接返回明确缺口。
 
@@ -56,11 +56,11 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 
 原会话通过 `access.submit {requestId}` 提交已批准草稿；提交前重查平台角色/审批人及宿主执行模式。宿主先把状态持久化为 sending，再跨越网络边界。任何丢失响应、崩溃中的 sending、异常回执均按未知处理，不自动重发；相同资源仍有未决回执时也不能换 requestId 重发。新配置或另一个会话不能读取/批准其他 scope 的材料或草稿。只有 `access.receipt` 进行只读回执查询，不以本地批准标记认定平台已授权。submitted 仅表示提交，approvalState 仍是 unknown，Agent 需补读验证获权。
 
-在网络中断且未收到 operationId 的情况下，`access.receipt` 对原来源调用 GET `dingtalk/access-requests/{requestId}`；已知 operationId 继续使用 capability-operations 路径。查询核验原资料库、来源、账号、URL、requestId、申请操作类型、原角色/审批人/理由/通知方式及已有操作 ID，所有 POST、operationId GET、requestId GET 回执均要求完整身份及 request 参数；本地 notifyMode 以 `||''` 归一。缺字段报告 `skill_receipt_service_upgrade_required`，需更新服务后只读查询；字段不符报告身份或申请参数冲突，均不采纳为本次成功。匹配后保存原 ID 和回执。原会话的本地草稿、授权范围和身份仍须匹配；查到回执不产生新的用户批准，也不授予其他会话提交权限。回执查询不调用 capabilities，因此当前来源已停用、账号失效或切换不妨碍核对原申请；普通资料读取继续校验当前账号。404（document_access_request_missing）、旧服务不支持或网络失败仍保留 unknown，不能推断未提交；只可稍后重查 GET，绝不重复 POST。服务回执自身仍是 pending/unknown 时，本地也保持 unknown，不推断已提交或获批。
+在网络中断且未收到 operationId 的情况下，`access.receipt` 对原来源调用 GET `dingtalk/access-requests?requestId=…`；已知 operationId 继续使用 capability-operations 路径。查询核验原资料库、来源、账号、URL、requestId、申请操作类型、原角色/审批人/理由/通知方式及已有操作 ID，所有 POST、operationId GET、requestId GET 回执均要求完整身份及 request 参数；本地 notifyMode 以 `||''` 归一。缺字段报告 `skill_receipt_service_upgrade_required`，需更新服务后只读查询；字段不符报告身份或申请参数冲突，均不采纳为本次成功。匹配后保存原 ID 和回执。原会话的本地草稿、授权范围和身份仍须匹配；查到回执不产生新的用户批准，也不授予其他会话提交权限。回执查询不调用 capabilities，因此当前来源已停用、账号失效或切换不妨碍核对原申请；普通资料读取继续校验当前账号。HTTP 404、v2 HTTP 200 但业务 code=404/message=document_access_request_missing、旧服务不支持或网络失败仍保留 unknown，不能推断未提交；只可稍后重查 GET，绝不重复 POST。服务回执自身仍是 pending/unknown 时，本地也保持 unknown，不推断已提交或获批。
 
 ## 发布依赖与验证
 
-此实现不启动/部署或重配 communications-service。依赖服务端 aee46fb6（API）、b1252931（接入说明）及新增 ReadSourceDocumentAccessRequest 只读恢复路由的兼容发布；在其未上线的环境，capabilities 404 作为真实不可用状态呈现，不能把旧现网连接成功解释为新接口已支持。
+此实现不启动/部署或重配 communications-service。依赖服务端 aee46fb6（API）、b1252931（接入说明）及 666a508c（ReadSourceDocumentAccessRequest 只读恢复和完整 request 投影）的兼容发布；在其未上线的环境，capabilities 404 作为真实不可用状态呈现，不能把旧现网连接成功解释为新接口已支持。
 
 验证命令：
 

@@ -46,7 +46,7 @@
 
 communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现以对应实际 API 文档/模型/路由为契约，不改服务、模型或 gateway 部署做 QA。真实 DWS 全资源类型、权限申请审批与蓝湖真实任务端到端需要服务发布后的独立联调；本次没有私有文档 URL、账号或正文进入 Git。
 
-安装/配置后已有会话需由用户通过宿主原生入口重新打开。发现刷新不证明运行会话热加载；宿主命令接口只报告名称，不能证明内容版本。其他引擎发现/加载尚未验证，界面明确标注。首次交付时缺 operationId 的未知提交仅能保留 requestId；此缺口现由下文新增的只读恢复接入补齐，仍不通过重发找回 ID。
+安装/配置后已有会话需由用户通过宿主原生入口重新打开。发现刷新不证明运行会话热加载；宿主命令接口只报告名称，不能证明内容版本。其他引擎发现/加载尚未验证，界面明确标注。未知提交通过原 requestId 只读恢复；服务未发布或查询无结果时保留未知，不通过重发找回 ID。
 
 ## 产品文案收尾复核
 
@@ -58,10 +58,12 @@ communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现�
 
 ## 丢失申请回执的只读恢复接入
 
-文案收尾之后接入新增 GET `libraries/{lib}/sources/{sourceId}/dingtalk/access-requests/{requestId}`（operation_id=ReadSourceDocumentAccessRequest），继续复用原 v2 archive 包装、网关前缀和服务认证。缺 operationId 的 unknown / 中断 sending 按原 requestId 查询；已有 ID 仍使用 capability-operations 原路径。回执查询不访问 capabilities 或平台，不因来源当前停用或账号切换而阻断，但仍要求本地原会话草稿和范围匹配，并复核返回的资料库、来源、原账号、URL、requestId、操作类型、request 中原角色/审批人/理由/通知方式及已有 ID。匹配后保存原 ID 与回执；pending/unknown 不认定提交或批准。404、未部署或查询断线保持 unknown，重查只发 GET，不自动重复 POST。
+文案收尾之后接入新增 GET `libraries/{lib}/sources/{sourceId}/dingtalk/access-requests?requestId=…`（operation_id=ReadSourceDocumentAccessRequest），继续复用原 v2 archive 包装、网关前缀和服务认证。缺 operationId 的 unknown / 中断 sending 按原 requestId 查询；已有 ID 仍使用 capability-operations 原路径。回执查询不访问 capabilities 或平台，不因来源当前停用或账号切换而阻断，但仍要求本地原会话草稿和范围匹配，并复核返回的资料库、来源、原账号、URL、requestId、操作类型、request 中原角色/审批人/理由/通知方式及已有 ID。匹配后保存原 ID 与回执；pending/unknown 不认定提交或批准。404、未部署或查询断线保持 unknown，重查只发 GET，不自动重复 POST。
 
 只运行 typecheck 和 workspace-skills 定向测试（14/14 通过），不重跑无关 UI 或其他套件。新增小型夹具覆盖丢失 POST 响应后重启恢复、原账号已失效/切换仍可核对、requestId 路径编码、找到 ID 后回到原查询路径、404/旧服务/查询断线保持未知、回执身份不符拒绝保存、不同会话不能借用原草稿，以及只读获取不触发第二次 POST。平台姓名与精确批准的原回归继续通过。
 
-维护的 Skill 包版本升为 1.0.1，仅更新按需参考中的恢复说明。服务端路由按协作中提供的实际契约和开发实现核对，仍未上线；本次为契约夹具验证，不作为现网恢复证明，没有发送真实权限申请、修改服务部署或重载正常插件。
+维护的 Skill 包版本升为 1.0.1，仅更新按需参考中的恢复说明。服务端路由以 666a508c 的最终 query 契约和开发文档核对，仍未上线；本次为契约夹具验证，不作为现网恢复证明，没有发送真实权限申请、修改服务部署或重载正常插件。
 
 后续根据服务端统一 request 投影收紧旧版本处理：三种回执（POST、operationId GET、requestId GET）都要求完整身份及 role/approverIds/reason/notifyMode，本地通知方式以 `||''` 归一；缺字段要求新服务版本，参数不符报告冲突，不采纳回执、不自动重发。原有定向测试补充旧 POST 与旧 operationId 回执缺字段、已知 ID 的参数冲突、缺通知方式等断言，typecheck 和 workspace-skills **15/15** 通过，未重跑 UI。
+
+最终按服务端 **666a508c** 修订为 query 路由 `GET .../dingtalk/access-requests?requestId=…`，替代路径参数草案。Workbench 使用 URLSearchParams 编码原编号，定向夹具验证斜线、点段、加号、中文和查询保留字符完整往返且固定路径不变；补充 HTTP200/code404 的缺回执信封，直接确认 CommunicationsConnection.archive 抛出 document_access_request_missing，并验证调用仍保留 unknown、没有第二次 POST。typecheck 和 workspace-skills **15/15** 通过。仅协议/测试/维护文档调整，未重跑无关 UI。外部依赖为 aee46fb6、b1252931、666a508c 的兼容发布，当前均未作为新服务上线证明。

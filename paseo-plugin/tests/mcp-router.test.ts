@@ -207,3 +207,16 @@ test('connection status inherits cancellation instead of starting a fresh readin
     rmSync(home,{recursive:true,force:true});
   }
 });
+
+test('generic skill HTTP call is absent from MCP catalog and dispatches only with interactive identity',async()=>{
+ const original={connect:DaemonClient.prototype.connect,close:DaemonClient.prototype.close,invoke:DaemonClient.prototype.invokePluginRpc};
+ const seen:any[]=[];DaemonClient.prototype.connect=async function(){};DaemonClient.prototype.close=async function(){};
+ DaemonClient.prototype.invokePluginRpc=async function(...args:any[]){seen.push(args);return {ok:true,result:{state:'permission_required',readable:false}};};
+ try{
+  const list=await handle({method:'tools/list'});assert.ok(!list.tools.some((tool:any)=>/skill|dingtalk/.test(tool.name)));
+  const request={method:'workbench/skills/call',params:{packageId:'dingtalk-resources',cwd:'/fixture/a',action:'read',input:{url:'https://alidocs.dingtalk.com/i/nodes/fixture',operation:'documents.fetch'}}};
+  const response=await handle(request);assert.equal(response.isError,false);assert.equal(seen[0][1],'workspace.workbench.skill-call');assert.equal(seen[0][2].cwd,'/fixture/a');
+  for(const context of [{role:'worker'},{role:'reviewer'},{role:'unknown'},{token:''}]){const denied=await handle(request,{},context);assert.equal(denied.isError,true);}
+  assert.equal(seen.length,1);
+ }finally{DaemonClient.prototype.connect=original.connect;DaemonClient.prototype.close=original.close;DaemonClient.prototype.invokePluginRpc=original.invoke;}
+});

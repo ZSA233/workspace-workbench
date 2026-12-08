@@ -111,10 +111,12 @@ export async function handle(message, lifecycle = {}, overrides = {}) {
         return {};
     if (message.method === 'tools/list')
         return { tools: toolCatalog(overrides) };
+    const skillCall = message.method === 'workbench/skills/call';
+    if (skillCall) message = { ...message, method: 'tools/call', params: { name: 'workbench_skill_call', arguments: message.params } };
     if (message.method !== 'tools/call')
         throw Error('method_not_found');
     let args = callArguments(message);
-    const tool = toolsFor(runtime).find(t => t.name === message.params?.name) || (runtime.role === 'interactive' && message.params?.name === integrationTool.name && ['list', 'status', 'cancel', 'cleanup', 'read-file', 'history'].includes(args.action) ? integrationTool : undefined);
+    const tool = (skillCall && runtime.role === 'interactive' ? {name:'workbench_skill_call'} : undefined) || toolsFor(runtime).find(t => t.name === message.params?.name) || (runtime.role === 'interactive' && message.params?.name === integrationTool.name && ['list', 'status', 'cancel', 'cleanup', 'read-file', 'history'].includes(args.action) ? integrationTool : undefined);
     const failure = (code, dispatched = false, stage = 'context') => ({ content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code: code.split(':')[0], message: code, retryable: !dispatched && !['workbench_agent_token_unavailable', 'workbench_project_config_unavailable', 'workbench_tool_unavailable'].includes(code) && /unavailable|timeout|not_dispatched/.test(code), dispatched, stage, nextAction: dispatched ? 'check_status_then_retry_same_identity' : code === 'workbench_agent_token_unavailable' ? 'resume_session_to_attach_workbench' : 'check_connection_then_retry_same_identity', ...(args.requestId ? { requestId: args.requestId } : {}), ...(tool?.name === 'workbench_workspace_create' ? { statusTool: 'workbench_workspace_operation_status' } : {}) } }) }], isError: true });
     if (!tool)
         return failure('workbench_tool_unavailable');
@@ -131,7 +133,7 @@ export async function handle(message, lifecycle = {}, overrides = {}) {
     const nativeGit = ['workbench_workspace_create', 'workbench_workspace_add_repositories', 'workbench_workspace_operation_status'].includes(tool.name);
     if (!nativeGit && !runtime.token)
         return failure('workbench_agent_token_unavailable');
-    const method = tool.name === integrationTool.name ? 'integration' : tool.name.startsWith('workbench_change_notes_') ? 'change-notes' : tool.name === 'workbench_workspace_create' ? 'workspace-create' : tool.name === 'workbench_workspace_add_repositories' ? 'workspace-add-repositories' : 'workspace-operation-status';
+    const method = skillCall ? 'skill-call' : tool.name === integrationTool.name ? 'integration' : tool.name.startsWith('workbench_change_notes_') ? 'change-notes' : tool.name === 'workbench_workspace_create' ? 'workspace-create' : tool.name === 'workbench_workspace_add_repositories' ? 'workspace-add-repositories' : 'workspace-operation-status';
     const input = { ...args, projectConfig: runtime.projectConfig, ...(runtime.token ? { token: runtime.token } : {}), ...(tool.name.startsWith('workbench_change_notes_') ? { action: tool.name.endsWith('write') ? 'write' : args.list ? 'list' : 'read' } : {}) };
     const sockets = new Set();
     const client = new DaemonClient({ url: runtime.endpoint, clientId: `workbench-mcp-${randomUUID()}`, clientType: 'mcp', reconnect: { enabled: false }, webSocketFactory: (url, options) => { const socket = new WebSocket(url, options?.protocols, { headers: options?.headers }); sockets.add(socket); socket.on('error', () => { }); socket.once('close', () => sockets.delete(socket)); return socket; } });

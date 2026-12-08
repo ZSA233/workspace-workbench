@@ -1,0 +1,49 @@
+# 工作区技能实现验证（2026-12-08）
+
+开发基线 `origin/main` f82447c81f7b910e5fca9011ce2a5d64c074d1a8；通过 Workbench 创建受管 Workspace `dingtalk-workspace-skills-20261208`，requestId 为 `workbench-dingtalk-resource-skills-20261208-v1`。实现会话为 GPT-6.1-Sol，thinking=max，未更改模型。根 checkout 的他人未跟踪文件未修改或纳入提交。
+
+## 实现结果
+
+- 设置菜单「工作区技能」：目标 Workspace/实际 cwd 选择、包版本与位置、安装/更新/停用/移除、原连接配置入口、来源/账号选择、申请策略、发现与会话核验、逐项申请确认。
+- 随安装包分发的 `dingtalk-resources` 1.0.0、通用宿主调用器和按需参考，无用户/系统全局技能安装，无新增全会话钉钉 MCP schema。
+- 自有文件摘要、修订与实例校验，冲突/用户修改保留，停用即时撤销授权；服务账号/会话/材料隔离。
+- 10 个只读操作、原件、冻结来源材料与有界分块、业务状态和缺口处理，独立草稿/明确批准/提交/回执状态；未知操作不重发，不阻塞读取。
+
+## 定向验证
+
+`npm --prefix paseo-plugin run typecheck` 通过。
+
+受影响的 Node 测试 41/41 通过（未跑全量套件）：workspace-skills、mcp-router、mcp-tools、session-environment、agent-identity、mcp-configuration、basic-reads。覆盖安装 A/B 隔离、升级/移除保留用户文件、同名/符号链接拒绝、实际 Codex repo 级发现、固定网关前缀与账号、业务失败仍 HTTP 200 的处理、原件与冻结材料分块、跨会话/账号拒绝、精确权限角色/审批人、逐项批准、相同 requestId 参数冲突、断线/重启未知回执不重发、只读不被未决申请阻塞、宿主执行边界和多会话相同 requestId 的批准隔离。
+
+`npm pack --dry-run --json` 确认 SKILL.md、manifest、按需参考、通用调用器、服务端模块均包含在插件包内。Skill Creator 的 quick_validate 通过；另以实际 Codex app-server 验证 `.agents/skills/` 的 repo scope。
+
+首次沙箱运行因不允许监听本机端口/后端 socket 而失败；获得授权后在隔离环境重跑通过，不将沙箱拒绝记作产品测试失败。
+
+## 实际宿主 UI / HTTP 证据
+
+命令：`node --experimental-strip-types paseo-plugin/scripts/verify-workspace-skills-ui.mjs`。
+
+实际 Paseo 0.19.0 加载本 checkout 插件，使用独立临时 home、registry 与真实临时 Git 仓库。Playwright（Browser 插件不可用）在 1440×1000 和 390×844 检查：
+
+| 检查 | 结果 |
+| --- | --- |
+| 页面身份、有意义内容、无框架覆盖层 | 通过 |
+| 原设置入口 → 目标选择 → 安装 | 通过，读取实际安装文件 |
+| 原连接 → 钉钉来源/账号 → 保存授权 → 检测 | 通过，配置由插件持久化 |
+| 本机 Codex 发现与宿主会话绑定分别显示 | 通过；未把夹具的空技能列表当已加载 |
+| 复制到 cwd 的调用器 → 实际 session HTTP 网关 | 通过，返回 permission_required 并保存来源材料 |
+| 申请草稿 → 设置精确展示 → 允许本次申请 | 通过，读取持久草稿确认 approved；未提交通知 |
+| 服务新接口未部署（404） | 显示服务不可用及 service_http_404 |
+| 手机布局及操作 | 有界对话框、内容换行、可滚动、控件可见 |
+| 停用/移除 | 实际技能文件移除，授权撤销 |
+| console / page errors | 无页面错误；仅宿主 React Native Animated 的 useNativeDriver 降级提示 |
+
+完整检查、截图和宿主日志保留在 Git 外的临时 QA 输出目录。`skills-desktop.png` 与 `skills-mobile.png` 已人工查看，与原设置复用同一组件和视觉规范，无裁切/重叠。
+
+实际宿主、HTTP 网关、文件安装与本机 Codex discovery 均为真实运行证据；communications-service、Agent 协议与文档数据为小型夹具，不是现网读取或真实模型自动选技证明。未重载用户正常插件，未注册临时项目到正常 registry，未给文档所有者发送测试申请。
+
+## 明确的外部依赖与未验证范围
+
+communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现以对应实际 API 文档/模型/路由为契约，不改服务、模型或 gateway 部署做 QA。真实 DWS 全资源类型、权限申请审批与蓝湖真实任务端到端需要服务发布后的独立联调；本次没有私有文档 URL、账号或正文进入 Git。
+
+安装/配置后已有会话需由用户通过宿主原生入口重新打开。发现刷新不证明运行会话热加载；宿主命令接口只报告名称，不能证明内容版本。其他引擎发现/加载尚未验证，界面明确标注。未收到 operationId 的未知提交只能保留 requestId 并由服务管理端核查；没有按 requestId 的公开回执查询接口，绝不通过重发来找回 ID。

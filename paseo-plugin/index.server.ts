@@ -1,3 +1,5 @@
+import { workspaceSkillsRpc, skillCallRpc } from './shared/workspace-skills';
+import { WorkspaceSkills } from './server/workspace-skills/service';
 import { ioActivityRpc } from './shared/io-rpc';
 import { handleIoActivity } from './server/io/rpc';
 import { sharedIoStore,closeIoStore } from './server/io/store';
@@ -59,6 +61,7 @@ export default function contribute(server: PluginServerContext) {
   const io=sharedIoStore();configureIo(io);
   const extensions = new WorkbenchExtensions();
   extensions.restore();
+  const workspaceSkills=new WorkspaceSkills(extensions);
   const host = new HostConnection();
   const htmlPreviews=createHtmlPreviewHandler(host);
   const organizer = new OrganizerService({ api: () => host.api(),legacyBranches:async()=>{if(!displaySettings?.read)return{};const state=await displaySettings.read();if(state.status!=='ready')throw Error('organizer_production_settings_unavailable');return state.values.productionBranches;} });
@@ -172,6 +175,8 @@ export default function contribute(server: PluginServerContext) {
   withHost.handle(archiveTopicsDeliveryRpc,(input,context)=>extensions.topics(input.projectConfig,input.extensionId,input.connectionRevision,input.request,context));
   // Delivery alone needs the host connection. Other extension operations remain usable while it reconnects.
   withHost.handle(communicationsDeliveryRpc,(input,context)=>extensions.request(input.projectConfig,input.extensionId,input.request,context));
+  withHost.handle(workspaceSkillsRpc,(input,context)=>workspaceSkills.manage(input,context.paseo));
+  withHost.handle(skillCallRpc,async(input,context)=>{try{return await workspaceSkills.call(input,context.paseo);}catch(error){return {ok:false,error:{code:error instanceof Error?error.message:String(error)}};}});
   const cleanupAgents = registerAgentIntegration(withHost);
   measured.handle(projectsQuery, async (input) => registeredProjects({ directory: input.directory }));
   // Git worktree operations intentionally bypass the Agent host connection.

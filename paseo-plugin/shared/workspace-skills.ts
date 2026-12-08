@@ -1,0 +1,14 @@
+import { defineRpc } from '@getpaseo/plugin';
+import { z } from 'zod';
+const text = z.string().min(1).max(2048);
+export const skillConfigurationSchema = z.object({ sourceId: text, sourceAccountId: text, connectionRevision: z.number().int(), accessPolicy: z.enum(['ask', 'deny']).default('ask') });
+export type SkillConfiguration = z.infer<typeof skillConfigurationSchema>;
+export type SkillTarget = { workspaceId: string; workspaceName: string; instanceKey: string; cwd: string };
+export type SkillInstallation = SkillTarget & { packageId: string; version: string; revision: number; enabled: boolean; installedAt: number; files: Record<string,string>; configuration?: SkillConfiguration; retained?: string[] };
+export type SkillDiscovery = { state: 'discovered'|'missing'|'unverified'|'failed'; detail?: string; checkedAt?: number };
+export type SkillSession = { agentId: string; title: string; provider: string; binding: boolean; state: 'reported'|'reopen_required'|'unverified'; detail?: string };
+export type SkillAccessDraft = { id: string; requestId: string; agentId: string; url: string; role: string; approverIds: string[]; reason: string; notifyMode?: string; sourceAccountId: string; state: 'pending'|'approved'|'denied'|'sending'|'unknown'|'received'; operationId?: string; receipt?: Record<string,unknown>; createdAt: number; scope: string };
+export type SkillStatus = { target: SkillTarget; packageId: string; name: string; version: string; location: string; installation: SkillInstallation|null; integrity: 'intact'|'modified'|'absent'; discovery: SkillDiscovery; sessions: SkillSession[]; drafts: SkillAccessDraft[]; service?: { state: string; detail?: string; sourceAccountId?: string }; sources?: Array<{id:string;name:string;sourceAccountId?:string}> };
+export const workspaceSkillsRpc = defineRpc({ name: 'workspace.workbench.workspace-skills', input: z.object({ projectConfig: text, action: z.enum(['targets','status','install','disable','remove','configure','verify','sources','approve','deny']), packageId: z.string().default('dingtalk-resources'), workspaceId: z.string().optional(), cwd: z.string().optional(), revision: z.number().int().optional(), configuration: skillConfigurationSchema.optional(), draftId: z.string().optional(), draftAgentId: z.string().optional() }), output: z.custom<{targets?:SkillTarget[];status?:SkillStatus}>() });
+export const skillCallRpc = defineRpc({ name:'workspace.workbench.skill-call', input:z.object({projectConfig:text,token:text,packageId:text,cwd:text,action:text,input:z.record(z.string(),z.unknown()).default({})}),output:z.custom<unknown>() });
+export type SkillCall = z.infer<typeof skillCallRpc.input>;

@@ -12,6 +12,7 @@ import { reconcileFilesTrees } from './files-tree-store';
 import { reconcileFileReviews } from './file-review-store';
 const FilesWorkspacePanel = lazy(() => import('./files-workspace-panel'));
 const WorkspaceIntegrationDialog = lazy(() => import('./workspace-integration-dialog'));
+const WorkspaceSkillsDialog = lazy(() => import('./workspace-skills-dialog').then(module => ({ default: module.WorkspaceSkillsDialog })));
 const FileDirectorySettings = lazy(() => import('./file-directory-settings').then(module => ({ default: module.FileDirectorySettings })));
 const SessionPage=lazy(()=>import('./session-page').then(m=>({default:m.SessionPage})));
 const SessionModelDialog=lazy(()=>import('./session-model-dialog').then(m=>({default:m.SessionModelDialog})));
@@ -256,6 +257,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const onSessionRefreshState=useCallback((busy:boolean,failed:boolean)=>setSessionRefresh(old=>old.busy===busy&&old.failed===failed?old:{busy,failed}),[]);
   const [storageMenuOpen, setStorageMenuOpen] = useState(false);
   const [runtimeSettingsOpen, setRuntimeSettingsOpen] = useState(false);
+  const [workspaceSkillsOpen,setWorkspaceSkillsOpen]=useState(false);
   const [communicationsSettingsOpen,setCommunicationsSettingsOpen]=useState(false);
   const [communicationsSettingsPage,setCommunicationsSettingsPage]=useState<'扩展管理'|'连接与来源'|'连接'>('扩展管理');
   const openLayoutMenu = useCallback(() => { setStatusMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(false); setLayoutMenuOpen(true); }, []);
@@ -395,7 +397,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const onWorkspaceSelectionLost=useCallback(()=>{setSelectedRepoPath("");setSelectedCommit("");setSelectedFile("");scopeRepositoryIdentity.current="";},[]);
   const activityCapable = backendQuery.data?.readCapabilities?.workspaceActivityProtocol === WORKSPACE_ACTIVITY_PROTOCOL;
   const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
-  const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen,props.host.id);
+  const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen||workspaceSkillsOpen,props.host.id);
   const cacheCapable = backendQuery.data?.readCapabilities?.cacheManagementProtocol === 1;
   const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady && !ioVisible, foreground, visible: tab === 'cache' && resourceView === 'space', watching: selectorOpen, rpc });
   const {mainRepositoriesOpen, setMainRepositoriesOpen, mainRepositoryFilter, setMainRepositoryFilter, mainRepositoryDraft, setMainRepositoryDraft, savingMainRepositories, linkedWorkspacesOpen, setLinkedWorkspacesOpen, linkedWorkspaceFilter, setLinkedWorkspaceFilter, linkedWorkspaceDraft, setLinkedWorkspaceDraft, savingLinkedWorkspaces, orphanId, setOrphanId, orphanBranches, setOrphanBranches, adoptingOrphan, orphanError, orphanPreviewQuery, orphanPreview, mainRepositoriesQuery, mainRepositories, linkedWorkspacesQuery, linkedWorkspaces, saveMainRepositories, saveLinkedWorkspaces, adoptSelectedOrphan}=useWorkspaceCatalog({projectConfig,backendReady,rpc,localizedCopy,refreshArea,onAdopted:selectCreatedWorkspace});
@@ -893,6 +895,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         styles={styles}
       />
       <CommunicationsTheme theme={theme}><CommunicationsSettings key={`${projectConfig}:${communications.connection?.revision}`} client={communications} open={communicationsSettingsOpen} initialPage={communicationsSettingsPage} onClose={()=>setCommunicationsSettingsOpen(false)}/></CommunicationsTheme>
+      {workspaceSkillsOpen?<Suspense fallback={null}><CommunicationsTheme theme={theme}><WorkspaceSkillsDialog key={projectConfig} projectConfig={projectConfig} initialWorkspaceId={selectedWorkspaceId} client={communications} onClose={()=>setWorkspaceSkillsOpen(false)} onConnection={()=>{setWorkspaceSkillsOpen(false);setCommunicationsSettingsPage('连接');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme></Suspense>:null}
       {modelSettingsOpen?<Suspense fallback={null}><SessionModelDialog projectConfig={projectConfig} theme={theme} onClose={()=>setModelSettingsOpen(false)}/></Suspense>:null}
       {fileDirectorySettingsOpen ? <Suspense fallback={null}><FileDirectorySettings project={projectConfig} store={fileStore} theme={theme} sessionDirectory={workspaceDirectory} onClose={()=>setFileDirectorySettingsOpen(false)} onSaved={()=>{void refreshArea('workspace-list');}} /></Suspense> : null}
       {workflowDialog?<WorkspaceWorkflowDialog projectConfig={projectConfig} mode={workflowDialog.mode} workspace={workflowDialog.workspace} workspaces={observedWorkspaces} theme={theme} onClose={()=>setWorkflowDialog(null)} onSaved={async()=>{await Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);setSessionRefreshNonce(n=>n+1);}}/>:null}
@@ -903,6 +906,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         onOpenWorkspaceUsage={selectedWorkspace?.managed&&selectedWorkspace.state==='active'?()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'usage',workspace:selectedWorkspace?{...selectedWorkspace,advisories:displayDetail?.workspace.id===selectedWorkspace.id?displayDetail.workspace.advisories:undefined}:undefined});}:undefined}
         onOpenFileDirectories={()=>{setLayoutMenuOpen(false);setFileDirectorySettingsOpen(true);}}
         onOpenModelSettings={()=>{setLayoutMenuOpen(false);setModelSettingsOpen(true);}}
+        onOpenWorkspaceSkills={()=>{setLayoutMenuOpen(false);setWorkspaceSkillsOpen(true);}}
         onOpenExtensions={()=>{setLayoutMenuOpen(false);setCommunicationsSettingsPage('扩展管理');setCommunicationsSettingsOpen(true);}}
         onOpenCreator={props.navigation ? id => { setLayoutMenuOpen(false); props.navigation?.openAgent({ agentId: id }); } : undefined}
         onSwitchProject={props.onSwitchProject ? () => { setLayoutMenuOpen(false); props.onSwitchProject?.(); } : undefined}

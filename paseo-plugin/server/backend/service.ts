@@ -210,6 +210,10 @@ export class Service {
         return {...await (params.demand===true?this.observation.demand.read(Array.isArray(params.workspaceIds)?params.workspaceIds.slice(0,100).filter((id:unknown)=>typeof id==="string"):[],signal,params.demandRefs!==false,params.forceDemand===true):this.observation.scheduler.versions(Array.isArray(params.workspaceIds)?params.workspaceIds.slice(0,100).filter((id:unknown)=>typeof id==="string"):[])),notesRevision:this.notes.revision};
       case "observer.health":
         return this.health();
+      case 'workspace.skill-targets': {
+        const metadata = await this.workspaces.observationRecords.request('roster', {});
+        return {items:metadata.workspaces.filter((w:Json)=>w.state!=='removed'&&w.state!=='record_invalid').map((w:Json)=>({workspaceId:w.id,workspaceName:w.displayName||w.id,instanceKey:workspaceInstanceKey(w as any),roots:[...new Set([w.treePath,...(w.repositories||[]).map((r:Json)=>r.worktreePath||r.sourcePath)].filter(Boolean))]}))};
+      }
       case "workspace.list": { const result = await this.observation.list(params, signal); this.files.reconcile(result.workspaces); return result; }
       case "workspace.activity":
         return this.observation.activityRequest(params);

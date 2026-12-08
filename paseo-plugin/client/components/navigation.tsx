@@ -79,6 +79,7 @@ export function LayoutMenu({
   onOpenFileDirectories,
   fullActivity,
   onOpenExtensions,
+  onOpenWorkspaceSkills,
   onOpenModelSettings,
   onOpenWorkflowSettings,
   onOpenWorkspaceUsage,
@@ -105,6 +106,7 @@ export function LayoutMenu({
   onOpenFileDirectories?: () => void;
   fullActivity?: { scan: WorkspaceActivityScan | null; busy: boolean; start(): void; cancel(): void };
   onOpenExtensions?: () => void;
+  onOpenWorkspaceSkills?: () => void;
   onOpenModelSettings?:()=>void;
   onOpenWorkflowSettings?:()=>void;
   onOpenWorkspaceUsage?:()=>void;
@@ -152,6 +154,7 @@ export function LayoutMenu({
     {onSelectLinkedWorkspaces ? <LayoutMenuItem label={localizedCopy.linkedSelectWorkspaces} onPress={onSelectLinkedWorkspaces} styles={styles} /> : null}
     {onCreate ? <LayoutMenuItem label={localizedCopy.text_1623afda9e} onPress={onCreate} styles={styles} /> : null}
     {onSwitchProject ? <LayoutMenuItem label={localizedCopy.switchProject} onPress={onSwitchProject} styles={styles} /> : null}
+    {onOpenWorkspaceSkills ? <LayoutMenuItem label="工作区技能" onPress={onOpenWorkspaceSkills} styles={styles}/> : null}
     {onOpenExtensions ? <LayoutMenuItem label="扩展管理" onPress={onOpenExtensions} styles={styles} /> : null}
     {onOpenModelSettings?<LayoutMenuItem label="模型设置" onPress={onOpenModelSettings} styles={styles}/>:null}
     {onOpenWorkspaceUsage?<LayoutMenuItem label="工作区用途" onPress={onOpenWorkspaceUsage} styles={styles}/>:null}

@@ -234,5 +234,11 @@ export class WorkbenchExtensions {
     },current);
     return outbound.request(request);
   }
+  async skillConnection(projectConfig:string,revision?:number){
+    const route=resolveProject({projectConfig}),settings=this.connectionSettings(route,'project-communications');
+    if(revision!==undefined&&revision!==settings.revision)throw Error('project_connection_changed');
+    const connection=await this.archiveClient(route,'project-communications');
+    return {connection,revision:settings.revision,current:()=>{if(this.closed||this.connectionSettings(route,'project-communications').revision!==settings.revision)throw Error('project_connection_changed');}};
+  }
   async close(){this.closed=true;for(const owned of [...this.clients.values(),...this.archives.values()])owned.connection.close();this.clients.clear();this.archives.clear();}
 }

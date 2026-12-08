@@ -42,7 +42,7 @@
 
 实际宿主、HTTP 网关、文件安装与本机 Codex discovery 均为真实运行证据；communications-service、Agent 协议与文档数据为小型夹具，不是现网读取或真实模型自动选技证明。未重载用户正常插件，未注册临时项目到正常 registry，未给文档所有者发送测试申请。
 
-## 明确的外部依赖与未验证范围
+## 首次交付时的外部依赖与未验证范围
 
 communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现以对应实际 API 文档/模型/路由为契约，不改服务、模型或 gateway 部署做 QA。真实 DWS 全资源类型、权限申请审批与蓝湖真实任务端到端需要服务发布后的独立联调；本次没有私有文档 URL、账号或正文进入 Git。
 
@@ -67,3 +67,7 @@ communications-service 的 aee46fb6/b1252931 尚未合并上线；当前实现�
 后续根据服务端统一 request 投影收紧旧版本处理：三种回执（POST、operationId GET、requestId GET）都要求完整身份及 role/approverIds/reason/notifyMode，本地通知方式以 `||''` 归一；缺字段要求新服务版本，参数不符报告冲突，不采纳回执、不自动重发。原有定向测试补充旧 POST 与旧 operationId 回执缺字段、已知 ID 的参数冲突、缺通知方式等断言，typecheck 和 workspace-skills **15/15** 通过，未重跑 UI。
 
 最终按服务端 **666a508c** 修订为 query 路由 `GET .../dingtalk/access-requests?requestId=…`，替代路径参数草案。Workbench 使用 URLSearchParams 编码原编号，定向夹具验证斜线、点段、加号、中文和查询保留字符完整往返且固定路径不变；补充 HTTP200/code404 的缺回执信封，直接确认 CommunicationsConnection.archive 抛出 document_access_request_missing，并验证调用仍保留 unknown、没有第二次 POST。typecheck 和 workspace-skills **15/15** 通过。仅协议/测试/维护文档调整，未重跑无关 UI。外部依赖为 aee46fb6、b1252931、666a508c 的兼容发布，当前均未作为新服务上线证明。
+
+## 2026-12-09 最终发布与连接收尾
+
+前述服务待发布说明属于各阶段的历史记录。最终communications-service后端0.2.363、Web0.2.360已由服务所有者发布，inspect/fetch/elements/access_info/original与requestId GET未找到分支真实验证通过。Workbench0.31.1、能力包1.0.2已发布并实际加载，正式附件594个文件与安装一致，实际配置连接到该服务且来源目录可读。原件经过退避补读后成功；没有真实权限申请。有效回执找回和未知提交不重发仍是契约夹具证明，未扩大为真实通知恢复或审批证明。当前开发工作区尚未启用技能，真实Agent自动选技全链路未验收。最终版本、服务提交、75秒超时补丁与证据边界详见[组合读取验证记录](dingtalk-read-timeout-20261209.md)。

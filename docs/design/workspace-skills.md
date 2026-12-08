@@ -62,7 +62,9 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 
 ## 发布依赖与验证
 
-此实现不启动/部署或重配 communications-service。依赖服务端 aee46fb6（API）、b1252931（接入说明）及 666a508c（ReadSourceDocumentAccessRequest 只读恢复和完整 request 投影）的兼容发布；在其未上线的环境，capabilities 404 作为真实不可用状态呈现，不能把旧现网连接成功解释为新接口已支持。
+此实现不启动/部署或重配 communications-service。服务所有者已发布后端0.2.363、Web0.2.360，包含 aee46fb6（API）、b1252931（接入说明）、666a508c（ReadSourceDocumentAccessRequest 只读恢复和完整 request 投影），以及4abe0edc的逐步准入等待、587ef14e的启动修复、c088800d的只读外层60秒时限。Workbench0.31.1的75秒传输预算适配该服务；旧环境接口不支持时仍明确报不可用。
+
+最终真实只读回执和运行插件核验见[组合读取验证记录](../verification/dingtalk-read-timeout-20261209.md)。服务所有者已验证 inspect、fetch、elements、access_info、original 和 requestId GET 未找到分支；Workbench 本机验证实际配置连接和鉴权后的来源目录。有效回执找回、未知提交不重发仍为契约夹具证明，未发送真实权限申请或验证审批；不将这些证据合并解释为真实 Agent 自动选技全链路已通过。
 
 验证命令：
 

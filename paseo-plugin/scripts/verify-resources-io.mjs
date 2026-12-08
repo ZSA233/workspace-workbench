@@ -49,6 +49,7 @@ try {
     }
     browser = await chromium.launch({ headless: true, executablePath });
     page = await browser.newPage({ viewport: { width: 1568, height: 1003 }, colorScheme: 'dark' });
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ui.url });
     client = new DaemonClient({ url: ui.url.replace('http:', 'ws:') + '/ws', clientId: 'resources-proof', clientType: 'mcp', reconnect: { enabled: false }, webSocketFactory: (url, options) => new WebSocket(url, options?.protocols, { headers: options?.headers }) });
     const rpc = async (name, input) => { const r = await client.invokePluginRpc('workspace-workbench-paseo', name, input); if (r.error)
         throw Error(r.error); return r; };
@@ -87,6 +88,13 @@ try {
     await page.getByRole('button', { name: '记录设置', exact: true }).click();
     await page.getByRole('dialog', { name: '记录设置' }).waitFor();
     await shot('04-settings-desktop.png');
+    await page.getByRole('button', { name: '存储与导出', exact: true }).click();
+    await page.getByRole('button', { name: '复制导出记录', exact: true }).click();
+    await page.waitForFunction(async () => { try { return JSON.parse(await navigator.clipboard.readText()).format === 'workbench-io-export'; } catch { return false; } });
+    const exported = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    assert.equal(exported.format, 'workbench-io-export');
+    assert.ok(exported.groups.length > 0);
+    report.checks.push('the real export RPC and clipboard contain the retained JSON document');
     await page.getByRole('button', { name: '保留时长', exact: true }).click();
     await page.getByRole('button', { name: '3 天', exact: true }).click();
     await page.getByRole('button', { name: '保存设置', exact: true }).click();

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { WorkbenchExtensions } from '../server/extensions.ts';
 import { CommunicationsConnection } from '../server/communications-connection.ts';
@@ -24,6 +24,15 @@ import { basketSelections, changeMessage } from '../client/topic-selection.ts';
 import type { GroupChatPage, TopicContext } from '../shared/extensions/project-communications/topics.ts';
 import {forwardedMessage,quotedMessage} from './helpers/forwarded-message.ts';
 import {fixturePng} from './helpers/raster.ts';
+
+// Real decoder integration is optional in the portable suite. Release preparation
+// runs it on the local media-equipped host; CI does not provision system packages.
+const mediaDirectories = [...(process.env.PATH || '').split(delimiter), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].filter(Boolean);
+const decoderIntegration = {
+  skip: ['ffmpeg', 'ffprobe'].every(name => mediaDirectories.some(directory =>
+    existsSync(join(directory, process.platform === 'win32' ? name + '.exe' : name))))
+    ? false : 'requires local ffmpeg and ffprobe for real decoder integration',
+};
 
 async function setup() {
   const fixture = await startArchiveFixture(), root = mkdtempSync(join(tmpdir(), 'wb-archive-topics-'));
@@ -1347,7 +1356,7 @@ test('unavailable video originals remain pending and outside-scope messages neve
   }finally{await s.close();}
 });
 
-test('selected video originals and timepoint images reach the native session, remain visible after restart and never auto-replay',async()=>{
+test('selected video originals and timepoint images reach the native session, remain visible after restart and never auto-replay',decoderIntegration,async()=>{
   const s=await setup();
   try{
     const {topic:source}=pendingVideo(s),host=nativeSession(s.root),topic=await s.archive.read(source.id),selected=selection(topic);
@@ -1374,8 +1383,11 @@ test('selected video originals and timepoint images reach the native session, re
   }finally{await s.close();}
 });
 
-test('decoding rejects invalid files and aborted work without leaving a sendable preview',async()=>{
+test('decoding rejects invalid files without leaving a sendable preview',decoderIntegration,async()=>{
   await assert.rejects(prepareTopicVideo(Buffer.from('not a video')),/video_decode_failed/);
+});
+
+test('aborted video work never leaves a sendable preview, including without decoder tools',async()=>{
   const controller=new AbortController();controller.abort();
   await assert.rejects(prepareTopicVideo(Buffer.from('a different clip'),controller.signal),/extension_host_unloaded/);
   await assert.rejects(topicVideoPreview(Buffer.from('a cancelled preview'),controller.signal),/extension_host_unloaded/);
@@ -1443,7 +1455,7 @@ test('missing legacy attachments borrow only same-version source metadata and pr
 });
 
 
-test('the same video linked to two selected messages is delivered once with one set of frames',async()=>{
+test('the same video linked to two selected messages is delivered once with one set of frames',decoderIntegration,async()=>{
   const s=await setup();
   try{
     const {topic:source}=pendingVideo(s),second=source.messages[1];

@@ -9,16 +9,12 @@ import { DerivedJsonWriter } from './derived-json.ts';
 import { Git, withBackgroundGit } from './git.ts';
 import { hash, optionalJson, stable, WorkbenchError, type Json } from './storage.ts';
 
-const TICK_MS = 250;
 const MAX_STARTS = 8;
 const MAX_PIPELINE = 16;
 const MAX_HEAD_READS = 4;
 const MAX_GIT_READS = 2;
 const MAX_ENTRIES = 10_000;
 const RETRY_MS = [60_000, 300_000, 900_000];
-const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
-const SELECTOR_RECHECK_MS = 30_000;
 
 type RepositoryActivity = {
   owners?: Record<string, string>;
@@ -73,7 +69,7 @@ type Job = {
   separate?: boolean;
 };
 type Commit = { head: string | null; latestCommitAt: string | null };
-type Lease = { selected: string; visible: string[]; openedAt: number; selectorSequence: number; expires: number; sequence: number };
+type Lease = { selected: string; visible: string[]; openedAt: number; selectorSequence: number; expires: number; sequence: number;scanId?:string };
 type Demand = { selected: Set<string>; visible: Set<string>; openedAt: number };
 
 const unknown: WorkspaceActivitySummary = {
@@ -113,11 +109,10 @@ export class WorkspaceActivityIndex {
   private revision = 0;
   private rosterRevision = 0;
   private serial = 0;
-  private warming = false;
   private closed = false;
   private headRunning = 0;
   private gitRunning = 0;
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
   private refill?: ReturnType<typeof setTimeout>;
   private collect?: ReturnType<typeof setTimeout>;
   private writeTimer?: ReturnType<typeof setTimeout>;
@@ -228,12 +223,6 @@ export class WorkspaceActivityIndex {
     if (retainedChanged) this.persistSoon();
   }
 
-  warm() {
-    if (this.closed) return;
-    this.warming = true;
-    this.arm();
-  }
-
   summary(workspace: Json): WorkspaceActivitySummary & { activityScope?: string } {
     const row = this.workspaces.get(workspace.id);
     if (!row || row.instanceKey !== workspaceInstanceKey(workspace as Json & { id: string }) || workspace.state === 'removed') return unknown;
@@ -263,7 +252,15 @@ export class WorkspaceActivityIndex {
       const openedAt = params.selectorOpen === true
         ? previous?.openedAt && previous.selectorSequence === selectorSequence ? previous.openedAt : at
         : 0;
-      this.leases.set(id, { selected, visible, openedAt, selectorSequence, expires: at + WORKSPACE_ACTIVITY_LEASE_MS, sequence });
+      const changed=!previous||selected!==previous.selected||openedAt!==previous.openedAt||stable(visible)!==stable(previous.visible)||params.refresh===true;
+      let scanId=previous?.scanId;
+      if(changed){
+        if(scanId)this.cancel(scanId);
+        const requested=[...new Set([selected,...(params.selectorOpen===true?visible:[])].filter(Boolean))];
+        scanId=requested.length?'view-'+id+'-'+sequence:undefined;
+        if(scanId)this.startForIds(scanId,requested,params.force===true);
+      }
+      this.leases.set(id, { selected, visible, openedAt, selectorSequence, expires: at + WORKSPACE_ACTIVITY_LEASE_MS, sequence,scanId });
       while (this.leases.size > 128) this.leases.delete(this.leases.keys().next().value!);
       if (selected && selected !== previous?.selected) {
         this.used.set(this.workspaces.get(selected)!.instanceKey, at);
@@ -276,7 +273,8 @@ export class WorkspaceActivityIndex {
     if (reset || since < this.revision) for (const row of this.workspaces.values()) {
       if (reset || row.summary.revision > since) updates.push(row.summary);
     }
-    return { ...this.cursor(), reset, updates, fullScan: this.latestFull ? this.scanStatus(this.latestFull) : null };
+    const scanId=this.leases.get(id)?.scanId;
+    return { ...this.cursor(), reset, updates, fullScan: this.latestFull ? this.scanStatus(this.latestFull) : null,demandScan:scanId?this.status(scanId):null };
   }
 
   /** The existing watcher reports actual metadata paths, including shared refs. */
@@ -297,7 +295,7 @@ export class WorkspaceActivityIndex {
     const selected = new Set<string>(), visible = new Set<string>();
     let openedAt = 0;
     for (const [id, lease] of this.leases) {
-      if (lease.expires <= at) { this.leases.delete(id); continue; }
+      if (lease.expires <= at) continue; // Retain its sequence fence until bounded eviction.
       if (lease.selected) selected.add(lease.selected);
       for (const id of lease.visible) visible.add(id);
       openedAt = Math.max(openedAt, lease.openedAt);
@@ -306,22 +304,9 @@ export class WorkspaceActivityIndex {
   }
   private due(target: Target, at: number, demand: Demand) {
     const previous = this.repositories.get(target.key);
-    if (previous?.error && at < time(previous.attemptedAt) + RETRY_MS[Math.min(RETRY_MS.length, previous.failures || 1) - 1]) return false;
+    if (previous?.error && !target.changed && at-time(previous.attemptedAt)<1500) return false;
     if (target.changed || !previous?.checkedAt || previous.error) return true;
-    // Cold rows can be offscreen precisely because their commit date is stale.
-    // Each opening verifies older HEADs once, without promoting every heartbeat
-    // or forcing Git reads when the metadata is unchanged.
-    if (demand.openedAt - time(previous.checkedAt) >= SELECTOR_RECHECK_MS) return true;
-    let interval = 30 * MINUTE;
-    for (const id of Object.keys(target.owners)) {
-      const owner = this.workspaces.get(id);
-      const last = Math.max(time(owner?.summary.latestCommitAt), this.used.get(target.owners[id]) || 0);
-      if (demand.selected.has(id)) interval = Math.min(interval, 15_000);
-      else if (demand.visible.has(id)) interval = Math.min(interval, 30_000);
-      else if (last && at - last < DAY) interval = Math.min(interval, 2 * MINUTE);
-      else if (last && at - last < 7 * DAY) interval = Math.min(interval, 10 * MINUTE);
-    }
-    return at - time(previous.checkedAt) >= interval;
+    return at-time(previous.checkedAt)>=1500;
   }
 
   /** Older clients can still supply Workspace IDs and poll the returned task. */
@@ -407,7 +392,7 @@ export class WorkspaceActivityIndex {
 
   private arm() {
     if (this.timer || this.closed) return;
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer = setTimeout(() => {this.timer=undefined;this.tick();},0);
     this.timer.unref();
   }
   private refillSoon() {
@@ -420,18 +405,14 @@ export class WorkspaceActivityIndex {
   }
   private tick() {
     const scans = this.activeScans();
-    if (!this.warming && !scans.length && !this.jobs.size) {
-      clearInterval(this.timer);
-      this.timer = undefined;
-      return;
-    }
+    if (!scans.length && !this.jobs.size)return;
     const at = this.clock(), demand = this.demand(at);
     const candidates = new Map<string, { target: Target; force: boolean; automatic: boolean; rank: number; last: number }>();
     for (const target of this.targets.values()) {
       if (this.jobs.has(target.key)) continue;
       const tasks = scans.filter(scan => scan.pending.has(target.key));
-      const automatic = this.warming && this.due(target, at, demand);
-      if (!automatic && !tasks.length) continue;
+      const automatic = false;
+      if (!tasks.length) continue;
       const ids = Object.keys(target.owners);
       const cached = this.repositories.get(target.key);
       const rank = target.changed ? 0
@@ -652,8 +633,7 @@ export class WorkspaceActivityIndex {
     const at = this.clock(), demand = this.demand(at);
     for (const row of this.workspaces.values()) if (row.pending) {
       for (const key of row.pending) {
-        const target = this.targets.get(key);
-        if (!this.jobs.has(key) && !scans.some(scan => scan.pending.has(key)) && (!target || !this.warming || !this.due(target, at, demand)))
+        if (!this.jobs.has(key) && !scans.some(scan => scan.pending.has(key)))
           row.pending.delete(key);
       }
       if (!row.pending.size) this.publish(row);
@@ -695,7 +675,7 @@ export class WorkspaceActivityIndex {
   async close() {
     if (this.closed) return;
     this.closed = true;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     clearTimeout(this.refill);
     clearTimeout(this.collect);
     clearTimeout(this.writeTimer);

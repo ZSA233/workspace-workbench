@@ -5,37 +5,24 @@ watcher/reconciliation is a separate subsystem and is not changed by this design
 
 ## Repository observation
 
-`ObservationScheduler` owns native subscriptions, worktree/shared-Git-directory
-identity, invalidation revisions and 30-second visibility leases. Events debounce
-for 300ms with a one-second maximum wait. It watches only exact registered Git
-roots. Shared metadata watchers are reference-counted. Ignored directories are
-excluded only when they contain no tracked files; index/ignore changes rebuild
-subscriptions. Native subscription timeout is five seconds; late subscriptions
-are unsubscribed. Idle leases release watchers and stop periodic Git work.
+Version 0.29 uses [on-demand refresh](on-demand-refresh.md). Opening/returning to a
+visible view, changing scope and explicit refresh own the source check. Cache age,
+plugin startup, turn end and model cooldown expiry create no work. Concurrent
+consumers share checks and original status; changed tokens refresh only active
+payloads. There is no idle version poll or recursive Git watcher for ordinary
+Git, preview, file-decoration or organizer reads.
 
-Visible panels in one renderer share one `observer.versions` request per project
-each second. This reads memory and renews demand; it performs no Git queries. The
-response retains its global revision for older clients and also identifies roster,
-Workspace and repository changes. A file edit refreshes only queries for its
-Workspace/repository; a cache publication no longer invalidates every active
-panel. Matching validation tokens keep an unchanged snapshot valid without
-pretending its original observation time advanced. Hidden/unmounted panels stop
-the loop. Transport failure backs off up to 30 seconds. Idle registrations and
-watchers are retired after their leases and retention window expire.
+Selected/visible commit dates use finite bounded queues. Offscreen Workspaces
+retain their snapshots until selected, visible or included in an explicit full
+check. Accepted tasks retain bounded completion polling and cancellation; errors
+wait for another intent. File transfers with work continue progress polling.
 
-Summary, graph, changes and diff use versioned cache entries. Summary counts dirty
-paths without computing numstat or branch diffs. `changesLoaded: false` and nullable
-statistics explicitly distinguish unloaded from zero. Changes supplies full
-statistics on demand. A stale response can retain the last successful content
-while the matching version is computed. A later event during computation cannot
-certify that result as current.
-
-A project has at most four running Git commands, with foreground requests ahead
-of background work in the queue. Active subscriptions reconcile every five
-minutes; degraded subscriptions reconcile every 30 seconds and retry native
-registration with exponential backoff up to five minutes. Manual `force` invalidates
-snapshots within the same concurrency/deadline policy. Mutations invalidate caches
-without creating demand for previously idle repositories.
+Summary, graph, changes and diff retain versioned caches and last useful content.
+Summary does not calculate numstat; Changes loads statistics on demand. Immutable
+commit content is reused. Git concurrency, output/deadline bounds, mutation
+journals and safe worker ownership remain enforced. Known mutations invalidate
+state without activating idle repositories. The existing refresh icon represents
+state without inserting explanatory rows.
 
 ## MCP and bridge lifetimes
 
@@ -67,18 +54,13 @@ read-only whitelist. Invalid JSON is parsed before marking a bridge request sett
 so malformed responses reject and close instead of losing both completion and timeout.
 Plugin unload closes outstanding bridge sockets.
 
-## Review and UI ownership
+## UI and historical ownership
 
-Review persistence, transition locking, host inspection and recovery timers live
-in separate modules. Recovery indexes active sessions rather than scanning all
-history each tick. Lifecycle events and explicit deadlines are primary; the
-60-second fallback exists only while work is active. Historical records and
-unknown fields retain their existing schema and ownership.
-
-UI version subscriptions and manual-refresh coordination are separated from the
-panel. Session lifecycle changes bump a separate version; session queries retain
-a 60-second fallback. Privileged operations continue to verify host state at their
-execution boundary; displaying a cached state does not authorize a mutation.
+Workbench execution/review orchestration is retired. Historical/unknown fields
+remain preserved, and native Paseo sessions/retries retain host ownership. Current
+session title demand is scoped to the visible host session and its explicit links;
+Off, changed control revisions, external renames and uncertain writes keep their
+existing guards. Source queries do not authorize a mutation.
 
 ## Verification
 
@@ -87,16 +69,15 @@ Run from the repository root:
 ```sh
 npm --prefix paseo-plugin run typecheck
 npm --prefix paseo-plugin test
-node paseo-plugin/scripts/verify-observation-performance.mjs
+node --experimental-strip-types paseo-plugin/scripts/verify-demand-observation.mjs
 node paseo-plugin/scripts/verify-live.mjs
 node --expose-gc --experimental-strip-types paseo-plugin/scripts/verify-resource-bounds.mjs
 ```
 
-The performance script extracts the committed baseline into an isolated directory,
-uses the same three-repository fixture and ten idle queries, counts Git invocations,
-and measures twenty edits with a one-second client cadence. Output is saved under
-`.local/verification/observation-performance.json`. Set `WORKBENCH_BASELINE_REF` to
-an explicit pre-refactor revision when running after this change is committed.
+The demand verifier checks real isolated Git/source/model counters, title and
+working marks, request sharing and desktop/mobile-width UI. Artifacts go to a
+separate `/tmp/workbench-demand-proof-*` directory. Its model is a loopback fixture,
+not the daily model, and it does not test Windows or physical mobile performance.
 
 The live script starts a separate Paseo home/registry and verifies real plugin
 loading, authorization, 100 injected local API disconnects, reload, worker crash

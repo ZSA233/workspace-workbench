@@ -1,6 +1,8 @@
-# Current repository refresh and prewarming
+# Repository refresh and prewarming (0.4.10 history)
 
-Version remains 0.4.10. These changes do not reload or publish the daily plugin.
+This records the 0.4.10 implementation. For current production behavior, use
+[on-demand refresh](on-demand-refresh.md); 0.29 removes speculative prewarming
+and recursive repository observation from ordinary reads.
 
 ## Ownership and cache policy
 

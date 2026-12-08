@@ -22,6 +22,7 @@ function harness() {
   const exports: any = {}, refetch = async () => { refetches++; };
   vm.runInNewContext(code, { exports, setInterval: (fn: () => void) => { timers.set(++id, fn); return id; }, clearInterval: (value: number) => timers.delete(value), require: (name: string) => {
     if (name === 'react') return react;
+    if (name === './foreground-refresh') return {useRefreshOnForeground:()=>{}};
     if (name === '@tanstack/react-query') return { useQuery: (options: any) => options.queryKey.includes('cache-inventory') ? { data, refetch } : { data: undefined, refetch } };
     if (name === '../shared/cache-management') return { cacheTaskActive };
     if (name === '../shared/task-state') return { uncertainControlFailure };
@@ -43,11 +44,11 @@ function harness() {
   };
 }
 
-test('cache polling does not record repeated use; hiding the page pauses its own demand', async () => {
+test('cache expiry and idle time create no scan; hiding the page pauses its own demand', async () => {
   const h = harness(); h.render(); await h.commit();
   assert.equal(h.calls.filter(value => value.params.action === 'activity').length, 1);
   const first = h.calls.find(value => value.params.action === 'start'); assert.ok(first.params.automatic); assert.equal(first.params.force, false);
-  await h.tick(); h.render(); await h.commit(); await h.tick();
+  const starts=h.calls.filter(value=>value.params.action==='start').length;h.data.stale=true;await h.tick(); h.render(); await h.commit(); await h.tick();assert.equal(h.calls.filter(value=>value.params.action==='start').length,starts);
   assert.equal(h.calls.filter(value => value.params.action === 'activity').length, 1);
   h.render({ visible: false, watching: true }); await h.commit();
   assert.ok(h.calls.some(value => value.params.action === 'pause' && value.params.viewId === first.params.viewId));

@@ -110,7 +110,7 @@ test('ignored descendants alone do not color parents; opening ignored folders do
   } finally { Git.prototype.run = original; await f.close(); }
 });
 
-test('external ignore edits are revalidated within thirty seconds and manual refresh is immediate', async () => {
+test('external ignore edits are revalidated on next use and manual refresh is immediate', async () => {
   const f = await fixture(); let clock = Date.now();
   const status = new RepositoryStatus(f.service.cache, f.service.observation.scheduler, 3000, () => clock), decorations = new FileDecorationsService(f.service.files.roots, status);
   try {

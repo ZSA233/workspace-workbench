@@ -2,10 +2,6 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import type {WorkspaceUsage,WorkspaceContribution} from './workspace-usage.ts';
 
-// Operational pause requested by the user. Resuming requires a reviewed refresh
-// design; persisted per-session opt-ins must not restart the retired polling loop.
-export const organizerAutomaticRefreshPaused = true;
-
 export const productionState = z.enum(['deployed', 'partial', 'pending', 'unknown', 'discussion']);
 export type ProductionState = z.infer<typeof productionState>;
 export const defaultMarkers: Record<ProductionState, string> = { deployed: '✓', partial: '◐', pending: '○', unknown: '?', discussion: '·' };
@@ -54,6 +50,7 @@ export const organizerRpc = defineRpc({
     z.object({ action: action('profile.tests') }),
     z.object({ action: action('snapshot'), hostWorkspaceId: z.string().optional() }),
     z.object({ action: action('session.refresh'), targetId:z.string().min(1), preview:z.boolean().default(false), force:z.boolean().default(false) }),
+    z.object({ action: action('session.observe'), targetId:z.string().min(1),requestId:z.string().min(1).max(160).optional(),active:z.boolean().optional(),manual:z.boolean().optional() }),
     z.object({ action: action('session.history'), targetId:z.string().min(1) }),
     z.object({ action: action('session.apply'), targetId:z.string().min(1), previewId:z.string().min(1) }),
     z.object({ action: action('session.automatic'), targetId:z.string().min(1), enabled:z.boolean() }),

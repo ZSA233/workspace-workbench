@@ -2,6 +2,7 @@ import { workspaceCreator } from '../../shared/workspace-creator.ts';
 import { workspaceInstanceKey } from "../../shared/workspace-lineage.ts";
 import { RepositoryRefresh } from "./repository-refresh.ts";
 import { RepositoryStatus } from './repository-status.ts';
+import {RepositoryDemand} from './repository-demand.ts';
 import {ProductionReads} from './production-reads.ts';
 import { randomUUID } from "node:crypto";
 import { DiffContent } from "./diff-content.ts";
@@ -58,6 +59,7 @@ export class Observation {
   diffContent: DiffContent;
   refresh: RepositoryRefresh;
   status: RepositoryStatus;
+  demand: RepositoryDemand;
   production: ProductionReads;
   diffTasks = new DiffReadTasks();
   statistics = new FileStatistics();
@@ -80,6 +82,7 @@ export class Observation {
     this.scheduler.onRefsChanged = (paths, repositories) => this.activity.refsChanged(paths, repositories);
     this.diffContent = new DiffContent(workspaces, cache, scheduler);
     this.status = new RepositoryStatus(cache, scheduler, workspaces.config.gitTimeout);
+    this.demand = new RepositoryDemand(this);
     this.refresh = new RepositoryRefresh(this);
     this.production=new ProductionReads(this);
   }
@@ -352,7 +355,7 @@ export class Observation {
     if (this.closing || epoch !== this.activityRosterEpoch) return;
     this.activity.reconcileWorkspaces(rows);
     this.activityRosterRead = epoch;
-    this.activity.warm();
+    // Roster reads publish saved dates; explicit focus/selection demands check HEADs.
   }
   private readActivityRoster(): Promise<void> {
     if (this.closing || this.activityRosterRead === this.activityRosterEpoch) return Promise.resolve();
@@ -386,6 +389,7 @@ export class Observation {
   }
   async close(): Promise<void> {
     this.closing = true;
+    await this.demand.close();
     for (const abort of this.linkedReads.values()) abort.abort();
     await this.activity.close();
     await this.diffContent.syntax.close();
@@ -434,8 +438,7 @@ export class Observation {
     // waits for registration inside the producer below.
     const workspacePromise = this.workspaces.refreshLinked(baseWorkspace, signal);
     const registeredWorkspace = workspacePromise.then(async (workspace) => {
-      await Promise.all(workspace.repositories.map((repo: Json) => this.scheduler.register(workspace.id,
-        repo.worktreePath || repo.sourcePath, () => this.repository(repo, Date.now() + this.workspaces.config.observationTimeout))));
+      await Promise.all(workspace.repositories.map((repo:Json)=>this.scheduler.track(workspace.id,repo.worktreePath||repo.sourcePath)));
       return workspace;
     });
     if (params.force) this.scheduler.force(workspaceId);

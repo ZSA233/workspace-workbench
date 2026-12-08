@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {requirementScope,sessionRequirementState,sessionRequirementDirty} from '../../shared/requirement-scope.ts';
 import {isIntegrationCarrier,readWorkspaceUsage} from '../../shared/workspace-usage.ts';
 import type {PaseoApi,PaseoAgent} from '@getpaseo/client';
-import {organizerAutomaticRefreshPaused,formatOrganizerTitle,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
+import {formatOrganizerTitle,type ConversationAnalysis,type OrganizerInput,type OrganizerJob,type OrganizerPolicy,type OrganizerTarget,type WorkspaceAnalysis,type WorkspaceMaterial} from '../../shared/organizer.ts';
 import {allAgentBindings} from '../legacy-session-links.ts';
 import {withProject,type ProjectRoute} from '../projects.ts';
 import {conversationBatch} from './conversation.ts';
@@ -10,72 +10,54 @@ import {organizerProgress,type OrganizerProgress} from './jobs.ts';
 import {callSessionModel,sessionModelPrompt,type SessionMessages} from './session-model.ts';
 import {organizerHash,type OrganizerSettings,type OrganizerStore,type OrganizerLedger} from './storage.ts';
 import {SessionProduction} from './session-production.ts';
+import {SessionDemand} from './session-demand.ts';
 import {eligibleAssociationWorkspaces,sessionAssociations,syncSessionAssociations} from './session-associations.ts';
 import {materialStamp,reuseMaterial,productionRefreshDue} from './material-cache.ts';
 import {samePublicConversation} from './conversation-head.ts';
 import type {ModelContext} from './model-gateway.ts';
 
-type Request=Extract<OrganizerInput['request'],{action:'session.refresh'|'session.history'|'session.apply'|'session.automatic'|'session.associations'|'session.associations.save'}>;
-type Dependencies={backgroundRefreshPaused?:boolean;settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
+type Request=Extract<OrganizerInput['request'],{action:'session.observe'|'session.refresh'|'session.history'|'session.apply'|'session.automatic'|'session.associations'|'session.associations.save'}>;
+type Dependencies={settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
 const at=()=>new Date().toISOString();
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
-const retryable=(error:unknown)=>['organizer_source_changed','organizer_preview_changed','spawn EBADF'].includes(errorText(error))||['observer_timeout','observation_timeout','observer_busy'].includes((error as {code?:string})?.code||'');
 const managedTitle=(target:OrganizerTarget)=>target.session?.autoStart?target.session.autoStart.expectedTitle:target.lastWritten;
 const scopeRows=(l:OrganizerLedger,t:OrganizerTarget)=>requirementScope(l.workspaces,t.workspaceKeys).readRows;
 const productionState=(l:OrganizerLedger,t:OrganizerTarget)=>sessionRequirementState(l.workspaces,t);
 const workingChanges=(l:OrganizerLedger,t:OrganizerTarget)=>sessionRequirementDirty(l.workspaces,t);
-type Active={project:string;targetId:string;abort:AbortController;promise:Promise<void>;preview:boolean;force:boolean;history:boolean;configuration:string};
+type Active={project:string;targetId:string;abort:AbortController;promise:Promise<void>;preview:boolean;force:boolean;history:boolean;configuration:string;demandOnly?:boolean};
 type Versions=Map<string,string|undefined>&{facts?:Record<string,any>};
 type Messages=SessionMessages&{batch?:ReturnType<typeof conversationBatch>};
 const sessionCommitIdentity=(l:OrganizerLedger,t:OrganizerTarget)=>!scopeRows(l,t).some(w=>w.material.usage)?organizerHash([...t.workspaceKeys].sort().map(key=>l.workspaces[key]?.material.committedFingerprint||l.workspaces[key]?.material.fingerprint)):organizerHash(requirementScope(l.workspaces,t.workspaceKeys).modelRows.sort((a,b)=>a.key.localeCompare(b.key)).map(w=>[w.key,w.material.committedFingerprint||w.material.fingerprint]));
 const sessionFingerprint=(l:OrganizerLedger,t:OrganizerTarget)=>organizerHash([scopeRows(l,t).some(w=>w.material.usage)?scopeRows(l,t).sort((a,b)=>a.key.localeCompare(b.key)).map(w=>[w.key,w.material.fingerprint,w.material.latestCommitAt,w.material.usage,w.material.contribution,w.material.sourceAvailable===false]):[...t.workspaceKeys].sort().map(key=>[key,l.workspaces[key]?.material.fingerprint,l.workspaces[key]?.material.latestCommitAt]),[...t.agentIds].sort().map(id=>[id,l.conversations[id]?.fingerprint,l.conversations[id]?.cursor,l.conversations[id]?.pendingMessage])]);
 export class SessionOrganizer {
-  private active=new Map<string,Active>();private tails=new Map<string,Promise<void>>();private timers=new Map<string,ReturnType<typeof setTimeout>>();private closed=false;
+  private active=new Map<string,Active>();private tails=new Map<string,Promise<void>>();private closed=false;
   private writing=new Map<string,Promise<void>>();
-  private sourceWatches=new Map<string,{timer:ReturnType<typeof setTimeout>;seen:Map<string,string>;flight?:Promise<void>}>();
-  private sourceChecks=new Map<string,Promise<void>>();
-  private sourceDeadlines=new Map<string,number>();
+  private demand=new SessionDemand();
   private production=new SessionProduction();
   private deps:Dependencies;
-  private readonly backgroundRefreshPaused:boolean;
-  constructor(deps:Dependencies){this.deps=deps;this.backgroundRefreshPaused=deps.backgroundRefreshPaused??organizerAutomaticRefreshPaused;}
-  /** Only opted-in sessions subscribe to existing backend source versions.
-   * Polling these stamps does not enumerate commits or call a model. */
-  watch(route:ProjectRoute){
-    if(this.closed||this.backgroundRefreshPaused||this.sourceWatches.has(route.configPath))return;
-    const watch={seen:new Map<string,string>(),timer:undefined as unknown as ReturnType<typeof setTimeout>,flight:undefined as Promise<void>|undefined};
-    const tick=()=>{if(this.closed)return;watch.flight=this.checkSources(route,watch.seen).catch(()=>{}).finally(()=>{watch.flight=undefined;if(!this.closed){watch.timer=setTimeout(tick,5000);watch.timer.unref();}});};
-    watch.timer=setTimeout(tick,5000);watch.timer.unref();this.sourceWatches.set(route.configPath,watch);
+  constructor(deps:Dependencies){this.deps=deps;}
+  private observe(route:ProjectRoute,targetId:string,owner?:string,active=true,manual=false){
+    const key=route.configPath+':'+targetId;
+    return this.demand.request(key,owner,active,signal=>this.readDemand(route,targetId,signal,manual),id=>this.active.get(id)?.promise,id=>{const run=this.active.get(id);if(run?.demandOnly)run.abort.abort();}).then(job=>{if(manual&&job){const run=this.active.get(job.id);if(run)run.demandOnly=false;}return job;});
   }
-  checkSources(route:ProjectRoute,seen=this.sourceWatches.get(route.configPath)?.seen||new Map<string,string>()){
-    if(this.closed||this.backgroundRefreshPaused)return Promise.resolve();
-    const active=this.sourceChecks.get(route.configPath);if(active)return active;
-    const flight=this.readSources(route,seen).finally(()=>{if(this.sourceChecks.get(route.configPath)===flight)this.sourceChecks.delete(route.configPath);});
-    this.sourceChecks.set(route.configPath,flight);return flight;
-  }
-  private async readSources(route:ProjectRoute,seen:Map<string,string>){
-    if(this.closed)return;
-    const ledger=this.deps.store(route).read(),targets=Object.values(ledger.targets).filter(t=>t.session?.enabled&&t.workspaceKeys.length);
-    const ids=[...new Set(targets.flatMap(t=>scopeRows(ledger,t).map(w=>w.material.workspaceId)))];
-    if(!ids.length){seen.clear();return;}
-    const policy=this.deps.settings.response(route).effective,versions=await this.versions(route,ids,policy,true);if(this.closed)return;
-    for(const target of targets){
-      if(target.pendingWrite)continue;
-      const rows=scopeRows(ledger,target);if(rows.some(w=>!w))continue;
-      const stamps=rows.map(w=>versions.get(w.material.workspaceId));if(stamps.some(s=>!s))continue;
-      const stamp=organizerHash(stamps),prior=seen.get(target.id);seen.set(target.id,stamp);const active=[...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id),behind=!!target.session?.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(ledger,target)&&!target.session.error&&!active&&!this.timers.has(route.configPath+':'+target.id);
-      const pending=target.session?.autoStart&&!target.session.error&&![...this.active.values()].some(r=>r.project===route.configPath&&r.targetId===target.id);
-      const retryAt=Date.parse(target.session?.retryAt||''),retryDue=!!target.session?.error&&(Number.isFinite(retryAt)?retryAt<=Date.now():target.session.error==='spawn EBADF');
-      const referencesDue=target.session?.error!=='organizer_host_workspace_unavailable'&&rows.some(w=>productionRefreshDue(w,policy));
-      if(active)continue;
-      const timerKey=route.configPath+':'+target.id;
-      if(this.timers.has(timerKey)&&stamp===prior&&(!referencesDue&&!retryDue||(this.sourceDeadlines.get(timerKey)||0)-Date.now()<=Math.max(100,policy.debounceSeconds*1000)))continue;
-      if(target.session?.error&&Number.isFinite(retryAt)&&retryAt>Date.now()&&!target.session.acceptedBody)continue;
-      if(!behind&&!retryDue&&!referencesDue&&(stamp===prior||!pending&&stamps.every((s,i)=>s===rows[i].materialCache?.stamp)))continue;
-      const commitsChanged=rows.some(w=>versions.facts?.[w.material.workspaceId]?.ready&&organizerHash(w.material.repositories.map(r=>[r.repositoryId,r.baseSha,r.head]))!==versions.facts[w.material.workspaceId].commitKey);
-      this.schedule(route,target.id,commitsChanged?policy.debounceSeconds*1000:0);
-    }
-    for(const id of seen.keys())if(!targets.some(t=>t.id===id))seen.delete(id);
+  private async readDemand(route:ProjectRoute,targetId:string,signal:AbortSignal,manual:boolean){
+    const store=this.deps.store(route);let ledger=store.read(),target=ledger.targets[targetId];
+    if(this.closed||signal.aborted)throw Error('organizer_cancelled');
+    if(!target?.session?.enabled||!target.workspaceKeys.length||target.pendingWrite)return this.skippedJob(targetId,'automatic-off');
+    const running=[...this.active.entries()].find(([,r])=>r.project===route.configPath&&r.targetId===targetId&&!r.preview&&!r.history&&!r.abort.signal.aborted);
+    if(running)return ledger.jobs.find(j=>j.id===running[0])!;
+    const api=await this.deps.api(),native=await api.workspaces.ref(targetId).refresh();if(signal.aborted||this.closed)throw Error('organizer_cancelled');
+    if(!native||(native as {archivedAt?:string}).archivedAt){if(target.session.error!=='organizer_host_workspace_unavailable')store.update(l=>{l.targets[targetId].session!.error='organizer_host_workspace_unavailable';delete l.targets[targetId].session!.retryAt;});return this.skippedJob(targetId,'scope');}
+    if(managedTitle(target)!==undefined&&native.title!==managedTitle(target)){store.update(l=>{const t=l.targets[targetId];t.currentTitle=native.title||null;t.session!.enabled=false;t.session!.autoStart=undefined;t.session!.paused='标题已在外部修改';});return this.skippedJob(targetId,'automatic-off');}
+    const revision=target.session.controlRevision||0;
+    const rows=scopeRows(ledger,target),policy=this.deps.settings.response(route).effective,versions=await this.versions(route,rows.map(w=>w.material.workspaceId),policy,true,signal);
+    if(signal.aborted||this.closed)throw Error('organizer_cancelled');
+    ledger=store.read();target=ledger.targets[targetId];if(!target?.session?.enabled||(target.session.controlRevision||0)!==revision)return this.skippedJob(targetId,'automatic-off');
+    if(versions.facts&&rows.some(w=>!versions.facts![w.material.workspaceId]?.ready))return this.skippedJob(targetId,'git-pending');
+    const stamps=rows.map(w=>versions.get(w.material.workspaceId)),behind=!!target.session.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(ledger,target);
+    const same=stamps.every((s,i)=>!!s&&s===rows[i].materialCache?.stamp);
+    if(!manual&&same&&!target.session.autoStart&&!target.session.error&&!behind&&!rows.some(w=>productionRefreshDue(w,policy)))return this.skippedJob(targetId,'cached');
+    return this.enqueue(route,targetId,false,false,false,!manual);
   }
   private config(route:ProjectRoute,contentOnly=false){const settings=this.deps.settings.response(route),profile=settings.profiles.find(p=>p.id===settings.effective.profileId);return organizerHash(contentOnly?[profile,sessionModelPrompt(settings.effective)]:[profile,sessionModelPrompt(settings.effective),settings.effective.markers]);}
   previewStates(route:ProjectRoute,ledger:OrganizerLedger,targets:OrganizerTarget[]){
@@ -83,58 +65,41 @@ export class SessionOrganizer {
     return Object.fromEntries(targets.map(t=>{const p=t.session?.preview;return[t.id,!p?'missing':p.needsReview?'source':p.configurationFingerprint!==configuration?'configuration':p.sourceFingerprint!==sessionFingerprint(ledger,t)?'source':t.pendingWrite&&p.reviewedWriteId!==t.pendingWrite.id?'write':'ready'];})) as Record<string,'ready'|'configuration'|'source'|'missing'|'write'>;
   }
   async request(route:ProjectRoute,request:Request){
+    if(request.action==='session.observe')return this.observe(route,request.targetId,request.requestId,request.active!==false,request.manual===true);
     if(request.action==='session.associations'||request.action==='session.associations.save')return this.associations(route,request);
     if(request.action==='session.apply'){await this.apply(route,request.targetId,request.previewId);return this.deps.store(route).read().targets[request.targetId];}
     if(request.action==='session.automatic'){
-      const timerKey=route.configPath+':'+request.targetId;
       if(request.enabled){
-        if(this.backgroundRefreshPaused)throw Error('organizer_background_refresh_paused');
         const store=this.deps.store(route),target=store.read().targets[request.targetId];
         if(!target?.workspaceKeys.length)throw Error('organizer_target_missing');
         if(!requirementScope(store.read().workspaces,target.workspaceKeys).modelRows.length)throw Error('organizer_requirement_source_required');
         if(target.pendingWrite)throw Error('organizer_title_write_uncertain');
         if(!this.deps.settings.response(route).effective.profileId)throw Error('organizer_model_required');
         if(target.session?.enabled)return target;
-        clearTimeout(this.timers.get(timerKey));this.timers.delete(timerKey);this.sourceDeadlines.delete(timerKey);
         store.update(l=>{const t=l.targets[request.targetId];t.session={...t.session,version:1,enabled:true,controlRevision:(t.session?.controlRevision||0)+1,configurationFingerprint:this.config(route),autoStart:{expectedTitle:t.currentTitle,requestedAt:at()},paused:undefined,error:undefined};});
-        this.startAutomatic(route,request.targetId);return store.read().targets[request.targetId];
+        this.enqueue(route,request.targetId);return store.read().targets[request.targetId];
       }
-      clearTimeout(this.timers.get(timerKey));this.timers.delete(timerKey);this.sourceDeadlines.delete(timerKey);
       for(const run of this.active.values())if(run.project===route.configPath&&run.targetId===request.targetId)run.abort.abort();
       this.deps.store(route).update(l=>{const t=l.targets[request.targetId];if(!t)throw Error('organizer_target_missing');t.session={...t.session,version:1,enabled:false,autoStart:undefined,error:undefined,retryAt:undefined,controlRevision:(t.session?.controlRevision||0)+1};});return this.deps.store(route).read().targets[request.targetId];
     }
-    if(this.backgroundRefreshPaused&&request.action==='session.refresh'&&!request.preview&&!request.force)return this.pausedJob(request.targetId);
     return this.enqueue(route,request.targetId,request.action==='session.history'||request.preview,request.action==='session.refresh'&&request.force,request.action==='session.history');
   }
-  private pausedJob(targetId:string):OrganizerJob {
-    return {id:randomUUID(),kind:'session',hostWorkspaceId:targetId,intent:{preview:false},state:'complete',stage:'finished',workspaceIds:[],completed:0,total:0,createdAt:at(),updatedAt:at(),model:{state:'not-requested',calls:0,completed:0,reason:'automatic-paused'},result:{analyzed:0,cached:0,skipped:1,failed:0,titleWrites:0,conversations:0}};
+  private skippedJob(targetId:string,reason:NonNullable<OrganizerJob['model']>['reason']='automatic-paused'):OrganizerJob {
+    return {id:randomUUID(),kind:'session',hostWorkspaceId:targetId,intent:{preview:false},state:'complete',stage:'finished',workspaceIds:[],completed:0,total:0,createdAt:at(),updatedAt:at(),model:{state:'not-requested',calls:0,completed:0,reason},result:{analyzed:0,cached:0,skipped:1,failed:0,titleWrites:0,conversations:0}};
   }
   cancel(route:ProjectRoute,id:string){const running=this.active.get(id);if(!running||running.project!==route.configPath)return false;running.abort.abort();organizerProgress(this.deps.store(route),id).update(j=>{j.cancelRequestedAt=at();if(j.state==='queued')j.state='cancelled';});return true;}
-  private enqueue(route:ProjectRoute,targetId:string,preview=false,force=false,history=false):OrganizerJob {
+  private enqueue(route:ProjectRoute,targetId:string,preview=false,force=false,history=false,demandOnly=false):OrganizerJob {
     if(this.closed)throw Error('organizer_closed');
-    const old=[...this.active].find(([,r])=>r.project===route.configPath&&r.targetId===targetId&&r.preview===preview&&r.force===force&&r.history===history&&!r.abort.signal.aborted);if(old)return this.deps.store(route).read().jobs.find(j=>j.id===old[0])!;
+    const old=[...this.active].find(([,r])=>r.project===route.configPath&&r.targetId===targetId&&r.preview===preview&&r.force===force&&r.history===history&&!r.abort.signal.aborted);if(old){if(!demandOnly)old[1].demandOnly=false;return this.deps.store(route).read().jobs.find(j=>j.id===old[0])!;}
     if(this.active.size>=8)throw Error('organizer_queue_full');
     const job:OrganizerJob={id:randomUUID(),kind:'session',hostWorkspaceId:targetId,intent:{preview},input:{workspaces:[],history:{pages:0,fragments:0,complete:false}},state:'queued',stage:'queued',workspaceIds:[],completed:0,total:0,createdAt:at(),updatedAt:at(),model:{state:'not-requested',calls:0,completed:0},result:{analyzed:0,cached:0,skipped:0,failed:0,titleWrites:0,conversations:0}};
     const store=this.deps.store(route),abort=new AbortController();store.update(l=>l.jobs.push(job));
     const promise=(preview?Promise.resolve():this.tails.get(route.configPath)||Promise.resolve()).catch(()=>{}).then(async()=>{
-      for(let attempt=0;;attempt++)try{
-        await this.perform(route,job.id,targetId,preview,force,abort.signal,attempt>0,history);
-        const current=store.read(),target=current.targets[targetId],state=current.jobs.find(j=>j.id===job.id);
-        if(!preview&&target?.session?.enabled&&target.session.error&&(target.session.retryAt||target.session.error==='spawn EBADF')&&!target.pendingWrite&&target.session.acceptedBody&&target.session.analyzedCommits===sessionCommitIdentity(current,target)&&state?.model?.reason!=='git-pending')store.update(l=>{delete l.targets[targetId].session!.error;delete l.targets[targetId].session!.retryAt;});
-        return;
-      }catch(error){
-        // Reconcile a newer public message or Git revision within this job,
-        // reusing unchanged Workspaces. Unknown writes never enter this path.
-        if(this.backgroundRefreshPaused||preview||attempt>=2||!retryable(error)||abort.signal.aborted||this.closed||!store.read().targets[targetId]?.session?.enabled)throw error;
-        organizerProgress(store,job.id).stage('retrying');
-        await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);abort.signal.removeEventListener('abort',done);resolve();};const timer=setTimeout(done,1000);abort.signal.addEventListener('abort',done,{once:true});});
-        if(abort.signal.aborted||this.closed)throw Error('organizer_cancelled');
-        store.update(l=>{const j=l.jobs.find(j=>j.id===job.id)!;j.completed=0;j.input={workspaces:[],history:{pages:0,fragments:0,complete:false}};delete l.targets[targetId].session!.error;});
-      }
+      await this.perform(route,job.id,targetId,preview,force,abort.signal,history);
     }).catch(error=>{
-      const retryAt=(error as {retryAt?:number})?.retryAt??(!preview&&retryable(error)?Date.now()+30_000:undefined);store.update(l=>{const j=l.jobs.find(j=>j.id===job.id)!;j.state=abort.signal.aborted?'cancelled':'failed';j.error=errorText(error);if(j.result&&!abort.signal.aborted)j.result.failed++;j.updatedAt=at();const t=l.targets[targetId];if(t?.session&&!abort.signal.aborted){t.session.error=errorText(error);t.session.retryAt=retryAt?new Date(retryAt).toISOString():undefined;}});if(retryAt&&!preview&&!abort.signal.aborted)this.schedule(route,targetId,Math.max(100,retryAt-Date.now()));
+      const retryAt=(error as {retryAt?:number})?.retryAt;store.update(l=>{const j=l.jobs.find(j=>j.id===job.id)!;j.state=abort.signal.aborted?'cancelled':'failed';j.error=errorText(error);if(j.result&&!abort.signal.aborted)j.result.failed++;j.updatedAt=at();const t=l.targets[targetId];if(t?.session&&!abort.signal.aborted){t.session.error=errorText(error);t.session.retryAt=retryAt?new Date(retryAt).toISOString():undefined;}});
     }).finally(()=>this.active.delete(job.id));
-    this.active.set(job.id,{project:route.configPath,targetId,abort,promise,preview,force,history,configuration:this.deps.settings.fingerprint(route)});if(!preview)this.tails.set(route.configPath,promise);return job;
+    this.active.set(job.id,{project:route.configPath,targetId,abort,promise,preview,force,history,demandOnly,configuration:this.deps.settings.fingerprint(route)});if(!preview)this.tails.set(route.configPath,promise);return job;
   }
   private async discover(route:ProjectRoute,targetId:string,api:PaseoApi,assertCurrent:()=>void) {
     const native=await api.workspaces.ref(targetId).refresh();if(!native||(native as {archivedAt?:string}).archivedAt)throw Error('organizer_host_workspace_unavailable');
@@ -159,7 +124,6 @@ export class SessionOrganizer {
     const selected=new Set(request.workspaceKeys);
     if(selected.size!==request.workspaceKeys.length||request.workspaceKeys.some(key=>!context.rows.some(row=>row.instanceKey===key)))throw Error('organizer_association_workspace_unavailable');
     if(selected.size===target.workspaceKeys.length&&target.workspaceKeys.every(key=>selected.has(key)))return view;
-    const timerKey=route.configPath+':'+request.targetId,timer=this.timers.get(timerKey);if(timer)clearTimeout(timer);this.timers.delete(timerKey);this.sourceDeadlines.delete(timerKey);
     for(const active of this.active.values())if(active.project===route.configPath&&active.targetId===request.targetId)active.abort.abort();
     store.update(l=>{
       const t=l.targets[request.targetId],links=t.workspaceLinks!;
@@ -187,7 +151,7 @@ export class SessionOrganizer {
     // worker width so a large/cold project can finish incrementally without
     // abandoning an entire roster and repeating its still-running work.
     for(let i=0;i<ids.length;i+=4){if(signal?.aborted)throw Error('organizer_cancelled');if(this.closed)break;const group=ids.slice(i,i+4);let result:Record<string,any>|undefined;
-      try{result=await this.deps.read(route,'organizer.versions',{workspaceIds:group,factsOnly:true,productionBranches:policy.productionBranches});}catch{/* Older or degraded backends retain the full verification path. */}
+      try{result=await this.deps.read(route,'organizer.versions',{workspaceIds:group,factsOnly:true,demand:true,productionBranches:policy.productionBranches});}catch{/* Older or degraded backends retain the full verification path. */}
       if(signal?.aborted)throw Error('organizer_cancelled');
       if(result?.facts)stamps.facts={...stamps.facts,...result.facts};
       for(const id of group)stamps.set(id,result?.facts?.[id]?.ready?organizerHash([result.facts[id].scopeKey,result.facts[id].commitKey,result.facts[id].productionKey,result.facts[id].workingKey||result.facts[id].repositories.map((r:any)=>r.dirty)]):materialStamp(result,id,policy,bindings.filter(b=>b.workspaceId===id).map(b=>[b.handoffHash,b.handoff])));
@@ -240,7 +204,7 @@ export class SessionOrganizer {
       store.update(l=>{for(const c of result.value.conversations){const source=messages.find(m=>m.agentId===c.agentId)!,packed=result.packed.conversations.find(m=>m.agentId===c.agentId)!,checkpoint=source.batch!.checkpoints.get(packed.evidence.at(-1)!.id),old=l.conversations[c.agentId];l.conversations[c.agentId]={...old,agentId:c.agentId,brief:c.brief,items:old?.items||[],evidence:[...(old?.evidence||[]),...packed.evidence].slice(-80),...checkpoint,startedAtBeginning:source.batch!.startedAtBeginning,complete:source.complete&&packed.evidence.length===source.evidence.length,updatedAt:at(),fingerprint:organizerHash([old?.fingerprint,packed.evidence])};}});
     }else progress.skip('cached');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});
   }
-  private async perform(route:ProjectRoute,id:string,targetId:string,preview:boolean,force:boolean,signal:AbortSignal,retrying=false,history=false){
+  private async perform(route:ProjectRoute,id:string,targetId:string,preview:boolean,force:boolean,signal:AbortSignal,history=false){
     const store=this.deps.store(route),settings=this.deps.settings,policy=settings.response(route).effective,token=settings.fingerprint(route),configuration=this.config(route),contentConfiguration=this.config(route,true),api=await this.deps.api();
     const assertCurrent=()=>{if(signal.aborted||this.closed)throw Error('organizer_cancelled');if(settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');};
     const progress=organizerProgress(store,id);assertCurrent();progress.update(j=>{j.state='running';j.startedAt||=at();});progress.stage('discovering');
@@ -254,7 +218,7 @@ export class SessionOrganizer {
     if(history){await this.history(route,id,target,api,assertCurrent,progress,signal);return;}
     const factsStarted=Date.now(),versions=await this.versions(route,roster.map(row=>row.id),policy,!preview,signal);assertCurrent();
     progress.update(j=>{j.diagnostic={trigger:preview?'preview':target.session?.autoStart?'enable':force?'retry':'automatic',factsMs:Date.now()-factsStarted,cacheMisses:{}};});
-    if(!preview&&versions.facts&&roster.some(row=>!versions.facts![row.id]?.ready)){progress.skip('git-pending');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});this.schedule(route,targetId,30_000);return;}
+    if(!preview&&versions.facts&&roster.some(row=>!versions.facts![row.id]?.ready)){progress.skip('git-pending');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});return;}
     const ordered=[...roster].sort((a,b)=>(Date.parse(b.latestCommitAt||'')||0)-(Date.parse(a.latestCommitAt||'')||0));
     const deferred:typeof roster=[];
     const loadOne=async(row:typeof roster[number])=>{
@@ -295,9 +259,8 @@ export class SessionOrganizer {
     if(!policy.profileId){if(preview)throw Error('organizer_model_required');progress.skip('no-profile');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});return;}
     const own=this.rows(store,targetId).filter(w=>w.material.evidence.some(e=>e.kind==='commit'));
     if(!own.length){if(preview)throw Error('organizer_session_no_commits');progress.skip('no-material');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});return;}
-    const attempted=Date.parse(target.session!.lastAttemptAt||''),savedPreview=target.session?.preview,initial=target.session?.autoStart&&(!(attempted>=Date.parse(target.session.autoStart.requestedAt))||(!target.session.error||target.session.error==='organizer_source_changed')&&(!savedPreview||savedPreview.sourceFingerprint!==this.fingerprint(store,targetId)||savedPreview.configurationFingerprint!==configuration));if(!preview&&!force&&!retrying&&!initial&&Number.isFinite(attempted)&&Date.now()-attempted<policy.analysisIntervalSeconds*1000){
+    const attempted=Date.parse(target.session!.lastAttemptAt||''),savedPreview=target.session?.preview,initial=target.session?.autoStart&&(!(attempted>=Date.parse(target.session.autoStart.requestedAt))||(!target.session.error||target.session.error==='organizer_source_changed')&&(!savedPreview||savedPreview.sourceFingerprint!==this.fingerprint(store,targetId)||savedPreview.configurationFingerprint!==configuration));if(!preview&&!force&&!initial&&Number.isFinite(attempted)&&Date.now()-attempted<policy.analysisIntervalSeconds*1000){
       const cached=target.session!.preview;if(target.session!.enabled&&cached?.sourceFingerprint===this.fingerprint(store,targetId)&&cached.configurationFingerprint===configuration){store.update(l=>{l.targets[targetId].session!.preview!.title=formatOrganizerTitle(cached.body,l.targets[targetId].state,policy,false,l.targets[targetId].hasUncommittedChanges);});if(target.session!.autoStart||cached.body===target.session!.acceptedBody&&target.currentTitle!==store.read().targets[targetId].session!.preview!.title)await this.write(route,targetId,cached.id,false,false,signal);}
-      if(target.session?.enabled&&cached?.sourceFingerprint!==this.fingerprint(store,targetId))this.schedule(route,targetId,Math.max(100,attempted+policy.analysisIntervalSeconds*1000-Date.now()));
       progress.skip('interval');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;if(j.result){j.result.cached=own.filter(w=>w.digest?.fingerprint===w.material.fingerprint).length;j.result.previewReady=cached?.sourceFingerprint===this.fingerprint(store,targetId)&&cached?.configurationFingerprint===configuration;j.result.previewId=j.result.previewReady?cached?.id:undefined;}});return;}
     const sessionChanged=!!target.session?.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(store.read(),target);
     const changed=own.filter(w=>!w.manual&&(preview||target.session?.autoStart||w.autoObservedCommits!==(w.material.committedFingerprint||w.material.fingerprint))&&(!w.digest||w.digest.fingerprint!==w.material.fingerprint)).map(w=>w.key);
@@ -356,27 +319,14 @@ export class SessionOrganizer {
     const native=await api.workspaces.ref(targetId).refresh();assertCurrent();if(!native||(native as {archivedAt?:string}).archivedAt)throw Error('organizer_host_workspace_unavailable');
     const live=store.read().targets[targetId];if((live.session?.controlRevision||0)!==control)throw Error('organizer_cancelled');if(live.session?.preview?.id!==previewId)throw Error('organizer_preview_changed');if(!explicit&&!live.session?.enabled)return;
     if(native.title!==expected||!explicit&&(!target.session!.enabled||native.title!==managedTitle(target))){store.update(l=>{const t=l.targets[targetId];t.currentTitle=native?.title||null;t.session!.enabled=false;t.session!.autoStart=undefined;t.session!.paused='标题已在外部修改';});throw Error('organizer_external_title_change');}
-    const finish=()=>store.update(l=>{const t=l.targets[targetId];t.currentTitle=title;t.lastWritten=title;t.state=state;t.hasUncommittedChanges=workingChanges;t.session={...t.session,version:1,enabled:!this.backgroundRefreshPaused&&(t.session?.controlRevision||0)===control,autoStart:undefined,acceptedBody:preview.body,...(!statusOnly?{materialFingerprint:preview.sourceFingerprint}:{}),configurationFingerprint:configuration,paused:undefined,error:undefined};if(statusOnly&&t.session.preview)t.session.preview.title=formatOrganizerTitle(t.session.preview.body,state,policy,false,workingChanges);t.policy='preview';delete t.pendingWrite;});
+    const finish=()=>store.update(l=>{const t=l.targets[targetId];t.currentTitle=title;t.lastWritten=title;t.state=state;t.hasUncommittedChanges=workingChanges;t.session={...t.session,version:1,enabled:(t.session?.controlRevision||0)===control,autoStart:undefined,acceptedBody:preview.body,...(!statusOnly?{materialFingerprint:preview.sourceFingerprint}:{}),configurationFingerprint:configuration,paused:undefined,error:undefined};if(statusOnly&&t.session.preview)t.session.preview.title=formatOrganizerTitle(t.session.preview.body,state,policy,false,workingChanges);t.policy='preview';delete t.pendingWrite;});
     if(title===native.title){finish();return;}
     store.update(l=>{const t=l.targets[targetId];if(t.originalTitle===undefined)t.originalTitle=native.title||null;if(t.pendingWrite)t.uncertainWrites=[...(t.uncertainWrites||[]),t.pendingWrite].slice(-100);t.pendingWrite={id:randomUUID(),from:native.title||null,to:title};});
     try{await api.workspaces.ref(targetId).setTitle(title);store.update(l=>{const t=l.targets[targetId];t.history=[...t.history,{at:at(),from:native.title||null,to:title}].slice(-100);});finish();}
     catch(error){store.update(l=>{const s=l.targets[targetId].session!;s.enabled=false;s.paused='标题写入结果未确认，请重新核对';});throw error;}
   }
-  private startAutomatic(route:ProjectRoute,targetId:string){
-    if(this.backgroundRefreshPaused)return;
-    try{this.enqueue(route,targetId);}catch(error){if(errorText(error)!=='organizer_queue_full')throw error;this.schedule(route,targetId,1000);}
-  }
-  private schedule(route:ProjectRoute,targetId:string,delayMs=this.deps.settings.response(route).effective.debounceSeconds*1000){
-    if(this.closed||this.backgroundRefreshPaused)return;const key=route.configPath+':'+targetId,old=this.timers.get(key);if(old)clearTimeout(old);
-    this.sourceDeadlines.set(key,Date.now()+delayMs);
-    const timer=setTimeout(()=>{this.timers.delete(key);this.sourceDeadlines.delete(key);if(this.closed||!this.deps.store(route).read().targets[targetId]?.session?.enabled)return;
-      const active=[...this.active.values()].find(r=>r.project===route.configPath&&r.targetId===targetId);
-      if(active){void active.promise.finally(()=>{if(!this.closed)this.schedule(route,targetId);});return;}
-      try{this.startAutomatic(route,targetId);}catch{this.sourceWatches.get(route.configPath)?.seen.delete(targetId);}
-    },delayMs);timer.unref();this.timers.set(key,timer);
-  }
-  changed(route:ProjectRoute,_agentId?:string){if(!this.closed&&!this.backgroundRefreshPaused)void this.checkSources(route).catch(()=>{});}
+  changed(_route:ProjectRoute,_agentId?:string) { /* Turn end is not a user refresh demand. */ }
   abort(project?:string){for(const active of this.active.values())if(!project||active.project===project)active.abort.abort();}
   reconfigure(){for(const active of this.active.values()){const route={configPath:active.project} as ProjectRoute;if(this.deps.settings.fingerprint(route)!==active.configuration)active.abort.abort();}}
-  async close(){this.closed=true;for(const watch of this.sourceWatches.values())clearTimeout(watch.timer);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();this.sourceDeadlines.clear();this.abort();await Promise.allSettled([...this.active.values()].map(r=>r.promise));await Promise.allSettled([...this.sourceWatches.values()].flatMap(w=>w.flight?[w.flight]:[]));this.sourceWatches.clear();await Promise.allSettled([...this.sourceChecks.values(),...this.writing.values()]);}
+  async close(){this.closed=true;this.abort();await this.demand.close();await Promise.allSettled([...this.active.values()].map(r=>r.promise));await Promise.allSettled([...this.writing.values()]);}
 }

@@ -4,7 +4,7 @@ import {ModelGateway,withModelContext,type ModelContext} from './model-gateway.t
 import { randomUUID } from 'node:crypto';
 import type { PaseoApi, PaseoAgent } from '@getpaseo/client';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { organizerAutomaticRefreshPaused, organizerRpc, aggregateProduction, aggregateRepositoryCoverage, hasWorkingChanges, representativeWorkspace, formatOrganizerTitle, stripOrganizerMarker, type OrganizerInput, type OrganizerSnapshot, type OrganizerTarget, type WorkspaceMaterial, type WorkspaceAnalysis, type OrganizerEvidence, type ConversationAnalysis, type OrganizerJob, type OrganizerJobOptions, type OrganizerPolicy, type OrganizerRun } from '../../shared/organizer.ts';
+import { organizerRpc, aggregateProduction, aggregateRepositoryCoverage, hasWorkingChanges, representativeWorkspace, formatOrganizerTitle, stripOrganizerMarker, type OrganizerInput, type OrganizerSnapshot, type OrganizerTarget, type WorkspaceMaterial, type WorkspaceAnalysis, type OrganizerEvidence, type ConversationAnalysis, type OrganizerJob, type OrganizerJobOptions, type OrganizerPolicy, type OrganizerRun } from '../../shared/organizer.ts';
 import { resolveProject, registeredProjects, withProject, type ProjectRoute } from '../projects.ts';
 import { queryObserver } from '../observer.ts';
 import { allAgentBindings } from '../legacy-session-links.ts';
@@ -15,7 +15,7 @@ import {organizerProgress,type OrganizerProgress} from './jobs.ts';
 import {SessionOrganizer} from './session-service.ts';
 import {eligibleAssociationWorkspaces,syncSessionAssociations} from './session-associations.ts';
 
-type Dependencies = { api(): Promise<PaseoApi>; query?: typeof queryObserver; settings?: OrganizerSettings;legacyBranches?():Promise<Record<string,string>>; /** Regression fixtures only; production retains the operational pause. */ backgroundRefreshPaused?:boolean };
+type Dependencies = { api(): Promise<PaseoApi>; query?: typeof queryObserver; settings?: OrganizerSettings;legacyBranches?():Promise<Record<string,string>> };
 type JobOptions = OrganizerJobOptions;
 const now = () => new Date().toISOString();
 const failure = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -28,7 +28,6 @@ export class OrganizerService {
   private query: typeof queryObserver;
   private stores = new Map<string, OrganizerStore>();
   private running = new Map<string, { abort: AbortController; promise: Promise<void>; project: string; options: JobOptions;configuration:string }>();
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private fetches = new Map<string, {at:number;state:string}>();
   private gateway:ModelGateway;
   private testStore:OrganizerTestStore;
@@ -36,13 +35,13 @@ export class OrganizerService {
   private tests = new Map<string,AbortController>();
   private closed = false;
   private sessions:SessionOrganizer;
-  constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({backgroundRefreshPaused:deps.backgroundRefreshPaused,settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,id,key,policy,committed)=>this.materials(route,id,key,policy,committed),model:(work,context)=>this.model(work,context)}); }
+  constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,id,key,policy,committed)=>this.materials(route,id,key,policy,committed),model:(work,context)=>this.model(work,context)}); }
   store(route: ProjectRoute) {
     let value = this.stores.get(route.configPath);
-    if (!value) { value = new OrganizerStore(route, this.settings.root); value.recover(); this.stores.set(route.configPath, value);this.sessions.watch(route); }
+    if (!value) { value = new OrganizerStore(route, this.settings.root); value.recover(); this.stores.set(route.configPath, value); }
     return value;
   }
-  resumeObservers(){for(const route of registeredProjects())try{this.store(route);}catch{/* A broken project ledger must not prevent the plugin from starting. Its requests still report the error. */}}
+  resumeObservers() { /* Reads resume only from an explicit client demand. */ }
   private async read(route: ProjectRoute, method: Parameters<typeof queryObserver>[0]['method'], params: Record<string, unknown> = {}) {
     const result = await withProject({ projectConfig: route.configPath }, () => this.query({ method, params }));
     if (!result.ok) throw Object.assign(Error(result.error?.message || 'organizer_backend_unavailable'), {code:result.error?.code});
@@ -92,7 +91,7 @@ export class OrganizerService {
       }
       if (!route) throw Error('project_context_required');
       const store = this.store(route);
-      if(request.action==='session.history'||request.action==='session.refresh'||request.action==='session.apply'||request.action==='session.automatic'||request.action==='session.associations'||request.action==='session.associations.save')return{ok:true,result:await this.sessions.request(route,request)};
+      if(request.action==='session.observe'||request.action==='session.history'||request.action==='session.refresh'||request.action==='session.apply'||request.action==='session.automatic'||request.action==='session.associations'||request.action==='session.associations.save')return{ok:true,result:await this.sessions.request(route,request)};
       if (request.action === 'snapshot') return { ok: true, result: this.snapshot(route, request.hostWorkspaceId) };
       if(request.action==='status'){const ledger=store.read();return{ok:true,result:{revision:ledger.revision,active:ledger.jobs.some(job=>job.state==='running'||job.state==='queued')}};}
       if (request.action === 'run') return { ok: true, result: store.run(request.runId) };
@@ -402,14 +401,10 @@ export class OrganizerService {
     store.update(l => { const t = l.targets[id]; t.currentTitle = target.originalTitle!; t.lastWritten = target.originalTitle; delete t.pendingWrite; t.reason = '已恢复原标题并排除自动维护'; });
   }
   changed(route: ProjectRoute,agentId?:string) {if(!this.closed)this.sessions.changed(route,agentId);}
-  async close() { this.closed = true;for(const test of this.tests.values())test.abort();for (const job of this.running.values()) job.abort.abort();await this.sessions.close(); for (const timer of this.timers.values()) clearTimeout(timer); this.timers.clear();await Promise.allSettled([...this.running.values()].map(j => j.promise));await this.gateway.close(); }
+  async close() { this.closed = true;for(const test of this.tests.values())test.abort();for (const job of this.running.values()) job.abort.abort();await this.sessions.close();await Promise.allSettled([...this.running.values()].map(j => j.promise));await this.gateway.close(); }
 }
 
 export function registerOrganizer(server: PluginServerContext, service: OrganizerService) {
   server.handle(organizerRpc, input => service.request(input));
-  service.resumeObservers();
-  const cleanup = organizerAutomaticRefreshPaused ? () => {} : server.on('agent.turn_ended', ({ agent }) => {
-    try { service.changed(resolveProject({ directory: agent.cwd }),agent.id); } catch {}
-  });
-  return async () => { cleanup(); await service.close(); };
+  return async () => { await service.close(); };
 }

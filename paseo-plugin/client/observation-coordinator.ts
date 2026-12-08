@@ -29,15 +29,15 @@ export type QueryView = {
 };
 export type CoordinatorHost = {
   queries(): QueryView[];
-  read(ids: string[]): Promise<ObserverResponse>;
+  read(ids: string[],force?:boolean): Promise<ObserverResponse>;
   issue(value: string | null): void;
+  pending?(value:boolean):void;
 };
 export type Clock = { now(): number; set(fn: () => void, ms: number): unknown; clear(timer: unknown): void };
 const clock: Clock = { now: Date.now, set: (fn, ms) => setTimeout(fn, ms), clear: timer => clearTimeout(timer as ReturnType<typeof setTimeout>) };
 type Task = { due: number; reason: string };
 type Entry = { active: boolean; lastUsed: number; seen?: ObserverResponse; seenError?: unknown; failures: number; followToken: string; follows: number; lastAttempt: number; task?: Task; running: boolean; pending?: Task; waiters: Set<() => void> };
 const recoverableRead = (q: QueryView) => (q.data?.error?.details as { recovery?: string } | undefined)?.recovery === 'repository';
-const retryDelay = (q: QueryView, failures: number) => (recoverableRead(q) ? policy.recoveryMs : policy.retryMs)[Math.min(Math.max(0, failures - 1), 3)];
 const terminalRead = (q: QueryView) => (q.data?.error?.details as { terminal?: boolean } | undefined)?.terminal === true && !recoverableRead(q);
 const durable = new Set(['path_invalid', 'file_not_changed', 'worktree_missing', 'repository_missing', 'commit_missing', 'base_missing', 'workspace_not_found', 'comparison_invalid', 'comparison_unrelated', 'comparison_multiple_bases']);
 
@@ -58,17 +58,18 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
   let generation = 0;
   let scanning = false;
   let closed = false;
+  let forceDemand=false;
+  const demandWaiters=new Set<()=>void>();
   const counters = { cacheHits: 0, versionReads: 0, businessReads: 0, merged: 0, reasons: {} as Record<string, number> };
   function subscribe(ids: string[], allowVersions = true): () => void {
-    const resuming = subscriptions.size === 0;
     const key = {};
     subscriptions.set(key, { ids, versions: allowVersions });
-    if (allowVersions && (resuming || time.now() - validatedAt >= policy.pollMs || ids.some(id => !validatedIds.has(id)))) pollAt = time.now();
+    if (allowVersions && (versions===null || time.now() - validatedAt >= 1500 || ids.some(id => !validatedIds.has(id)))) pollAt = time.now();
     changed();
     return () => {
       subscriptions.delete(key);
       if (!subscriptions.size) {
-        generation++; pollAt = Infinity;
+        generation++; pollAt = Infinity; forceDemand=false; for(const done of demandWaiters)done();demandWaiters.clear();host.pending?.(false);
         for (const entry of entries.values()) { entry.active = false; entry.task = undefined; entry.pending = undefined; for (const done of entry.waiters) done(); entry.waiters.clear(); }
         host.issue(null);
       }
@@ -100,7 +101,8 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
           e.seen = q.data; e.seenError = q.error;
           if (q.error || q.data?.ok === false || q.data?.ok && meta.state && meta.state !== 'ready') {
             e.failures++;
-            if (!terminalRead(q) && !durable.has(q.data?.error?.code || '')) enqueue(e, retryDelay(q, e.failures), 'retry');
+            // Keep the last useful payload. The next focus/manual demand owns
+            // recovery; a failed read never installs a background retry loop.
           } else if (q.data?.ok) {
             if (!meta.readTask) e.failures = 0;
             if (!meta.refreshing && meta.cacheState !== 'refreshing') {
@@ -113,7 +115,7 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
           continue;
         }
         const refreshing = meta.refreshing || meta.cacheState === 'refreshing';
-        if (refreshing) {
+        if (refreshing && (!meta.state || meta.state==='ready')) {
           const token = JSON.stringify([dependencies(meta), (q.data?.result as any)?.cache?.updatedAt || meta.observedAt]);
           if (e.followToken !== token) { e.followToken = token; e.follows = 0; }
           if (e.follows < policy.followUpMs.length && !q.fetching && !e.running && !e.task) enqueue(e, policy.followUpMs[e.follows], 'follow-up');
@@ -134,7 +136,7 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
     arm();
   }
   /** Used after a known mutation or explicit refresh; running reads are never cancelled/restarted. */
-  function refresh(matches: (q: QueryView) => boolean = () => true): Promise<void> {
+  function refresh(matches: (q: QueryView) => boolean = () => true,checkSources=true): Promise<void> {
     if (!enabled()) return Promise.resolve();
     changed();
     const waits: Promise<void>[] = [];
@@ -145,12 +147,26 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
         enqueue(entry, 0, 'manual');
       }
     }
-    if (versioned()) pollAt = time.now();
+    if (checkSources&&versioned()) pollAt = time.now();
     arm();
     return Promise.all(waits).then(() => undefined);
   }
+  function demand():Promise<void>{
+    if(!enabled())return Promise.resolve();
+    if(!versioned())return refresh();
+    const waiting=new Promise<void>(resolve=>demandWaiters.add(resolve));
+    forceDemand=true;pollAt=time.now();arm();return waiting;
+  }
+  /** A focus is an intent boundary. Several host/browser events share one read. */
+  function focus(){
+    if(!enabled()||pollRunning)return;
+    const ids=[...new Set([...subscriptions.values()].flatMap(s=>s.ids))];
+    if(time.now()-validatedAt<1500&&ids.every(id=>validatedIds.has(id))){counters.merged++;return;}
+    if(versioned())pollAt=time.now();
+    else for(const q of host.queries())if(q.active&&!q.eventOnly){const e=entries.get(q.id);if(e)enqueue(e,0,'focus');}
+    changed();arm();
+  }
   function enqueue(e: Entry, delay: number, reason: string) {
-    if (reason !== 'manual' && reason !== 'read-task' && e.failures) { const q = host.queries().find(q => entries.get(q.id) === e); delay = Math.max(delay, e.lastAttempt + (q ? retryDelay(q, e.failures) : policy.retryMs[Math.min(e.failures - 1, 3)]) - time.now()); }
     if (e.running) {
       const pending = { due: time.now() + delay, reason };
       if (!e.pending || pending.due < e.pending.due || reason === 'manual') e.pending = pending;
@@ -202,29 +218,32 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
   }
   async function poll() {
     pollRunning = true; pollAt = Infinity;
+    const forced=forceDemand;forceDemand=false;const waiters=[...demandWaiters];demandWaiters.clear();host.pending?.(true);
     const pollGeneration = generation;
     const ids = [...new Set([...subscriptions.values()].flatMap(s => s.ids))].sort();
     counters.versionReads++;
     try {
-      const response = await host.read(ids);
+      const response = await host.read(ids,forced);
       if (!enabled() || pollGeneration !== generation) return;
       if (!response.ok) throw new Error(response.error?.code || 'observer_unavailable');
       const value = response.result as Versions, now = time.now();
+      const sourceFailed=(response.result as {observation?:{state?:string}})?.observation?.state==='partial';
       const restarted = versions !== null && versions.instanceId !== value.instanceId;
       const delta = versionDelta(versions, value);
       versions = value; validatedAt = now; validatedIds = new Set(ids);
       failures = 0; failureSince = null;
       const disconnected = ['disconnected', 'disposed', 'closed'].includes(value.hostTransport?.state || '');
       if (disconnected) { hostFailures++; hostFailureSince ??= now; } else { hostFailures = 0; hostFailureSince = null; }
-      host.issue(hostFailures >= 3 && now - (hostFailureSince ?? now) >= warningWindow() ? 'host_transport_unavailable' : null);
+      host.issue(sourceFailed?'observation_unavailable':hostFailures >= 3 && now - (hostFailureSince ?? now) >= warningWindow() ? 'host_transport_unavailable' : null);
       for (const q of host.queries()) {
         const e = entries.get(q.id);
         if (!q.active || !e) continue;
         const meta = observationMeta(q.data), state = validation(q.data, value);
-        if (meta.readTask || terminalRead(q)) continue;
+        if (meta.readTask || terminalRead(q) || sourceFailed) continue;
+        if(q.error||q.data?.ok&&meta.state&&meta.state!=='ready'){enqueue(e,0,'recovery');continue;}
         if (restarted && !meta.immutableIdentity) { enqueue(e, 0, 'backend-generation'); continue; }
         if (q.data?.ok && state === 'same') {
-          if (!meta.refreshing && meta.cacheState !== 'refreshing' && meta.state === 'ready') q.validate(new Date(now).toISOString());
+          if (!sourceFailed&&!meta.refreshing && meta.cacheState !== 'refreshing' && meta.state === 'ready') q.validate(new Date(now).toISOString());
           // A cache publication can finish without changing the source token.
           else if (!q.fetching) enqueue(e, 0, 'refresh-completion');
         } else if (state === 'changed') enqueue(e, 0, 'version-change');
@@ -234,12 +253,13 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
     } catch (error) {
       if (!enabled() || pollGeneration !== generation) return;
       failures++; failureSince ??= time.now();
-      if (enabled() && pollGeneration === generation && failures >= 3 && time.now() - failureSince >= warningWindow()) host.issue(error instanceof Error ? error.message : 'observer_unavailable');
+      host.issue(error instanceof Error ? error.message : 'observer_unavailable');
     } finally {
+      for(const done of waiters)done();host.pending?.(false);
       pollRunning = false;
       if (enabled()) {
-        const missing = [...subscriptions.values()].some(s => s.ids.some(id => !validatedIds.has(id)));
-        pollAt = time.now() + (failures ? policy.retryMs[Math.min(failures - 1, 3)] : missing || pollGeneration !== generation ? 0 : policy.pollMs);
+        const newlyRequested = [...subscriptions.values()].some(s => s.ids.some(id => !ids.includes(id)));
+        pollAt = forceDemand || newlyRequested || pollGeneration !== generation ? time.now() : Infinity;
       }
       changed();
     }
@@ -248,7 +268,7 @@ export function createObservationCoordinator(project: string, host: CoordinatorH
     return { enabled: enabled(), subscribers: subscriptions.size, timer: timer !== undefined, pollRunning: pollRunning,
       queries: host.queries().filter(q => q.active).slice(0, 12).map(q => ({ kind: q.key[1] === 'file-review' ? 'file-review' : q.key[2], active: q.active, fetching: q.fetching, readTask: !!observationMeta(q.data).readTask, scheduled: entries.get(q.id)?.task?.reason, running: entries.get(q.id)?.running })) };
   }
-  function close() { closed = true; generation++; if (timer !== undefined) time.clear(timer); subscriptions.clear(); for (const e of entries.values()) for (const done of e.waiters) done(); entries.clear(); }
-  return { project, counters, subscribe, changed, refresh, debug, close };
+  function close() { closed = true; generation++; if (timer !== undefined) time.clear(timer); subscriptions.clear(); for (const e of entries.values()) for (const done of e.waiters) done(); entries.clear();for(const done of demandWaiters)done();demandWaiters.clear();host.pending?.(false); }
+  return { project, counters, subscribe, changed, refresh, focus, demand, debug, close };
 }
 export type ObservationCoordinator = ReturnType<typeof createObservationCoordinator>;

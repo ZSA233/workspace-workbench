@@ -65,7 +65,7 @@ export class DiffContent {
       return result;
     }, true, true, { workspaceId: workspace.id, repoPath: path });
     // Watching prepares in the background; content does not wait for an index scan.
-    void withBackgroundGit(() => this.scheduler.register(workspace.id, path)).catch(() => {});
+    void withBackgroundGit(() => this.scheduler.track(workspace.id, path)).catch(() => {});
     return value;
   }
 }

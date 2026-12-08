@@ -98,7 +98,7 @@ export class RepositoryRefresh {
     if (await git.root() !== git.path) throw new WorkbenchError('repository_root_mismatch', 'Expected recorded repository root');
     // Establish the lease revision before sharing raw status. Watcher/index preparation
     // remains independent, so first registration cannot make a fresh snapshot obsolete.
-    await withBackgroundGit(() => this.observation.scheduler.register(workspace.id, path, () => this.prewarm(params), false));
+    await this.observation.scheduler.track(workspace.id, path);
     git.sourceVersion = this.observation.scheduler.token(path) + `:${workspaceEpoch}`;
     const readStartedAt = Date.now();
     const token = this.observation.scheduler.token(path, 'working');
@@ -129,7 +129,7 @@ export class RepositoryRefresh {
       if (area === 'graph') {
         const historyMode = params.historyMode || (workspace.kind === 'live' ? 'full' : 'branch');
         const graph = await git.graph(historyMode === 'branch' && !baseSha ? 'full' : historyMode, baseSha, Math.max(1, Math.min(200, Number(params.maxCommits) || 50)));
-        return { ...common, ...graph, head: await git.head(), branch: await git.branch(), baseSha, truncated: graph.hasOlder, observation: meta('working') };
+        return { ...common, ...graph, head: await git.head(), branch: await git.branch(), baseSha, truncated: graph.hasOlder, observation: meta('refs') };
       }
       const existing = this.observation.cache.retained(this.key('repository.changes', workspace, { ...params, scope }));
       if (scope === 'commit' && existing?.observation?.immutableIdentity && !existing.observation.statisticsPending) return existing;
@@ -144,7 +144,7 @@ export class RepositoryRefresh {
   async query(method: string, params: Json, signal?: AbortSignal): Promise<Json> {
     const { workspace, repo, path } = await this.context(params);
     const area = method.slice('repository.'.length);
-    const scope = area === 'graph' || area === 'summary' || (params.scope || 'branch') === 'working' ? 'working' : 'refs';
+    const scope = area === 'graph' ? 'refs' : area === 'summary' || (params.scope || 'branch') === 'working' ? 'working' : 'refs';
     const fingerprint = this.observation.scheduler.token(path, scope) + stable(repo);
     const key = this.key(method, workspace, params);
     const background = !!this.observation.cache.retained(key);
@@ -193,8 +193,8 @@ export class RepositoryRefresh {
       const retained = areas.map(area => this.observation.cache.retained(this.key(`repository.${area}`, workspace, { ...params, scope: params.scope || 'working' })));
       // Persisted results display immediately, but a new backend generation is
       // not considered validated until this task has checked its source.
-      if (retained.every((value, index) => value?.observation?.state === 'ready' && !value.repository?.observationPending && (value.observation.immutableIdentity || value.observation.validationToken === this.observation.scheduler.token(path, index === 2 && (params.scope || 'working') !== 'working' ? 'refs' : 'working')))) {
-        return { refreshId: requestId, workspaceId: workspace.id, repoPath: repo.repoPath, cacheHit: true, observation: { ...retained[0]!.observation, refreshing: !!retained[2]?.observation?.statisticsPending },
+      if (retained.every((value, index) => value?.observation?.state === 'ready' && !value.repository?.observationPending && (value.observation.immutableIdentity || value.observation.validationToken === this.observation.scheduler.token(path, areas[index] === 'graph' || areas[index] === 'changes' && (params.scope || 'working') !== 'working' ? 'refs' : 'working')))) {
+        return { refreshId: requestId, workspaceId: workspace.id, repoPath: repo.repoPath, cacheHit: true, observation: { ...retained[0]!.observation,validationDependencies:Object.assign({},...retained.map(value=>value?.observation?.validationDependencies||{})), refreshing: !!retained[2]?.observation?.statisticsPending },
             regions: Object.fromEntries(areas.map((area, i) => [area, { state: 'ready', phase: 'cache', result: retained[i], completedAt: Date.now() }])) };
       }
     }
@@ -206,13 +206,13 @@ export class RepositoryRefresh {
       const cycle = await this.cycle(params, signal, deadline, {workspace,repo,path}); cycle.trace.unshift(...value.trace); value.trace = cycle.trace;
       await Promise.all(Object.keys(regions).map(async area => {
         const retained = regions[area].result;
-        const expectedToken = area === 'changes' && (params.scope || 'working') !== 'working' ? cycle.refsToken : cycle.token;
+        const expectedToken = area === 'graph' || area === 'changes' && (params.scope || 'working') !== 'working' ? cycle.refsToken : cycle.token;
         if (!params.force && retained?.observation?.state === 'ready' && !retained.repository?.observationPending && (retained.observation.immutableIdentity || retained.observation.validationToken === expectedToken)) {
           regions[area] = {state:'ready',phase:'cache',result:retained,completedAt:Date.now()}; update(); return;
         }
         const start = Date.now(); regions[area] = { result: regions[area].result, state: 'running', phase: area === 'summary' ? 'status' : area === 'graph' ? 'history-and-refs' : 'file-names', startedAt: start }; update();
-        try { const result = await cycle.produce(area, true, partial => { regions[area] = {...regions[area],result:partial}; update(); }); if (cycle.cacheEpoch !== this.observation.cache.epoch || cycle.workspaceEpoch !== this.observation.cache.workspaceEpoch(workspace.id)) throw new WorkbenchError('observation_superseded', 'Workspace changed during refresh'); const token = area === 'changes' && (params.scope || 'working') !== 'working' ? cycle.refsToken : cycle.token;
-          const scope = area === 'changes' && (params.scope || 'working') !== 'working' ? 'refs' : 'working';
+        try { const result = await cycle.produce(area, true, partial => { regions[area] = {...regions[area],result:partial}; update(); }); if (cycle.cacheEpoch !== this.observation.cache.epoch || cycle.workspaceEpoch !== this.observation.cache.workspaceEpoch(workspace.id)) throw new WorkbenchError('observation_superseded', 'Workspace changed during refresh'); const token = area === 'graph' || area === 'changes' && (params.scope || 'working') !== 'working' ? cycle.refsToken : cycle.token;
+          const scope = area === 'graph' || area === 'changes' && (params.scope || 'working') !== 'working' ? 'refs' : 'working';
           if (Number(this.observation.cache.retained(this.key(`repository.${area}`, workspace, { ...params, scope: params.scope || 'working' }))?.observation?.readStartedAt || 0) <= Number(result.observation.readStartedAt)) this.observation.cache.publish(this.key(`repository.${area}`, workspace, { ...params, scope: params.scope || 'working' }), token + stable(repo), result, { workspaceId: workspace.id, repoPath: path }, cycle.cacheEpoch);
           regions[area] = { state: 'ready', phase: 'published', result, durationMs: Date.now() - start, completedAt: Date.now() }; }
         catch (error) {
@@ -227,7 +227,7 @@ export class RepositoryRefresh {
       }));
       value.completedAt = Date.now();
       value.outcome = Object.values(regions).some((region:any) => region.state === 'failed') ? 'partial-failure' : 'ready';
-      value.observation = { state: value.outcome === 'ready' ? 'ready' : 'degraded', observedAt: now(), validationKey: `${path}#working`, validationToken: cycle.token, refreshing: !!regions.changes?.result?.observation?.statisticsPending };
+      value.observation = { state: value.outcome === 'ready' ? 'ready' : 'degraded', observedAt: now(), validationKey: `${path}#working`, validationToken: cycle.token, validationDependencies:{[`${path}#working`]:cycle.token,...(!params.summaryOnly?{[`${path}#refs`]:cycle.refsToken}:{})}, refreshing: !!regions.changes?.result?.observation?.statisticsPending };
       // Optional statistics are a separate ordinary query/cache fill. They do
       // not own the critical refresh completion or reuse a cancelled signal.
       if (regions.changes?.state === 'ready' && regions.changes.result.observation.statisticsPending) {
@@ -245,16 +245,6 @@ export class RepositoryRefresh {
       }
       return value;
     }, Math.min(30_000, this.observation.workspaces.config.observationTimeout), `refresh:${identity}`, params.prefetch && !params.summaryOnly ? 'background' : 'observation');
-  }
-  private async prewarm(params: Json): Promise<Json> {
-    if (this.closed) return { status: 'closed' };
-    const requestId = `warm:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-    let task: Json | undefined;
-    try {
-      task = await this.request({ ...params, requestId, action: 'start', force: false, prefetch: true });
-      if (task.taskId && ['queued', 'running'].includes(task.state)) task = await this.observation.diffTasks.wait(task.taskId, requestId, task.deadline);
-      return { status: task.state === 'ready' ? 'ready' : 'error' };
-    } finally { if (task?.taskId) this.observation.diffTasks.release(task.taskId, requestId); }
   }
   async close() {
     this.closed = true;

@@ -64,7 +64,7 @@ export class FileTransferStore {
     return () => { this.owners--;if(visible)this.visibleOwners--;this.schedulePoll(); };
   }
   private hasWork() { return !!(this.running.size || this.saving.size || this.cleaning.size || Object.keys(this.saved).length || [...this.tasks.values()].some(t=>!this.stopped.has(t.id) && (!this.errors.has(t.id) || /connection|socket|transport|network|timed out|observer_unavailable/i.test(this.errors.get(t.id)!)) && (!t.selectionPending && ['queued','preparing'].includes(t.state) || ['active','ready_to_save'].includes(t.state) && (t.direction==='operation' || t.direction==='upload' && (this.files.has(t.id) || t.offset===t.size) || t.direction==='download' && (this.destinations.has(t.id) || t.state==='active' && DownloadStaging.supported() && canSave()))))); }
-  private schedulePoll(){clearTimeout(this.timer);if(!this.owners&&!this.running.size&&!this.saving.size)return;const work=this.hasWork();if(!work&&!this.visibleOwners)return;const delay=this.failures?OBSERVATION_POLICY.retryMs[Math.min(this.failures-1,3)]:work?1200:5000;this.timer=setTimeout(()=>void this.poll(),delay);}
+  private schedulePoll(){clearTimeout(this.timer);if(!this.owners&&!this.running.size&&!this.saving.size)return;const work=this.hasWork();if(!work)return;const delay=this.failures?OBSERVATION_POLICY.retryMs[Math.min(this.failures-1,3)]:1200;this.timer=setTimeout(()=>void this.poll(),delay);}
   async call(input: Record<string, any>) { if (!this.rpc) throw new Error('File connection is unavailable'); return this.rpc(input); }
   private record(task: FileTask, notify = true) {
     const old = this.tasks.get(task.id);

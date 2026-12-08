@@ -32,4 +32,5 @@ export type WorkspaceActivityView = WorkspaceActivityCursor & {
   reset: boolean;
   updates: WorkspaceActivityUpdate[];
   fullScan: WorkspaceActivityScan | null;
+  demandScan?: WorkspaceActivityScan | null;
 };

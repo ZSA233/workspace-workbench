@@ -13,7 +13,7 @@ test('hidden idle and user-blocked transfers stop polling; foreground resumes on
   const {FileTransferStore}=await import('../client/files-store.ts');let reads=0;
   const store=new FileTransferStore('hidden-test'),rpc=async()=>{reads++;return {tasks:[],temporaryBytes:0};};
   let detach=store.bind(rpc,{foreground:false});await Promise.resolve();assert.equal(reads,0);assert.equal((store as any).timer,undefined);detach();
-  detach=store.bind(rpc,{foreground:true});await store.poll();assert.equal(reads,1);assert.ok((store as any).timer);detach();
+  detach=store.bind(rpc,{foreground:true});await store.poll();assert.equal(reads,1);assert.equal((store as any).timer,undefined);detach();
   detach=store.bind(rpc,{foreground:false});await Promise.resolve();assert.equal(reads,1);assert.equal((store as any).timer?._destroyed ?? true,true);detach();
 });
 

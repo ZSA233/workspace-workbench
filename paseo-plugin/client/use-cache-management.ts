@@ -1,3 +1,4 @@
+import {useRefreshOnForeground} from './foreground-refresh';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ObserverMethod, ObserverResponse } from '../shared/observer';
@@ -27,7 +28,7 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
   const query = useQuery({ queryKey: ['workspace-workbench', project, 'cache-inventory'],
     queryFn: () => request<CacheListResult>('cache.list', {}), enabled: enabled && foreground,
     retry: false, refetchOnWindowFocus: false, staleTime: 1000,
-    refetchInterval: current => foreground && enabled && (cacheTaskActive(current.state.data?.task) || watching) ? 1000 : foreground && visible ? 5000 : false,
+    refetchInterval: current => foreground && enabled && cacheTaskActive(current.state.data?.task) ? 1000 : false,
     refetchIntervalInBackground: false,
   });
   const receipt = useQuery({ queryKey: ['workspace-workbench', project, 'cache-cleanup-receipt', operation?.requestId],
@@ -66,17 +67,15 @@ export function useCacheManagement({ project, workspaceId, enabled, foreground, 
         .finally(() => { inFlight = false; });
     };
     tick.current = update; update();
-    const timer = setInterval(update, 15_000);
     return () => {
-      stopped = true; clearInterval(timer);
+      stopped = true;
       if (tick.current === update) tick.current = null;
       if (view.current?.id === id) view.current = null;
       void rpc({ method: 'cache.scan', params: { action: 'pause', viewId: id } }).catch(() => {});
     };
   }, [enabled, foreground, visible, project, refetch]);
-  useEffect(() => {
-    if (visible && foreground && query.data?.stale && !cacheTaskActive(query.data.task)) tick.current?.();
-  }, [visible, foreground, query.data?.stale, query.data?.nextScanAt, query.data?.task?.state, query.data?.task?.taskId, workspaceId]);
+  useRefreshOnForeground(enabled&&foreground&&visible,()=>tick.current?.());
+  useEffect(()=>{if(visible&&foreground)tick.current?.();},[workspaceId]);
   useEffect(() => {
     if (receipt.data && receipt.data.state !== 'idle' && !cacheTaskActive(receipt.data as CacheTask)) void refetch({ cancelRefetch: false });
   }, [receipt.data, refetch]);

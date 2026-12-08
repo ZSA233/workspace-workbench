@@ -104,19 +104,19 @@ function SingleFileReviewPanel(props: FilePanelProps) {
   const rpc = useRpc(observerQuery);
   const sendDiagnostic = useRpc(clientDiagnostic);
   const queryClient = useQueryClient();
-  // Native shares activation/retry decisions but keeps version polling disabled.
+  // Only the visible selection participates in next-use source validation.
   const observationIssue = useObservationVersions(
     activeSelection?.projectConfig,
     activeSelection ? [activeSelection.workspaceId] : [],
-    foreground,
+    foreground,activeSelection?.scope!=='working',
   );
   const backendStatusRpc = useRpc(projectBackendStatus);
   const backendStatusQuery = useQuery({
     queryKey: ["workspace-workbench", "file-review-backend", activeSelection?.projectConfig],
     queryFn: () => backendStatusRpc({ projectConfig: activeSelection?.projectConfig || "" }),
-    enabled: Boolean(activeSelection?.projectConfig),
-    refetchInterval: foreground ? DEFAULT_OBSERVATION_TIMING.refreshIntervalsMs.list : false,
-    refetchOnWindowFocus: false,
+    enabled: foreground&&Boolean(activeSelection?.projectConfig),
+    refetchInterval: false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const observationTiming = useMemo(

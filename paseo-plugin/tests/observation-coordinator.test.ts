@@ -41,15 +41,10 @@ function setup() {
   return { time, tokens, issues, queries, counts, coordinator, add, reads: () => reads, fail: () => { fail = true; }, recover: () => { fail = false; } };
 }
 
-test('A B A reuses cached data; 15s version polls do not read unchanged repositories', async () => {
-  const s = setup(), a = s.add('a'), b = s.add('b'); b.active = false;
-  s.coordinator.subscribe(['w']); await s.time.advance(0);
-  for (let n = 0; n < 20; n++) { a.active = !a.active; b.active = !b.active; s.coordinator.changed(); await s.time.advance(100); }
-  assert.deepEqual(s.counts, {});
-  await s.time.advance(58_000);
-  assert.equal(s.reads(), 5); // initial + four checks per minute
-  assert.deepEqual(s.counts, {});
-  s.coordinator.close();
+test('A B A reuses cached data and idle time never causes a version read',async()=>{
+ const s=setup(),a=s.add('a'),b=s.add('b');b.active=false;s.coordinator.subscribe(['w']);await s.time.advance(0);
+ for(let n=0;n<20;n++){a.active=!a.active;b.active=!b.active;s.coordinator.changed();await s.time.advance(100);}
+ assert.deepEqual(s.counts,{});await s.time.advance(3600000);assert.equal(s.reads(),1);assert.deepEqual(s.counts,{});assert.equal(s.coordinator.debug().timer,false);s.coordinator.close();
 });
 
 test('inactive changes are read only on activation, and only once', async () => {
@@ -73,11 +68,10 @@ test('fixed commit cache ignores working-tree tokens', () => {
   assert.equal(validation({ ok: true, result: { observation: { immutableIdentity: '/a:sha:path', validationKey: '/a#working', validationToken: '1' } } }, { instanceId: 'two', revision: 0, tokens: { '/a#working': '2' } }), 'same');
 });
 
-test('failures back off, warn only after the verification window, recover automatically', async () => {
-  const s = setup(); s.add('a'); s.coordinator.subscribe(['w']); await s.time.advance(0); s.fail();
-  await s.time.advance(60_000); assert.ok(!s.issues.includes('offline'));
-  await s.time.advance(65_000); assert.ok(s.issues.includes('offline'));
-  s.recover(); await s.time.advance(30_000); assert.equal(s.issues.at(-1), null);
+test('failed demands show an icon issue, stay idle and recover only at the next focus',async()=>{
+ const s=setup();s.add('a');s.coordinator.subscribe(['w']);await s.time.advance(0);await s.time.advance(2000);s.fail();s.coordinator.focus();await s.time.advance(0);
+ assert.equal(s.reads(),2);assert.equal(s.issues.at(-1),'offline');await s.time.advance(3600000);assert.equal(s.reads(),2);
+ s.recover();s.coordinator.focus();await s.time.advance(0);assert.equal(s.reads(),3);assert.equal(s.issues.at(-1),null);s.coordinator.close();
 });
 
 test('legacy/native activation uses a 30s read floor without a version poll', async () => {
@@ -99,34 +93,22 @@ test('pending manual refresh waits for running cleanup and coalesces repeats', a
   s.coordinator.close(); release();
 });
 
-test('lease includes substantial jitter and retries beyond the normal poll interval', () => {
-  assert.ok(policy.leaseMs >= 4 * policy.pollMs);
+test('a burst of host focus events shares one source check',async()=>{
+ const s=setup();s.add('a');s.coordinator.subscribe(['w']);await s.time.advance(0);await s.time.advance(2000);
+ for(let i=0;i<20;i++)s.coordinator.focus();await s.time.advance(0);assert.equal(s.reads(),2);
+ for(let i=0;i<20;i++)s.coordinator.focus();await s.time.advance(1000);assert.equal(s.reads(),2);s.coordinator.close();
 });
 
-test('bounded refresh attempts survive selection changes and stop until the next poll', async () => {
-  const s = setup(), a = s.add('a');
-  a.data = { ok: true, result: { observation: { state: 'ready', refreshing: true, validationKey: '/a#working', validationToken: '1' }, cache: { updatedAt: 'generation-one' } } };
-  let calls = 0;
-  a.fetch = async () => { calls++; a.data = structuredClone(a.data); s.coordinator.changed(); };
-  s.coordinator.subscribe(['w']); await s.time.advance(0);
-  // The initial version poll may check completion once; subsequent attempts are bounded.
-  const first = calls;
-  await s.time.advance(5000);
-  assert.equal(calls - first, 3);
-  for (let i = 0; i < 5; i++) { a.active = false; s.coordinator.changed(); a.active = true; s.coordinator.changed(); }
-  await s.time.advance(5000); assert.equal(calls - first, 3);
-  await s.time.advance(5000); assert.equal(calls - first, 4);
+test('accepted cache publication checks are finite and idle does not restart them',async()=>{
+ const s=setup(),a=s.add('a');a.data={ok:true,result:{observation:{state:'ready',refreshing:true,validationKey:'/a#working',validationToken:'1'},cache:{updatedAt:'generation-one'}}};
+ let calls=0;a.fetch=async()=>{calls++;a.data=structuredClone(a.data);s.coordinator.changed();};s.coordinator.subscribe(['w']);await s.time.advance(10000);const finished=calls;assert.ok(finished<=4);
+ await s.time.advance(3600000);assert.equal(calls,finished);s.coordinator.focus();await s.time.advance(0);assert.equal(calls,finished+1);s.coordinator.close();
 });
 
-test('business transport errors use bounded backoff rather than an immediate retry loop', async () => {
-  const s = setup(), a = s.add('a'); let calls = 0;
-  a.fetch = async () => { calls++; a.error = Error('transport'); s.coordinator.changed(); throw a.error; };
-  s.coordinator.subscribe(['w'], false); s.coordinator.refresh(); await s.time.advance(0);
-  assert.equal(calls, 1); await s.time.advance(1999); assert.equal(calls, 1);
-  await s.time.advance(1); assert.equal(calls, 2);
-  await s.time.advance(5000); assert.equal(calls, 3);
-  await s.time.advance(10_000); assert.equal(calls, 4);
-  s.coordinator.close();
+test('business transport failure waits for another user demand',async()=>{
+ const s=setup(),a=s.add('a');let calls=0;a.fetch=async()=>{calls++;a.error=Error('transport');s.coordinator.changed();throw a.error;};
+ s.coordinator.subscribe(['w'],false);void s.coordinator.refresh();await s.time.advance(0);assert.equal(calls,1);await s.time.advance(3600000);assert.equal(calls,1);
+ s.coordinator.focus();await s.time.advance(0);assert.equal(calls,2);s.coordinator.close();
 });
 
 test('late old-subscription version responses cannot update the current view', async () => {
@@ -137,14 +119,9 @@ test('late old-subscription version responses cannot update the current view', a
   assert.ok(!issues.includes('old')); assert.equal(c.counters.versionReads, 2); c.close();
 });
 
-test('panel-to-diff subscription handoff within freshness window resumes periodic validation', async () => {
-  const s = setup(); s.add('a');
-  const closePanel = s.coordinator.subscribe(['w']); await s.time.advance(0);
-  await s.time.advance(500); closePanel();
-  s.coordinator.subscribe(['w']); await s.time.advance(0);
-  assert.equal(s.reads(), 2);
-  s.tokens['/a#working'] = '2'; await s.time.advance(15_000);
-  assert.equal(s.reads(), 3); assert.equal(s.counts.a, 1);
+test('panel-to-diff handoff reuses recent validation and later focus detects changes',async()=>{
+ const s=setup();s.add('a');const leave=s.coordinator.subscribe(['w']);await s.time.advance(0);await s.time.advance(500);leave();s.coordinator.subscribe(['w']);await s.time.advance(0);assert.equal(s.reads(),1);
+ s.tokens['/a#working']='2';await s.time.advance(15000);assert.equal(s.reads(),1);s.coordinator.focus();await s.time.advance(0);assert.equal(s.reads(),2);assert.equal(s.counts.a,1);s.coordinator.close();
 });
 
 test('manual refresh is not dropped when it overlaps an automatic refresh decision', async () => {
@@ -168,7 +145,7 @@ test('backend generation change refreshes roster even when its numeric token is 
   };
   const c = createObservationCoordinator('p', { queries: () => [q], read: async () => ({ ok: true, result: { instanceId, revision: 0, tokens: { roster: '1' } } }), issue: () => {} }, time);
   c.subscribe(['w']); await time.advance(0); assert.equal(calls, 0);
-  instanceId = 'new'; await time.advance(15_000); assert.equal(calls, 1); c.close();
+  instanceId = 'new'; await time.advance(15_000);c.focus();await time.advance(0); assert.equal(calls, 1); c.close();
 });
 
 test('native foreground re-entry resumes a failed read whose retry was paused', async () => {
@@ -180,16 +157,10 @@ test('native foreground re-entry resumes a failed read whose retry was paused', 
   assert.equal(s.counts.a, 1);
 });
 
-test('partial cached responses participate in failure backoff rather than rapid follow-up loops', async () => {
-  const s = setup(), a = s.add('a'); let calls = 0;
-  a.fetch = async () => {
-    calls++; a.data = { ok: true, result: { observation: { state: 'partial', refreshing: true, validationKey: '/a#working', validationToken: '1', observedAt: String(calls) } } };
-    s.coordinator.changed();
-  };
-  s.coordinator.subscribe(['w']); await s.time.advance(0); s.coordinator.refresh(); await s.time.advance(0);
-  assert.equal(calls, 1); await s.time.advance(1999); assert.equal(calls, 1);
-  await s.time.advance(1); assert.equal(calls, 2);
-  await s.time.advance(5000); assert.equal(calls, 3); s.coordinator.close();
+test('partial business responses install no retry timer and recover on the next demand',async()=>{
+ const s=setup(),a=s.add('a');let calls=0;a.fetch=async()=>{calls++;a.data={ok:true,result:{observation:{state:'partial',refreshing:true,validationKey:'/a#working',validationToken:'1',observedAt:String(calls)}}};s.coordinator.changed();};
+ s.coordinator.subscribe(['w']);await s.time.advance(0);void s.coordinator.refresh(undefined,false);await s.time.advance(0);assert.equal(calls,1);
+ await s.time.advance(3600000);assert.equal(calls,1);s.coordinator.focus();await s.time.advance(0);assert.equal(calls,2);s.coordinator.close();
 });
 
 test('read tasks use the shared coordinator polling cadence and stop on background departure', async () => {
@@ -235,26 +206,24 @@ test('a hidden panel does not poll its pending file while another panel keeps th
   s.coordinator.close();
 });
 
-test('repository terminal failures recover with 5/15/30/60s backoff and pause while hidden', async () => {
-  const s = setup(), q = s.add('a');
-  const failure = (): ObserverResponse => ({ok:false,error:{code:'observer_refresh_timeout',message:'expired',details:{terminal:true,recovery:'repository'}}});
-  q.data=failure(); let calls=0;
-  q.fetch=async()=>{calls++;q.data=failure();s.coordinator.changed();};
-  let stop=s.coordinator.subscribe(['w']);
-  await s.time.advance(4999); assert.equal(calls,0);
-  await s.time.advance(1); assert.equal(calls,1);
-  await s.time.advance(14999); assert.equal(calls,1);
-  await s.time.advance(1); assert.equal(calls,2);
-  stop();await s.time.advance(120000);assert.equal(calls,2);
-  q.fetch=async()=>{calls++;q.data={ok:true,result:{observation:{state:'ready',validationKey:'/a#working',validationToken:'1'}}};s.coordinator.changed();};
-  stop=s.coordinator.subscribe(['w']);await s.time.advance(60000);assert.equal(calls,3);
-  await s.time.advance(120000);assert.equal(calls,3);stop();s.coordinator.close();
+test('recoverable repository failures retry once on use, never on a timer',async()=>{
+ const s=setup(),q=s.add('a');const failure=():ObserverResponse=>({ok:false,error:{code:'observer_refresh_timeout',message:'expired',details:{terminal:true,recovery:'repository'}}});q.data=failure();let calls=0;q.fetch=async()=>{calls++;q.data=failure();s.coordinator.changed();};
+ const leave=s.coordinator.subscribe(['w'],false);await s.time.advance(0);assert.equal(calls,1);await s.time.advance(3600000);assert.equal(calls,1);leave();
+ q.fetch=async()=>{calls++;q.data={ok:true,result:{observation:{state:'ready',validationKey:'/a#working',validationToken:'1'}}};s.coordinator.changed();};s.coordinator.subscribe(['w'],false);await s.time.advance(0);assert.equal(calls,2);s.coordinator.close();
 });
 
-test('recovery backoff does not slow polling of the already accepted task',async()=>{
-  const s=setup(),q=s.add('a');let calls=0;
-  q.data={ok:false,error:{code:'observer_refresh_timeout',message:'expired',details:{terminal:true,recovery:'repository'}}};
-  q.fetch=async()=>{calls++;q.data=calls===1?{ok:true,result:{observation:{state:'ready',refreshing:true,readTask:{state:'running',nextPollMs:250,deadline:s.time.now()+30000}}}}:{ok:true,result:{observation:{state:'ready',validationKey:'/a#working',validationToken:'1'}}};s.coordinator.changed();};
-  s.coordinator.subscribe(['w']);await s.time.advance(5000);assert.equal(calls,1);
-  await s.time.advance(250);assert.equal(calls,2);s.coordinator.close();
+test('a user-started recovery continues polling its accepted finite task',async()=>{
+ const s=setup(),q=s.add('a');let calls=0;q.data={ok:false,error:{code:'observer_refresh_timeout',message:'expired',details:{terminal:true,recovery:'repository'}}};
+ q.fetch=async()=>{calls++;q.data=calls===1?{ok:true,result:{observation:{state:'ready',refreshing:true,readTask:{state:'running',nextPollMs:250,deadline:s.time.now()+30000}}}}:{ok:true,result:{observation:{state:'ready',validationKey:'/a#working',validationToken:'1'}}};s.coordinator.changed();};
+ s.coordinator.subscribe(['w'],false);await s.time.advance(0);assert.equal(calls,1);await s.time.advance(250);assert.equal(calls,2);await s.time.advance(3600000);assert.equal(calls,2);s.coordinator.close();
+});
+
+test('an abandoned manual demand resolves and does not leave a timer',async()=>{
+ const s=setup();s.add('a');const leave=s.coordinator.subscribe(['w']);await s.time.advance(0);const done=s.coordinator.demand();leave();await done;await s.time.advance(60000);assert.equal(s.reads(),1);assert.equal(s.coordinator.debug().timer,false);s.coordinator.close();
+});
+
+test('a manual or stronger scope requested during a read receives its own follow-up proof',async()=>{
+ const time=new FakeClock();let release!:(response:ObserverResponse)=>void,reads=0;
+ const c=createObservationCoordinator('p',{queries:()=>[],read:()=>{reads++;if(reads===1)return new Promise(r=>release=r);return Promise.resolve({ok:true,result:{instanceId:'one',revision:1,tokens:{}}});},issue:()=>{}},time);
+ c.subscribe(['w']);await time.advance(0);const done=c.demand();release({ok:true,result:{instanceId:'one',revision:1,tokens:{}}});await time.advance(0);await done;assert.equal(reads,2);await time.advance(3600000);assert.equal(reads,2);c.close();
 });

@@ -96,15 +96,20 @@ export async function activityHeadToken(root: string): Promise<string> {
 /** Read conventional refs using the same bounded metadata reader. Ambiguous,
  * symbolic and reftable cases keep the existing Git resolver. */
 export async function readActivityReference(commonDir:string,ref:string):Promise<string|undefined>{
+ const value=await readActivityReferenceState(commonDir,ref);return value.kind==='resolved'?value.sha:undefined;
+}
+export async function readActivityReferenceState(commonDir:string,ref:string):Promise<{kind:'resolved';sha:string}|{kind:'missing'|'git'}>{
  try{
- if(!ref||ref.includes('\\')||ref.split('/').some(p=>!p||p==='.'||p==='..')||!/^[-\w./]+$/.test(ref))return;
- if(await optionalStat(join(commonDir,'reftable','tables.list')))return;
- if(['GIT_DIR','GIT_COMMON_DIR','GIT_NAMESPACE','GIT_REPLACE_REF_BASE'].some(k=>process.env[k]))return;
+ if(activityObjectId.test(ref)||ref==='HEAD'||ref.endsWith('_HEAD')||ref==='AUTO_MERGE')return{kind:'git'};
+ if(!ref||ref.includes('\\')||ref.split('/').some(p=>!p||p==='.'||p==='..')||!/^[-\w./]+$/.test(ref))return{kind:'git'};
+ if(await optionalStat(join(commonDir,'reftable','tables.list')))return{kind:'git'};
+ if(['GIT_DIR','GIT_COMMON_DIR','GIT_NAMESPACE','GIT_REPLACE_REF_BASE'].some(k=>process.env[k]))return{kind:'git'};
  const names=ref.startsWith('refs/')?[ref]:['refs/tags/'+ref,'refs/heads/'+ref,'refs/remotes/'+ref];
  const loose=await Promise.all(names.map(name=>smallFile(join(commonDir,name))));
  const packed=loose.every(Boolean)?null:await smallFile(join(commonDir,'packed-refs'),undefined,1024*1024),entries=new Map<string,string>();
  for(const line of packed?.split('\n')||[]){const match=line.match(/^([a-f0-9]{40,64}) (refs\/[^ ]+)$/);if(match)entries.set(match[2],match[1]);}
  const found=names.map((name,i)=>({name,value:loose[i]||entries.get(name)})).filter((r):r is {name:string;value:string}=>!!r.value);
- return found.length===1&&!found[0].name.startsWith('refs/tags/')&&activityObjectId.test(found[0].value)?found[0].value:undefined;
- }catch{return undefined;}
+ if(!found.length)return{kind:'missing'};
+ return found.length===1&&!found[0].name.startsWith('refs/tags/')&&activityObjectId.test(found[0].value)?{kind:'resolved',sha:found[0].value}:{kind:'git'};
+ }catch{return{kind:'git'};}
 }

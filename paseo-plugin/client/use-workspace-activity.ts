@@ -4,7 +4,6 @@ import { WORKSPACE_ACTIVITY_VISIBLE_LIMIT, type WorkspaceActivityCursor, type Wo
 import type { WorkspaceActivityPublication } from './model';
 
 const OPEN_INTERVAL = 1_000;
-const IDLE_INTERVAL = 15_000;
 const SCROLL_IDLE = 220;
 const makeId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
@@ -52,6 +51,7 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
     let rows = new Map<string, WorkspaceActivityUpdate>();
     let pending = false;
     let task: WorkspaceActivityScan | null = null;
+    let demandRunning=false;
     const current = () => !stopped && input.current.enabled && input.current.project === project && input.current.generation === generation;
 
     function updateTask(next: WorkspaceActivityScan | null) {
@@ -95,6 +95,7 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
         if (!current()) return;
         const value = response.ok ? response.result as WorkspaceActivityView : undefined;
         if (!value || !Array.isArray(value.updates)) { failed = true; return; }
+        demandRunning=value.demandScan?.state==='running';
         if (value.generation !== generation) {
           if (Date.now() - reloadedAt >= 3_000) { reloadedAt = Date.now(); void input.current.reloadRoster().catch(() => {}); }
           return;
@@ -113,7 +114,7 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
       } catch { failed = true; }
       finally {
         polling = false;
-        schedule(failed ? 3_000 : requested ? 0 : input.current.open || task?.state === 'running' ? OPEN_INTERVAL : IDLE_INTERVAL);
+        if(!failed&&(requested||demandRunning||task?.state==='running'))schedule(requested?0:OPEN_INTERVAL);
       }
     }
     const owner = { id: viewId, call, wake, task(value: WorkspaceActivityScan) {
@@ -145,7 +146,7 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
     if (force || cancelScanId) setCommandOwner(owner.id);
     owner.command = owner.call({ method: 'workspace.activity', params: cancelScanId
       ? { action: 'cancel', scanId: cancelScanId }
-      : { action: 'start', scope: 'project', scanId: 'scan-' + makeId(), force } }).then(response => {
+      : { action: 'start', scope: force?'project':'selected',workspaceIds:force?undefined:[...new Set([input.current.selectedWorkspaceId,...(input.current.open?visible.current:[])].filter(Boolean))], scanId: 'scan-' + makeId(), force } }).then(response => {
       if (connection.current !== owner) return;
       if (response.ok && (force || cancelScanId)) owner.task(response.result as WorkspaceActivityScan);
       else owner.wake();

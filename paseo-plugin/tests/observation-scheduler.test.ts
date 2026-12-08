@@ -52,7 +52,7 @@ test('late watcher subscription is reclaimed after timeout and never revived',as
   try {await scheduler.register('w',f.repo);assert.deepEqual(scheduler.health().issues,['watcher_subscribe_timeout']);await delay(90);assert.equal(released,1);}
   finally {await scheduler.close();rmSync(f.root,{recursive:true,force:true});}
 });
-test('warm version polling and repeated summary reads launch no Git; edits converge under 3 seconds',async()=>{
+test('passive reads stay idle and the next explicit demand refreshes edits',async()=>{
   const f=fixture(),service=new Service(loadConfig(f.config)); const original=Git.prototype.run; let commands=0;
   Git.prototype.run=async function(...args){commands++;return original.apply(this,args);};
   try {
@@ -63,6 +63,7 @@ test('warm version polling and repeated summary reads launch no Git; edits conve
     for(let i=0;i<10;i++) await service.handle('workspace.detail',{workspaceId});
     assert.equal(commands-before,0);
     const start=Date.now();writeFileSync(join(f.repo,'file'),'changed\n');
+    await service.handle('observer.versions',{workspaceIds:[workspaceId],demand:true,forceDemand:true});
     await until(async()=>{const d=await service.handle('workspace.detail',{workspaceId});return d.repositories[0].dirty;});
     assert.ok(Date.now()-start<3000); const d=await service.handle('workspace.detail',{workspaceId});
     assert.equal(d.repositories[0].workingChanges,null);assert.equal(d.repositories[0].changesLoaded,false);
@@ -70,7 +71,7 @@ test('warm version polling and repeated summary reads launch no Git; edits conve
 });
 test('inactive repositories stop reconciliation; reopening invalidates snapshots',async()=>{
   const f=fixture();let refreshed=0;const scheduler=new ObservationScheduler({leaseMs:60,reconcileMs:80});
-  try {await scheduler.register('w',f.repo,async()=>{refreshed++;});await delay(1200);assert.equal(refreshed,0);const token=scheduler.token(f.repo);scheduler.versions(['w']);assert.notEqual(scheduler.token(f.repo),token);}
+  try {await scheduler.register('w',f.repo,async()=>{refreshed++;});await delay(1200);assert.equal(refreshed,0);const token=scheduler.token(f.repo);scheduler.versions(['w']);assert.equal(scheduler.token(f.repo),token);await scheduler.register('w',f.repo);assert.notEqual(scheduler.token(f.repo),token);}
   finally {await scheduler.close();rmSync(f.root,{recursive:true,force:true});}
 });
 
@@ -86,7 +87,7 @@ test('published snapshots are scoped and idle registrations are released',async(
     assert.equal(after.repositoryVersions[f.repo],before.repositoryVersions[f.repo]+1);
     scheduler.rosterChanged();
     assert.equal(scheduler.versions(['w']).rosterRevision,before.rosterRevision+1);
-    await delay(2300);
+    await delay(2300);scheduler.versions([]);
     assert.equal(scheduler.health().workspaceRegistrations,0);
     assert.equal(scheduler.health().repositories,0);
     assert.equal(scheduler.health().watchedDirectories,0);
@@ -103,15 +104,10 @@ test('tracked files inside previously ignored directories stay observable after 
     const token=scheduler.token(f.repo);writeFileSync(join(f.repo,'ignored','file'),'tracked edit');await until(()=>scheduler.token(f.repo)!==token);
   } finally {await scheduler.close();rmSync(f.root,{recursive:true,force:true});}
 });
-test('event storms coalesce and background work stops after the lease expires',async()=>{
-  const f=fixture();let refreshed=0; const scheduler=new ObservationScheduler({leaseMs:2000,debounceMs:100,maxWaitMs:300});
-  try {
-    await scheduler.register('w',f.repo,async()=>{refreshed++;await delay(30);});
-    for(let i=0;i<50;i++)writeFileSync(join(f.repo,'file'),String(i));
-    await until(()=>refreshed>0);await delay(400);assert.ok(refreshed<=3);
-    await delay(2200);const before=refreshed;writeFileSync(join(f.repo,'file'),'inactive');await delay(400);assert.equal(refreshed,before);
-    assert.equal(scheduler.health().watchedDirectories,0);
-  }finally{await scheduler.close();rmSync(f.root,{recursive:true,force:true});}
+test('native event storms coalesce invalidations without refreshing Git payloads',async()=>{
+ const f=fixture();let refreshed=0;const scheduler=new ObservationScheduler({leaseMs:2000,debounceMs:100,maxWaitMs:300});
+ try{await scheduler.register('w',f.repo,async()=>{refreshed++;});const before=scheduler.token(f.repo);for(let i=0;i<50;i++)writeFileSync(join(f.repo,'file'),String(i));await until(()=>scheduler.token(f.repo)!==before);await delay(400);assert.equal(refreshed,0);await until(()=>scheduler.health().watchedDirectories===0,4000);}
+ finally{await scheduler.close();rmSync(f.root,{recursive:true,force:true});}
 });
 test('watcher failure reports degraded state then recovers without blocking snapshots',async()=>{
   const f=fixture();let attempts=0;
@@ -132,14 +128,11 @@ test('fixed commit observations reuse content across worktree edits while dynami
     assert.ok(fixed.observation.immutableIdentity);
     assert.equal(fixed.head, commitSha);
     const graph = await service.handle('repository.graph', { workspaceId, repoPath: 'repo', historyMode: 'full' });
-    assert.ok(graph.observation.validationDependencies[`${f.repo}#working`]);
+    assert.ok(graph.observation.validationDependencies[`${f.repo}#refs`]);
     const beforeToken = service.observation.scheduler.token(f.repo);
     writeFileSync(join(f.repo, 'file'), 'working edit\n');
-    await until(() => service.observation.scheduler.token(f.repo) !== beforeToken);
-    // The event-driven refresh can take longer than a fixed delay on a busy
-    // runner. Wait for its actual completion before measuring cache-hit work.
-    await until(() => !service.observation.scheduler.versions([workspaceId]).repositories
-      .find(repo => repo.path === f.repo)?.refreshing, 10_000);
+    await service.handle('observer.versions',{workspaceIds:[workspaceId],demand:true,forceDemand:true});
+    assert.notEqual(service.observation.scheduler.token(f.repo),beforeToken);
     const before = commands;
     const reused = await service.handle('repository.diff', { ...input, observationBudgetMs: 4871 });
     assert.equal(commands, before);
@@ -159,13 +152,7 @@ test('different request deadlines share dynamic observation cache entries', asyn
   Git.prototype.run = async function(...args) { commands++; return original.apply(this, args); };
   try {
     const workspaceId = (await service.handle('workspace.list', {})).workspaces[0].id;
-    // The roster also warms its commit-date index with one independent Git
-    // show. Wait for that producer before counting cache-hit work; a busy CI
-    // runner can otherwise start it between this test's caller budgets.
-    await until(() => {
-      const activity = service.observation.activity.health();
-      return activity.headChecks > 0 && activity.jobs === 0;
-    }, 10_000);
+    assert.equal(service.observation.activity.health().started,0,'roster reads do not warm activity');
     await service.observation.scheduler.register(workspaceId, f.repo);
     const params = { workspaceId, repoPath: 'repo', scope: 'working' };
     await service.handle('repository.changes', { ...params, observationBudgetMs: 5000 });

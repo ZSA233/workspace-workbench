@@ -114,7 +114,7 @@ test("older timing payloads receive bounded read defaults", () => {
   assert.equal(parsed.readBudgetsMs.list, 3_000);
 });
 
-test("workspace activity warms after a roster read and reuses fresh persisted checks", async () => {
+test("workspace activity waits for user demand and reuses fresh persisted checks", async () => {
   const f = fixture();
   let service = new Service(f.config);
   try {
@@ -123,6 +123,8 @@ test("workspace activity warms after a roster read and reuses fresh persisted ch
     assert.equal(gitDiagnostics().commands, beforeCommands, "the roster response must not wait for Git");
     assert.equal(initial.observation.validationKey, "roster");
     assert.ok(initial.workspaces.every((workspace: Json) => workspace.latestCommitAt === null));
+    assert.equal(service.observation.activity.health().headChecks,0);
+    await service.handle('workspace.activity',{action:'view',viewId:'initial-main',sequence:1,selectedWorkspaceId:'main'});
     await waitForActivity(() => service.observation.activity.health().headChecks >= 3
       && service.observation.activity.health().jobs === 0);
     const expected = ["one", "two", "three"].map(name => git(join(f.root, name), ["show", "-s", "--format=%cI", "HEAD"]))

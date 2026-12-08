@@ -1,13 +1,14 @@
 import {isIntegrationCarrier,readWorkspaceUsage,purposeLabels} from '../shared/workspace-usage';
 import {requirementScope} from '../shared/requirement-scope';
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,Pressable,Text,View} from 'react-native';
 import type {PluginWorkspacePanelProps} from '@getpaseo/plugin/client';
 import {useQueryClient} from '@tanstack/react-query';
 import {ScrollView,Icon} from './native-components';
 import {Button,CommunicationsTheme,Dialog,Label,Row,Toggle,useColors} from './extensions/project-communications/ui';
 import {useOrganizer} from './use-organizer';
-import {organizerAutomaticRefreshPaused,productionLabels,requirementState,type OrganizerJob,type OrganizerRun,type OrganizerSnapshot,type OrganizerTarget} from '../shared/organizer';
+import {productionLabels,requirementState,type OrganizerJob,type OrganizerRun,type OrganizerSnapshot,type OrganizerTarget} from '../shared/organizer';
+import {useRefreshOnForeground} from './foreground-refresh';
 import {sortWorkspacesByLatestCommit,type WorkspaceSummary} from './model';
 import {organizerErrorLabel} from './organizer-errors';
 import {SessionAssociationsDialog} from './session-associations-dialog';
@@ -17,9 +18,9 @@ import {sessionJobProgress} from '../shared/session-progress';
 function jobLabel(job:OrganizerJob|undefined){return job?sessionJobProgress(job).label:'读取会话关联';}
 function readableError(value:string){return organizerErrorLabel(value,'本次更新未完成，请查看过程或重试');}
 
-type Props={projectConfig:string;hostWorkspaceId:string;selectedWorkspaceId:string;foreground:boolean;theme:PluginWorkspacePanelProps['theme'];workspaces:WorkspaceSummary[];refreshNonce:number;onSelect(id:string):void;onModelSettings():void};
+type Props={projectConfig:string;hostWorkspaceId:string;selectedWorkspaceId:string;foreground:boolean;theme:PluginWorkspacePanelProps['theme'];workspaces:WorkspaceSummary[];refreshNonce:number;onSelect(id:string):void;onModelSettings():void;onRefreshState?(busy:boolean,failed:boolean):void};
 export function SessionPage(props:Props){return <CommunicationsTheme theme={props.theme}><SessionContent key={props.projectConfig+':'+props.hostWorkspaceId} {...props}/></CommunicationsTheme>;}
-function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreground,workspaces,refreshNonce,onSelect,onModelSettings}:Props){
+function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreground,workspaces,refreshNonce,onSelect,onModelSettings,onRefreshState}:Props){
   const c=useColors(),organizer=useOrganizer(projectConfig,foreground&&!!hostWorkspaceId,hostWorkspaceId),data=organizer.snapshot.data;
   const target=data?.targets.find(t=>t.id===hostWorkspaceId),session=target?.session,profile=organizer.settings.data?.effective.profileId;
   const [error,setError]=useState(''),[modal,setModal]=useState(false),[previewJob,setPreviewJob]=useState(''),[busy,setBusy]=useState(false),[evidence,setEvidence]=useState(false),[run,setRun]=useState<OrganizerRun|null>(),[runError,setRunError]=useState('');
@@ -29,9 +30,31 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   const automaticSequence=useRef(0),automaticRequests=useRef(Promise.resolve());
   const generation=useRef(0),pendingJob=useRef('');
   const start=async(preview=false,force=false)=>{setError('');try{const job=await organizer.mutate<OrganizerJob>({action:'session.refresh',targetId:hostWorkspaceId,preview,force});return job.id;}catch(e){setError(e instanceof Error?e.message:String(e));}};
-  useEffect(()=>{if(foreground&&hostWorkspaceId&&organizer.settings.isSuccess){if(organizerAutomaticRefreshPaused)void organizer.mutate({action:'session.associations',targetId:hostWorkspaceId}).catch(e=>setError(e.message));else void start();}},[projectConfig,hostWorkspaceId,foreground,refreshNonce,profile,organizer.settings.isSuccess]);
+  const [checking,setChecking]=useState(false),[checkFailed,setCheckFailed]=useState(false);
+  const demandOwner=useRef<string|undefined>(undefined),lastDemand=useRef(0),associationStamp=useRef(''),requestGeneration=useRef(0);
+  const rosterStamp=JSON.stringify(workspaces.map(w=>[w.id,w.instanceKey]));
+  const demandInput=useRef({foreground,rosterStamp,organizer});demandInput.current={foreground,rosterStamp,organizer};
+  const releaseDemand=useCallback((id:string|undefined)=>{if(id)void demandInput.current.organizer.call({action:'session.observe',targetId:hostWorkspaceId,requestId:id,active:false}).catch(()=>{});},[hostWorkspaceId]);
+  const observe=useCallback(async(manual=false)=>{
+    if(!demandInput.current.foreground||!hostWorkspaceId)return;
+    if(!manual&&demandOwner.current&&Date.now()-lastDemand.current<1500)return;
+    lastDemand.current=Date.now();const old=demandOwner.current,id='view-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),token=++requestGeneration.current;demandOwner.current=id;setChecking(true);setCheckFailed(false);
+    try{
+      const input=demandInput.current;
+      if(associationStamp.current!==input.rosterStamp){await input.organizer.call({action:'session.associations',targetId:hostWorkspaceId});associationStamp.current=input.rosterStamp;}
+      if(!demandInput.current.foreground||token!==requestGeneration.current)return;
+      await input.organizer.call<OrganizerJob>({action:'session.observe',targetId:hostWorkspaceId,requestId:id,manual});
+      if(token===requestGeneration.current)await input.organizer.invalidate();
+    }catch{if(token===requestGeneration.current)setCheckFailed(true);}
+    finally{releaseDemand(old);if(token===requestGeneration.current)setChecking(false);}
+  },[hostWorkspaceId,releaseDemand]);
+  useEffect(()=>{if(foreground&&hostWorkspaceId&&organizer.settings.isSuccess)void observe();return()=>{requestGeneration.current++;releaseDemand(demandOwner.current);demandOwner.current=undefined;};},[foreground,hostWorkspaceId,organizer.settings.isSuccess,profile,rosterStamp,observe,releaseDemand]);
+  const priorRefresh=useRef(refreshNonce);useEffect(()=>{if(refreshNonce!==priorRefresh.current){priorRefresh.current=refreshNonce;if(foreground)void observe(true);}},[refreshNonce,foreground,observe]);
+  useRefreshOnForeground(foreground&&!!hostWorkspaceId&&organizer.settings.isSuccess,()=>{void observe();});
   useEffect(()=>()=>{generation.current++;if(pendingJob.current)void organizer.call({action:'cancel',jobId:pendingJob.current}).catch(()=>{});},[]);
   const jobs=data?.jobs.filter(j=>j.kind==='session'&&j.hostWorkspaceId===hostWorkspaceId)||[],active=jobs.find(j=>j.state==='running'||j.state==='queued'),job=jobs.find(j=>j.id===previewJob),previewState=data?.previewStates?.[hostWorkspaceId];
+  useEffect(()=>{onRefreshState?.(checking||!!active,checkFailed);},[checking,!!active,checkFailed,onRefreshState]);
+  useEffect(()=>()=>onRefreshState?.(false,false),[onRefreshState]);
   const needsRefresh=['organizer_source_changed','organizer_preview_changed','organizer_settings_changed'].some(code=>error===code||error===organizerErrorLabel(code));
   const previewExpired=modal&&!!job&&job.state==='complete'&&(job.result?.previewReady!==true||!!previewState&&previewState!=='ready'||!!job.result?.previewId&&job.result.previewId!==session?.preview?.id||needsRefresh);
   const ready=modal&&!!session?.preview&&!!job&&job.state==='complete'&&!previewExpired&&!busy;
@@ -67,9 +90,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
     <ScrollView contentContainerStyle={{paddingBottom:16}}>
       <View style={{paddingHorizontal:12,paddingVertical:10,gap:7,...divider}}>
         <View style={{flexDirection:'row',alignItems:'flex-start',gap:8}}><Text numberOfLines={2} style={{flex:1,minWidth:0,color:c.foreground,fontSize:13,lineHeight:21}}>{target?.currentTitle||'当前会话'}</Text><Button variant="link" disabled={!scope.modelRows.length||busy} onPress={()=>{void preview();}}>预览标题</Button></View>
-        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Label>{organizerAutomaticRefreshPaused?'自动更新标题（已暂停）':'自动更新标题'}</Label><Toggle label="自动更新标题" hideLabel checked={!organizerAutomaticRefreshPaused&&(automaticChoice??session?.enabled===true)} disabled={organizerAutomaticRefreshPaused||!scope.modelRows.length} onChange={toggle}/></View>
-        {!organizerAutomaticRefreshPaused&&session?.retryAt&&!active?<Label muted>下次重试 {new Date(session.retryAt).toLocaleTimeString()}</Label>:null}
-        {!organizerAutomaticRefreshPaused&&session?.enabled&&session.autoStart&&!active&&!failure?<Row><Icon name="Clock" size={13} color={c.foregroundMuted}/><Label muted>等待后台更新</Label></Row>:null}
+        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Label>按需更新标题</Label><Toggle label="按需更新标题" hideLabel checked={automaticChoice??session?.enabled===true} disabled={!scope.modelRows.length} onChange={toggle}/></View>
         {session?.paused&&session.paused!=='当前会话暂无关联工作区'?<Row><Icon name="CircleAlert" size={13} color={c.statusWarning}/><Label warning>{session.paused}</Label></Row>:null}
         {session?.preview?<View style={{gap:2}}><Label muted>{activity?.result?.previewReady?'建议标题':'上次建议'}</Label><Text numberOfLines={2} style={{color:c.accent,fontSize:13,lineHeight:20}}>{session.preview.title}</Text></View>:null}
         <SessionProgress job={activity} foreground={foreground} error={failure||undefined} call={organizer.call} onRetry={()=>{void start(false,true);}} onCancel={()=>{if(active)void organizer.mutate({action:'cancel',jobId:active.id});}}/>
@@ -88,7 +109,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
     </ScrollView>
     {productionOpen?<SessionProductionDialog workspaces={data?.workspaces||[]} onClose={()=>setProductionOpen(false)}/>:null}
     {associationWorkspace?<SessionAssociationsDialog targetId={hostWorkspaceId} title={target?.currentTitle||''} currentWorkspace={associationWorkspace} call={organizer.call} onClose={()=>setAssociationWorkspace(null)} onSaved={()=>{setAssociationWorkspace(null);void organizer.invalidate().then(()=>start(false,true));}}/>:null}
-    {modal?<Dialog id="session-title-preview" title="会话标题预览" compact width={360} height={620} onClose={close} footer={<Row end><Button disabled={busy} onPress={close}>取消</Button><Button id="session-confirm-title" variant="primary" disabled={!ready||busy} onPress={()=>{if(!ready||!session?.preview)return;setBusy(true);setError('');void organizer.mutate({action:'session.apply',targetId:hostWorkspaceId,previewId:job.result?.previewId||session.preview.id}).then(()=>{pendingJob.current='';setModal(false);}).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}>{busy?'应用中…':organizerAutomaticRefreshPaused?'仅应用此次':'应用并开启'}</Button></Row>}>
+    {modal?<Dialog id="session-title-preview" title="会话标题预览" compact width={360} height={620} onClose={close} footer={<Row end><Button disabled={busy} onPress={close}>取消</Button><Button id="session-confirm-title" variant="primary" disabled={!ready||busy} onPress={()=>{if(!ready||!session?.preview)return;setBusy(true);setError('');void organizer.mutate({action:'session.apply',targetId:hostWorkspaceId,previewId:job.result?.previewId||session.preview.id}).then(()=>{pendingJob.current='';setModal(false);}).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}>{busy?'应用中…':'应用并按需更新'}</Button></Row>}>
       <ScrollView style={{flexGrow:0,flexShrink:1}} contentContainerStyle={{padding:16,gap:13,minWidth:0}}><Label muted>当前标题</Label><Label lines={2}>{target?.currentTitle||'未命名'}</Label><View style={{height:1,backgroundColor:c.border}}/>
         <Label muted>建议标题</Label>{ready?<Text selectable style={{color:c.foreground,fontSize:17,fontWeight:'600',lineHeight:26}}>{session?.preview?.title}</Text>:previewExpired?<>{session?.preview?<Text style={{color:c.foregroundMuted,fontSize:17,lineHeight:26}}>{session.preview.title}</Text>:null}<Label warning>{needsRefresh?readableError(error):previewState==='configuration'?'命名设置已更新，请刷新预览':'资料已更新，请刷新预览'}</Label><Button id="session-refresh-preview" onPress={()=>{void preview();}}>刷新预览</Button></>:job?.state==='failed'||job?.state==='cancelled'?<><Label warning>{job.state==='cancelled'?'生成已取消':readableError(job.error||'')}</Label><Button onPress={()=>{void preview();}}>重试</Button></>:<>{session?.preview?<Text style={{color:c.foreground,fontSize:17,lineHeight:26}}>{session.preview.title}</Text>:null}<Row><ActivityIndicator color={c.accent}/><Label>{jobLabel(job||active)}</Label></Row></>}
         {target?.hasUncommittedChanges?<Label muted>✎ 有未提交改动</Label>:null}<Row><Label muted>{rows.length} 个关联工作区</Label><Button variant="link" icon={evidence?'ChevronDown':'ChevronRight'} onPress={readRun}>查看依据</Button></Row>

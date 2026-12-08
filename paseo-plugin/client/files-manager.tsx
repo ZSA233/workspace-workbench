@@ -1,3 +1,4 @@
+import {useRefreshOnForeground} from './foreground-refresh';
 import {isHtmlPath} from '../shared/html-preview';
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { View, Text, Pressable, Platform, useWindowDimensions } from 'react-native';
@@ -20,7 +21,7 @@ import { FilePathActions } from './files-path-actions';
 
 const noSubscription = () => () => {};
 const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, onOpenDocument, onSendFiles, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativeHtml }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativeHtml?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
+export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, refreshNonce = 0, onOpenDocument, onSendFiles, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativeHtml }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; refreshNonce?:number; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativeHtml?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
   const { fontScale, height } = useWindowDimensions();
   const dense = Platform.OS === 'web' && !(globalThis as any).matchMedia?.('(pointer: coarse)').matches;
@@ -79,15 +80,18 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   useEffect(() => {
     tree.foreground=foreground;tree.sortedListing=sortedListing;
     if(!foreground)return;
-    let disposed = false, timer: ReturnType<typeof setTimeout>;
-    const update = async () => { await tree.validate(call); if (!disposed && decorationsEnabled) await tree.decorations.refresh(decorationPathsRef.current, call); if (!disposed) timer = setTimeout(update, 3000); };
+    let disposed = false;
+    const update = async () => { await tree.validate(call); if (!disposed && decorationsEnabled) await tree.decorations.refresh(decorationPathsRef.current, call); };
     void update();
     void (async () => { if(!tree.pages.has(tree.root))await tree.load(tree.root, call); for (const path of tree.expanded) if (!disposed && !tree.pages.has(path)) await tree.load(path, call); })();
-    return () => { disposed = true; clearTimeout(timer); clearTimeout(hover.current); tree.foreground=false; tree.save(); };
+    return () => { disposed = true; clearTimeout(hover.current); tree.foreground=false; tree.save(); };
   }, [tree, store, decorationsEnabled, foreground, sortedListing]);
   useEffect(() => {
     if (foreground && decorationsEnabled && tree.instance) void tree.decorations.refresh(decorationPathsRef.current, call);
   }, [tree, store, decorationsEnabled, foreground, tree.instance, decorationPathsKey]);
+  useRefreshOnForeground(foreground,()=>{void tree.validate(call).then(()=>decorationsEnabled?tree.decorations.refresh(decorationPathsRef.current,call,true):undefined);});
+  const priorRefresh=useRef(refreshNonce);
+  useEffect(()=>{if(priorRefresh.current===refreshNonce)return;priorRefresh.current=refreshNonce;if(foreground)refresh();},[refreshNonce,foreground]);
   interaction.current=menu!==null || dialog!==null || drop!==null || dragged.current.length>0 || busy.current || !!filter;
   useEffect(()=>{tree.interacting=pointerPressed.current || interaction.current;if(foreground)void tree.applySorted(call);},[tree,foreground,visibleStart,tree.selected.size,menu,dialog,drop,filter]);
   useLayoutEffect(() => {

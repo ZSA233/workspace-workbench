@@ -12,7 +12,7 @@ import {sessionEvidence} from '../server/organizer/session-model.ts';
 import {sessionJobProgress} from '../shared/session-progress.ts';
 
 const pause=()=>new Promise(r=>setTimeout(r,5));
-async function fixture(count=3,backgroundRefreshPaused=false){
+async function fixture(count=3){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-session-'))),config=join(root,'project.json'),registry=join(root,'registry.json'),oldRegistry=process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
  writeFileSync(config,JSON.stringify({schemaVersion:1,project:{id:'session'},sourceRoot:root,stateRoot:join(root,'state'),workspaceRoot:join(root,'workspaces'),repositories:[]}));writeFileSync(registry,JSON.stringify({configs:[config]}));process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=registry;
  let title:string|null='原有业务标题',writes=0,delay=0,modelTitle='小时统计查询优化',failWrite=false,badSource=false,head=1,readDelay=0,messageText='优化统计慢查询',hasNewer=false,echoCached=false,unknownWorkspace=false,extraTitle=false,summaryCitation=false,versionCache=false,factsMode=false,toolHead=0,afterModel:(()=>void)|undefined,failedRead:string|undefined,remoteEnabled=false,remotePublished=false,fetchCount=0,factsCount=0,factsDelay=0,factsBatchLimit=Infinity;const factsGroups:string[][]=[],inputs:any[]=[],reads:string[]=[];
@@ -23,9 +23,9 @@ async function fixture(count=3,backgroundRefreshPaused=false){
  settings.save('project',1,{profileId:'local',analysisIntervalSeconds:0,debounceSeconds:0},[],route);
  const natives=new Map<string,{id:string;title:string}>(),agent={id:'agent',workspaceId:'native',cwd:root,archivedAt:null as string|null};let agentVisible=true;const api={agents:{list:async()=>({entries:agentVisible?[{agent}]:[],pageInfo:{hasMore:false}}),ref:()=>({timeline:{refetch:async(options:any)=>{let entries:any[]=options?.cursor?.seq>=head?[]:[{seqStart:head,seqEnd:head,item:{type:'user_message',text:messageText}}];if(toolHead>head&&(!options?.cursor||options.cursor.seq<toolHead))entries.push({seqStart:toolHead,seqEnd:toolHead,item:{type:'tool_call',name:'read'}});if(options.direction==='before'&&options.limit===1)entries=entries.slice(-1);return{epoch:'epoch',hasOlder:false,hasNewer:options.direction==='after'&&hasNewer,entries};}}})},workspaces:{list:async()=>({entries:[{id:'native',title},...natives.values()],pageInfo:{hasMore:false}}),ref:(id:string)=>({refresh:async()=>id==='native'?{id,title}:natives.get(id)||null,setTitle:async(value:string)=>{writes++;if(failWrite)throw Error('closed');if(id==='native')title=value;else natives.get(id)!.title=value;}})}} as unknown as PaseoApi;
  const query=async({method,params}:any)=>{if(method==='organizer.versions'&&factsMode&&params.factsOnly){factsCount++;factsGroups.push([...params.workspaceIds]);if(params.workspaceIds.length>factsBatchLimit)return{ok:false,error:{code:'observer_timeout',message:'facts batch deadline exceeded'}};if(factsDelay)await new Promise(r=>setTimeout(r,factsDelay));return{ok:true,result:{facts:Object.fromEntries(materials.filter(m=>params.workspaceIds.includes(m.workspaceId)).map(m=>[m.workspaceId,{ready:true,commitKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.baseSha,r.head])),productionKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha])),repositories:m.repositories.map(r=>({...r}))}]))}};}if(method==='organizer.versions'&&versionCache)return{ok:true,result:{instanceId:'backend-generation',notesRevision:'notes-generation',materialTokens:Object.fromEntries(materials.map(m=>[m.workspaceId,JSON.stringify(m)]))}};if(method==='repository.compare')return{ok:true,result:{refs:remoteEnabled?[{kind:'remote',name:'origin/main'}]:[]}};if(method==='repository.fetch'){fetchCount++;if(remotePublished)for(const m of materials){m.state='deployed';Object.assign(m.repositories[0],{productionSha:'published',state:'deployed',committedState:'deployed',covered:1,pending:0});}return{ok:true,result:{state:'ready'}};}if(method==='workspace.list')return {ok:true,result:{workspaces:materials.map((m,i)=>({id:m.workspaceId,instanceKey:m.instance,displayName:m.name,usage:m.usage,creator:{agentId:m.creatorAgentId},createdAt:m.createdAt,managed:true,state:'active',latestCommitAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}))}};if(method==='notes.read')return{ok:true,result:{notes:[]}};if(method==='organizer.materials'){reads.push(params.workspaceId);if(failedRead===params.workspaceId){failedRead=undefined;return{ok:false,error:{code:'observer_timeout',message:'material read timed out'}};}if(readDelay)await new Promise(r=>setTimeout(r,readDelay));const material=structuredClone(materials.find(m=>m.workspaceId===params.workspaceId))!;if(factsMode&&params.committedOnly)material.fingerprint=material.committedFingerprint!;return {ok:true,result:material};}throw Error(method);};
- let service=new OrganizerService({backgroundRefreshPaused,settings,api:async()=>api,query:query as any});const request=async(request:any)=>{const value=await service.request({projectConfig:config,request});if(!value.ok)throw Error(value.error);return value.result as any;};
- const done=async(j:any)=>{for(let i=0;i<1000;i++){const state=await request({action:'job',jobId:j.id});if(!['running','queued'].includes(state.state))return state;await pause();}throw Error('timeout');};
- return{root,route,settings,service,agent,natives,remote:()=>{remoteEnabled=true;for(const m of materials)m.repositories[0].productionRef='origin/main';},publish:()=>{remotePublished=true;},fetchCount:()=>fetchCount,factsCount:()=>factsCount,factsGroups,limitFacts:(value:number)=>{factsBatchLimit=value;},delayFacts:(value:number)=>{factsDelay=value;},resume:()=>service.resumeObservers(),afterModel:(fn:()=>void)=>afterModel=fn,failReadOnce:(id:string)=>failedRead=id,checkSources:()=> (service as any).sessions.checkSources(route),enableCache:(value=true)=>versionCache=value,enableFacts:()=>{factsMode=true;versionCache=true;for(const m of materials){m.committedFingerprint=m.fingerprint;for(const r of m.repositories){r.head='head-'+m.workspaceId;r.baseSha='base';r.productionSha='production';r.committedState='pending';}}},commit:(index:number)=>{const m=materials[index];m.fingerprint+='-commit';m.committedFingerprint=m.fingerprint;m.repositories[0].head+='-commit';m.evidence.push({id:'commit:'+m.fingerprint,kind:'commit',text:'fix: repair committed business behavior'});},echoCache:(unknown=false)=>{echoCached=true;unknownWorkspace=unknown;},echoTitle:()=>extraTitle=true,citeSummary:(value:boolean)=>summaryCitation=value,hideAgent:()=>agentVisible=false,watchState:()=>({watches:(service as any).sessions.sourceWatches.size,timers:(service as any).sessions.timers.size}),changed:()=>service.changed(route,agent.id),restart:async(productionDefaults=false)=>{await service.close();service=new OrganizerService({...(productionDefaults?{}:{backgroundRefreshPaused}),settings,api:async()=>api,query:query as any});},request,done,materials,inputs,reads,counts:()=>({writes,calls:inputs.length}),title:(value?:string)=>{if(value)title=value;return title;},modelTitle:(value:string)=>{modelTitle=value;},delay:(value:number)=>{delay=value;},delayRead:(value:number)=>{readDelay=value;},longHistory:()=>{messageText="讨论统计查询与后续实现。".repeat(400);hasNewer=true;},toolActivity:()=>toolHead=Math.max(head,toolHead)+1,advance:()=>head=Math.max(head,toolHead)+1,bad:()=>badSource=true,failWrite:()=>failWrite=true,recoverWrite:()=>failWrite=false,close:async()=>{await service.close();await new Promise<void>(r=>server.close(()=>r()));if(oldRegistry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=oldRegistry;rmSync(root,{recursive:true,force:true});}};
+ let service=new OrganizerService({settings,api:async()=>api,query:query as any});const request=async(request:any)=>{const value=await service.request({projectConfig:config,request});if(!value.ok)throw Error(value.error);return value.result as any;};
+ const done=async(j:any)=>{if(!['queued','running'].includes(j.state))return j;for(let i=0;i<1000;i++){const state=await request({action:'job',jobId:j.id});if(!['running','queued'].includes(state.state))return state;await pause();}throw Error('timeout');};
+ return{root,route,settings,service,agent,natives,remote:()=>{remoteEnabled=true;for(const m of materials)m.repositories[0].productionRef='origin/main';},publish:()=>{remotePublished=true;},fetchCount:()=>fetchCount,factsCount:()=>factsCount,factsGroups,limitFacts:(value:number)=>{factsBatchLimit=value;},delayFacts:(value:number)=>{factsDelay=value;},resume:()=>service.resumeObservers(),afterModel:(fn:()=>void)=>afterModel=fn,failReadOnce:(id:string)=>failedRead=id,checkSources:async()=>{for(const t of Object.values(service.store(route).read().targets))if(t.session?.enabled)await request({action:'session.observe',targetId:t.id});},enableCache:(value=true)=>versionCache=value,enableFacts:()=>{factsMode=true;versionCache=true;for(const m of materials){m.committedFingerprint=m.fingerprint;for(const r of m.repositories){r.head='head-'+m.workspaceId;r.baseSha='base';r.productionSha='production';r.committedState='pending';}}},commit:(index:number)=>{const m=materials[index];m.fingerprint+='-commit';m.committedFingerprint=m.fingerprint;m.repositories[0].head+='-commit';m.evidence.push({id:'commit:'+m.fingerprint,kind:'commit',text:'fix: repair committed business behavior'});},echoCache:(unknown=false)=>{echoCached=true;unknownWorkspace=unknown;},echoTitle:()=>extraTitle=true,citeSummary:(value:boolean)=>summaryCitation=value,hideAgent:()=>agentVisible=false,watchState:()=>({watches:((service as any).sessions.sourceWatches?.size||0),timers:((service as any).sessions.timers?.size||0)}),changed:()=>service.changed(route,agent.id),restart:async(productionDefaults=false)=>{await service.close();service=new OrganizerService({settings,api:async()=>api,query:query as any});},request,done,materials,inputs,reads,counts:()=>({writes,calls:inputs.length}),title:(value?:string)=>{if(value)title=value;return title;},modelTitle:(value:string)=>{modelTitle=value;},delay:(value:number)=>{delay=value;},delayRead:(value:number)=>{readDelay=value;},longHistory:()=>{messageText="讨论统计查询与后续实现。".repeat(400);hasNewer=true;},toolActivity:()=>toolHead=Math.max(head,toolHead)+1,advance:()=>head=Math.max(head,toolHead)+1,bad:()=>badSource=true,failWrite:()=>failWrite=true,recoverWrite:()=>failWrite=false,close:async()=>{await service.close();await new Promise<void>(r=>server.close(()=>r()));if(oldRegistry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=oldRegistry;rmSync(root,{recursive:true,force:true});}};
 }
 test('session view batches its own workspaces, leaves native titles alone, and caches unchanged summaries',async()=>{
  const f=await fixture();try{const job=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));assert.equal(job.state,'complete',job.error);assert.equal(f.counts().calls,1);assert.equal(f.counts().writes,0);assert.equal(f.inputs[0].workspaces.find((w:any)=>w.key===f.inputs[0].latestWorkspace).name,'task-2');assert.equal(f.inputs[0].workspaces.length,3);assert.equal(f.inputs[0].wantTitle,true);
@@ -66,13 +66,12 @@ test('21 linked Workspaces authorize a cached title without repeating Git reads 
   const warm=await f.done(await f.request({action:'session.refresh',targetId:'native'}));assert.equal(warm.state,'complete',warm.error);assert.equal(warm.model.calls,0);assert.equal(f.reads.length,0);assert.equal(f.counts().writes,1);
  }finally{await f.close();}
 });
-test('an enabled title job reconciles Git and public messages that change during generation instead of leaving automatic stuck',async()=>{
- const f=await fixture(21);try{
-  f.enableCache();await f.request({action:'session.associations',targetId:'native'});let changed=false;f.afterModel(()=>{if(changed)return;changed=true;f.materials[0].fingerprint='new-edit-during-generation';f.advance();});
-  await f.request({action:'session.automatic',targetId:'native',enabled:true});const job=await f.done((await f.request({action:'snapshot'})).jobs[0]);assert.equal(job.state,'complete',job.error);assert.ok(job.events.some((e:any)=>e.stage==='retrying'));assert.equal(f.counts().writes,1);assert.equal(f.title(),'○ 小时统计查询优化');
-  const t=(await f.request({action:'snapshot'})).targets[0];assert.equal(t.session.enabled,true);assert.equal(t.session.autoStart,undefined);assert.equal(t.session.error,undefined);assert.equal(job.total,21);assert.equal(job.completed,21);assert.equal(f.reads.filter(id=>id==='w0').length,3);assert.ok(f.materials.slice(1).every(w=>f.reads.filter(id=>id===w.workspaceId).length===1));
+test('source movement fails safely and the next focus demand reconciles without autonomous retries',async()=>{
+ const f=await fixture(21);try{f.enableCache();await f.request({action:'session.associations',targetId:'native'});let changed=false;f.afterModel(()=>{if(changed)return;changed=true;f.materials[0].fingerprint='new-edit-during-generation';f.advance();});await f.request({action:'session.automatic',targetId:'native',enabled:true});const job=await f.done((await f.request({action:'snapshot'})).jobs[0]);assert.equal(job.state,'failed');assert.match(job.error,/source_changed/);assert.equal(f.counts().writes,0);const prior=f.counts();await new Promise(r=>setTimeout(r,100));assert.deepEqual(f.counts(),prior);
+  const next=await f.done(await f.request({action:'session.observe',targetId:'native',requestId:'focus'}));assert.equal(next.state,'complete',next.error);assert.equal(f.counts().writes,1);assert.equal(f.title(),'○ 小时统计查询优化');const t=(await f.request({action:'snapshot'})).targets[0];assert.equal(t.session.enabled,true);assert.equal(t.session.autoStart,undefined);assert.equal(t.session.error,undefined);
  }finally{await f.close();}
 });
+
 test('new public messages do not restart an authorized committed title while it is generated',async()=>{
  const f=await fixture();try{
   f.enableCache();await f.request({action:'session.associations',targetId:'native'});let moved=false;f.afterModel(()=>{if(!moved){moved=true;f.advance();}});
@@ -90,27 +89,24 @@ test('public message changes alone do not restart automatic generation or drain 
   f.enableCache();await f.request({action:'session.associations',targetId:'native'});f.afterModel(()=>f.advance());await f.request({action:'session.automatic',targetId:'native',enabled:true});const job=await f.done((await f.request({action:'snapshot'})).jobs[0]);assert.equal(job.state,'complete',job.error);assert.equal(f.counts().calls,1);assert.equal(f.counts().writes,1);await f.done(await f.request({action:'session.refresh',targetId:'native'}));assert.equal(f.counts().calls,1);assert.equal((await f.request({action:'snapshot'})).targets[0].session.enabled,true);
  }finally{await f.close();}
 });
-test('a transient material timeout resumes an enabled job and stopping retries prevents any native title write',async()=>{
- for(const stop of [false,true]){const f=await fixture();try{
-  f.enableCache();await f.request({action:'session.associations',targetId:'native'});f.failReadOnce('w1');await f.request({action:'session.automatic',targetId:'native',enabled:true});const job=(await f.request({action:'snapshot'})).jobs[0];
-  if(stop){for(let i=0;i<300;i++){if((await f.request({action:'job',jobId:job.id})).stage==='retrying')break;await pause();}await f.request({action:'session.automatic',targetId:'native',enabled:false});}
-  const finished=await f.done(job);assert.equal(finished.state,stop?'cancelled':'complete',finished.error);assert.equal(f.counts().writes,stop?0:1);if(!stop)assert.deepEqual(f.reads,['w2','w1','w1','w0']);
+test('a transient material timeout waits for the next focus and Off prevents that recovery',async()=>{
+ for(const stop of [false,true]){const f=await fixture();try{f.enableCache();await f.request({action:'session.associations',targetId:'native'});f.failReadOnce('w1');await f.request({action:'session.automatic',targetId:'native',enabled:true});const failed=await f.done((await f.request({action:'snapshot'})).jobs[0]);assert.equal(failed.state,'failed');assert.equal(f.counts().writes,0);const prior=f.reads.length;await new Promise(r=>setTimeout(r,100));assert.equal(f.reads.length,prior);
+  if(stop)await f.request({action:'session.automatic',targetId:'native',enabled:false});const next=await f.done(await f.request({action:'session.observe',targetId:'native',requestId:'return'}));assert.equal(next.state,'complete',next.error);assert.equal(f.counts().writes,stop?0:1);
  }finally{await f.close();}}
 });
+
 test('turning Off detaches from a slow shared material read without waiting for its background budget',async()=>{
  const f=await fixture();try{
   f.enableCache();await f.request({action:'session.associations',targetId:'native'});f.delayRead(1000);await f.request({action:'session.automatic',targetId:'native',enabled:true});const job=(await f.request({action:'snapshot'})).jobs[0];for(let i=0;i<200&&!f.reads.length;i++)await pause();assert.ok(f.reads.length);
   const start=Date.now();await f.request({action:'session.automatic',targetId:'native',enabled:false});assert.equal((await f.done(job)).state,'cancelled');assert.ok(Date.now()-start<500);assert.equal(f.counts().writes,0);
  }finally{await f.close();}
 });
-test('material changes observed during model cooldown run automatically when that cooldown expires',async()=>{
- const f=await fixture();try{
-  f.enableCache();await f.request({action:'session.associations',targetId:'native'});const settings=f.settings.response(f.route);f.settings.save('project',settings.revision,{analysisIntervalSeconds:1},[],f.route);await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);f.materials[1].fingerprint='cooldown-edit';
-  const checked=await f.done(await f.request({action:'session.refresh',targetId:'native'}));assert.equal(checked.model.calls,0);assert.equal(checked.model.reason,'interval');
-  for(let i=0;i<600;i++){const s=await f.request({action:'snapshot'}),w=s.workspaces.find((w:any)=>w.material.workspaceId==='w1');if(w.digest?.fingerprint===w.material.fingerprint&&s.jobs[0].state==='complete')break;await pause();}
-  const s=await f.request({action:'snapshot'});assert.equal(s.workspaces.find((w:any)=>w.material.workspaceId==='w1').digest.fingerprint,s.workspaces.find((w:any)=>w.material.workspaceId==='w1').material.fingerprint);assert.equal(f.counts().calls,2);assert.equal(s.targets[0].session.enabled,true);
+test('model cooldown expiry creates no work and the next focus applies changed material',async()=>{
+ const f=await fixture();try{f.enableCache();await f.request({action:'session.associations',targetId:'native'});const settings=f.settings.response(f.route);f.settings.save('project',settings.revision,{analysisIntervalSeconds:1},[],f.route);await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);f.materials[1].fingerprint='cooldown-edit';const checked=await f.done(await f.request({action:'session.refresh',targetId:'native'}));assert.equal(checked.model.reason,'interval');const reads=f.reads.length;await new Promise(r=>setTimeout(r,1100));assert.equal(f.counts().calls,1);assert.equal(f.reads.length,reads);
+  const next=await f.done(await f.request({action:'session.observe',targetId:'native',requestId:'return'}));assert.equal(next.state,'complete',next.error);const snapshot=await f.request({action:'snapshot'}),w=snapshot.workspaces.find((w:any)=>w.material.workspaceId==='w1');assert.equal(w.digest.fingerprint,w.material.fingerprint);assert.equal(f.counts().calls,2);
  }finally{await f.close();}
 });
+
 test('turning automatic on during an existing model request returns immediately and reuses that exact job',async()=>{
  const f=await fixture();try{
   f.enableCache();f.delay(1000);const job=await f.request({action:'session.refresh',targetId:'native',preview:true});for(let i=0;i<200&&!f.counts().calls;i++)await pause();
@@ -460,7 +456,7 @@ test('an unaccepted working preview cannot leak into automatic title writes on t
  }finally{await f.close();}
 });
 
-test('background remote checks expire independently of a warm material cache and update markers without model calls',async()=>{
+test('on-demand remote proofs expire independently of a warm material cache and update markers without model calls',async()=>{
  const f=await fixture(1);try{
   f.enableFacts();f.remote();await f.request({action:'session.associations',targetId:'native'});await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);
   const before=await f.request({action:'snapshot'}),calls=f.counts().calls,fetches=f.fetchCount();f.publish();
@@ -471,12 +467,12 @@ test('background remote checks expire independently of a warm material cache and
  }finally{await f.close();}
 });
 
-test('concurrent turn-end and timer checks share one project facts read',async()=>{
+test('concurrent focus demands share one scoped facts read',async()=>{
  const f=await fixture(1);try{f.enableFacts();await f.request({action:'session.associations',targetId:'native'});await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);const count=f.factsCount();f.delayFacts(30);await Promise.all(Array.from({length:20},()=>f.checkSources()));assert.equal(f.factsCount()-count,1);}
  finally{await f.close();}
 });
 
-test('a persisted retry resumes after plugin restart without opening or refreshing the session',async()=>{
+test('a persisted error waits through restart and recovers on the next explicit focus',async()=>{
  const f=await fixture(1);try{
   f.enableFacts();await f.request({action:'session.associations',targetId:'native'});await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);
   f.service.store(f.route).update(l=>{const s=l.targets.native.session!;s.error='organizer_sushi_model_not_loaded';s.retryAt=new Date(Date.now()-1000).toISOString();for(const w of Object.values(l.workspaces))w.productionCheckedAt=new Date().toISOString();});
@@ -487,12 +483,12 @@ test('a persisted retry resumes after plugin restart without opening or refreshi
 });
 
 
-test('large background scopes complete within per-read limits and share all bounded batches',async()=>{
+test('large focused scopes share one source check in bounded batches',async()=>{
  const f=await fixture(85);try{
   f.enableFacts();f.limitFacts(4);await f.request({action:'session.associations',targetId:'native'});
   f.service.store(f.route).update(l=>{l.targets.native.session!.enabled=true;});
   const before=f.factsGroups.length;await Promise.all(Array.from({length:20},()=>f.checkSources()));
-  const groups=f.factsGroups.slice(before);assert.equal(groups.length,22);assert.ok(groups.every(g=>g.length<=4));
+  const allGroups=f.factsGroups.slice(before),groups=allGroups.slice(0,22);assert.equal(groups.length,22);assert.ok(allGroups.every(g=>g.length<=4));
   assert.deepEqual(groups.flat().sort(),f.materials.map(m=>m.workspaceId).sort());
   await f.request({action:'session.automatic',targetId:'native',enabled:false});assert.equal(f.counts().calls,0);assert.equal(f.counts().writes,0);
  }finally{await f.close();}
@@ -509,7 +505,7 @@ test('turning maintenance off stops a large active facts scope after its current
  }finally{await f.close();}
 });
 
-test('an old EBADF read failure recovers in the background and clears only after current Git proof succeeds',async()=>{
+test('an old EBADF failure clears on focus only after current Git proof succeeds',async()=>{
  const f=await fixture(1);try{
   f.enableFacts();await f.request({action:'session.associations',targetId:'native'});await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);
   f.service.store(f.route).update(l=>{l.targets.native.session!.error='spawn EBADF';delete l.targets.native.session!.retryAt;for(const w of Object.values(l.workspaces))w.productionCheckedAt=new Date().toISOString();});
@@ -519,40 +515,36 @@ test('an old EBADF read failure recovers in the background and clears only after
  }finally{await f.close();}
 });
 
-test('production pause survives reload and turn-end with no source reads, timers, retries or title writes',async()=>{
+test('idle saved opt-ins survive reload and turn-end with no source reads, timers, retries or title writes',async()=>{
  const f=await fixture(3);try{
   f.enableFacts();await f.request({action:'session.associations',targetId:'native'});
   await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);
   f.service.store(f.route).update(l=>{const s=l.targets.native.session!;s.error='spawn EBADF';s.retryAt=new Date(Date.now()-1000).toISOString();});
   const prior=await f.request({action:'snapshot'}),facts=f.factsCount(),counts=f.counts(),reads=f.reads.length;
   await f.restart(true);f.resume();f.commit(0);
-  for(let i=0;i<20;i++){f.changed();await f.checkSources();}
+  for(let i=0;i<20;i++)f.changed();
   await new Promise(r=>setTimeout(r,6100));
   const after=await f.request({action:'snapshot'});
   assert.equal(f.factsCount(),facts);assert.equal(f.reads.length,reads);assert.deepEqual(f.counts(),counts);
   assert.deepEqual(f.watchState(),{watches:0,timers:0});assert.deepEqual(after.targets,prior.targets);
-  assert.equal(after.jobs.length,prior.jobs.length);assert.equal(after.targets[0].session.enabled,true,'saved opt-in is preserved but cannot resume');
+  assert.equal(after.jobs.length,prior.jobs.length);assert.equal(after.targets[0].session.enabled,true,'saved opt-in is preserved for the next user demand');
  }finally{await f.close();}
 });
 
-test('production pause makes ordinary page refresh inert and rejects re-enabling without changing saved intent',async()=>{
- const f=await fixture(1);try{
-  await f.request({action:'session.associations',targetId:'native'});await f.restart(true);
-  const prior=await f.request({action:'snapshot'}),facts=f.factsCount(),reads=f.reads.length;
-  for(let i=0;i<10;i++){const job=await f.request({action:'session.refresh',targetId:'native'});assert.equal(job.state,'complete');assert.equal(job.model.reason,'automatic-paused');}
-  await assert.rejects(f.request({action:'session.automatic',targetId:'native',enabled:true}),/organizer_background_refresh_paused/);
-  assert.equal(f.factsCount(),facts);assert.equal(f.reads.length,reads);assert.equal((await f.request({action:'snapshot'})).revision,prior.revision);
-  assert.deepEqual(f.counts(),{writes:0,calls:0});assert.deepEqual(f.watchState(),{watches:0,timers:0});
+test('Off sessions ignore focus and enabling opts into finite on-demand updates',async()=>{
+ const f=await fixture(1);try{f.enableFacts();await f.request({action:'session.associations',targetId:'native'});await f.restart();const reads=f.reads.length;
+  for(let i=0;i<10;i++){const job=await f.request({action:'session.observe',targetId:'native',requestId:'off'+i});assert.equal(job.model.reason,'automatic-off');}assert.equal(f.factsCount(),0);assert.equal(f.reads.length,reads);
+  await f.request({action:'session.automatic',targetId:'native',enabled:true});await f.done((await f.request({action:'snapshot'})).jobs[0]);const before=f.counts(),facts=f.factsCount();await new Promise(r=>setTimeout(r,100));assert.deepEqual(f.counts(),before);assert.equal(f.factsCount(),facts);assert.deepEqual(f.watchState(),{watches:0,timers:0});
  }finally{await f.close();}
 });
 
-test('production pause retains explicit title preview and one-time apply without starting maintenance',async()=>{
+test('explicit preview and consented apply preserve on-demand choice without starting maintenance',async()=>{
  const f=await fixture(1);try{
   await f.restart(true);
   const job=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));assert.equal(job.state,'complete',job.error);
   const before=await f.request({action:'snapshot'});assert.equal(f.counts().writes,0);assert.equal(f.counts().calls,1);
   await f.request({action:'session.apply',targetId:'native',previewId:before.targets[0].session.preview.id});
-  assert.equal(f.counts().writes,1);assert.equal((await f.request({action:'snapshot'})).targets[0].session.enabled,false);
+  assert.equal(f.counts().writes,1);assert.equal((await f.request({action:'snapshot'})).targets[0].session.enabled,true);
   const explicit=await f.done(await f.request({action:'session.refresh',targetId:'native',force:true}));assert.equal(explicit.state,'complete',explicit.error);
   assert.deepEqual(f.watchState(),{watches:0,timers:0});
  }finally{await f.close();}

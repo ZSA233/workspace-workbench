@@ -14,7 +14,7 @@ type Repo = {
   path: string; successfulAt?: string; working: number; sourceWorking: number; refs: number; lease: number; verified: number;
   issue: string | null; retryAt: number; failures: number; ready?: Promise<void>; sourceReady?: boolean;
   watches: Set<string>; firstEvent: number; timer?: ReturnType<typeof setTimeout>;
-  pendingWorking: boolean; pendingSource: boolean; pendingRefs: boolean; pendingActivity: boolean; refresh?: () => Promise<unknown>; refreshing?: Promise<unknown>;
+  pendingWorking: boolean; pendingSource: boolean; pendingRefs: boolean; pendingActivity: boolean;
 };
 export type SchedulerOptions = {
   subscribe?: typeof watcher.subscribe; leaseMs?: number; reconcileMs?: number;
@@ -38,15 +38,28 @@ export class ObservationScheduler {
   private registrationEpoch = 0;
   private watches = new Map<string, Watch>();
   private closed = false;
-  private timer: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
   private options: Required<SchedulerOptions>;
+  private sourceFacts = new Map<string,{head:string;working:string;refs?:string}>();
   constructor(options: SchedulerOptions = {}) {
     this.options = { subscribe: nativeWatcher.subscribe, leaseMs: OBSERVATION_POLICY.leaseMs, reconcileMs: 300_000,
       degradedMs: 30_000, debounceMs: 300, maxWaitMs: 1_000, subscribeMs: 5_000, retentionMs: 300_000, internalPaths: [], ...options };
     this.options.internalPaths = this.options.internalPaths.map(path => resolve(path));
-    this.timer = setInterval(() => this.tick(), 1_000); this.timer.unref();
   }
-  async register(workspace: string, path: string, refresh?: () => Promise<unknown>, waitForWatch = true) {
+  /** Git demand records paths without opening recursive OS watches or warming them. */
+  async track(workspace:string,path:string){
+    path=await canonicalAsync(path);if(this.closed||this.retired.has(workspace))return;
+    if(!this.repos.has(path))this.repos.set(path,{path,working:0,sourceWorking:0,refs:0,lease:0,verified:Date.now(),issue:null,retryAt:0,failures:0,watches:new Set(),firstEvent:0,pendingWorking:false,pendingSource:false,pendingRefs:false,pendingActivity:false});
+    const paths=this.workspaces.get(workspace)||new Set<string>();paths.add(path);this.workspaces.set(workspace,paths);this.workspaceDemand.set(workspace,Date.now());
+  }
+  sourceObserved(path:string,head:string,working:string,refs?:string){
+    const repo=this.repos.get(path);if(this.closed||!repo)return;const old=this.sourceFacts.get(path);
+    clearTimeout(repo.timer);repo.timer=undefined;repo.pendingWorking=repo.pendingSource=repo.pendingRefs=repo.pendingActivity=false;repo.firstEvent=0;
+    if(!old||old.head!==head||refs!==undefined&&old.refs!==refs){repo.refs++;this.revision++;}
+    if(!old||old.head!==head||old.working!==working){repo.working++;repo.sourceWorking++;this.revision++;}
+    this.sourceFacts.delete(path);this.sourceFacts.set(path,{head,working,refs:refs??old?.refs});while(this.sourceFacts.size>1000)this.sourceFacts.delete(this.sourceFacts.keys().next().value!);repo.verified=Date.now();repo.successfulAt=new Date().toISOString();repo.sourceReady=true;repo.issue=null;
+  }
+  async register(workspace: string, path: string, _refresh?: () => Promise<unknown>, waitForWatch = true) {
     const globalEpoch = this.registrationEpoch, epoch = this.workspaceEpochs.get(workspace) || 0;
     path = await canonicalAsync(path);
     if (this.closed || globalEpoch !== this.registrationEpoch || this.retired.has(workspace) || epoch !== (this.workspaceEpochs.get(workspace) || 0)) return;
@@ -56,7 +69,6 @@ export class ObservationScheduler {
         retryAt: 0, failures: 0, watches: new Set(), firstEvent: 0, pendingWorking: false, pendingSource: false, pendingRefs: false, pendingActivity: false };
       this.repos.set(path, repo);
     }
-    if (refresh) repo.refresh = refresh;
     const paths = this.workspaces.get(workspace) || new Set<string>(); paths.add(path); this.workspaces.set(workspace, paths);
     this.workspaceDemand.set(workspace, Date.now());
     this.touch(repo);
@@ -72,14 +84,16 @@ export class ObservationScheduler {
     void ready.catch(() => {});
   }
   private touch(repo: Repo) {
+    if(!this.timer&&!this.closed){this.timer=setInterval(()=>this.tick(),1000);this.timer.unref();}
     if (repo.lease < Date.now()) { repo.working++; repo.sourceWorking++; repo.refs++; this.revision++; }
     repo.lease = Date.now() + this.options.leaseMs;
   }
   // Called by the lightweight RPC. No filesystem reads or Git processes here.
   versions(workspaceIds: string[]) {
+    this.tick();
     for (const id of workspaceIds) {
       if (this.workspaces.has(id)) this.workspaceDemand.set(id, Date.now());
-      for (const path of this.workspaces.get(id) || []) this.touch(this.repos.get(path)!);
+      for (const path of this.workspaces.get(id) || []) {const repo=this.repos.get(path)!;if(repo.watches.size||repo.ready)this.touch(repo);}
     }
     const tokens: Record<string, string> = { roster: String(this.rosterRevision) };
     for (const id of workspaceIds) {
@@ -92,7 +106,7 @@ export class ObservationScheduler {
       tokens,
       repositories: [...new Set(workspaceIds.flatMap(id => [...(this.workspaces.get(id) || [])]))].map(path => {
         const r = this.repos.get(path)!;
-        return { path, revision: `${r.working}:${r.refs}`, refreshing: !!r.refreshing, sourceReady:!!r.sourceReady&&!r.issue, sourcePending:r.pendingSource,
+        return { path, revision: `${r.working}:${r.refs}`, refreshing: false, sourceReady:!!r.sourceReady&&!r.issue, sourcePending:r.pendingSource,
           issue: r.issue, lastSuccessfulAt: r.successfulAt || null, lastVerifiedAt: new Date(r.verified).toISOString() };
       }) };
   }
@@ -142,7 +156,7 @@ export class ObservationScheduler {
   }
   force(workspace?: string) {
     for (const r of this.repos.values()) if (!workspace || this.workspaces.get(workspace)?.has(r.path)) {
-      if (workspace) this.touch(r);
+      if (workspace&&(r.watches.size||r.ready)) this.touch(r);
       this.event(r, true, true, true, true, false);
     }
     this.revision++;
@@ -239,19 +253,10 @@ export class ObservationScheduler {
       if (repo.pendingSource) repo.sourceWorking++;
       if (repo.pendingRefs) repo.refs++;
       repo.pendingWorking = repo.pendingSource = repo.pendingRefs = repo.pendingActivity = false; this.revision++;
-      if (repo.lease > Date.now()) this.refresh(repo);
+      // Invalidations stay cheap; the next explicit demand owns the read.
     };
     if (immediate) flush();
     else { repo.timer = setTimeout(flush, Math.max(0, Math.min(this.options.debounceMs, this.options.maxWaitMs - (Date.now() - repo.firstEvent)))); repo.timer.unref(); }
-  }
-  private refresh(repo: Repo) {
-    if (repo.refreshing || !repo.refresh || this.closed) return;
-    const version = this.token(repo.path);
-    repo.refreshing = withBackgroundGit(() => Promise.resolve().then(repo.refresh!)).then((value: any) => { repo.verified = Date.now(); if (value?.status !== "error" && value?.status !== "missing") repo.successfulAt = new Date().toISOString(); })
-      .catch(() => {}).finally(() => {
-        repo.refreshing = undefined;
-        if (version !== this.token(repo.path) && repo.lease > Date.now()) this.refresh(repo);
-      });
   }
   private async release(repo: Repo) {
     repo.sourceReady=false;
@@ -285,10 +290,11 @@ export class ObservationScheduler {
       }
     }
     const referenced = new Set([...this.workspaces.values()].flatMap(paths => [...paths]));
-    for (const [path, repo] of this.repos) if (!referenced.has(path) && repo.lease <= now && !repo.watches.size && !repo.ready && !repo.refreshing) {
+    for (const [path, repo] of this.repos) if (!referenced.has(path) && repo.lease <= now && !repo.watches.size && !repo.ready) {
       this.repos.delete(path);
       this.repositoryVersions.delete(path);
     }
+    if(this.timer&&![...this.repos.values()].some(repo=>repo.lease>now)){clearInterval(this.timer);this.timer=undefined;}
   }
   health() { return { instanceId: this.instanceId, revision: this.revision, watchedDirectories: this.watches.size,
     repositories: this.repos.size, workspaceRegistrations: this.workspaces.size, activeRepositories: [...this.repos.values()].filter(r => r.lease > Date.now()).length,
@@ -298,6 +304,5 @@ export class ObservationScheduler {
     this.closed = true; clearInterval(this.timer);
     for (const repo of this.repos.values()) { clearTimeout(repo.timer); await this.release(repo); }
     await Promise.allSettled([...this.repos.values()].map(r => r.ready));
-    await Promise.allSettled([...this.repos.values()].map(r => r.refreshing));
   }
 }

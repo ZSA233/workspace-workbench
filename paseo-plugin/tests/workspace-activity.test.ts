@@ -37,52 +37,16 @@ async function fixture(commitAt = oldDate) {
 }
 const row = (id: string, path: string) => ({ id, repositories: [{ worktreePath: path }] });
 
-test('current, visible and cold activity have separate deadlines and failed probes back off', async () => {
-  const f = await fixture();
-  const { root, source, index } = f;
-  const visible = join(root, 'visible'), cold = join(root, 'cold');
-  try {
-    for (const path of [visible, cold]) git(source, ['worktree', 'add', '-q', '--detach', path, 'HEAD']);
-    const rows = [row('selected', source), row('visible', visible), row('cold', cold)];
-    index.reconcileWorkspaces(rows);
-    index.warm();
-    await until(() => index.health().jobs === 0 && index.health().started === 3);
-    const initial = index.health();
-    assert.ok(initial.gitCommands < 3, 'shared OIDs were batched in the common repository');
-    assert.equal(index.summary({ ...rows[0], repositories: rows[1].repositories }).activityScope, undefined, 'older roster paths cannot carry a newer activity scope');
-    index.view({ viewId: 'panel', sequence: 1, selectedWorkspaceId: 'selected', visibleWorkspaceIds: ['visible'] });
-    // A delayed display message cannot restore the old list of visible rows.
-    index.view({ viewId: 'panel', sequence: 0, selectedWorkspaceId: 'cold', visibleWorkspaceIds: ['cold'] });
-    f.advance(15_000);
-    await until(() => index.health().started > initial.started && index.health().jobs === 0);
-    assert.equal(index.health().started - initial.started, 1);
-    assert.equal(index.health().gitCommands, initial.gitCommands, 'unchanged HEAD reused its date');
-
-    f.advance(15_000);
-    await until(() => index.health().started === initial.started + 3 && index.health().jobs === 0);
-    const before = index.summary(rows[2]).latestCommitAt;
-    git(cold, ['commit', '--allow-empty', '-qm', 'commit in an unobserved worktree'], '2026-01-01T00:01:00Z');
-    index.view({ viewId: 'panel', sequence: 2, visibleWorkspaceIds: [] });
-    f.advance(29 * 60_000);
-    await delay(300);
-    assert.equal(index.summary(rows[2]).latestCommitAt, before);
-    f.advance(60_000);
-    await until(() => Date.parse(index.summary(rows[2]).latestCommitAt || '') === now + 60_000);
-
-    await rename(join(visible, '.git'), join(visible, 'broken.git'));
-    index.view({ viewId: 'panel', sequence: 3, selectedWorkspaceId: 'visible' });
-    index.refsChanged([join(visible, '.git')], [visible]);
-    await until(() => index.summary(rows[1]).latestCommitState === 'partial');
-    const failures = index.health().failures;
-    f.advance(59_000);
-    index.view({ viewId: 'panel', sequence: 4, selectorOpen: true });
-    await delay(300);
-    assert.equal(index.health().failures, failures);
-    await rename(join(visible, 'broken.git'), join(visible, '.git'));
-    f.advance(1_000);
-    await until(() => index.summary(rows[1]).latestCommitState === 'ready');
-    assert.equal(index.health().failures, failures);
-  } finally { await index.close(); await rm(root, { recursive: true, force: true }); }
+test('only selected and visible rows are checked, and idle time never scans cold workspaces',async()=>{
+ const f=await fixture(),{root,source,index}=f,visible=join(root,'visible'),cold=join(root,'cold');
+ try{
+  for(const path of [visible,cold])git(source,['worktree','add','-q','--detach',path,'HEAD']);const rows=[row('selected',source),row('visible',visible),row('cold',cold)];index.reconcileWorkspaces(rows);await delay(100);assert.equal(index.health().started,0);
+  index.view({viewId:'panel',sequence:1,selectedWorkspaceId:'selected',visibleWorkspaceIds:['visible'],selectorOpen:true});await until(()=>index.health().started===2&&index.health().jobs===0);
+  assert.equal(index.summary(rows[2]).latestCommitAt,null);const count=index.health();f.advance(3600000);await delay(200);assert.equal(index.health().started,count.started);
+  index.view({viewId:'panel',sequence:0,selectedWorkspaceId:'cold'});await delay(100);assert.equal(index.health().started,count.started);
+  git(cold,['commit','--allow-empty','-qm','new cold commit'],'2026-01-01T00:01:00Z');index.view({viewId:'panel',sequence:2,selectedWorkspaceId:'cold'});await until(()=>index.summary(rows[2]).latestCommitAt==='2026-01-01T00:01:00+00:00'||Date.parse(index.summary(rows[2]).latestCommitAt||'')===now+60000);
+  assert.equal(index.health().started,count.started+1);assert.ok(index.health().maxHeadRunning<=4);assert.ok(index.health().maxGitRunning<=2);
+ }finally{await index.close();await rm(root,{recursive:true,force:true});}
 });
 
 test('full checks merge and cancellation keeps finished verification and stops manual targets', async t => {
@@ -94,7 +58,8 @@ test('full checks merge and cancellation keeps finished verification and stops m
     const rows = [row('main', source)];
     for (let i = 0; i < 22; i++) {
       const path = join(root, 'checkout-' + i);
-      git(source, ['worktree', 'add', '-q', '--detach', path, 'HEAD']);
+      if(i===21){execFileSync('git',['clone','-q',source,path]);git(path,['config','user.name','Activity test']);git(path,['config','user.email','activity@example.invalid']);}
+      else git(source, ['worktree', 'add', '-q', '--detach', path, 'HEAD']);
       rows.push(row('checkout-' + i, path));
     }
     index.reconcileWorkspaces(rows);
@@ -130,75 +95,23 @@ test('full checks merge and cancellation keeps finished verification and stops m
   } finally { release(); await index.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test('opening the selector catches a new commit in an offscreen cold Workspace before its normal deadline', async () => {
-  const f = await fixture('2025-12-30T00:00:00Z');
-  const { root, source, index } = f;
-  const cold = join(root, 'cold');
-  try {
-    git(source, ['worktree', 'add', '-q', '--detach', cold, 'HEAD']);
-    git(source, ['commit', '--allow-empty', '-qm', 'recent selected Workspace'], '2025-12-31T23:00:00Z');
-    const rows = [row('main', source), row('cold', cold)];
-    index.reconcileWorkspaces(rows);
-    index.warm();
-    await until(() => index.health().started === 2 && index.health().jobs === 0);
-    index.view({ viewId: 'panel', sequence: 1, selectedWorkspaceId: 'main', selectorOpen: false });
-
-    f.advance(60_000);
-    const freshCommit = '2026-01-01T00:01:00Z';
-    git(cold, ['commit', '--allow-empty', '-qm', 'cold Workspace is active again'], freshCommit);
-    // This repository has no active watcher and is below the visible rows.
-    await delay(300);
-    assert.equal(Date.parse(index.summary(rows[1]).latestCommitAt!), Date.parse('2025-12-30T00:00:00Z'));
-    index.view({ viewId: 'panel', sequence: 2, selectedWorkspaceId: 'main', visibleWorkspaceIds: ['main'], selectorOpen: true });
-    await until(() => Date.parse(index.summary(rows[1]).latestCommitAt || '') === Date.parse(freshCommit));
-    await until(() => index.health().jobs === 0);
-    assert.ok(Date.parse(index.summary(rows[1]).latestCommitAt!) > Date.parse(index.summary(rows[0]).latestCommitAt!));
-    const caughtUp = index.health();
-
-    f.advance(5_000);
-    index.view({ viewId: 'panel', sequence: 3, selectedWorkspaceId: 'main', selectorOpen: false });
-    index.view({ viewId: 'panel', sequence: 4, selectedWorkspaceId: 'main', visibleWorkspaceIds: ['main'], selectorOpen: true });
-    await delay(300);
-    assert.equal(index.health().started, caughtUp.started, 'rapidly reopening reuses recently verified HEADs');
-
-    f.advance(60_000);
-    index.view({ viewId: 'panel', sequence: 5, selectedWorkspaceId: 'main', selectorOpen: false });
-    index.view({ viewId: 'panel', sequence: 6, selectedWorkspaceId: 'main', visibleWorkspaceIds: ['main'], selectorOpen: true });
-    await until(() => index.health().headChecks >= caughtUp.headChecks + 2 && index.health().jobs === 0);
-    assert.equal(index.health().gitCommands, caughtUp.gitCommands, 'unchanged HEADs reuse commit dates without Git subprocesses');
-    assert.equal(index.health().fullScan, null, 'opening never starts a forced full scan');
-  } finally { await index.close(); await rm(root, { recursive: true, force: true }); }
+test('opening the selector checks its visible rows without prefetching offscreen commits',async()=>{
+ const f=await fixture(),{root,source,index}=f,cold=join(root,'cold');
+ try{git(source,['worktree','add','-q','--detach',cold,'HEAD']);const rows=[row('main',source),row('cold',cold)];index.reconcileWorkspaces(rows);
+  index.view({viewId:'panel',sequence:1,selectedWorkspaceId:'main',visibleWorkspaceIds:['main'],selectorOpen:true});await until(()=>index.health().started===1&&index.health().jobs===0);
+  const before=index.health();f.advance(60000);git(cold,['commit','--allow-empty','-qm','offscreen change'],'2026-01-01T00:01:00Z');
+  index.view({viewId:'panel',sequence:2,selectedWorkspaceId:'main',visibleWorkspaceIds:['main'],selectorOpen:true});await delay(100);assert.equal(index.health().headChecks,before.headChecks);assert.equal(index.summary(rows[1]).latestCommitAt,null);
+  index.view({viewId:'panel',sequence:3,selectedWorkspaceId:'main',visibleWorkspaceIds:['cold'],selectorOpen:true});await until(()=>Date.parse(index.summary(rows[1]).latestCommitAt||'')===now+60000);assert.equal(index.health().fullScan,null);
+ }finally{await index.close();await rm(root,{recursive:true,force:true});}
 });
 
-test('an expired selector lease reconciles offscreen HEADs again while heartbeat polls keep the original opening', async () => {
-  const f = await fixture();
-  const { root, source, index } = f;
-  try {
-    const workspace = row('cold', source);
-    index.reconcileWorkspaces([workspace]);
-    index.warm();
-    await until(() => index.health().started === 1 && index.health().jobs === 0);
-    index.view({ viewId: 'panel', sequence: 1, selectorOpen: true });
-    f.advance(60_000);
-    const freshCommit = '2026-01-01T00:01:00Z';
-    git(source, ['commit', '--allow-empty', '-qm', 'commit after returning'], freshCommit);
-    // The frontend was suspended; its previous view lease has expired.
-    index.view({ viewId: 'panel', sequence: 2, selectorOpen: true });
-    await until(() => Date.parse(index.summary(workspace).latestCommitAt || '') === Date.parse(freshCommit));
-    const caughtUp = index.health();
-    for (let sequence = 3; sequence < 6; sequence++) {
-      f.advance(30_000);
-      index.view({ viewId: 'panel', sequence, selectorOpen: true });
-      await delay(270);
-    }
-    assert.equal(index.health().headChecks, caughtUp.headChecks, 'renewing the same open view does not promote every cold target');
-    const nextCommit = '2026-01-01T00:02:00Z';
-    git(source, ['commit', '--allow-empty', '-qm', 'reopened between two polls'], nextCommit);
-    index.view({ viewId: 'panel', sequence: 6, selectorOpen: true, selectorSequence: 1 });
-    // An obsolete close must not erase the newer opening's catch-up demand.
-    index.view({ viewId: 'panel', sequence: 5, selectorOpen: false });
-    await until(() => Date.parse(index.summary(workspace).latestCommitAt || '') === Date.parse(nextCommit));
-  } finally { await index.close(); await rm(root, { recursive: true, force: true }); }
+test('reopening a visible scope revalidates once and status heartbeats do not start more work',async()=>{
+ const f=await fixture(),{root,source,index}=f,workspace=row('visible',source);
+ try{index.reconcileWorkspaces([workspace]);index.view({viewId:'panel',sequence:1,visibleWorkspaceIds:['visible'],selectorOpen:true});await until(()=>index.health().started===1&&index.health().jobs===0);
+  const before=index.health();for(let sequence=2;sequence<6;sequence++){f.advance(2000);index.view({viewId:'panel',sequence,visibleWorkspaceIds:['visible'],selectorOpen:true});}await delay(100);assert.equal(index.health().headChecks,before.headChecks);
+  git(source,['commit','--allow-empty','-qm','return to view'],'2026-01-01T00:01:00Z');index.view({viewId:'panel',sequence:6,visibleWorkspaceIds:['visible'],selectorOpen:true,selectorSequence:1});index.view({viewId:'panel',sequence:5,selectorOpen:false});await until(()=>Date.parse(index.summary(workspace).latestCommitAt||'')===now+60000);
+  const finished=index.health();index.view({viewId:'panel',sequence:7,visibleWorkspaceIds:['visible'],selectorOpen:true,selectorSequence:2});await delay(100);assert.equal(index.health().headChecks,finished.headChecks,'rapid reopening reuses verified HEADs');
+ }finally{await index.close();await rm(root,{recursive:true,force:true});}
 });
 
 test('finished HEAD probes drain a bounded queue without waiting for the next periodic tick', async t => {
@@ -218,8 +131,7 @@ test('finished HEAD probes drain a bounded queue without waiting for the next pe
     }
     index.reconcileWorkspaces(rows);
     index.startForIds('bounded', undefined, false);
-    assert.equal(ticks.length, 1);
-    ticks[0]();
+    assert.equal(ticks.length, 0, 'no periodic scheduler is installed');
     // A periodic poll is not required for every batch of an already queued scan.
     await until(() => index.status('bounded').state === 'complete');
     assert.equal(index.status('bounded').completed, rows.length);
@@ -227,4 +139,11 @@ test('finished HEAD probes drain a bounded queue without waiting for the next pe
     assert.ok(index.health().maxGitRunning <= 2);
     assert.ok(index.health().gitCommands < rows.length / 2, 'shared commit dates are still reused');
   } finally { await index.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('a failed visible probe waits for the next demand instead of scheduling a retry',async()=>{
+ const f=await fixture(),{root,source,index}=f,workspace=row('main',source);
+ try{index.reconcileWorkspaces([workspace]);await rename(join(source,'.git'),join(source,'broken.git'));index.view({viewId:'panel',sequence:1,selectedWorkspaceId:'main'});await until(()=>index.summary(workspace).latestCommitState==='partial');const before=index.health();f.advance(3600000);await delay(100);assert.equal(index.health().started,before.started);
+  await rename(join(source,'broken.git'),join(source,'.git'));index.view({viewId:'panel',sequence:2,selectedWorkspaceId:'main',refresh:true});await until(()=>index.summary(workspace).latestCommitState==='ready');
+ }finally{await index.close();await rm(root,{recursive:true,force:true});}
 });

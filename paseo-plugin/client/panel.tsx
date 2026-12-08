@@ -31,8 +31,9 @@ import { Modal,ScrollView,TextInput,useToast } from "./native-components";
 import { observationMeta } from './observation-coordinator';
 import { useFileView } from "./use-file-view";
 import { useObservationRefresh } from "./use-observation-refresh";
-import { refreshObservations,useObservationVersions } from "./use-observation-versions";
+import { demandObservations,refreshObservations,useObservationDemand } from "./use-observation-versions";
 import { usePreparationTask } from "./use-preparation-task";
+import {useSessionDemand} from './use-session-demand';
 import { useRepositoryObservation } from "./use-repository-observation";
 import { useWorkspaceActions } from './use-workspace-actions';
 import { useWorkspaceCatalog } from "./use-workspace-catalog";
@@ -249,6 +250,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [reduceMotion, setReduceMotion] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [sessionRefresh,setSessionRefresh]=useState({busy:false,failed:false});
+  const onSessionRefreshState=useCallback((busy:boolean,failed:boolean)=>setSessionRefresh(old=>old.busy===busy&&old.failed===failed?old:{busy,failed}),[]);
   const [storageMenuOpen, setStorageMenuOpen] = useState(false);
   const [runtimeSettingsOpen, setRuntimeSettingsOpen] = useState(false);
   const [communicationsSettingsOpen,setCommunicationsSettingsOpen]=useState(false);
@@ -391,8 +394,11 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const cacheCapable = backendQuery.data?.readCapabilities?.cacheManagementProtocol === 1;
   const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady, foreground, visible: tab === 'cache', watching: selectorOpen, rpc });
   const {mainRepositoriesOpen, setMainRepositoriesOpen, mainRepositoryFilter, setMainRepositoryFilter, mainRepositoryDraft, setMainRepositoryDraft, savingMainRepositories, linkedWorkspacesOpen, setLinkedWorkspacesOpen, linkedWorkspaceFilter, setLinkedWorkspaceFilter, linkedWorkspaceDraft, setLinkedWorkspaceDraft, savingLinkedWorkspaces, orphanId, setOrphanId, orphanBranches, setOrphanBranches, adoptingOrphan, orphanError, orphanPreviewQuery, orphanPreview, mainRepositoriesQuery, mainRepositories, linkedWorkspacesQuery, linkedWorkspaces, saveMainRepositories, saveLinkedWorkspaces, adoptSelectedOrphan}=useWorkspaceCatalog({projectConfig,backendReady,rpc,localizedCopy,refreshArea,onAdopted:selectCreatedWorkspace});
-  const observationVersionsEnabled = backendReady && foreground;
-  const observationIssue = useObservationVersions(projectConfig, [selectedWorkspaceId], observationVersionsEnabled);
+  const sessionDemand=useSessionDemand(projectConfig,hostWorkspaceId,foreground&&backendReady&&listReady&&tab!=='session');
+  const observationVersionsEnabled = backendReady && foreground && (tab==='workspace'||tab==='files');
+  const {issue:observationIssue,pending:demandPending} = useObservationDemand(projectConfig, [tab==='files'?fileView?.id||selectedWorkspaceId:selectedWorkspaceId], observationVersionsEnabled,tab==='workspace');
+  const [fileRefreshNonce,setFileRefreshNonce]=useState(0);
+  const manualDemand=useRef<Promise<void>|undefined>(undefined);
 
   // The active selection is independent from the selector's filter. Changing
   // from “all” to “dirty” must not make a clean selected workspace disappear
@@ -410,7 +416,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
 
   const refreshCapable = backendQuery.data?.readCapabilities?.refreshProtocol === 1;
   const basicCapable = backendQuery.data?.readCapabilities?.basicSummaryProtocol === 1;
-  const {detailQuery, detailState, detail, detailFailure, detailUnavailable, displayDetail, selectorWorkspace, selectedRepository, graphQuery, graphState, graph, graphFailure, changesScope, changesQuery, changesState, changes, changesFailure, selectedRefresh, basicSummaries, graphFeedback, changesFeedback, graphBusy, retryGraph}=useRepositoryObservation({projectConfig,selectedWorkspaceId,selectedWorkspace,selectedRepoPath,selectedCommit,changeScope,graphView,foreground,tab,backendReady,listReady,refreshCapable,basicCapable,selectedWorkspaceUnavailable,rpc,localizedCopy,observationTiming});
+  const {detailQuery, detailState, detail, detailFailure, detailUnavailable, displayDetail, selectorWorkspace, selectedRepository, graphQuery, graphState, graph, graphFailure, changesScope, changesQuery, changesState, changes, changesFailure, selectedRefresh, basicSummaries, graphFeedback, changesFeedback, graphBusy, retryGraph}=useRepositoryObservation({projectConfig,selectedWorkspaceId,selectedWorkspace,selectedRepoPath,selectedCommit,changeScope,graphView,foreground:foreground&&!comparisonOpen,tab,backendReady,listReady,refreshCapable,basicCapable,selectedWorkspaceUnavailable,rpc,localizedCopy,observationTiming});
   const environmentQuery = useQuery({
     queryKey: ["workspace-workbench", projectConfig, "environment", selectedWorkspaceId],
     queryFn: () => rpc({ method: "workspace.environment", params: { workspaceId: selectedWorkspaceId, prepare: false } }),
@@ -474,7 +480,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       graphState.expired ||
       changesState.expired,
   );
-  const observationRefreshing = foreground && (basicSummaries.currentRunning || (refreshCapable ? !selectedRefresh.slow && ((selectedRefresh.manual || !graph && !changes) && (observationMeta(selectedRefresh.query.data).readTask?.state === 'running' || selectedRefresh.query.isFetching && !selectedRefresh.query.data)) : manualRefreshing || observationAreas.some((area) => area.fetching && !area.snapshot.response)));
+  const observationRefreshing = foreground && (demandPending || sessionDemand.pending || tab==='session'&&sessionRefresh.busy || basicSummaries.currentRunning || (refreshCapable ? !selectedRefresh.slow && ((selectedRefresh.manual || !graph && !changes) && (observationMeta(selectedRefresh.query.data).readTask?.state === 'running' || selectedRefresh.query.isFetching && !selectedRefresh.query.data)) : manualRefreshing || observationAreas.some((area) => area.fetching && !area.snapshot.response)));
   const observationDegraded = selectedRefresh.failed || basicSummaries.failures.some(failure => failure.repoPath === selectedRepoPath) || Boolean(observationIssue) || observationAreas.some((area) => area.snapshot.status === "degraded");
   reportNativeDiagnostic("project-panel-observation-state", {
     foreground: String(foreground),
@@ -527,37 +533,25 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     if(tab==='session'){setSessionRefreshNonce(n=>n+1);return;}
     if (tab === 'communications') { void communications.refresh(); return; }
     if (tab === 'cache') { void cacheManagement.scan(); return; }
+    if(tab==='files'){setFileRefreshNonce(n=>n+1);void demandObservations(queryClient,projectConfig);return;}
+    void sessionDemand.refresh();
     refreshWorkspaceActivity();
-    if (comparisonOpen) void refreshArea('repository-compare');
     if (!refreshCapable) return refreshLegacy();
-    void backendQuery.refetch();
-    selectedRefresh.refresh();
-    basicSummaries.refresh();
-    void refreshArea('workspace-list');
-  }, [tab, communications.refresh, cacheManagement.scan, refreshWorkspaceActivity, comparisonOpen, refreshCapable, refreshLegacy, selectedRefresh.refresh, refreshArea, basicSummaries.refresh, backendQuery.refetch]);
+    if(manualDemand.current)return;
+    const promise=demandObservations(queryClient,projectConfig).finally(()=>{if(manualDemand.current===promise)manualDemand.current=undefined;});manualDemand.current=promise;
+  }, [tab, communications.refresh, cacheManagement.scan, refreshWorkspaceActivity, refreshCapable, refreshLegacy,queryClient,projectConfig,sessionDemand.refresh]);
 
 
-  // The version poll resumes observation queries; only bootstrap needs a direct retry.
+  // Source checks follow foreground demand; bootstrap alone needs a direct read.
   useRefreshOnForeground(Boolean(projectConfig && !listReady), () => {
     void backendQuery.refetch();
     void refreshArea("workspace-list");
   });
 
-  const observationLabel = observerError
-    ? localizedCopy.observationUnavailable
-    : observationExpired
-      ? localizedCopy.observationStale
-      : observationRefreshing
-        ? localizedCopy.observationRefreshing
-        : observationDegraded
-          ? localizedCopy.observationDegraded
-          : localizedCopy.observationStatus;
-  const observationIcon = observerError || observationExpired ? "CircleAlert" : "RefreshCw";
-  const observationColor = observerError
-    ? theme.colors.statusDanger
-    : observationExpired || observationDegraded
-      ? theme.colors.statusWarning
-      : theme.colors.foregroundMuted;
+  const refreshFailed=Boolean(observerError||observationIssue||sessionDemand.failed||tab==='session'&&sessionRefresh.failed);
+  const observationLabel = locale==='zh-CN'?(observationRefreshing?'刷新中':refreshFailed?'刷新失败':'刷新'):(observationRefreshing?'Refreshing':refreshFailed?'Refresh failed':'Refresh');
+  const observationIcon = 'RefreshCw';
+  const observationColor = refreshFailed ? theme.colors.statusDanger : observationRefreshing ? theme.colors.accent : observationExpired || observationDegraded ? theme.colors.statusWarning : theme.colors.foregroundMuted;
 
   const {batch, batchState, lifecycleWorkspaceId,lifecycleWorkspace,lifecycleMode,lifecycleResponse,lifecycleError,lifecycleBusyWorkspaceIds,
     closeLifecycle,inspectWorkspaceLifecycle,removeWorkspace,restoreWorkspace,permanentDeleteWorkspace} =
@@ -705,10 +699,10 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         onViewMode={preferences.setWorkspaceView}
         cacheInventory={cacheManagement.data}
         onOpenLayoutMenu={() => { if (selectorOpen) closeWorkspaceSelector(); openLayoutMenu(); }}
-        statusControl={<IconButton label={observationLabel} icon={observationIcon}
+        statusControl={<IconButton testID="workbench-refresh" label={observationLabel} icon={observationIcon}
           busy={observationRefreshing}
           color={observationColor}
-          onPress={() => { setLayoutMenuOpen(false); setStatusMenuOpen((open) => !open); }} />}
+          onPress={() => { setLayoutMenuOpen(false); setStatusMenuOpen(false); refreshAll(); }} onLongPress={()=>{setLayoutMenuOpen(false);setStatusMenuOpen(true);}} />}
         workspaces={allWorkspaces}
         historyWorkspaces={historyWorkspaces}
         visibleWorkspaces={visibleWorkspaces}
@@ -768,7 +762,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               <Pressable accessibilityRole="button" disabled={backendQuery.isFetching} onPress={() => { void backendQuery.refetch(); }} style={{ marginTop: 7 }}><Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>{backendQuery.isFetching ? localizedCopy.setupBackendStarting : localizedCopy.setupRetry}</Text></Pressable>
             </View>
           ) : null}
-          {tab==='session'?<Suspense fallback={<Text style={styles.layoutMenuHint}>读取会话…</Text>}><SessionPage projectConfig={projectConfig} hostWorkspaceId={hostWorkspaceId} selectedWorkspaceId={selectedWorkspaceId} foreground={foreground} theme={theme} workspaces={observedWorkspaces} refreshNonce={sessionRefreshNonce} onSelect={id=>{selectWorkspace(id);setTab('workspace');}} onModelSettings={()=>setModelSettingsOpen(true)}/></Suspense>:tab === "workspace" ? (
+          {tab==='session'?<Suspense fallback={<Text style={styles.layoutMenuHint}>读取会话…</Text>}><SessionPage projectConfig={projectConfig} hostWorkspaceId={hostWorkspaceId} selectedWorkspaceId={selectedWorkspaceId} foreground={foreground} theme={theme} workspaces={observedWorkspaces} refreshNonce={sessionRefreshNonce} onRefreshState={onSessionRefreshState} onSelect={id=>{selectWorkspace(id);setTab('workspace');}} onModelSettings={()=>setModelSettingsOpen(true)}/></Suspense>:tab === "workspace" ? (
             <View style={{flex:1,minHeight:0}}>
             {selectedRepository ? <View style={comparisonOpen ? {flex:1,minHeight:0}:{display:'none'}}><RepositoryCompare key={`${projectConfig}:${selectedWorkspaceId}:${selectedRepoPath}:${comparisonStart}:${comparisonEnd}`} project={projectConfig} workspaceId={selectedWorkspaceId} hostWorkspaceId={hostWorkspaceId} agentId={agentId} directory={selectedWorkspace?.treePath || selectedWorkspace?.sourceRoot} repo={selectedRepository} repositories={displayDetail?.repositories||[]} onRepository={path=>{setComparisonStart("");setComparisonEnd("HEAD");onRepo(path);}} foreground={foreground && comparisonOpen} styles={styles} theme={theme} initialFrom={comparisonStart} initialTo={comparisonEnd} onClose={()=>setComparisonOpen(false)} rpc={rpc}/></View> : null}
             <View style={comparisonOpen ? {display:'none'} : {flex:1,minHeight:0}}>
@@ -825,7 +819,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               styles={styles}
             />
             </View></View>
-          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <CacheManagementPanel cache={cacheManagement} theme={theme} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
+          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <CacheManagementPanel cache={cacheManagement} theme={theme} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
 
         </BodyContainer>
         </SectionAllocationContext.Provider>
@@ -841,7 +835,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         {basicSummaries.failures.map(failure => <Text key={failure.repoPath} style={styles.warningText}>{failure.repoPath} · {failure.message}</Text>)}
         {refreshCapable && selectedRefresh.slow && selectedRefresh.pending ? <Text style={styles.layoutMenuHint}>{locale === 'zh-CN' ? '当前仓库仍在更新，已有内容可继续使用' : 'Current repository is still updating; existing content remains available'}</Text> : null}
         {refreshCapable ? Object.entries(selectedRefresh.result?.regions || {}).map(([area, region]) => <Text key={area} style={region.state === 'failed' ? styles.warningText : styles.layoutMenuHint}>{area} · {region.state} · {region.phase}{region.durationMs !== undefined ? ` · ${region.durationMs} ms` : ''}{region.error ? ` · ${region.error.code}: ${region.error.message}` : ''}</Text>) : null}
-        {refreshCapable && selectedRefresh.query.data?.error ? <Text style={styles.warningText}>{selectedRefresh.query.data.error.code} · {selectedRefresh.query.data.error.message}{(selectedRefresh.query.data.error.details as any)?.recovery === 'repository' ? (locale === 'zh-CN' ? ' · 将自动恢复' : ' · Automatic recovery scheduled') : ''}</Text> : null}
+        {refreshCapable && selectedRefresh.query.data?.error ? <Text style={styles.warningText}>{selectedRefresh.query.data.error.code} · {selectedRefresh.query.data.error.message}</Text> : null}
         {backendQuery.data && !backendQuery.data.readCapabilities ? <Text style={styles.layoutMenuHint}>{localizedCopy.diffCompatibility}</Text> : null}
         <Text style={styles.layoutMenuHint}>{localizedCopy.text_a6625c543c}{formatObservedTime(lastSuccessfulAt, localizedCopy)}</Text>
         {observationIssue ? <Text style={styles.warningText}>{localizedCopy.observationUnavailable}: {observationIssue}</Text> : null}

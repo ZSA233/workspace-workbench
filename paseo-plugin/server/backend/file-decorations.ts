@@ -24,7 +24,6 @@ export class FileDecorationsService {
     paths.forEach(path => this.roots.parts(path));
     const id = String(context.workspace.id), cache = this.status.cache;
     const instance = workspaceInstanceKey(context.workspace as Json & { id: string });
-    if (force) cache.invalidateWorkspace(id);
     const repos: Repo[] = [];
     for (const record of context.workspace.repositories || []) {
       const configured = String(record.worktreePath || record.sourcePath);
@@ -56,18 +55,22 @@ export class FileDecorationsService {
     repos.sort((a, b) => b.path.length - a.path.length);
     const owner = (path: string) => repos.find(repo => inside(repo.path, path));
     const relevant = repos.filter(repo => requested.some(p => !p.metadata && (owner(p.full) === repo || p.directory && inside(p.full, repo.path))));
-    // Registration and watcher preparation do not block the directory RPC or its initial paint.
-    await Promise.all(relevant.map(repo => this.status.scheduler.register(id, repo.path)));
+    // Track only requested repositories; ordinary reads do not open recursive watches.
+    await Promise.all(relevant.map(repo => this.status.scheduler.track(id, repo.path)));
+    const failures=new Map<string,unknown>();
+    for(const repo of relevant)try{await this.status.refresh(id,repo.path,repo.gitlinkRoot,instance,undefined,force);}catch(error){failures.set(repo.path,error);}
     const fingerprint = stable([context.instance, this.status.cache.workspaceEpoch(id), relevant.map(repo => [repo.path, this.status.version(id, repo.path, instance)])]);
     const key = `file-decorations:v1:${hash(context.instance)}:${hash(stable(paths))}`;
     let partial: FileDecorations | undefined;
     try {
+      if(failures.size&&cache.retained(key))throw failures.values().next().value;
       const value = await cache.read(key, fingerprint, async () => {
         const events = new Map<string, Event>(), ignored = new Map<string, NonNullable<FileDecoration['ignored']>>(), failed = new Set<string>();
         const issues: FileDecorations['issues'] = [];
         // The global Git scheduler bounds subprocess concurrency; batches themselves stay small.
         for (const repo of relevant) {
           try {
+            if(failures.has(repo.path))throw failures.get(repo.path);
             const snapshot = await this.status.read(id, repo.path, repo.gitlinkRoot, instance);
             for (const [code, names] of snapshot.rows) {
               const mark = gitMark(code); if (!mark) continue;

@@ -180,7 +180,7 @@ export async function workspaceMaterials(observation: Observation, params: Json,
   const brief = String(workspace.taskBrief || workspace.description || '');
   if (brief) evidence.push({ id: 'goal:' + instance, kind: 'goal', text: (workspace.taskKind?'类型：'+workspace.taskKind+'\n':'')+brief });
   const contexts=await Promise.all(workspace.repositories.map((repo:Json)=>observation.workspaces.observationRecords.request('context',{workspaceId:workspace.id,repository:repo.repoPath||repo.id})));
-  await Promise.all(contexts.map(context=>observation.scheduler.register(workspace.id,context.path)));
+  await Promise.all(contexts.map(context=>observation.scheduler.track(workspace.id,context.path)));
   const results:Array<Awaited<ReturnType<typeof observation.production.read>>>=[];let next=0;
   await Promise.all(Array.from({length:Math.min(4,contexts.length)},async()=>{while(next<contexts.length){
     const index=next++,repo=workspace.repositories[index],context=contexts[index];

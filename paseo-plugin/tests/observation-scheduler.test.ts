@@ -159,6 +159,13 @@ test('different request deadlines share dynamic observation cache entries', asyn
   Git.prototype.run = async function(...args) { commands++; return original.apply(this, args); };
   try {
     const workspaceId = (await service.handle('workspace.list', {})).workspaces[0].id;
+    // The roster also warms its commit-date index with one independent Git
+    // show. Wait for that producer before counting cache-hit work; a busy CI
+    // runner can otherwise start it between this test's caller budgets.
+    await until(() => {
+      const activity = service.observation.activity.health();
+      return activity.headChecks > 0 && activity.jobs === 0;
+    }, 10_000);
     await service.observation.scheduler.register(workspaceId, f.repo);
     const params = { workspaceId, repoPath: 'repo', scope: 'working' };
     await service.handle('repository.changes', { ...params, observationBudgetMs: 5000 });

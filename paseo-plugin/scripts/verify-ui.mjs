@@ -1,3 +1,4 @@
+/** Historical pre-0.29 continuous-refresh scenarios. Current acceptance is test:plugin-ui. */
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import { createDiffPerformanceFixture, percentile95 } from './diff-performance-fixture.mjs';

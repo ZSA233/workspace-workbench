@@ -93,11 +93,11 @@ npm --prefix paseo-plugin exec -- playwright install chromium
 npm --prefix paseo-plugin run test:plugin-ui
 ```
 
-This starts an isolated real Paseo daemon, opens its bundled UI in headless
-Chromium, navigates the actual plugin, and verifies ten consecutive file edits,
-idle Git cost, plugin reload, backend crash recovery, and deletion/empty state.
-It saves screenshots and timings under `.local/verification/ui/`. No page mocks,
-Agent prompts, production projects or normal plugin reloads are involved.
+This runs the demand verifier against an isolated real Paseo daemon and bundled
+UI in headless Chromium. It checks demand-driven edits, idle counters, opt-in
+reload behavior, native title/working marks and desktop/mobile-width layout.
+It saves screenshots and a report under `/tmp/workbench-demand-proof-*`.
+No page mocks, production projects or normal plugin reloads are involved.
 Full plugin reload recreates client module memory, so this test reopens the
 selected file; a backend-only crash must preserve the existing page and recover
 without reselection.

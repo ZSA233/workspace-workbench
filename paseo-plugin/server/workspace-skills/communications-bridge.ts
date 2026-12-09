@@ -24,14 +24,15 @@ type ResolvedSkill = z.infer<typeof resolvedSkill>;
 type WriteRecord = {
   fingerprint: string; binding: string; version: string; installationRevision: number; completed: boolean;
 };
-function settlesWrite(receipt: z.infer<typeof invocation>) {
+export function settlesWrite(receipt: z.infer<typeof invocation>) {
   if (receipt.awaitingReview) return false;
   if (receipt.submissionState === 'not_submitted' &&
       ['failed', 'rejected', 'blocked', 'not_submitted'].includes(receipt.state)) return true;
   if (receipt.state !== 'complete' || receipt.submissionState !== 'submitted' ||
       receipt.error || receipt.restricted || receipt.isError || receipt.ok === false) return false;
   const result = jsonObject.safeParse(receipt.result);
-  return result.success && result.data.ok !== false && !result.data.isError && !result.data.error &&
+  if (!result.success) return receipt.result !== undefined;
+  return result.data.ok !== false && !result.data.isError && !result.data.error &&
     !result.data.restricted && result.data.state !== 'restricted';
 }
 const unknownWrite = (requestId: string) => ({ requestId, state: 'uncertain', submissionState: 'awaiting_receipt' });

@@ -6,7 +6,7 @@ import { observerQuery } from '../shared/observer';
 import { purposeLabels, readWorkspaceUsage, type WorkspacePurpose, type WorkflowSettings } from '../shared/workspace-usage';
 import type { WorkspaceSummary } from './model';
 import { ScrollView } from './native-components';
-import { Button, CommunicationsTheme, Dialog, Field, Label, Row, Search, Section, Toggle, useColors, useTouch } from './extensions/project-communications/ui';
+import { Button, CommunicationsTheme, Dialog, Field, Label, Row, Search, Section, useColors, useTouch } from './extensions/project-communications/ui';
 
 type Props = { projectConfig: string; mode: 'settings' | 'usage'; workspace?: WorkspaceSummary; workspaces: WorkspaceSummary[]; theme: PluginWorkspacePanelProps['theme']; onClose(): void; onSaved(): void | Promise<void> };
 export function WorkspaceWorkflowDialog(props: Props) {
@@ -15,28 +15,28 @@ export function WorkspaceWorkflowDialog(props: Props) {
 function Editor({ projectConfig, mode, workspace:initialWorkspace, workspaces, onClose, onSaved }: Props) {
   const [workspace,setWorkspace]=useState(initialWorkspace),[ready,setReady]=useState(false);
   const rpc = useRpc(observerQuery), c = useColors(), touch=useTouch(), usage = readWorkspaceUsage(workspace?.usage);
-  const [settings, setSettings] = useState<WorkflowSettings>(), [enabled, setEnabled] = useState(true), [branches, setBranches] = useState<Record<string,string>>({});
+  const [settings, setSettings] = useState<WorkflowSettings>(), [branches, setBranches] = useState<Record<string,string>>({});
   const [purpose, setPurpose] = useState<WorkspacePurpose | null>(usage?.purpose || null), [selected, setSelected] = useState(usage?.requirements.map(r=>r.instanceKey)||[]), [search, setSearch] = useState('');
   const [error, setError] = useState(''), [saving, setSaving] = useState(false);
   useEffect(() => {
     let current = true;
     void rpc({ projectConfig, method:mode==='settings'?'workflow.settings.get':'workspace.usage.get', params:mode==='settings'?{}:{workspaceId:initialWorkspace?.id,instanceKey:initialWorkspace?.instanceKey} }).then(result => {
       if (!current) return; if (!result.ok) throw Error(result.error?.message || '读取失败');
-      if(mode==='settings'){const value = result.result as WorkflowSettings; setSettings(value); setEnabled(value.enabled); setBranches(value.testBranches);}
+      if(mode==='settings'){const value = result.result as WorkflowSettings; setSettings(value); setBranches(value.testBranches);}
       else {const value=result.result as {usage?:unknown;usageRevision:string},saved=readWorkspaceUsage(value.usage);setWorkspace({...initialWorkspace!,usage:saved,usageRevision:value.usageRevision});setPurpose(saved?.purpose||null);setSelected(saved?.requirements.map(r=>r.instanceKey)||[]);}
       setReady(true);
     }).catch(e => { if (current) setError(e.message); });
     return () => { current = false; };
   }, [projectConfig, mode]);
   const candidates = workspaces.filter(w=>w.managed && w.state==='active' && w.instanceKey && w.id!==workspace?.id && (!w.usage || w.usage.purpose==='development'));
-  const changed = mode==='settings' ? !!settings&&(enabled!==settings.enabled||JSON.stringify(branches)!==JSON.stringify(settings.testBranches))
+  const changed = mode==='settings' ? !!settings&&(JSON.stringify(branches)!==JSON.stringify(settings.testBranches))
     : purpose!==(usage?.purpose||null)||JSON.stringify([...selected].sort())!==JSON.stringify((usage?.requirements.map(r=>r.instanceKey)||[]).sort());
   const missing = selected.filter(key=>!candidates.some(w=>w.instanceKey===key));
   async function save() {
     if(!ready||saving)return;
     setSaving(true); setError('');
     try {
-      const params = mode==='settings' ? { revision:settings!.revision, enabled, testBranches:Object.fromEntries(Object.entries(branches).filter(([,ref])=>ref.trim()).map(([key,ref])=>[key,ref.trim()])) } : {
+      const params = mode==='settings' ? { revision:settings!.revision, enabled:settings!.enabled, testBranches:Object.fromEntries(Object.entries(branches).filter(([,ref])=>ref.trim()).map(([key,ref])=>[key,ref.trim()])) } : {
         workspaceId:workspace!.id, instanceKey:workspace!.instanceKey, revision:workspace!.usageRevision, purpose,
         requirementWorkspaceIds:purpose ? selected.map(key=>candidates.find(w=>w.instanceKey===key)?.id).filter(Boolean) : [],
         requirementInstanceKeys:Object.fromEntries(candidates.filter(w=>selected.includes(w.instanceKey!)).map(w=>[w.id,w.instanceKey])),
@@ -50,8 +50,6 @@ function Editor({ projectConfig, mode, workspace:initialWorkspace, workspaces, o
     footer={<Row end><Button disabled={saving} onPress={onClose}>取消</Button><Button id="workflow-save" variant="primary" disabled={!ready||saving||!changed||mode==='usage'&&(!workspace?.usageRevision||missing.length>0)} onPress={()=>{void save();}}>{saving?'保存中…':'保存'}</Button></Row>}>
     <ScrollView contentContainerStyle={{padding:16,gap:14}}>
       {!ready&&!error?<ActivityIndicator color={c.accent}/>:ready&&mode==='settings'?<>
-        <Toggle label="MCP 开发流程引导" checked={enabled} onChange={setEnabled}/>
-        <Label muted>在原有工具调用中补充用途默认值与提醒。</Label>
         <Field id="workflow-test-ref" label="默认测试分支" value={branches['*']||'origin/test'} onChange={value=>setBranches(old=>({...old,'*':value}))}/>
         <Section title="按仓库覆盖测试分支" collapsible initiallyOpen={false}>{settings?.repositories?.map(repo=><Field key={repo.id} label={repo.name} value={branches[repo.id]||branches[repo.path]||''} placeholder={branches['*']||'origin/test'} onChange={value=>setBranches(old=>{const next={...old};delete next[repo.path];if(value.trim())next[repo.id]=value;else delete next[repo.id];return next;})}/>)}</Section>
         <Label muted>明确指定的基线优先；生产分支沿用 Git 中的配置。</Label>

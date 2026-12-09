@@ -12,7 +12,7 @@ import { reconcileFilesTrees } from './files-tree-store';
 import { reconcileFileReviews } from './file-review-store';
 const FilesWorkspacePanel = lazy(() => import('./files-workspace-panel'));
 const WorkspaceIntegrationDialog = lazy(() => import('./workspace-integration-dialog'));
-const WorkspaceSkillsDialog = lazy(() => import('./workspace-skills-dialog').then(module => ({ default: module.WorkspaceSkillsDialog })));
+const ToolsAndSkillsPage = lazy(() => import('./tools-and-skills-page').then(module => ({ default: module.ToolsAndSkillsPage })));
 const FileDirectorySettings = lazy(() => import('./file-directory-settings').then(module => ({ default: module.FileDirectorySettings })));
 const SessionPage=lazy(()=>import('./session-page').then(m=>({default:m.SessionPage})));
 const SessionModelDialog=lazy(()=>import('./session-model-dialog').then(m=>({default:m.SessionModelDialog})));
@@ -257,7 +257,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const onSessionRefreshState=useCallback((busy:boolean,failed:boolean)=>setSessionRefresh(old=>old.busy===busy&&old.failed===failed?old:{busy,failed}),[]);
   const [storageMenuOpen, setStorageMenuOpen] = useState(false);
   const [runtimeSettingsOpen, setRuntimeSettingsOpen] = useState(false);
-  const [workspaceSkillsOpen,setWorkspaceSkillsOpen]=useState(false);
   const [communicationsSettingsOpen,setCommunicationsSettingsOpen]=useState(false);
   const [communicationsSettingsPage,setCommunicationsSettingsPage]=useState<'扩展管理'|'连接与来源'|'连接'>('扩展管理');
   const openLayoutMenu = useCallback(() => { setStatusMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(false); setLayoutMenuOpen(true); }, []);
@@ -393,11 +392,11 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   }, [preferenceScopeKey, selectedWorkspaceId]);
 
   const workspaceDirectory = paseoWorkspace?.directory || "";
-  const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' ? current : "workspace");},[]);
+  const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' || current === 'tools' ? current : "workspace");},[]);
   const onWorkspaceSelectionLost=useCallback(()=>{setSelectedRepoPath("");setSelectedCommit("");setSelectedFile("");scopeRepositoryIdentity.current="";},[]);
   const activityCapable = backendQuery.data?.readCapabilities?.workspaceActivityProtocol === WORKSPACE_ACTIVITY_PROTOCOL;
   const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
-  const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen||workspaceSkillsOpen,props.host.id);
+  const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen,props.host.id,tab==='tools');
   const cacheCapable = backendQuery.data?.readCapabilities?.cacheManagementProtocol === 1;
   const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady && !ioVisible, foreground, visible: tab === 'cache' && resourceView === 'space', watching: selectorOpen, rpc });
   const {mainRepositoriesOpen, setMainRepositoriesOpen, mainRepositoryFilter, setMainRepositoryFilter, mainRepositoryDraft, setMainRepositoryDraft, savingMainRepositories, linkedWorkspacesOpen, setLinkedWorkspacesOpen, linkedWorkspaceFilter, setLinkedWorkspaceFilter, linkedWorkspaceDraft, setLinkedWorkspaceDraft, savingLinkedWorkspaces, orphanId, setOrphanId, orphanBranches, setOrphanBranches, adoptingOrphan, orphanError, orphanPreviewQuery, orphanPreview, mainRepositoriesQuery, mainRepositories, linkedWorkspacesQuery, linkedWorkspaces, saveMainRepositories, saveLinkedWorkspaces, adoptSelectedOrphan}=useWorkspaceCatalog({projectConfig,backendReady,rpc,localizedCopy,refreshArea,onAdopted:selectCreatedWorkspace});
@@ -756,6 +755,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         <TabButton active={tab==='session'} label={locale==='zh-CN'?'会话':'Session'} onPress={()=>{closeWorkspaceSelector();setTab('session');}} theme={theme} styles={styles}/>
         <TabButton active={tab==='communications'} label="话题" onPress={()=>{closeWorkspaceSelector();setTab('communications');}} theme={theme} styles={styles}/>
         {cacheCapable ? <TabButton active={tab === 'cache'} label={locale === 'zh-CN' ? '资源' : 'Resources'} onPress={() => { closeWorkspaceSelector(); setTab('cache'); }} theme={theme} styles={styles} /> : null}
+        <TabButton active={tab === 'tools'} label={locale === 'zh-CN' ? '工具与技能' : 'Tools & Skills'} onPress={() => { closeWorkspaceSelector(); setTab('tools'); }} theme={theme} styles={styles} />
       </ScrollView>
       <View
         style={styles.bodyShell}
@@ -773,7 +773,13 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               <Pressable accessibilityRole="button" disabled={backendQuery.isFetching} onPress={() => { void backendQuery.refetch(); }} style={{ marginTop: 7 }}><Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>{backendQuery.isFetching ? localizedCopy.setupBackendStarting : localizedCopy.setupRetry}</Text></Pressable>
             </View>
           ) : null}
-          {tab==='session'?<Suspense fallback={<Text style={styles.layoutMenuHint}>读取会话…</Text>}><SessionPage projectConfig={projectConfig} hostWorkspaceId={hostWorkspaceId} selectedWorkspaceId={selectedWorkspaceId} foreground={foreground} theme={theme} workspaces={observedWorkspaces} refreshNonce={sessionRefreshNonce} onRefreshState={onSessionRefreshState} onSelect={id=>{selectWorkspace(id);setTab('workspace');}} onModelSettings={()=>setModelSettingsOpen(true)}/></Suspense>:tab === "workspace" ? (
+          {tab === 'tools' ? <Suspense fallback={<Text style={styles.layoutMenuHint}>读取工具与技能…</Text>}>
+            <CommunicationsTheme theme={theme}>
+              <ToolsAndSkillsPage key={projectConfig} projectConfig={projectConfig} client={communications} foreground={foreground}
+                locale={locale} theme={theme} styles={styles}
+                workflowRevision={sessionRefreshNonce} />
+            </CommunicationsTheme>
+          </Suspense> : tab==='session'?<Suspense fallback={<Text style={styles.layoutMenuHint}>读取会话…</Text>}><SessionPage projectConfig={projectConfig} hostWorkspaceId={hostWorkspaceId} selectedWorkspaceId={selectedWorkspaceId} foreground={foreground} theme={theme} workspaces={observedWorkspaces} refreshNonce={sessionRefreshNonce} onRefreshState={onSessionRefreshState} onSelect={id=>{selectWorkspace(id);setTab('workspace');}} onModelSettings={()=>setModelSettingsOpen(true)}/></Suspense>:tab === "workspace" ? (
             <View style={{flex:1,minHeight:0}}>
             {selectedRepository ? <View style={comparisonOpen ? {flex:1,minHeight:0}:{display:'none'}}><RepositoryCompare key={`${projectConfig}:${selectedWorkspaceId}:${selectedRepoPath}:${comparisonStart}:${comparisonEnd}`} project={projectConfig} workspaceId={selectedWorkspaceId} hostWorkspaceId={hostWorkspaceId} agentId={agentId} directory={selectedWorkspace?.treePath || selectedWorkspace?.sourceRoot} repo={selectedRepository} repositories={displayDetail?.repositories||[]} onRepository={path=>{setComparisonStart("");setComparisonEnd("HEAD");onRepo(path);}} foreground={foreground && comparisonOpen} styles={styles} theme={theme} initialFrom={comparisonStart} initialTo={comparisonEnd} onClose={()=>setComparisonOpen(false)} rpc={rpc}/></View> : null}
             <View style={comparisonOpen ? {display:'none'} : {flex:1,minHeight:0}}>
@@ -895,7 +901,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         styles={styles}
       />
       <CommunicationsTheme theme={theme}><CommunicationsSettings key={`${projectConfig}:${communications.connection?.revision}`} client={communications} open={communicationsSettingsOpen} initialPage={communicationsSettingsPage} onClose={()=>setCommunicationsSettingsOpen(false)}/></CommunicationsTheme>
-      {workspaceSkillsOpen?<Suspense fallback={null}><CommunicationsTheme theme={theme}><WorkspaceSkillsDialog key={projectConfig} projectConfig={projectConfig} initialWorkspaceId={selectedWorkspaceId} client={communications} onClose={()=>setWorkspaceSkillsOpen(false)} onConnection={()=>{setWorkspaceSkillsOpen(false);setCommunicationsSettingsPage('连接');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme></Suspense>:null}
       {modelSettingsOpen?<Suspense fallback={null}><SessionModelDialog projectConfig={projectConfig} theme={theme} onClose={()=>setModelSettingsOpen(false)}/></Suspense>:null}
       {fileDirectorySettingsOpen ? <Suspense fallback={null}><FileDirectorySettings project={projectConfig} store={fileStore} theme={theme} sessionDirectory={workspaceDirectory} onClose={()=>setFileDirectorySettingsOpen(false)} onSaved={()=>{void refreshArea('workspace-list');}} /></Suspense> : null}
       {workflowDialog?<WorkspaceWorkflowDialog projectConfig={projectConfig} mode={workflowDialog.mode} workspace={workflowDialog.workspace} workspaces={observedWorkspaces} theme={theme} onClose={()=>setWorkflowDialog(null)} onSaved={async()=>{await Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);setSessionRefreshNonce(n=>n+1);}}/>:null}
@@ -906,8 +911,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         onOpenWorkspaceUsage={selectedWorkspace?.managed&&selectedWorkspace.state==='active'?()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'usage',workspace:selectedWorkspace?{...selectedWorkspace,advisories:displayDetail?.workspace.id===selectedWorkspace.id?displayDetail.workspace.advisories:undefined}:undefined});}:undefined}
         onOpenFileDirectories={()=>{setLayoutMenuOpen(false);setFileDirectorySettingsOpen(true);}}
         onOpenModelSettings={()=>{setLayoutMenuOpen(false);setModelSettingsOpen(true);}}
-        onOpenWorkspaceSkills={()=>{setLayoutMenuOpen(false);setWorkspaceSkillsOpen(true);}}
-        onOpenExtensions={()=>{setLayoutMenuOpen(false);setCommunicationsSettingsPage('扩展管理');setCommunicationsSettingsOpen(true);}}
         onOpenCreator={props.navigation ? id => { setLayoutMenuOpen(false); props.navigation?.openAgent({ agentId: id }); } : undefined}
         onSwitchProject={props.onSwitchProject ? () => { setLayoutMenuOpen(false); props.onSwitchProject?.(); } : undefined}
         onCreate={listResult?.capabilities?.create ? () => { setLayoutMenuOpen(false); setCreateOpen(true); } : undefined}

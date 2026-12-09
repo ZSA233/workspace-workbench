@@ -15,11 +15,10 @@ import WebSocket from 'ws';
 import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
-const archive=await startArchiveFixture();let oldApi=false,submits=0,writes=0,dropWrite=false;const receipts=new Map();
+const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false;const receipts=new Map();
 const service=createServer(async(req,res)=>{
  const url=req.url||'';if(/\/sources$/.test(url)){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{items:[{id:'dingtalk:fixture',provider:'dingtalk',name:'示例钉钉账号',enabled:true,status:{authenticated:true,identity:{profile:'fixture-account'}}}]}}));return;}
  if(url.includes('/dingtalk/')){
-  if(oldApi){res.statusCode=404;res.end('not deployed');return;}
   if(url.endsWith('/capabilities')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',available:true,writeOperations:['documents.create','documents.append','documents.update','files.upload'].map(operation=>({operation,readOnly:false})),operations:['documents.inspect','documents.fetch','documents.access_info'].map(operation=>({operation,readOnly:true,inputSchema:{type:'object'}}))}}));return;}
   if(url.endsWith('/read')){let raw='';for await(const chunk of req)raw+=chunk;const input=JSON.parse(raw);assert.equal(input.sourceAccountId,'fixture-account');res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',nodeId:'fixture-node',...(input.operation==='documents.access_info'?{state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',name:'示例审批人',canNotify:true}]}:{state:'permission_required',readable:false,nextAction:'inspect_access',diagnostic:{code:'document_permission_denied'}})}}));return;}
   if(url.endsWith('/write')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);writes++;const receipt={id:'fixture-write-'+writes,libraryId:'default',sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',requestId:body.requestId,url:body.url,operation:body.operation,request:body,state:'verified',result:{nodeId:'fixture-node',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',verified:true}};receipts.set(body.requestId,receipt);if(dropWrite){req.socket.destroy();return;}res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data:receipt}));return;}
@@ -48,12 +47,17 @@ try{
  await api.agents.create({cwd:targetA.cwd,config:{provider:'codex/recovery-fixture'},title:'配置前会话'});
  browser=await chromium.launch({headless:true,executablePath:executable()});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);page.on('pageerror',error=>report.pageErrors.push(error.message));page.on('console',message=>{if(['error','warning'].includes(message.type()))report.console.push(message.text());});
  await openIsolatedWorkbench(page,ui.url,'a');report.title=await page.title();assert.ok(report.title);assert.ok((await page.locator('body').innerText()).length>100);
- await page.getByRole('button',{name:/^(Open (?:Workbench|Observer) layout menu|打开 (?:Workbench|Observer) 布局菜单)$/}).filter({visible:true}).first().click();await page.getByRole('button',{name:'钉钉文档与文件',exact:true}).filter({visible:true}).click();
- const dialog=page.getByTestId('workspace-skills-dialog');await dialog.waitFor();await dialog.getByText('示例钉钉账号',{exact:true}).waitFor();assert.equal(await dialog.getByTestId('skills-target').count(),0);assert.equal(await dialog.getByRole('button',{name:'保存授权范围'}).count(),0);
- await dialog.getByRole('switch',{name:'启用钉钉能力',exact:true}).click();await dialog.getByText('已启用',{exact:true}).waitFor();await dialog.getByText('重新打开会话后生效',{exact:true}).first().waitFor();
- check('actual plugin uses existing connection and single authorized account; one project toggle enables all existing Workspace roots and identifies old sessions');
- await dialog.getByRole('switch',{name:'允许编辑与上传',exact:true}).click();await dialog.getByTestId('skills-folder').fill('https://alidocs.dingtalk.com/i/nodes/folder');await dialog.getByTestId('skills-save').click();await dialog.getByTestId('skills-save').waitFor({state:'detached'});
- const saved=await rpc('workspace-skills',{action:'project.status'});assert.equal(saved.project.configuration.allowWrites,true);assert.equal(saved.project.configuration.defaultFolderUrl,'https://alidocs.dingtalk.com/i/nodes/folder');
+ await page.getByRole('tab',{name:/^(工具与技能|Tools & Skills)$/}).filter({visible:true}).first().click();
+ const panel=page.getByTestId('tools-and-skills-page');
+ const skills=page.getByTestId('workspace-skills-panel');
+ await skills.getByRole('button',{name:'安装',exact:true}).click();
+ await skills.getByText('已启用',{exact:true}).waitFor();
+ await skills.getByText('已有会话重新打开后生效。',{exact:true}).waitFor();
+ assert.equal(await page.getByTestId('skills-folder').count(),0);
+ assert.equal(await page.getByTestId('communications-service-token').count(),0);
+ check('primary Tools & Skills tab uses the existing Communications connection and installs once at area scope');
+ const installed=(await rpc('workspace-skills',{action:'project.status'})).project;
+ await rpc('workspace-skills',{action:'project.save',projectRevision:installed.revision,configuration:{...installed.configuration,allowWrites:true,defaultFolderUrl:'https://alidocs.dingtalk.com/i/nodes/folder'}});
  const createdB=await rpc('workspace-create',{name:'skills-ui-b',repositories:['one']});assert.ok(createdB.ok,JSON.stringify(createdB));
  const targets=(await rpc('workspace-skills',{action:'targets'})).targets,target=targets.find(item=>item.workspaceId==='skills-ui-b');assert.ok(target);assert.equal(existsSync(join(target.cwd,'.agents/skills/dingtalk-resources/SKILL.md')),false);
  const agent=await api.agents.create({cwd:target.cwd,config:{provider:'codex/recovery-fixture',featureValues:{plan_mode:false}},title:'新工作区会话'});report.agentId=agent.id;
@@ -61,7 +65,6 @@ try{
  const protocolRoot=join(dirname(ui.project),'codex-protocol'),launch=readdirSync(protocolRoot).filter(name=>name.endsWith('.json')).map(name=>JSON.parse(readFileSync(join(protocolRoot,name),'utf8'))).find(thread=>thread.cwd===target.cwd);
  assert.ok(launch?.skillInstructions?.includes(join(skillRoot,'SKILL.md')),JSON.stringify({launch,expected:skillRoot}));
  assert.ok(launch.skillInstructions.includes('实际工作目录'));assert.equal(existsSync(join(targetA.cwd,'.agents')),false);
- await dialog.getByRole('button',{name:'刷新状态',exact:true}).click();await dialog.getByText('skills-ui-b',{exact:true}).first().waitFor();await dialog.getByRole('button',{name:'检查 skills-ui-b',exact:true}).first().click();
  const checked=await rpc('workspace-skills',{action:'project.status'});assert.ok(checked.project.workspaces.find(item=>item.target.cwd===target.cwd).sessions.find(item=>item.agentId===agent.id).binding);
  check('actual provider launch receives canonical Skill path; old and newly created independent Git Workspaces have no .agents copies');
  const project=JSON.parse(readFileSync(projectConfig,'utf8')),stateRoot=resolve(dirname(projectConfig),project.stateRoot),token=JSON.parse(readFileSync(join(stateRoot,'orchestration',digest('session:'+agent.id)+'.json'),'utf8')).token;
@@ -75,16 +78,31 @@ try{
  writeFileSync(join(target.cwd,'fixture.xlsx'),Buffer.from([0x50,0x4b,0,1,255]));const uploaded=await caller('upload',{requestId:'ui-upload',filePath:'fixture.xlsx'});assert.equal(uploaded.result.state,'verified');assert.equal(writes,2);
  check('installed caller uses actual session gateway for bounded reads, lost-write GET recovery without resubmission, and original Excel upload through default destination');
  const prepared=await caller('access.prepare',{url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',requestId:'ui-request',role:'READER',approverIds:['fixture-owner'],reason:'核对隔离夹具'});assert.equal(prepared.result.state,'pending');
- await dialog.getByRole('button',{name:'刷新状态',exact:true}).click();await dialog.getByRole('button',{name:'权限申请 · 1',exact:true}).click();await dialog.getByText('审批人：示例审批人',{exact:true}).waitFor();await dialog.getByRole('button',{name:'允许本次申请',exact:true}).click();await dialog.getByText('已允许本次申请',{exact:true}).waitFor();assert.equal(submits,0);
- check('project dialog retains exact-session permission approval; approving the fixture draft sends no notification');
- await dialog.getByRole('button',{name:'权限申请 · 1',exact:true}).click();await dialog.getByText('区域内所有 Workspace 共用',{exact:true}).scrollIntoViewIfNeeded();
+ await skills.getByRole('button',{name:'刷新技能',exact:true}).click();
+ await skills.getByText('审批人 示例审批人',{exact:true}).waitFor();
+ await skills.getByRole('button',{name:'允许本次申请',exact:true}).click();
+ await skills.getByText('待确认的文档权限申请',{exact:true}).waitFor({state:'detached'});
+ assert.equal(submits,0);
+ await panel.getByRole('tab',{name:'MCP',exact:true}).click();
+ await panel.getByText('网关就绪',{exact:true}).waitFor();
+ const guidance=panel.getByRole('switch',{name:'开发流程引导',exact:true});
+ await guidance.click();
+ await page.waitForFunction(()=>document.querySelector('[role="switch"][aria-label="开发流程引导"]')?.getAttribute('aria-checked') === 'false');
+ await guidance.click();
+ await page.waitForFunction(()=>document.querySelector('[role="switch"][aria-label="开发流程引导"]')?.getAttribute('aria-checked') === 'true');
+ await page.screenshot({path:join(output,'mcp-desktop.png')});report.screenshots.push(join(output,'mcp-desktop.png'));
+ await panel.getByRole('tab',{name:'Skills',exact:true}).click();
+ await skills.getByText('已启用',{exact:true}).waitFor();
  await page.screenshot({path:join(output,'skills-desktop.png')});report.screenshots.push(join(output,'skills-desktop.png'));
- await page.setViewportSize({width:390,height:844});await dialog.waitFor();await dialog.getByText('区域内所有 Workspace 共用',{exact:true}).scrollIntoViewIfNeeded();const bounds=await dialog.boundingBox();assert.ok(bounds.x>=0&&bounds.width<=390);assert.doesNotMatch(await dialog.innerText(),/把采集留给|热加载|cwd|宿主/);await page.screenshot({path:join(output,'skills-mobile.png')});report.screenshots.push(join(output,'skills-mobile.png'));
- const horizontal=await dialog.evaluate(element=>element.scrollWidth>element.clientWidth+1);assert.equal(horizontal,false);
- check('desktop/mobile settings render without horizontal overflow, technical configuration prose or per-Workspace account steps');
- await page.setViewportSize({width:1440,height:1000});oldApi=true;await dialog.getByRole('button',{name:'刷新状态',exact:true}).click();await dialog.getByText('连接待检查',{exact:true}).waitFor();oldApi=false;
- await dialog.getByRole('switch',{name:'启用钉钉能力',exact:true}).click();await dialog.getByText('未启用',{exact:true}).waitFor();await assert.rejects(caller('capabilities'),error=>/disabled_or_modified/.test(error.stdout||error.message));assert.equal(writes,2);
- check('missing service API is visible; project disable immediately revokes inherited session calls');
+ await page.setViewportSize({width:390,height:844});
+ await skills.getByText('区域技能',{exact:true}).waitFor();
+ const bounds=await skills.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391,JSON.stringify(bounds));
+ assert.equal(await panel.evaluate(element=>element.scrollWidth>element.clientWidth+1),false);
+ await page.screenshot({path:join(output,'skills-mobile.png')});report.screenshots.push(join(output,'skills-mobile.png'));
+ await skills.getByRole('button',{name:'停用',exact:true}).click();
+ await skills.getByText('未启用',{exact:true}).waitFor();
+ await assert.rejects(caller('capabilities'),error=>/disabled_or_modified/.test(error.stdout||error.message));
+ check('Skills and MCP sub-tabs work in the isolated plugin and area disable revokes calls');
  assert.equal(report.pageErrors.length,0,JSON.stringify(report.pageErrors));report.ok=true;
 }catch(error){if(page){await page.screenshot({path:join(output,'failure.png')}).catch(()=>{});writeFileSync(join(output,'failure-dom.txt'),await page.locator('body').innerText().catch(()=>''));}throw error;}finally{
  writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2));writeFileSync(join(output,'host.log'),logs);

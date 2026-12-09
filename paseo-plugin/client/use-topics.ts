@@ -6,7 +6,7 @@ import { archiveTopicsRpc, archiveTopicsDeliveryRpc, type ArchiveDirectory, type
 import { retryPaseoRead, paseoReadRetryDelay } from './paseo-connection-errors';
 import { useTopicRecovery } from './use-topic-recovery';
 
-export function useTopics(projectConfig: string, foreground: boolean, visible: boolean, hostId?: string) {
+export function useTopics(projectConfig: string, foreground: boolean, visible: boolean, hostId?: string, connectionVisible = false) {
   const extensionRpc = useRpc(extensionsRpc), connectionRpc = useRpc(communicationsConnectionRpc);
   const rpc = useRpc(archiveTopicsRpc), deliveryRpc = useRpc(archiveTopicsDeliveryRpc), cache = useQueryClient();
   const [failure, setFailure] = useState<{ scope: string; message: string }>(), [changing, setChanging] = useState(false);
@@ -14,7 +14,7 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
     queryFn: () => extensionRpc({ projectConfig, extensionId: 'project-communications', action: 'status' }),
     enabled: foreground, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchInterval: foreground && visible ? 20000 : false, refetchOnWindowFocus: false });
   const connection = useQuery({ queryKey: ['communications-connection', projectConfig], queryFn: () => connectionRpc({ projectConfig, extensionId: 'project-communications', action: 'read' }),
-    enabled: foreground && visible, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false });
+    enabled: foreground && (visible || connectionVisible), retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false });
   const enabled = extension.data?.enabled === true, revision = connection.data?.revision || 0;
   const connectionReady = revision > 0 && Boolean(connection.data?.hasToken) && !connection.isError && !extension.isError;
   // Older cached projections cannot provide explicit quote/forward selections.

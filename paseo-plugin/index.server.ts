@@ -1,5 +1,6 @@
 import { workspaceSkillsRpc, skillCallRpc } from './shared/workspace-skills';
 import { WorkspaceSkills } from './server/workspace-skills/service';
+import { ProjectSkills } from './server/workspace-skills/project';
 import { ioActivityRpc } from './shared/io-rpc';
 import { handleIoActivity } from './server/io/rpc';
 import { sharedIoStore,closeIoStore } from './server/io/store';
@@ -61,6 +62,10 @@ export default function contribute(server: PluginServerContext) {
   const io=sharedIoStore();configureIo(io);
   const extensions = new WorkbenchExtensions();
   extensions.restore();
+  for(const route of registeredProjects()){
+    try{if(new ProjectSkills(route).read().enabled)new ProjectSkills(route).prepare();}
+    catch(error){console.warn('workbench_project_skill_migration_deferred',error instanceof Error?error.message:String(error));}
+  }
   const workspaceSkills=new WorkspaceSkills(extensions);
   const host = new HostConnection();
   const htmlPreviews=createHtmlPreviewHandler(host);

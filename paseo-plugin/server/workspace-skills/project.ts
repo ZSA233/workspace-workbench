@@ -5,7 +5,7 @@ import type { SkillConfiguration,SkillInstallation,SkillTarget } from '../../sha
 import { resolveProject,type ProjectRoute } from '../projects.ts';
 import { queryObserver } from '../observer.ts';
 import { withProject } from '../projects.ts';
-import { SkillInstallations,within } from './installations.ts';
+import { SkillInstallations,within,hash } from './installations.ts';
 import { skillPackage } from './packages.ts';
 export type ProjectSkillPolicy={revision:number;enabled:boolean;configuration?:SkillConfiguration};
 export class ProjectSkills{
@@ -29,20 +29,52 @@ export class ProjectSkills{
  belongs(cwd:string){
   try{return resolveProject({directory:cwd}).configPath===this.route.configPath;}catch{return false;}
  }
- provision(target:SkillTarget,id='dingtalk-resources'){
-  if(!this.belongs(target.cwd))throw Error('skill_project_scope_denied');
+ /** A package belongs to the project area, including when that area is not Git. */
+ provision(target?:SkillTarget,id='dingtalk-resources'){
+  if(!this.belongs(target?.cwd||this.area))throw Error('skill_project_scope_denied');
   const policy=this.read();if(!policy.enabled)return null;
-  const store=new SkillInstallations(this.route.stateRoot),old=store.read(target.cwd,id),bundle=skillPackage(id);
-  if(old&&old.instanceKey!==target.instanceKey&&!old.inheritedFrom)throw Error('skill_workspace_replaced');
+  const store=new SkillInstallations(this.route.stateRoot),old=store.read(this.area,id),bundle=skillPackage(id);
+  if(old&&old.inheritedFrom!==this.route.configPath)throw Error('skill_user_file_conflict');
+  const owner=old||{cwd:this.area,workspaceId:'project:'+hash(this.route.configPath),workspaceName:this.route.displayName,instanceKey:'project:'+hash(this.route.configPath)};
   let row=old;
-  if(row&&row.instanceKey!==target.instanceKey){row={...row,...target,enabled:false,revision:row.revision+1};store.save(row);}
-  if(!row||!row.enabled||row.version!==bundle.version||store.integrity(row)!=='intact')row=store.install(target,id,row?.revision);
+  if(!row||!row.enabled||row.version!==bundle.version||store.integrity(row)!=='intact')row=store.install(owner,id,row?.revision);
   if(row.inheritedFrom!==this.route.configPath){row={...row,inheritedFrom:this.route.configPath,revision:row.revision+1};store.save(row);}
   return this.effective(row);
  }
+ /** Logical authorization retains the Workspace instance/cwd; files stay at area. */
+ resolve(target:SkillTarget,id='dingtalk-resources'){
+  if(!this.belongs(target.cwd))throw Error('skill_project_scope_denied');
+  const store=new SkillInstallations(this.route.stateRoot);
+  if(!this.read().revision)return this.effective(store.read(target.cwd,id));
+  const local=target.cwd===this.area?null:store.read(target.cwd,id);
+  if(local?.inheritedFrom===this.route.configPath&&Object.keys(local.files).length)return {...this.effective(local)!,enabled:false};
+  const root=this.effective(store.read(this.area,id));
+  return root?{...root,...target,packageCwd:this.area}:null;
+ }
+ /** Retire only this project's journaled copies. Hash/symlink checks preserve edits. */
+ retireCopies(id='dingtalk-resources'){
+  const store=new SkillInstallations(this.route.stateRoot),removed:string[]=[],retained:string[]=[];let attempted=false;
+  for(const row of store.inherited(this.route.configPath,id)){
+   if(row.cwd===this.area)continue;
+   if(!this.belongs(row.cwd)){retained.push(row.cwd);continue;}
+   if(!row.enabled&&row.retained?.length){retained.push(row.cwd);continue;}
+   attempted=true;
+   try{const result=store.remove(row.cwd,id,row.revision);(result?retained:removed).push(row.cwd);}catch{retained.push(row.cwd);}
+  }
+  if(attempted){
+   const directory=join(store.root,'migrations');mkdirSync(directory,{recursive:true,mode:0o700});
+   writeFileSync(join(directory,Date.now()+'-'+randomUUID()+'.json'),JSON.stringify({kind:'project-root-skill',projectConfig:this.route.configPath,location:store.location(this.area,id),removed,retained}),{mode:0o600,flag:'wx'});
+  }
+  return {removed,retained};
+ }
+ prepare(){const row=this.provision();if(row)this.retireCopies();return row;}
+ instructions(){
+  const path=join(this.area,'.agents','skills','dingtalk-resources','SKILL.md');
+  return `<!-- workbench:project-skill:${hash(this.route.configPath)} -->\n工作区域共享 Skill：dingtalk-resources — 读取钉钉文档、表格与文件，按用户要求编辑或上传。\n需要这项能力时先读取 ${JSON.stringify(path)}，再按其中说明操作。子仓和新 Workspace 共用这一个 Skill；无需在当前目录安装或复制。运行技能脚本时保持当前会话的实际工作目录。`;
+ }
 }
 
-/** Only registered Workspace roots may receive a projection at session-open. */
+/** Bind registered Workspace identity without writing anything into its checkout. */
 export async function prepareProjectSkill(route:ProjectRoute,cwd:string){
  const project=new ProjectSkills(route);if(!project.read().enabled||!project.belongs(cwd))return;
  const response=await withProject({projectConfig:route.configPath},()=>queryObserver({method:'workspace.skill-targets',params:{}}));
@@ -50,5 +82,6 @@ export async function prepareProjectSkill(route:ProjectRoute,cwd:string){
  const rows=(response.result as {items:Array<{workspaceId:string;workspaceName:string;instanceKey:string;roots:string[]}>}).items;
  const candidates=rows.flatMap(row=>row.roots.flatMap(root=>{try{return within(realpathSync(root),cwd)?[{...row,cwd,root}]:[];}catch{return [];}})).sort((a,b)=>b.root.length-a.root.length);
  const target=candidates[0];if(!target)return;
- project.provision(target);
+ project.prepare();
+ return project.resolve(target);
 }

@@ -40,7 +40,7 @@ async function fixture(){
  return {root,cwd,state,connection,config,resource,close:async()=>{connection.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(root,{recursive:true,force:true});}};
 }
 
-test('project policy survives workspace disposal, respects project boundaries, and discovers inside independent Git roots',async t=>{
+test('one Skill in a non-Git project area serves independent repositories and survives Workspace recreation',async t=>{
  const s=await fixture(),previous=process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
  try{
   const create=(area:string)=>{mkdirSync(join(area,'.workspace-workbench'),{recursive:true});const config=join(area,'.workspace-workbench','project.json');writeFileSync(config,JSON.stringify({sourceRoot:'..',stateRoot:'state',workspaceRoot:'../workspaces'}));return config;};
@@ -49,14 +49,34 @@ test('project policy survives workspace disposal, respects project boundaries, a
   const route=resolveProject({projectConfig:config}),policy=new ProjectSkills(route),store=new SkillInstallations(route.stateRoot);
   const a=join(s.root,'yuva','a'),b=join(s.root,'yuva','b');mkdirSync(a);mkdirSync(b);execFileSync('git',['init','-q',a]);execFileSync('git',['init','-q',b]);
   const target=(cwd:string,instanceKey='instance-'+cwd)=>({cwd,workspaceId:cwd,workspaceName:'Workspace',instanceKey});
-  const row=policy.save(0,true,s.config);policy.provision(target(a));assert.equal(existsSync(join(b,'.agents')),false);
-  policy.provision(target(b));assert.equal(store.read(b,'dingtalk-resources')?.configuration,undefined);assert.equal(policy.effective(store.read(b,'dingtalk-resources'))?.configuration?.sourceId,'source');
-  await t.test('actual Codex discovery when the CLI is installed',async probe=>{const result=await discoverCodexSkill(b,'dingtalk-resources');if(result.detail==='codex_cli_unavailable'){probe.skip('Codex CLI unavailable');return;}assert.equal(result.state,'discovered',JSON.stringify(result));});
+  const row=policy.save(0,true,s.config);policy.provision(target(a));policy.provision(target(b));
+  assert.equal(existsSync(join(policy.area,'.git')),false);assert.equal(existsSync(join(a,'.agents')),false);assert.equal(existsSync(join(b,'.agents')),false);
+  assert.equal(store.read(b,'dingtalk-resources'),null);assert.equal(policy.resolve(target(b))?.configuration?.sourceId,'source');assert.equal(policy.resolve(target(b))?.packageCwd,policy.area);
+  await t.test('actual Codex discovers the canonical Skill',async probe=>{const result=await discoverCodexSkill(policy.area,'dingtalk-resources');if(result.detail==='codex_cli_unavailable'){probe.skip('Codex CLI unavailable');return;}assert.equal(result.state,'discovered',JSON.stringify(result));});
   assert.throws(()=>policy.provision(target(join(s.root,'other'))),/scope_denied/);assert.throws(()=>policy.provision(target(join(s.root,'yuva','nested'))),/scope_denied/);
-  rmSync(a,{recursive:true});assert.equal(policy.read().enabled,true);assert.equal(policy.effective(store.read(b,'dingtalk-resources'))?.enabled,true);
-  mkdirSync(a);policy.provision(target(a,'new-instance'));assert.equal(store.read(a,'dingtalk-resources')?.instanceKey,'new-instance');
-  writeFileSync(join(b,'.agents/skills/dingtalk-resources/SKILL.md'),'user modified');assert.throws(()=>policy.provision(target(b)),/file_conflict/);assert.equal(readFileSync(join(b,'.agents/skills/dingtalk-resources/SKILL.md'),'utf8'),'user modified');
-  policy.save(row.revision,false);assert.equal(policy.effective(store.read(a,'dingtalk-resources'))?.enabled,false);assert.throws(()=>policy.save(row.revision,true,s.config),/revision_conflict/);
+  rmSync(a,{recursive:true});assert.equal(policy.read().enabled,true);assert.equal(policy.resolve(target(b))?.enabled,true);
+  mkdirSync(a);policy.provision(target(a,'new-instance'));assert.equal(policy.resolve(target(a,'new-instance'))?.instanceKey,'new-instance');assert.equal(existsSync(join(a,'.agents')),false);
+  const path=join(policy.area,'.agents/skills/dingtalk-resources/SKILL.md');writeFileSync(path,'user modified');assert.throws(()=>policy.provision(target(b)),/file_conflict/);assert.equal(readFileSync(path,'utf8'),'user modified');
+  policy.save(row.revision,false);assert.equal(policy.resolve(target(a))?.enabled,false);assert.throws(()=>policy.save(row.revision,true,s.config),/revision_conflict/);
+ }finally{if(previous===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=previous;await s.close();}
+});
+
+test('migration removes only owned unchanged child copies, preserving edits, extra skills and symlink targets',async()=>{
+ const s=await fixture(),previous=process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+ try{
+  const area=join(s.root,'region');mkdirSync(join(area,'.workspace-workbench'),{recursive:true});const config=join(area,'.workspace-workbench/project.json');writeFileSync(config,JSON.stringify({sourceRoot:'..',stateRoot:'state',workspaceRoot:'..'}));
+  process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=join(s.root,'registry.json');writeFileSync(process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY,JSON.stringify({configs:[config]}));
+  const route=resolveProject({projectConfig:config}),project=new ProjectSkills(route),store=new SkillInstallations(route.stateRoot);project.save(0,true,s.config);
+  const targets=['clean','extras','edited','linked','foreign'].map(name=>{const cwd=join(area,name);mkdirSync(cwd);return {cwd,workspaceId:name,workspaceName:name,instanceKey:name};});
+  for(const target of targets){const row=store.install(target,'dingtalk-resources');store.save({...row,inheritedFrom:target.workspaceId==='foreign'?'other-project':config});}
+  const [clean,extras,edited,linked,foreign]=targets,base=(cwd:string)=>store.location(cwd,'dingtalk-resources');
+  const userSkill=join(extras.cwd,'.agents/skills/my-skill');mkdirSync(userSkill);writeFileSync(join(userSkill,'SKILL.md'),'mine');writeFileSync(join(base(extras.cwd),'custom.md'),'extra');
+  writeFileSync(join(base(edited.cwd),'SKILL.md'),'my edit');
+  const outside=join(s.root,'outside');mkdirSync(outside);rmSync(join(linked.cwd,'.agents'),{recursive:true});symlinkSync(outside,join(linked.cwd,'.agents'));writeFileSync(join(outside,'sentinel'),'outside');
+  project.provision();const migrated=project.retireCopies();assert.deepEqual(new Set(migrated.removed),new Set([clean.cwd,extras.cwd]));assert.deepEqual(new Set(migrated.retained),new Set([edited.cwd,linked.cwd]));
+  assert.equal(existsSync(join(clean.cwd,'.agents')),false);assert.equal(readFileSync(join(userSkill,'SKILL.md'),'utf8'),'mine');assert.equal(readFileSync(join(base(extras.cwd),'custom.md'),'utf8'),'extra');
+  assert.equal(readFileSync(join(base(edited.cwd),'SKILL.md'),'utf8'),'my edit');assert.equal(project.resolve(edited)?.enabled,false);assert.equal(readFileSync(join(outside,'sentinel'),'utf8'),'outside');assert.equal(store.integrity(store.read(foreign.cwd,'dingtalk-resources')),'intact');
+  assert.equal(project.resolve(clean)?.configuration?.defaultFolderUrl,folder);assert.equal(store.integrity(store.read(project.area,'dingtalk-resources')),'intact');assert.deepEqual(project.retireCopies().removed,[]);
  }finally{if(previous===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=previous;await s.close();}
 });
 
@@ -68,11 +88,12 @@ test('single existing account configures once; revision changes revoke inherited
   const manager=new WorkspaceSkills({skillConnection:async()=>({connection:s.connection,revision:1,current:()=>{}})} as any);manager.targets=async()=>[target];
   const api={agents:{list:async()=>({entries:[{agent:{id:'agent',cwd:s.cwd,provider:'codex'}}],pageInfo:{hasMore:false}}),ref:()=>({refresh:async()=>({agent:{id:'agent',cwd:s.cwd,archivedAt:null}})})}} as any;
   const enabled=await manager.manage({projectConfig:config,packageId:'dingtalk-resources',action:'project.save',projectRevision:0},api);assert.equal(enabled.project?.enabled,true);assert.equal(enabled.project?.configuration?.sourceAccountId,'account');assert.equal(enabled.project?.configuration?.connectionRevision,1);
-  const row=store.read(s.cwd,'dingtalk-resources')!;
+  const row=project.resolve(target)!;assert.equal(store.read(s.cwd,'dingtalk-resources'),null);
   await withProject({projectConfig:config},async()=>{
-   writeState('context:token',{agentId:'agent',cwd:s.cwd});writeState(skillBindingKey('agent',row.packageId),{cwd:s.cwd,revision:row.revision,projectRevision:project.read().revision,version:row.version,openedAt:1});
+   writeState('context:token',{agentId:'agent',cwd:s.cwd});writeState(skillBindingKey('agent',row.packageId),{cwd:s.cwd,instanceKey:target.instanceKey,packageCwd:project.area,revision:row.revision,projectRevision:project.read().revision,version:row.version,openedAt:1});
    const input={projectConfig:config,token:'token',packageId:row.packageId,cwd:s.cwd,action:'capabilities',input:{}};
    assert.equal((await manager.call(input,api) as any).ok,true);
+   target.instanceKey='replacement-instance';await assert.rejects(manager.call(input,api),/reopen_required/);target.instanceKey='instance';
    project.save(project.read().revision,true,{...s.config,allowWrites:false});await assert.rejects(manager.call(input,api),/reopen_required/);
    project.save(project.read().revision,false);await assert.rejects(manager.call(input,api),/disabled_or_modified/);
   });

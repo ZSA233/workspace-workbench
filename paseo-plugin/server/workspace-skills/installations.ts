@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from '../io/fs.ts';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from '../io/fs.ts';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import type { SkillConfiguration, SkillInstallation, SkillTarget } from '../../shared/workspace-skills.ts';
 import { skillPackage, type SkillPackage } from './packages.ts';
@@ -27,7 +27,7 @@ export class SkillInstallations {
   }
   integrity(row:SkillInstallation|null):'intact'|'modified'|'absent'{
     if(!row)return 'absent';
-    try {for(const [path,digest]of Object.entries(row.files)){const file=this.safe(row.cwd,row.packageId,path);if(!existsSync(file)||hash(readFileSync(file))!==digest)return 'modified';}return Object.keys(row.files).length?'intact':'absent';}catch{return 'modified';}
+    try {for(const [path,digest]of Object.entries(row.files)){const file=this.safe(row.packageCwd||row.cwd,row.packageId,path);if(!existsSync(file)||hash(readFileSync(file))!==digest)return 'modified';}return Object.keys(row.files).length?'intact':'absent';}catch{return 'modified';}
   }
   install(target:SkillTarget,id:string,revision?:number,bundle:SkillPackage=skillPackage(id)){
     const old=this.read(target.cwd,id);if(old&&old.revision!==revision)throw Error('skill_revision_conflict');
@@ -60,11 +60,32 @@ export class SkillInstallations {
   require(cwd:string,id:string,revision?:number){const row=this.read(cwd,id);if(!row)throw Error('skill_not_installed');if(revision!==undefined&&row.revision!==revision)throw Error('skill_revision_conflict');return row;}
   disable(cwd:string,id:string,revision?:number){
     const row=this.require(cwd,id,revision);row.enabled=false;row.revision++;this.save(row);const retained:string[]=[];
+    const paths=Object.keys(row.files);
     for(const [path,digest]of Object.entries(row.files)){
       try{const file=this.safe(cwd,id,path);if(!existsSync(file)){delete row.files[path];continue;}if(hash(readFileSync(file))!==digest){retained.push(path);continue;}unlinkSync(file);delete row.files[path];}
       catch{retained.push(path);}
     }
-    row.retained=retained;this.save(row);return row;
+    row.retained=retained;this.save(row);this.pruneEmptyDirectories(cwd,id,paths);return row;
+  }
+  /** Only empty ancestors of journaled files; never recurse into user content. */
+  private pruneEmptyDirectories(cwd:string,id:string,paths:string[]){
+    const directories=new Set<string>();
+    for(const path of paths){try{let directory=dirname(this.safe(cwd,id,path));while(within(join(cwd,'.agents'),directory)){directories.add(directory);directory=dirname(directory);}}catch{}}
+    for(const directory of [...directories].sort((a,b)=>b.length-a.length)){
+      try{const stat=lstatSync(directory);if(stat.isDirectory()&&!stat.isSymbolicLink())rmdirSync(directory);}catch{/* Non-empty, missing or user-owned paths stay in place. */}
+    }
+  }
+  inherited(projectConfig:string,id:string){
+    if(!existsSync(this.root))return [];
+    const rows:SkillInstallation[]=[];
+    for(const file of readdirSync(this.root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file))){
+      try{
+      const path=join(this.root,file);if(!lstatSync(path).isFile()||lstatSync(path).isSymbolicLink())continue;
+      const row=JSON.parse(readFileSync(path,'utf8')) as SkillInstallation;
+      if(row.packageId===id&&row.inheritedFrom===projectConfig&&file===this.key(row.cwd,id)+'.json')rows.push(row);
+      }catch{/* Unreadable or corrupt journals are never cleanup authority. */}
+    }
+    return rows;
   }
   remove(cwd:string,id:string,revision?:number){const row=this.disable(cwd,id,revision);if(row.retained?.length)return row;unlinkSync(this.path(cwd,id));return null;}
 }

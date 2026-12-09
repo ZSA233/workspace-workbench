@@ -16,15 +16,15 @@ import { discoverCodexSkill } from './discovery.ts';
 import { DingTalkResources, accessDrafts, saveAccessDraft,resourceURL } from './dingtalk.ts';
 import type { z } from 'zod';
 import { workspaceSkillsRpc } from '../../shared/workspace-skills.ts';
-export type SkillBinding={cwd:string;revision:number;version:string;openedAt:number;projectRevision?:number};
+export type SkillBinding={cwd:string;revision:number;version:string;openedAt:number;projectRevision?:number;packageCwd?:string;instanceKey?:string};
 export function skillBindingKey(agentId:string,packageId:string){return `workspace-skill-binding:${agentId}:${packageId}`;}
 export async function bindWorkspaceSkills(route:ProjectRoute,cwd:string,agentId:string){
   // Called only at the host session-open boundary, never retroactively after install.
-  await prepareProjectSkill(route,cwd);
+  const prepared=await prepareProjectSkill(route,cwd);
   return withProject({projectConfig:route.configPath},()=>{
-    const store=new SkillInstallations(route.stateRoot),row=new ProjectSkills(route).effective(store.read(cwd,'dingtalk-resources'));
+    const store=new SkillInstallations(route.stateRoot),row=prepared||new ProjectSkills(route).effective(store.read(cwd,'dingtalk-resources'));
     if(!row?.enabled||store.integrity(row)!=='intact')return false;
-    writeState(skillBindingKey(agentId,row.packageId),{cwd,revision:row.revision,version:row.version,projectRevision:row.projectRevision,openedAt:Date.now()} satisfies SkillBinding);return true;
+    writeState(skillBindingKey(agentId,row.packageId),{cwd,instanceKey:row.instanceKey,packageCwd:row.packageCwd,revision:row.revision,version:row.version,projectRevision:row.projectRevision,openedAt:Date.now()} satisfies SkillBinding);return true;
   });
 }
 async function activeAgents(api:PaseoApi):Promise<PaseoAgent[]>{
@@ -63,16 +63,17 @@ export class WorkspaceSkills {
     return new DingTalkResources(source.connection,row.configuration,route.stateRoot,this.scope(route,row,agentId),agentId,()=>{source.current();current();},beforeSubmit,signal,row.cwd);
   }
   async status(route:ProjectRoute,target:SkillTarget,id:string,api:PaseoApi,verify=false,agents?:PaseoAgent[]):Promise<SkillStatus>{
-    const store=new SkillInstallations(route.stateRoot),row=new ProjectSkills(route).effective(store.read(target.cwd,id)),bundle=skillPackage(id);
+    const store=new SkillInstallations(route.stateRoot),row=new ProjectSkills(route).resolve(target,id),bundle=skillPackage(id);
     if(row&&row.instanceKey!==target.instanceKey)throw Error('skill_workspace_replaced');
-    const result:SkillStatus={target,packageId:id,name:bundle.name,version:bundle.version,location:store.location(target.cwd,id),installation:row,integrity:store.integrity(row),discovery:{state:'unverified',detail:'点击核验，按实际工作目录查询 Codex'},sessions:[],drafts:[]};
-    if(verify&&row?.enabled)result.discovery=await discoverCodexSkill(target.cwd,id);
+    const result:SkillStatus={target,packageId:id,name:bundle.name,version:bundle.version,location:store.location(row?.packageCwd||target.cwd,id),installation:row,integrity:store.integrity(row),discovery:{state:'unverified',detail:'点击核验共享技能文件'},sessions:[],drafts:[]};
+    if(verify&&row?.enabled){result.discovery=await discoverCodexSkill(row.packageCwd||target.cwd,id);if(row.packageCwd)result.discovery.detail='区域根目录的技能目录核验；子仓会话通过宿主指令引用这一位置';}
     const listed=agents||await activeAgents(api);
     for(const agent of listed.filter(agent=>agent.cwd===target.cwd&&!agent.archivedAt)){
       const binding=withProject({projectConfig:route.configPath},()=>readState<SkillBinding>(skillBindingKey(agent.id,id)));
-      const bound=Boolean(row?.enabled&&binding?.cwd===target.cwd&&binding?.revision===row.revision&&binding.projectRevision===row.projectRevision);
+      const bound=Boolean(row?.enabled&&binding?.cwd===target.cwd&&binding?.revision===row.revision&&binding.projectRevision===row.projectRevision&&binding.packageCwd===row.packageCwd&&(!row.packageCwd||binding.instanceKey===target.instanceKey));
       const session:SkillSession={agentId:agent.id,title:agent.title||agent.id,provider:agent.provider,binding:bound,state:bound?'unverified':'reopen_required'};
-      if(verify&&bound&&agent.provider==='codex'){
+      if(row?.packageCwd&&bound)session.detail='会话已绑定区域根目录的共享技能';
+      else if(verify&&bound&&agent.provider==='codex'){
         try{let timer:ReturnType<typeof setTimeout>|undefined;const commands=await Promise.race([api.agents.ref(agent.id).commands(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('skill_session_probe_timeout')),5000);})]).finally(()=>clearTimeout(timer));session.state=!commands.error&&commands.commands.some(command=>command.kind==='skill'&&command.name===id)?'reported':'unverified';session.detail=commands.error||'宿主仅报告技能名称；不能证明相同名称的内容版本已热加载';}catch{session.detail='宿主命令查询不可用';}
       }else if(agent.provider!=='codex')session.detail='此引擎的技能发现与加载尚未验证';
       result.sessions.push(session);
@@ -106,7 +107,7 @@ export class WorkspaceSkills {
       if(configuration.allowWrites&&!['documents.create','documents.append','documents.update','files.upload'].every(op=>cap.writeOperations?.some((item:any)=>item.operation===op)))throw Error('skill_write_service_upgrade_required');
       policy=project.save(input.projectRevision,true,configuration);
       // Existing sessions keep their old binding; future sessions bind centrally.
-      for(const target of targets.slice(0,200)){try{project.provision(target);}catch{/* visible as modified/needs attention below */}}
+      project.prepare();
     }
     if(input.action==='project.disable')policy=project.save(input.projectRevision,false);
     Object.assign(result,{revision:policy.revision,enabled:policy.enabled,configuration:policy.configuration});
@@ -120,11 +121,11 @@ export class WorkspaceSkills {
     }
     const agents=await activeAgents(api);
     for(const target of targets){
-      const row=project.effective(store.read(target.cwd,input.packageId));
+      const row=project.resolve(target,input.packageId);
       const status=await this.status(route,target,input.packageId,api,false,agents);
       let state=!policy.enabled?'disabled':!row?'on_next_session':store.integrity(row)==='modified'?'modified':!row.enabled||status.sessions.some(s=>!s.binding)?'reopen_required':'ready';
       if(!policy.revision&&row?.enabled&&!row.inheritedFrom)state='legacy_enabled';
-      if(input.action==='project.verify'&&input.cwd===target.cwd&&row?.enabled){const discovery=await discoverCodexSkill(target.cwd,input.packageId);state=discovery.state==='discovered'?state:discovery.state;}
+      if(input.action==='project.verify'&&input.cwd===target.cwd&&row?.enabled){const discovery=await discoverCodexSkill(row.packageCwd||target.cwd,input.packageId);state=discovery.state==='discovered'?state:discovery.state;}
       result.workspaces.push({target,state,sessions:status.sessions});result.drafts.push(...status.drafts);
     }
     return {project:result};
@@ -136,7 +137,7 @@ export class WorkspaceSkills {
     const target=targets.find(target=>target.workspaceId===input.workspaceId&&target.cwd===input.cwd);if(!target)throw Error('skill_target_unavailable_or_shared_parent');
     if(input.action==='install'&&(within(target.cwd,route.treesRoot)||targets.some(other=>other.workspaceId!==target.workspaceId&&within(target.cwd,other.cwd))))throw Error('skill_target_unavailable_or_shared_parent');
     const store=new SkillInstallations(route.stateRoot),id=input.packageId;
-    const prior=new ProjectSkills(route).effective(store.read(target.cwd,id));if(prior&&prior.instanceKey!==target.instanceKey)throw Error('skill_workspace_replaced');
+    const prior=new ProjectSkills(route).resolve(target,id);if(prior&&prior.instanceKey!==target.instanceKey)throw Error('skill_workspace_replaced');
     if(new ProjectSkills(route).read().revision>0&&['install','disable','remove','configure'].includes(input.action))throw Error('skill_use_project_settings');
     if(prior?.inheritedFrom&&['approve','deny'].includes(input.action)&&input.projectRevision!==prior.projectRevision)throw Error('skill_project_revision_conflict');
     if(['disable','remove','configure','approve','deny'].includes(input.action)&&(!prior||prior.revision!==input.revision))throw Error('skill_revision_conflict');
@@ -153,7 +154,7 @@ export class WorkspaceSkills {
     if(input.action==='approve'||input.action==='deny'){
       if(!prior?.enabled||prior.configuration?.accessPolicy==='deny')throw Error('skill_access_requests_disabled');
       let found=false;const status=await this.status(route,target,id,api);
-      for(const session of status.sessions.filter(s=>s.agentId===input.draftAgentId)){const draft=accessDrafts(route.stateRoot,this.scope(route,prior,session.agentId)).find(draft=>draft.id===input.draftId);if(!draft)continue;if(draft.state!=='pending')throw Error('skill_access_not_pending');const current=new ProjectSkills(route).effective(store.read(target.cwd,id));if(!current||current.revision!==input.revision||current.projectRevision!==prior.projectRevision)throw Error('skill_revision_conflict');draft.state=input.action==='approve'?'approved':'denied';saveAccessDraft(route.stateRoot,draft);found=true;break;}
+      for(const session of status.sessions.filter(s=>s.agentId===input.draftAgentId)){const draft=accessDrafts(route.stateRoot,this.scope(route,prior,session.agentId)).find(draft=>draft.id===input.draftId);if(!draft)continue;if(draft.state!=='pending')throw Error('skill_access_not_pending');const current=new ProjectSkills(route).resolve(target,id);if(!current||current.revision!==input.revision||current.projectRevision!==prior.projectRevision)throw Error('skill_revision_conflict');draft.state=input.action==='approve'?'approved':'denied';saveAccessDraft(route.stateRoot,draft);found=true;break;}
       if(!found)throw Error('skill_access_request_missing');
     }
     const status=await this.status(route,target,id,api,input.action==='verify');
@@ -170,11 +171,11 @@ export class WorkspaceSkills {
       const identity=await liveAgentIdentity(input.token,api);
       if(!identity||identity.cwd!==input.cwd||resolveProject({directory:identity.cwd}).configPath!==route.configPath)throw Error('skill_session_access_denied');
       const target=(await this.targets(route,api)).find(target=>target.cwd===identity.cwd);if(!target)throw Error('skill_target_unavailable');
-      const store=new SkillInstallations(route.stateRoot),project=new ProjectSkills(route),row=project.effective(store.read(identity.cwd,input.packageId));
+      const store=new SkillInstallations(route.stateRoot),project=new ProjectSkills(route),row=project.resolve(target,input.packageId);
       if(!row?.enabled||row.instanceKey!==target.instanceKey||store.integrity(row)!=='intact')throw Error('skill_disabled_or_modified');
       const binding=readState<SkillBinding>(skillBindingKey(identity.agentId,input.packageId));
-      if(binding?.cwd!==row.cwd||binding.revision!==row.revision||binding.projectRevision!==row.projectRevision)throw Error('skill_session_reopen_required');
-      const current=()=>{const live=readState<{agentId:string;cwd:string;revoked?:boolean}>(`context:${input.token}`);if(!live||live.revoked||live.agentId!==identity.agentId||live.cwd!==identity.cwd)throw Error('skill_session_revoked');const now=project.effective(store.read(row.cwd,row.packageId));if(!now?.enabled||now.revision!==row.revision||now.projectRevision!==row.projectRevision||store.integrity(now)!=='intact')throw Error('skill_authorization_changed');};
+      if(binding?.cwd!==row.cwd||binding.revision!==row.revision||binding.projectRevision!==row.projectRevision||binding.packageCwd!==row.packageCwd||row.packageCwd&&binding.instanceKey!==target.instanceKey)throw Error('skill_session_reopen_required');
+      const current=()=>{const live=readState<{agentId:string;cwd:string;revoked?:boolean}>(`context:${input.token}`);if(!live||live.revoked||live.agentId!==identity.agentId||live.cwd!==identity.cwd)throw Error('skill_session_revoked');const now=project.resolve(target,row.packageId);if(!now?.enabled||now.revision!==row.revision||now.projectRevision!==row.projectRevision||store.integrity(now)!=='intact')throw Error('skill_authorization_changed');};
       const owner=digest({project:route.configPath,packageId:row.packageId,token:input.token,agentId:identity.agentId,cwd:row.cwd,instance:row.instanceKey,revision:row.revision});
       if(input.action==='read.result'||input.action==='read.cancel')return this.reads.poll(owner,input.input.id,input.action==='read.cancel');
       const beforeSubmit=async()=>{const agent=(await api.agents.ref(identity.agentId).refresh())?.agent;if(!agent||agent.archivedAt||agent.cwd!==identity.cwd)throw Error('skill_session_revoked');if(actualPlanningState(agent)!=='execute')throw Error('skill_access_requires_execution_mode');};

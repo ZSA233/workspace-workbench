@@ -1,4 +1,5 @@
 import { bindWorkspaceSkills } from './workspace-skills/service.ts';
+import { ProjectSkills } from './workspace-skills/project.ts';
 import { bindSessionEnvironment, bindSessionRuntime } from './session-environment.ts';
 import { sessionChanged } from "./session-observation.ts";
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,7 @@ function bridgeEnabled(configPath: string): boolean {
 // capability instead of requiring old projects to rewrite their configuration.
 type SessionOpen = PluginBeforeRequests["agent.session_open"] & {
   mcpServers?: NonNullable<PluginBeforeRequests["agent.create"]["config"]["mcpServers"]>;
+  appendSystemPrompt?: string[];
 };
 
 export function registerAgentIntegration(server: PluginServerContext): () => void {
@@ -119,8 +121,11 @@ export function registerAgentIntegration(server: PluginServerContext): () => voi
         catch(error){console.warn('workbench_skill_unavailable',error instanceof Error?error.message:String(error));}
         const skillGateway=skillEnabled ? await mcpGatewayConfig(project.configPath,token,'interactive',undefined,{waitForReady:false}) : undefined;
         const environment={...(request.env||{})};delete environment.WORKBENCH_SKILL_GATEWAY;
+        const instructions=skillEnabled?new ProjectSkills(project).instructions():undefined;
+        const appended=(request as SessionOpen).appendSystemPrompt||[];
         return { ...request,
           ...(mcpConfig || {}),
+          ...(instructions?{appendSystemPrompt:appended.includes(instructions)?appended:[...appended,instructions]}:{}),
           env: { ...environment, ...(skillGateway ? {WORKBENCH_SKILL_GATEWAY:JSON.stringify(skillGateway)} : {}), WORKBENCH_AGENT_ID: request.agentId, WORKBENCH_AGENT_TOKEN: token, WORKBENCH_PROJECT_CONFIG: project.configPath },
         };
       });

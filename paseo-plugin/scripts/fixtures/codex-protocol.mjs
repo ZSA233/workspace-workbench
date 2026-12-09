@@ -17,6 +17,7 @@ const save = thread => writeFileSync(join(root, `${thread.id}.json`), JSON.strin
 const read = id => JSON.parse(readFileSync(join(root, `${id}.json`), "utf8"));
 let current;
 function captureMcp(method, params) {
+  if(process.env.WORKBENCH_LIVE_SKILLS_ONLY==='1'&&method!=='thread/read')current.skillInstructions=params.developerInstructions||params.config?.developer_instructions||null;
   if (process.env.WORKBENCH_MCP_IDENTITY_FIXTURE !== '1' || method === 'thread/read') return false;
   const config=params.config||{},servers={...(config.mcp_servers||{})};
   for(const [key,value]of Object.entries(config))if(key.startsWith('mcp_servers.'))servers[key.slice('mcp_servers.'.length)]=value;

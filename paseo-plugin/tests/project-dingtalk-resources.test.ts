@@ -40,7 +40,7 @@ async function fixture(){
  return {root,cwd,state,connection,config,resource,close:async()=>{connection.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(root,{recursive:true,force:true});}};
 }
 
-test('project policy survives workspace disposal, respects project boundaries, and discovers inside independent Git roots',async()=>{
+test('project policy survives workspace disposal, respects project boundaries, and discovers inside independent Git roots',async t=>{
  const s=await fixture(),previous=process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
  try{
   const create=(area:string)=>{mkdirSync(join(area,'.workspace-workbench'),{recursive:true});const config=join(area,'.workspace-workbench','project.json');writeFileSync(config,JSON.stringify({sourceRoot:'..',stateRoot:'state',workspaceRoot:'../workspaces'}));return config;};
@@ -51,7 +51,7 @@ test('project policy survives workspace disposal, respects project boundaries, a
   const target=(cwd:string,instanceKey='instance-'+cwd)=>({cwd,workspaceId:cwd,workspaceName:'Workspace',instanceKey});
   const row=policy.save(0,true,s.config);policy.provision(target(a));assert.equal(existsSync(join(b,'.agents')),false);
   policy.provision(target(b));assert.equal(store.read(b,'dingtalk-resources')?.configuration,undefined);assert.equal(policy.effective(store.read(b,'dingtalk-resources'))?.configuration?.sourceId,'source');
-  assert.equal((await discoverCodexSkill(b,'dingtalk-resources')).state,'discovered');
+  await t.test('actual Codex discovery when the CLI is installed',async probe=>{const result=await discoverCodexSkill(b,'dingtalk-resources');if(result.detail==='codex_cli_unavailable'){probe.skip('Codex CLI unavailable');return;}assert.equal(result.state,'discovered',JSON.stringify(result));});
   assert.throws(()=>policy.provision(target(join(s.root,'other'))),/scope_denied/);assert.throws(()=>policy.provision(target(join(s.root,'yuva','nested'))),/scope_denied/);
   rmSync(a,{recursive:true});assert.equal(policy.read().enabled,true);assert.equal(policy.effective(store.read(b,'dingtalk-resources'))?.enabled,true);
   mkdirSync(a);policy.provision(target(a,'new-instance'));assert.equal(store.read(a,'dingtalk-resources')?.instanceKey,'new-instance');

@@ -1,0 +1,45 @@
+import type {WorkspaceAnalysis} from '../shared/organizer.ts';
+import {sortWorkspacesForAttention,workspaceChangeTime,type WorkspaceSummary} from './model.ts';
+
+export type SessionWorkspaceRow = WorkspaceSummary & {
+  analysis: WorkspaceAnalysis;
+  needsVerification: boolean;
+  changedAt: string | null;
+};
+/** Ordering/progress changes are not association changes and must not renew demand. */
+export function sessionRosterStamp(roster: readonly WorkspaceSummary[]): string {
+  return JSON.stringify(roster.map(row=>[row.id,row.instanceKey||''])
+    .sort(([a,ak],[b,bk])=>a.localeCompare(b)||ak.localeCompare(bk)));
+}
+
+/** Association instances own their analysis; a reused ID must not borrow it.
+ * The roster may lag discovery, so saved creation/activity is still usable. */
+export function sessionWorkspaceRows(
+  keys: readonly string[], analyses: readonly WorkspaceAnalysis[], roster: readonly WorkspaceSummary[],
+): SessionWorkspaceRow[] {
+  const saved=new Map(analyses.map(row=>[row.key,row]));
+  const current=new Map(roster.map(row=>[row.id,row]));
+  const rows:SessionWorkspaceRow[]=[];
+  for(const key of new Set(keys)){
+    const analysis=saved.get(key);
+    if(!analysis)continue;
+    const material=analysis.material,workspace=current.get(material.workspaceId);
+    if(material.instance && material.instance!==key)continue;
+    if(workspace?.instanceKey && workspace.instanceKey!==key)continue;
+    const needsVerification=!material.fingerprint||material.state==='unknown'||material.sourceAvailable===false;
+    const dirty=material.repositories.some(r=>r.dirty);
+    const row:SessionWorkspaceRow={
+      description:'',state:'active',repositoryCount:material.repositories.length,
+      dirtyRepositoryCount:needsVerification?null:material.repositories.filter(r=>r.dirty).length,
+      dirty:needsVerification?null:dirty,unpushed:null,blockerCount:0,claim:null,
+      ...workspace,id:material.workspaceId,instanceKey:key,displayName:material.name,
+      createdAt:workspace?.createdAt||material.createdAt,
+      latestCommitAt:workspace?.latestCommitState==='ready' ? workspace.latestCommitAt??null : workspace?.latestCommitAt||material.latestCommitAt||null,
+      analysis,needsVerification,changedAt:null,
+    };
+    const changed=workspaceChangeTime(row,material.activityAt,dirty?analysis.workingActivityAt:undefined);
+    row.changedAt=changed===null?null:new Date(changed).toISOString();
+    rows.push(row);
+  }
+  return sortWorkspacesForAttention(rows,row=>({unverified:row.needsVerification,activityAt:row.changedAt}));
+}

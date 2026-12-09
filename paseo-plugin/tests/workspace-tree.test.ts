@@ -2,7 +2,7 @@ import {createdInSession,workspaceCreators} from '../shared/workspace-creator.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workspaceForest, workspaceTreeRows, workspaceListRows, workspaceIndent } from '../client/workspace-tree.ts';
-import { sortWorkspacesByLatestCommit } from '../client/model.ts';
+import { sortWorkspacesForAttention } from '../client/model.ts';
 import { workspaceSource } from '../shared/workspace-lineage.ts';
 import type { WorkspaceSummary } from '../client/model.ts';
 const workspace = (id: string, parent?: WorkspaceSummary): WorkspaceSummary => ({ id, instanceKey:`${id}:first`, displayName:id, description:'', state:'active', repositoryCount:1, dirtyRepositoryCount:0, dirty:false,unpushed:false,claim:null,blockerCount:0,
@@ -11,7 +11,7 @@ const names = (rows: ReturnType<typeof workspaceTreeRows>) => rows.map(row => ro
 test('list order and tree group order follow commit snapshots with bounded indentation', () => {
   const parent = workspace('parent'), child = workspace('child', parent), sibling = workspace('sibling', parent), main = workspace('main');
   parent.latestCommitAt = '2026-01-01T00:00:00Z'; child.latestCommitAt = sibling.latestCommitAt = '2026-03-01T00:00:00Z'; main.latestCommitAt = '2026-02-01T00:00:00Z';
-  const ordered = sortWorkspacesByLatestCommit([parent, sibling, main, child]);
+  const ordered = sortWorkspacesForAttention([parent, sibling, main, child]);
   assert.deepEqual(names(workspaceListRows(ordered)), ['child','sibling','main','parent']);
   assert.ok(workspaceListRows(ordered).every(row => row.depth === 0));
   assert.deepEqual(names(workspaceTreeRows(workspaceForest(ordered, ordered), new Set())), ['parent','child','sibling','main']);

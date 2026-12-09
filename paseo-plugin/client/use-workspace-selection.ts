@@ -4,7 +4,7 @@ import type { WorkbenchCopy } from '../shared/copy';
 import type { ObservationTiming } from '../shared/observation-timing';
 import type { ObserverMethod, ObserverResponse } from '../shared/observer';
 import { queryFailureForDisplay, resultOf } from './components/ui';
-import { applyWorkspaceActivity, matchesWorkspaceFilter, resolveWorkspaceSelection, sortWorkspacesByLatestCommit, type ListResult, type WorkspaceFilter } from './model';
+import { applyWorkspaceActivity, matchesWorkspaceFilter, resolveWorkspaceSelection, sortWorkspacesForAttention, type ListResult, type WorkspaceFilter } from './model';
 import { reportNativeDiagnostic } from './native-diagnostics';
 import { initialContentState, useLastSuccessfulResponse } from './observation';
 import { observationQueryOptions } from './observation-content';
@@ -76,7 +76,7 @@ export function useWorkspaceSelection({ projectConfig, foreground, observeActivi
     }, [activity.control, activity.fullScan]);
     const observedWorkspaces = useMemo(() => {
         const rows = listReady ? listResult?.workspaces || [] : [];
-        return sortWorkspacesByLatestCommit(applyWorkspaceActivity(rows, snapshot, activity.publication, projectConfig));
+        return sortWorkspacesForAttention(applyWorkspaceActivity(rows, snapshot, activity.publication, projectConfig));
     }, [listReady, listResult?.workspaces, snapshot, activity.publication, projectConfig]);
     const allWorkspaces = useMemo(() => observedWorkspaces.filter((workspace) => workspace.state !== "removed"), [observedWorkspaces]);
     const historyWorkspaces = useMemo(() => observedWorkspaces.filter((workspace) => workspace.state === "removed"), [observedWorkspaces]);

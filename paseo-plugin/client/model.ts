@@ -559,15 +559,34 @@ export function applyWorkspaceActivity(rows: readonly WorkspaceSummary[], cursor
   });
 }
 
-export function sortWorkspacesByLatestCommit(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
-  return [...workspaces].sort((left, right) => {
-    const leftTime = timestampValue(left.latestCommitAt);
-    const rightTime = timestampValue(right.latestCommitAt);
-    if (leftTime === null && rightTime !== null) return 1;
-    if (leftTime !== null && rightTime === null) return -1;
-    if (leftTime !== null && rightTime !== null && leftTime !== rightTime) return rightTime - leftTime;
-    return left.id.localeCompare(right.id);
-  });
+export type WorkspaceOrderHint = { unverified?: boolean; activityAt?: string | null };
+export function workspaceChangeTime(workspace: WorkspaceSummary, ...activityAt: Array<string | null | undefined>): number | null {
+  const known=[workspace.latestCommitAt,workspace.createdAt,workspace.updatedAt,...activityAt]
+    .map(timestampValue).filter((value):value is number=>value!==null);
+  return known.length ? Math.max(...known) : null;
+}
+export function workspaceNeedsVerification(workspace: WorkspaceSummary): boolean {
+  if (workspace.latestCommitState === 'ready')
+    return workspace.latestCommitAt != null && timestampValue(workspace.latestCommitAt) === null;
+  if (workspace.latestCommitState) return true;
+  // Older summaries did not carry a state. A valid date is their only proof;
+  // ready + null above explicitly represents a checked, empty repository.
+  return timestampValue(workspace.latestCommitAt) === null;
+}
+/** Unknown sources deserve attention first. Within that group use real changes,
+ * never the last read/check/selection time. Decoration parses each date once. */
+export function sortWorkspacesForAttention<T extends WorkspaceSummary>(
+  workspaces: readonly T[], hint?: (workspace: T) => WorkspaceOrderHint,
+): T[] {
+  return workspaces.map(workspace => {
+    const extra = hint?.(workspace);
+    const time = workspaceChangeTime(workspace,extra?.activityAt) ?? -Infinity;
+    return {workspace,time,unverified:extra?.unverified ?? workspaceNeedsVerification(workspace)};
+  }).sort((a,b) => Number(b.unverified)-Number(a.unverified)
+    || (a.time === b.time ? 0 : b.time-a.time)
+    || a.workspace.id.localeCompare(b.workspace.id)
+    || (a.workspace.instanceKey||'').localeCompare(b.workspace.instanceKey||''))
+    .map(row => row.workspace);
 }
 
 export function matchesWorkspaceSearch(workspace: WorkspaceSummary, query: string): boolean {

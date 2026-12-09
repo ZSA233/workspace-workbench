@@ -18,7 +18,7 @@ import {
   pairDiffLines,
   resolveWorkspaceSelection,
   sortWorkspaces,
-  sortWorkspacesByLatestCommit,
+  sortWorkspacesForAttention,
   type FileChange,
   type CommitNode as GraphNode,
   type WorkspaceSummary as Workspace,
@@ -45,7 +45,7 @@ test("workspace sorting and filters preserve the main workspace and activity ord
   assert.equal(matchesWorkspaceFilter(workspace("gone", { state: "removed" }), "all"), false);
 });
 
-test("workspace commit sorting is newest first, uses stable IDs for ties, and puts unknown commits last", () => {
+test("workspace attention sorting puts unchecked first, then newest change, with stable ties", () => {
   const rows = [
     workspace("older", { latestCommitAt: "2026-09-01T00:00:00Z" }),
     workspace("main", { kind: "live", managed: false, latestCommitAt: "2026-08-01T00:00:00Z" }),
@@ -53,7 +53,7 @@ test("workspace commit sorting is newest first, uses stable IDs for ties, and pu
     workspace("tie-a", { latestCommitAt: "2026-09-20T00:00:00Z", updatedAt: '2000-01-01T00:00:00Z' }),
     workspace("unknown"),
   ];
-  assert.deepEqual(sortWorkspacesByLatestCommit(rows).map((item) => item.id), ["tie-a", "tie-b", "older", "main", "unknown"]);
+  assert.deepEqual(sortWorkspacesForAttention(rows).map((item) => item.id), ["unknown", "tie-a", "tie-b", "older", "main"]);
 });
 
 test("commit deltas only update a newer revision of the same project, worker and Workspace scope", () => {

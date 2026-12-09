@@ -399,7 +399,7 @@ export function WorkspaceSelector({
             <Text style={styles.selectorListLabel}>{localizedCopy.text_205b4561ed}</Text>
             {onViewMode ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, paddingHorizontal: 8 }}>
               {(['list','tree'] as const).map(mode => <Pressable key={mode} testID={`workspace-view-${mode}`} accessibilityRole="button" accessibilityState={{selected: viewMode === mode}} onPress={() => onViewMode(mode)} style={[styles.filterButton, viewMode === mode && styles.filterButtonActive]}><Text style={[styles.filterButtonText, viewMode === mode && styles.filterButtonTextActive]}>{mode === 'list' ? zh ? '列表' : 'List' : zh ? '层级' : 'Tree'}</Text></Pressable>)}
-              <Text numberOfLines={1} style={[styles.selectorListLabel, { flexShrink: 1 }]}>{viewMode === 'list' ? zh ? '最近提交 ↓' : 'Latest commit ↓' : zh ? '按组最近提交 ↓' : 'Latest in group ↓'}</Text>
+              <Text numberOfLines={1} style={[styles.selectorListLabel, { flexShrink: 1 }]}>{viewMode === 'list' ? zh ? '待核对优先 · 最近改动 ↓' : 'Unchecked first · Recent changes ↓' : zh ? '按组待核对 · 最近改动 ↓' : 'Attention in group · Recent changes ↓'}</Text>
             </View> : null}
             {ready ? <Text style={styles.selectorListCount}>{search ? `${searchedWorkspaces.length}${localizedCopy.text_42099b4af0}${scopedVisible.length}` : `${scopedVisible.length}${localizedCopy.text_42099b4af0}${workspaceTotal}`}</Text> : null}
           </View>

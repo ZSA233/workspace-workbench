@@ -63,6 +63,7 @@ existing registered development Workspace.
   Native animation fallback warning remained; no unrelated UI was changed.
 
 Communications supplies the paired source-write endpoints; old services can still
-read, but cannot enable editing/upload. This branch is not a deployment or a
-claim that a real remote document edit has been verified. Raw reports and
-screenshots remain outside Git.
+read, but cannot enable editing/upload. Protocol/UI validation uses fixtures;
+real-host deployment and cleanup are recorded separately in
+[the central Skill verification](../verification/project-skill-root-20261209.md).
+Raw reports and screenshots remain outside Git.

@@ -258,7 +258,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [storageMenuOpen, setStorageMenuOpen] = useState(false);
   const [runtimeSettingsOpen, setRuntimeSettingsOpen] = useState(false);
   const [communicationsSettingsOpen,setCommunicationsSettingsOpen]=useState(false);
-  const [communicationsSettingsPage,setCommunicationsSettingsPage]=useState<'扩展管理'|'连接与来源'|'连接'>('扩展管理');
+  const [communicationsSettingsPage,setCommunicationsSettingsPage]=useState<'连接与来源'|'连接'>('连接');
   const openLayoutMenu = useCallback(() => { setStatusMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(false); setLayoutMenuOpen(true); }, []);
   const openStorageMenu = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setRuntimeSettingsOpen(false); setStorageMenuOpen(true); }, []);
   const openRuntimeSettings = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(true); }, []);
@@ -777,7 +777,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
             <CommunicationsTheme theme={theme}>
               <ToolsAndSkillsPage key={projectConfig} projectConfig={projectConfig} client={communications} foreground={foreground}
                 locale={locale} theme={theme} styles={styles}
-                workflowRevision={sessionRefreshNonce} />
+                workflowRevision={sessionRefreshNonce}
+                onManageSources={() => { setCommunicationsSettingsPage('连接与来源'); setCommunicationsSettingsOpen(true); }} />
             </CommunicationsTheme>
           </Suspense> : tab==='session'?<Suspense fallback={<Text style={styles.layoutMenuHint}>读取会话…</Text>}><SessionPage projectConfig={projectConfig} hostWorkspaceId={hostWorkspaceId} selectedWorkspaceId={selectedWorkspaceId} foreground={foreground} theme={theme} workspaces={observedWorkspaces} refreshNonce={sessionRefreshNonce} onRefreshState={onSessionRefreshState} onSelect={id=>{selectWorkspace(id);setTab('workspace');}} onModelSettings={()=>setModelSettingsOpen(true)}/></Suspense>:tab === "workspace" ? (
             <View style={{flex:1,minHeight:0}}>

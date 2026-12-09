@@ -17,6 +17,7 @@ import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
 const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false,mismatchVersion=false;const receipts=new Map();
 const centralRequests=[];
+const sourceEntryOnly=process.env.WORKBENCH_VERIFY_SOURCE_ENTRY_ONLY==='1';
 const centralVersion=version=>({
  id:'requirement-ledger',name:'需求登记',version,description:'登记当前项目的需求',
  instructions:'版本 '+version+' 的需求登记说明',toolIds:[version==='1.0.0'?'ledger.read':'ledger.append'],
@@ -24,6 +25,9 @@ const centralVersion=version=>({
 });
 const service=createServer(async(req,res)=>{
  const url=req.url||'';
+ if(sourceEntryOnly&&req.headers.authorization!=='Bearer '+archive.token){
+  res.writeHead(401,{'content-type':'application/json'});res.end(JSON.stringify({error:'fixture_token_expired'}));return;
+ }
  if(url.startsWith('/v2/archive/agent/')){
   centralRequests.push([req.method,url]);
   const reply=data=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data}));};
@@ -59,14 +63,41 @@ try{
  ui=await ready;report.url=ui.url;
  client=new DaemonClient({url:ui.url.replace('http:','ws:')+'/ws',clientId:'skills-ui-verification',clientType:'mcp',reconnect:{enabled:false},webSocketFactory:(url,options)=>new WebSocket(url,options?.protocols,{headers:options?.headers})});await client.connect();
  const projectConfig=join(ui.project,'project.json'),rpc=(name,input)=>client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.'+name,{projectConfig,...input});
- await rpc('communications-connection',{extensionId:'project-communications',action:'configure',revision:1,connection:{endpoint,projectId:'fixture',libraryId:'default'},token:archive.token});
- const created=await rpc('workspace-create',{name:'skills-ui-a',repositories:['one']});assert.ok(created.ok,JSON.stringify(created));
- const api=createPaseoApi(client),targetA=(await rpc('workspace-skills',{action:'targets'})).targets.find(item=>item.workspaceId==='skills-ui-a');assert.ok(targetA);
- await api.agents.create({cwd:targetA.cwd,config:{provider:'codex/recovery-fixture'},title:'配置前会话'});
+ await rpc('communications-connection',{extensionId:'project-communications',action:'configure',revision:1,connection:{endpoint,projectId:'fixture',libraryId:'default'},token:sourceEntryOnly?'expired-fixture-token':archive.token});
+ const api=createPaseoApi(client);
+ let targetA;
+ if(!sourceEntryOnly){
+  const created=await rpc('workspace-create',{name:'skills-ui-a',repositories:['one']});assert.ok(created.ok,JSON.stringify(created));
+  targetA=(await rpc('workspace-skills',{action:'targets'})).targets.find(item=>item.workspaceId==='skills-ui-a');assert.ok(targetA);
+  await api.agents.create({cwd:targetA.cwd,config:{provider:'codex/recovery-fixture'},title:'配置前会话'});
+ }
  browser=await chromium.launch({headless:true,executablePath:executable()});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);page.on('pageerror',error=>report.pageErrors.push(error.message));page.on('console',message=>{if(['error','warning'].includes(message.type()))report.console.push(message.text());});
  await openIsolatedWorkbench(page,ui.url,'a');report.title=await page.title();assert.ok(report.title);assert.ok((await page.locator('body').innerText()).length>100);
  await page.getByRole('tab',{name:/^(工具与技能|Tools & Skills)$/}).filter({visible:true}).first().click();
  const panel=page.getByTestId('tools-and-skills-page');
+ if(sourceEntryOnly){
+   await panel.getByRole('tab',{name:'MCP',exact:true}).click();
+   await panel.getByRole('button',{name:'检测连接',exact:true}).click();
+   await panel.getByText('fixture_token_expired',{exact:true}).waitFor();
+   await panel.getByRole('button',{name:'管理来源',exact:true}).click();
+   const dialog=page.getByTestId('communications-settings-dialog');
+   await dialog.getByPlaceholder('搜索群').waitFor();
+   await dialog.getByRole('button',{name:'连接',exact:true}).click();
+   await dialog.getByTestId('communications-service-endpoint').waitFor();
+   await dialog.getByTestId('topics-library').waitFor();
+   await dialog.getByRole('button',{name:/^(启用|停用)话题$/}).waitFor();
+   await page.screenshot({path:join(output,'mcp-source-management.png')});
+   report.screenshots.push(join(output,'mcp-source-management.png'));
+   await dialog.getByTestId('communications-service-token').fill(archive.token);
+   await dialog.getByRole('button',{name:'保存',exact:true}).click();
+   await dialog.getByPlaceholder('搜索群').waitFor();
+   await dialog.getByRole('button',{name:'完成',exact:true}).click();
+   await dialog.waitFor({state:'hidden'});
+   await panel.getByRole('button',{name:'管理来源',exact:true}).waitFor();
+   await panel.getByRole('button',{name:'检测连接',exact:true}).click();
+   await panel.getByText('连接正常',{exact:true}).waitFor();
+   check('MCP source management opens followed groups and repairs an expired credential via the existing connection dialog');
+ }else{
  const skills=page.getByTestId('workspace-skills-panel');
  await skills.getByRole('button',{name:'安装',exact:true}).click();
  await skills.getByText('已启用',{exact:true}).waitFor();
@@ -150,6 +181,7 @@ try{
  await skills.getByText('未启用',{exact:true}).waitFor();
  await assert.rejects(caller('capabilities'),error=>/disabled_or_modified/.test(error.stdout||error.message));
  check('Skills and MCP sub-tabs work in the isolated plugin and area disable revokes calls');
+ }
  assert.equal(report.pageErrors.length,0,JSON.stringify(report.pageErrors));report.ok=true;
 }catch(error){if(page){await page.screenshot({path:join(output,'failure.png')}).catch(()=>{});writeFileSync(join(output,'failure-dom.txt'),await page.locator('body').innerText().catch(()=>''));}throw error;}finally{
  writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2));writeFileSync(join(output,'host.log'),logs);

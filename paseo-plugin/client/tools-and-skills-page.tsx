@@ -21,9 +21,10 @@ type Props = {
   theme: PluginWorkspacePanelProps['theme'];
   styles: ReturnType<typeof makeStyles>;
   workflowRevision: number;
+  onManageSources(): void;
 };
 
-export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, theme, styles, workflowRevision }: Props) {
+export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, theme, styles, workflowRevision, onManageSources }: Props) {
   const [page, setPage] = useState<'skills' | 'mcp'>('skills');
   const status = useRpc(mcpStatusQuery);
   const gateway = useQuery({
@@ -51,7 +52,7 @@ export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, 
         </Row>
         <WorkflowGuidance projectConfig={projectConfig} foreground={foreground} revision={workflowRevision} />
       </Card>}
-      <CommunicationsSource key={client.connection?.revision} client={client} />
+      <CommunicationsSource key={client.connection?.revision} client={client} onManageSources={page === 'mcp' ? onManageSources : undefined} />
     </ScrollView>
   </View>;
 }
@@ -87,7 +88,7 @@ function WorkflowGuidance({ projectConfig, foreground, revision }: { projectConf
   </>;
 }
 
-function CommunicationsSource({ client }: { client: TopicsClient }) {
+function CommunicationsSource({ client, onManageSources }: { client: TopicsClient; onManageSources?: () => void }) {
   const [endpoint, setEndpoint] = useState(client.connection?.connection.endpoint ?? '');
   const [token, setToken] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -118,6 +119,7 @@ function CommunicationsSource({ client }: { client: TopicsClient }) {
           return '连接已保存';
         })}>保存连接</Button></Row>
     </> : <Label muted>{client.refreshing ? '读取连接…' : client.error || '连接状态暂不可用'}</Label>}
+    {onManageSources ? <Row><Button onPress={onManageSources}>管理来源</Button></Row> : null}
     {feedback ? <Label>{feedback}</Label> : null}
   </Card>;
 }

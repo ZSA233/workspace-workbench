@@ -41,7 +41,7 @@ export class CommunicationsPackages {
       'Pass a JSON object as its first argument or via stdin.',
       'Resolve the available tool schemas and resources with ' + JSON.stringify({ packageId: id, action: 'central.resolve' }) + '.',
       'Invoke only a resolved tool using action central.invoke and input {toolId, arguments, requestId}.',
-      'For an uncertain write, call central.receipt with input {requestId} using the original requestId. A received draft still requires review.',
+      'For an uncertain write, call central.receipt with input {requestId} using the original requestId. If blocked by skill_write_pending, use the requestId in that error. A received draft still requires review.',
       '',
     ].join('\n');
     const row = this.store.install({

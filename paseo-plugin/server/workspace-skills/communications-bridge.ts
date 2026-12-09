@@ -20,7 +20,12 @@ const requestIdField = text.refine(value => value !== '.' && value !== '..' && !
 const invokeInput = z.object({ toolId: text, arguments: jsonObject, requestId: requestIdField }).strict();
 const receiptInput = z.object({ requestId: requestIdField }).strict();
 type ResolvedSkill = z.infer<typeof resolvedSkill>;
-type WriteRecord = { fingerprint: string; binding: string };
+type WriteRecord = {
+  fingerprint: string; binding: string; version: string; installationRevision: number; completed: boolean;
+};
+const isTerminal = (result: z.infer<typeof invocation>) =>
+  result.state === 'verified' || result.state === 'rejected' ||
+  (['blocked', 'not_submitted'].includes(result.state) && result.submissionState === 'not_submitted');
 const unknownWrite = (requestId: string) => ({ requestId, state: 'uncertain', submissionState: 'awaiting_receipt' });
 
 export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensions: WorkbenchExtensions) {
@@ -45,7 +50,20 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
     if (input.action !== 'central.invoke' && input.action !== 'central.receipt') throw Error('skill_action_unavailable');
     const request = input.action === 'central.invoke' ? invokeInput.parse(input.input) : undefined;
     const { requestId } = request ?? receiptInput.parse(input.input);
-    const journalKey = 'communications-skill-invocation:' + digest([owner, requestId]);
+    const journalOwner = digest([consumerId, sessionId, grant.installationId]);
+    const journalKey = (id: string) => 'communications-skill-invocation:' + digest([journalOwner, id]);
+    const fingerprint = request && digest([request.toolId, request.arguments]);
+    const intentKey = 'communications-skill-intent:' + digest([journalOwner, fingerprint]);
+    const originalReceipt = () => readState<WriteRecord>(journalKey(requestId));
+    const pendingIntent = () => {
+      const original = readState<{ requestId: string }>(intentKey)?.requestId;
+      if (!original || original === requestId || readState<WriteRecord>(journalKey(original))?.completed) return;
+      return { ok: false, error: { code: 'skill_write_pending', requestId: original } };
+    };
+    const recordOutcome = (record: WriteRecord, result: z.infer<typeof invocation>) => {
+      if (!record.completed && isTerminal(result)) writeState(journalKey(requestId), { ...record, completed: true });
+      return { ok: true, result };
+    };
     const readResult = (data: unknown) => {
       const result = invocation.parse(data);
       if (result.requestId !== requestId) throw Error('skill_invocation_mismatch');
@@ -54,10 +72,13 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
     const receipt = async (record: WriteRecord) => {
       current();
       try {
-        const query = new URLSearchParams({ ...scope, binding: record.binding });
+        const fresh = readState<ResolvedSkill>(bindingKey);
+        const binding = fresh && fresh.expiresAt > Date.now() && fresh.version === record.version &&
+          fresh.installationRevision === record.installationRevision ? fresh.binding : record.binding;
+        const query = new URLSearchParams({ ...scope, version: record.version, binding });
         const data = await connection.archive(path + '/invocations/' + encodeURIComponent(requestId) + '?' + query);
         current();
-        return { ok: true, result: readResult(data) };
+        return recordOutcome(record, readResult(data));
       } catch (error) {
         current();
         if (error instanceof ArchiveServiceError && error.code === 404 && error.message.includes('agent_skill_invocation_missing')) {
@@ -66,12 +87,14 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
         throw error;
       }
     };
-    const prior = readState<WriteRecord>(journalKey);
+    const prior = originalReceipt();
     if (prior) {
-      if (request && prior.fingerprint !== digest(request)) throw Error('skill_request_id_conflict');
+      if (request && prior.fingerprint !== fingerprint) throw Error('skill_request_id_conflict');
       return receipt(prior);
     }
     if (!request) throw Error('skill_invocation_not_submitted');
+    const blocked = pendingIntent();
+    if (blocked) return blocked;
     const resolved = readState<ResolvedSkill>(bindingKey);
     if (!resolved || resolved.expiresAt <= Date.now()) throw Error('skill_resolve_required');
     const selected = resolved.tools.find(item => item.id === request.toolId);
@@ -81,16 +104,25 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
     current();
     // Another call can enter while awaiting the host's execution-mode check.
     // Consult the journal again, synchronously, before registering a write.
-    const concurrent = readState<WriteRecord>(journalKey);
+    const concurrent = originalReceipt();
     if (concurrent) {
-      if (concurrent.fingerprint !== digest(request)) throw Error('skill_request_id_conflict');
+      if (concurrent.fingerprint !== fingerprint) throw Error('skill_request_id_conflict');
       return receipt(concurrent);
     }
-    if (!selected.readOnly) writeState(journalKey, { fingerprint: digest(request), binding: resolved.binding } satisfies WriteRecord);
+    const stillBlocked = pendingIntent();
+    if (stillBlocked) return stillBlocked;
+    const record: WriteRecord | undefined = selected.readOnly ? undefined : {
+      fingerprint: fingerprint!, binding: resolved.binding, version, installationRevision: grant.revision, completed: false,
+    };
+    if (record) {
+      writeState(journalKey(requestId), record);
+      writeState(intentKey, { requestId });
+    }
     try {
       const data = await connection.archive(path + '/invoke', 'POST', { ...scope, ...request, binding: resolved.binding });
       current();
-      return { ok: true, result: readResult(data) };
+      const result = readResult(data);
+      return record ? recordOutcome(record, result) : { ok: true, result };
     } catch (error) {
       current();
       if (selected.readOnly || error instanceof ArchiveServiceError) throw error;

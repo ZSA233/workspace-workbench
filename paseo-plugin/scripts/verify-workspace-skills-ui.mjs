@@ -18,7 +18,7 @@ const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),
 const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false,mismatchVersion=false;const receipts=new Map();
 const centralRequests=[],centralReceipts=new Map();
 let centralGrant,centralWrites=0,dropCentralWrite=false,dropCentralInstallation=true,centralInstallationPosts=0;
-const centralBinding='fixture-opaque-cs-binding';
+let centralBinding='fixture-opaque-cs-binding',centralRevoked=false;
 const sourceEntryOnly=process.env.WORKBENCH_VERIFY_SOURCE_ENTRY_ONLY==='1';
 const centralVersion=version=>({
  id:'requirement-ledger',name:'需求登记',version,description:'登记当前项目的需求',
@@ -70,6 +70,9 @@ const service=createServer(async(req,res)=>{
    if(url===route+'resolve')return reply({...centralGrant,binding:centralBinding,nativeSessionId:input.nativeSessionId,
     installationRevision:centralGrant.revision,expiresAt:Date.now()+60_000});
    if(url===route+'invoke'){
+    if(centralRevoked){
+     res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:403,message:'agent_skill_revoked'}));return;
+    }
     assert.equal(input.binding,centralBinding);
     assert.ok(centralGrant.tools.some(tool=>tool.id===input.toolId));
     const readOnly=input.toolId.endsWith('.read');
@@ -208,11 +211,23 @@ try{
  assert.equal((await callCentral('central.invoke',centralWrite)).result.state,'uncertain');
  assert.equal(centralWrites,1);
  dropCentralWrite=false;
+ centralBinding='fixture-refreshed-cs-binding';
+ assert.equal((await callCentral('central.resolve')).result.binding,undefined);
+ const invokeFromHost=input=>rpc('skill-call',{token,cwd:target.cwd,packageId:centralId,action:'central.invoke',input});
+ const blocked=await invokeFromHost({...centralWrite,requestId:'changed-write-id'});
+ assert.deepEqual(blocked,{ok:false,error:{code:'skill_write_pending',requestId:centralWrite.requestId}});
+ assert.deepEqual(await invokeFromHost({...centralWrite,arguments:{text:'different'}}),{ok:false,error:{code:'skill_request_id_conflict'}});
+ assert.equal(centralWrites,1);
  const centralReceipt=(await callCentral('central.receipt',{requestId:centralWrite.requestId})).result;
  assert.equal(centralReceipt.submissionState,'awaiting_review');
  assert.equal(centralReceipt.result.published,false);
  assert.equal((await callCentral('central.invoke',centralWrite)).result.state,'received');
  assert.equal(centralWrites,1);
+ assert.deepEqual(await invokeFromHost({...centralWrite,requestId:'draft-is-still-pending'}),blocked);
+ centralReceipts.set(centralWrite.requestId,{...centralReceipt,state:'verified',submissionState:'verified'});
+ assert.equal((await callCentral('central.receipt',{requestId:centralWrite.requestId})).result.state,'verified');
+ assert.equal((await callCentral('central.invoke',{...centralWrite,requestId:'explicit-after-verification'})).result.state,'received');
+ assert.equal(centralWrites,2);
  const forged=await rpc('skill-call',{token,cwd:targetA.cwd,packageId:centralId,action:'central.resolve',input:{}});
  assert.deepEqual(forged,{ok:false,error:{code:'skill_session_access_denied'}});
  const planner=await api.agents.create({cwd:target.cwd,config:{provider:'codex/recovery-fixture',featureValues:{plan_mode:true}},title:'规划会话'});
@@ -220,8 +235,12 @@ try{
  const planCall=(action,input={})=>rpc('skill-call',{token:plannerToken,cwd:target.cwd,packageId:centralId,action,input});
  assert.equal((await planCall('central.resolve')).ok,true);
  assert.deepEqual(await planCall('central.invoke',{...centralWrite,requestId:'blocked-plan-write'}),{ok:false,error:{code:'skill_access_requires_execution_mode'}});
- assert.equal(centralWrites,1);
- check('central read uses the pinned tools; a lost write response recovers a draft receipt with GET and never resubmits');
+ assert.equal(centralWrites,2);
+ centralRevoked=true;
+ assert.deepEqual(await invokeFromHost({toolId:'ledger.read',arguments:{},requestId:'after-central-revocation'}),
+  {ok:false,error:{code:'agent_skill_revoked'}});
+ centralRevoked=false;
+ check('lost write recovers by GET with a fresh binding; changed IDs cannot resubmit pending intent, and verification permits an explicit write');
  const gap=await caller('read',{url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',operation:'documents.fetch'});assert.equal(gap.result.state,'permission_required');assert.ok(gap.result.materialId);
  const input={requestId:'ui-write',operation:'documents.append',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',input:{content:'隔离夹具更新'}};
  dropWrite=true;const unknown=await caller('write',input);assert.equal(unknown.result.state,'unknown');assert.equal(writes,1);dropWrite=false;

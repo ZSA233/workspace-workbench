@@ -1,3 +1,5 @@
+import { bindCommunicationsSkills } from './workspace-skills/communications.ts';
+import type { WorkbenchExtensions } from './extensions.ts';
 import { bindWorkspaceSkills } from './workspace-skills/service.ts';
 import { ProjectSkills } from './workspace-skills/project.ts';
 import { bindSessionEnvironment, bindSessionRuntime } from './session-environment.ts';
@@ -36,7 +38,7 @@ type SessionOpen = PluginBeforeRequests["agent.session_open"] & {
   appendSystemPrompt?: string[];
 };
 
-export function registerAgentIntegration(server: PluginServerContext): () => void {
+export function registerAgentIntegration(server: PluginServerContext, extensions?: WorkbenchExtensions): () => void {
   const cleanups = [server.before("agent.create", async ({ request }) => {
     if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return request;
     let project;
@@ -119,14 +121,22 @@ export function registerAgentIntegration(server: PluginServerContext): () => voi
         let skillEnabled=false;
         try{skillEnabled=await bindWorkspaceSkills(project,request.cwd,request.agentId);}
         catch(error){console.warn('workbench_skill_unavailable',error instanceof Error?error.message:String(error));}
-        const skillGateway=skillEnabled ? await mcpGatewayConfig(project.configPath,token,'interactive',undefined,{waitForReady:false}) : undefined;
+        let centralSkillPaths: string[] = [];
+        if (extensions) {
+          try { centralSkillPaths = await bindCommunicationsSkills(project, request.cwd, request.agentId, extensions); }
+          catch (error) { console.warn('workbench_communications_skill_unavailable', error instanceof Error ? error.message : String(error)); }
+        }
+        const skillGateway=skillEnabled || centralSkillPaths.length ? await mcpGatewayConfig(project.configPath,token,'interactive',undefined,{waitForReady:false}) : undefined;
         const environment={...(request.env||{})};delete environment.WORKBENCH_SKILL_GATEWAY;
         const sharedSkills=new ProjectSkills(project);
-        const instructions=skillEnabled&&sharedSkills.read().enabled?sharedSkills.instructions():undefined;
+        const instructions = [
+          ...(skillEnabled && sharedSkills.read().enabled ? [sharedSkills.instructions()] : []),
+          ...centralSkillPaths.map(path => '区域共享 Skill：按需读取 ' + JSON.stringify(path) + '。使用当前会话的工作目录调用其中的宿主工具。'),
+        ];
         const appended=(request as SessionOpen).appendSystemPrompt||[];
         return { ...request,
           ...(mcpConfig || {}),
-          ...(instructions?{appendSystemPrompt:appended.includes(instructions)?appended:[...appended,instructions]}:{}),
+          ...(instructions.length ? { appendSystemPrompt: [...new Set([...appended, ...instructions])] } : {}),
           env: { ...environment, ...(skillGateway ? {WORKBENCH_SKILL_GATEWAY:JSON.stringify(skillGateway)} : {}), WORKBENCH_AGENT_ID: request.agentId, WORKBENCH_AGENT_TOKEN: token, WORKBENCH_PROJECT_CONFIG: project.configPath },
         };
       });

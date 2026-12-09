@@ -8,6 +8,18 @@ import { Badge, Button, Card, Label, Row, Section } from './extensions/project-c
 type Props = { projectConfig: string; connectionRevision: number; foreground: boolean };
 type SkillReference = { id: string; version: string };
 
+function installationError(error: Error) {
+  const message = error.message;
+  if (/skill_bridge_scope_unavailable|document_connection_unavailable/.test(message)) {
+    return '请在 Communications 的能力授权中绑定可用账号和资源。';
+  }
+  if (/skill_bridge_scope_forbidden/.test(message)) return 'Communications 的能力绑定不允许访问所需资源。';
+  if (/agent_skill_tool_unavailable/.test(message)) return 'Communications 中的配套工具不可用。';
+  if (/skill_user_file_conflict/.test(message)) return '区域技能文件有本地修改，请先处理文件冲突。';
+  if (/revision|skill_selection_changed/.test(message)) return '安装状态已更新，请刷新后重试。';
+  return '区域安装操作未完成。' + (message ? ' ' + message : '');
+}
+
 export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, foreground }: Props) {
   const rpc = useRpc(communicationsSkillsRpc);
   const cache = useQueryClient();
@@ -47,7 +59,7 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
   ].filter((version): version is string => Boolean(version)))] : [];
   const unavailable = list.isError || list.data?.catalogUnavailable;
   const orphans = selections?.items.filter(item => !catalog.some(skill => skill.id === item.id)) || [];
-  const installed = saved?.version === selected?.version;
+  const installed = saved?.installed && saved.version === selected?.version;
   return <View style={{ gap: 8 }} testID="communications-skills-library">
     <Row>
       <View style={{ flex: 1 }}><Label strong>Communications 技能库</Label></View>
@@ -59,8 +71,8 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
       const pinned = selections?.items.find(skill => skill.id === item.id);
       return <Card key={item.id}>
         <Row>
-          <View style={{ flex: 1, minWidth: 0 }}><Label strong>{pinned?.name || item.name}</Label><Label muted>{pinned ? '区域已选 ' + pinned.version : item.version}</Label></View>
-          <Badge tone="warning">待授权</Badge>
+          <View style={{ flex: 1, minWidth: 0 }}><Label strong>{pinned?.name || item.name}</Label><Label muted>{pinned ? (pinned.installed ? '区域已安装 ' : '区域已选 ') + pinned.version : item.version}</Label></View>
+          <Badge tone={pinned?.installed ? 'success' : 'neutral'}>{pinned?.installed ? '已安装' : '未安装'}</Badge>
           <Button active={selected?.id === item.id} onPress={() => {
             change.reset();
             setSelected(current => current?.id === item.id ? undefined : { id: item.id, version: pinned?.version || item.version });
@@ -79,13 +91,13 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
             {detail.toolIds.length ? <Section title="配套工具" collapsible>{detail.toolIds.map(id => <Label key={id}>{id}</Label>)}</Section> : null}
             {!detail.enabled || !detail.available ? <Label warning>该版本在 Communications 暂不可用。</Label> : null}
           </> : null}
-          <Label muted>此连接尚未关联可验证成员，技能与工具暂不可在会话中启用。</Label>
+          {installed ? <Label muted>新会话可使用此版本，已有会话需重新打开。</Label> : null}
           <Row>
             {detail?.enabled && detail.available && selections && !installed ? <Button variant="primary" disabled={change.isPending}
-              onPress={() => change.mutate({ action: 'select', skill: selected })}>{saved ? '切换区域版本' : '选入区域'}</Button> : null}
-            {saved ? <Button disabled={change.isPending} onPress={() => change.mutate({ action: 'remove', skill: saved })}>移出区域</Button> : null}
+              onPress={() => change.mutate({ action: 'select', skill: selected })}>{saved?.installed ? '更新到此版本' : '安装到区域'}</Button> : null}
+            {saved ? <Button disabled={change.isPending} onPress={() => change.mutate({ action: 'remove', skill: saved })}>{saved.installed ? '停用' : '移出区域'}</Button> : null}
           </Row>
-          {change.error ? <Label warning>无法更新区域选择，请刷新后重试。</Label> : null}
+          {change.error ? <Label warning>{installationError(change.error)}</Label> : null}
         </> : null}
       </Card>;
     })}

@@ -24,7 +24,7 @@ export const communicationsSkillCatalog = z.object({
   })).max(64),
 });
 
-const selection = z.object({ id: skillId, version, name: z.string().min(1).max(240) });
+const selection = z.object({ id: skillId, version, name: z.string().min(1).max(240), installed: z.boolean().optional() });
 export const communicationsSkillSelections = z.object({
   revision: z.number().int().nonnegative(),
   items: z.array(selection).max(64),

@@ -77,11 +77,17 @@ export class ProjectSkills{
 /** Bind registered Workspace identity without writing anything into its checkout. */
 export async function prepareProjectSkill(route:ProjectRoute,cwd:string){
  const project=new ProjectSkills(route);if(!project.read().enabled||!project.belongs(cwd))return;
+ const target = await projectSkillTarget(route, cwd);
+ if (!target) return;
+ project.prepare();
+ return project.resolve(target);
+}
+
+export async function projectSkillTarget(route: ProjectRoute, cwd: string): Promise<SkillTarget | undefined> {
+ if(!new ProjectSkills(route).belongs(cwd))return;
  const response=await withProject({projectConfig:route.configPath},()=>queryObserver({method:'workspace.skill-targets',params:{}}));
  if(!response.ok)throw Error('skill_targets_unavailable');
  const rows=(response.result as {items:Array<{workspaceId:string;workspaceName:string;instanceKey:string;roots:string[]}>}).items;
  const candidates=rows.flatMap(row=>row.roots.flatMap(root=>{try{return within(realpathSync(root),cwd)?[{...row,cwd,root}]:[];}catch{return [];}})).sort((a,b)=>b.root.length-a.root.length);
- const target=candidates[0];if(!target)return;
- project.prepare();
- return project.resolve(target);
+ return candidates[0];
 }

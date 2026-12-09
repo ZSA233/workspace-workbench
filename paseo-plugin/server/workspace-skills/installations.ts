@@ -10,7 +10,7 @@ export class SkillInstallations {
   constructor(root:string){this.root=join(root,'workspace-skills');}
   key(cwd:string,id:string){return hash(JSON.stringify([cwd,id]));}
   path(cwd:string,id:string){return join(this.root,this.key(cwd,id)+'.json');}
-  location(cwd:string,id:string){skillPackage(id);return join(cwd,'.agents','skills',id);}
+  location(cwd:string,id:string){if(id!=='dingtalk-resources'&&!/^communications-[a-f0-9]{32}$/.test(id))throw Error('skill_package_unavailable');return join(cwd,'.agents','skills',id);}
   read(cwd:string,id:string):SkillInstallation|null {const path=this.path(cwd,id);if(!existsSync(path))return null;const row=JSON.parse(readFileSync(path,'utf8')) as SkillInstallation;if(row.cwd!==cwd||row.packageId!==id||!row.files)throw Error('skill_installation_invalid');return row;}
   save(row:SkillInstallation){mkdirSync(this.root,{recursive:true,mode:0o700});const path=this.path(row.cwd,row.packageId),temp=path+'.'+randomUUID();writeFileSync(temp,JSON.stringify(row),{mode:0o600});renameSync(temp,path);}
   /** Every managed path component must be a real directory, including during cleanup. */
@@ -29,7 +29,7 @@ export class SkillInstallations {
     if(!row)return 'absent';
     try {for(const [path,digest]of Object.entries(row.files)){const file=this.safe(row.packageCwd||row.cwd,row.packageId,path);if(!existsSync(file)||hash(readFileSync(file))!==digest)return 'modified';}return Object.keys(row.files).length?'intact':'absent';}catch{return 'modified';}
   }
-  install(target:SkillTarget,id:string,revision?:number,bundle:SkillPackage=skillPackage(id)){
+  install(target:SkillTarget & {inheritedFrom?:string},id:string,revision?:number,bundle:SkillPackage=skillPackage(id)){
     const old=this.read(target.cwd,id);if(old&&old.revision!==revision)throw Error('skill_revision_conflict');
     // Preflight all files. Never claim an existing unowned file, even if identical.
     for(const path of Object.keys(bundle.files)){const file=this.safe(target.cwd,id,path);if(existsSync(file)&&(!old?.files[path]||hash(readFileSync(file))!==old.files[path]))throw Error('skill_user_file_conflict: '+path);}

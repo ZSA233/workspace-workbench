@@ -5,6 +5,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ServiceConnection } from '../shared/extensions.ts';
 
+export class ArchiveServiceError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export type ServiceRequestOptions={timeoutMs?:number;signal?:AbortSignal};
 export const DEFAULT_SERVICE_ENDPOINT = 'http://127.0.0.1:47191';
 export function defaultServiceConnection(projectConfig:string):ServiceConnection { return {endpoint:DEFAULT_SERVICE_ENDPOINT,projectId:createHash('sha256').update(projectConfig).digest('hex')}; }
@@ -55,7 +63,7 @@ export class CommunicationsConnection {
   }
   async archive<T>(path:string,method='GET',body?:unknown,options:ServiceRequestOptions={}):Promise<T> {
     const result=await this.request<{code:number;message:string;data:T}>('/v2/archive/'+path,method,body,options);
-    if(result.code!==0)throw Error(result.message||'archive_api_incompatible');
+    if(result.code!==0)throw new ArchiveServiceError(result.code,result.message||'archive_api_incompatible');
     return result.data;
   }
   async check(){const result=await this.request('/health');if(result.product!=='project-communications-service'||result.apiVersion!==1)throw Error('communications_service_api_incompatible');return result;}

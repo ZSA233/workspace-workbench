@@ -1,4 +1,5 @@
 import { communicationsSkillsRpc } from './shared/communications-skills';
+import { callCommunicationsSkill } from './server/workspace-skills/communications-bridge';
 import { manageCommunicationsSkills } from './server/workspace-skills/communications';
 import { workspaceSkillsRpc, skillCallRpc } from './shared/workspace-skills';
 import { WorkspaceSkills } from './server/workspace-skills/service';
@@ -183,8 +184,9 @@ export default function contribute(server: PluginServerContext) {
   // Delivery alone needs the host connection. Other extension operations remain usable while it reconnects.
   withHost.handle(communicationsDeliveryRpc,(input,context)=>extensions.request(input.projectConfig,input.extensionId,input.request,context));
   withHost.handle(workspaceSkillsRpc,(input,context)=>workspaceSkills.manage(input,context.paseo));
-  withHost.handle(skillCallRpc,async(input,context)=>{try{return await workspaceSkills.call(input,context.paseo);}catch(error){return {ok:false,error:{code:error instanceof Error?error.message:String(error)}};}});
-  const cleanupAgents = registerAgentIntegration(withHost);
+  withHost.handle(skillCallRpc,async(input,context)=>{try{return await (input.packageId.startsWith('communications-')
+    ? callCommunicationsSkill(input,context.paseo,extensions) : workspaceSkills.call(input,context.paseo));}catch(error){return {ok:false,error:{code:error instanceof Error?error.message:String(error)}};}});
+  const cleanupAgents = registerAgentIntegration(withHost, extensions);
   measured.handle(projectsQuery, async (input) => registeredProjects({ directory: input.directory }));
   // Git worktree operations intentionally bypass the Agent host connection.
   // Native session creation belongs to Paseo.

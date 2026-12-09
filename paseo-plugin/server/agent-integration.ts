@@ -114,7 +114,9 @@ export function registerAgentIntegration(server: PluginServerContext): () => voi
         if (prior && prior.token !== token) writeState(`context:${prior.token}`, { agentId: request.agentId, cwd: request.cwd, revoked: true });
         writeState(`context:${token}`, { ...pending, agentId: request.agentId, cwd: request.cwd });
         writeState(`session:${request.agentId}`, { token });
-        const skillEnabled=bindWorkspaceSkills(project,request.cwd,request.agentId);
+        let skillEnabled=false;
+        try{skillEnabled=await bindWorkspaceSkills(project,request.cwd,request.agentId);}
+        catch(error){console.warn('workbench_skill_unavailable',error instanceof Error?error.message:String(error));}
         const skillGateway=skillEnabled ? await mcpGatewayConfig(project.configPath,token,'interactive',undefined,{waitForReady:false}) : undefined;
         const environment={...(request.env||{})};delete environment.WORKBENCH_SKILL_GATEWAY;
         return { ...request,

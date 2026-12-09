@@ -2,17 +2,18 @@ import type { CommunicationsConnection, ServiceRequestOptions } from '../communi
 import type { SkillAccessDraft, SkillConfiguration } from '../../shared/workspace-skills.ts';
 import { SkillMaterials } from './materials.ts';
 import { hash } from './installations.ts';
+import { DingTalkWrites } from './dingtalk-writes.ts';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, readdirSync } from '../io/fs.ts';
 import { join } from 'node:path';
 export const DINGTALK_READ_TIMEOUT_MS=75000;
 const readOperations=new Set(['documents.inspect','documents.fetch','documents.elements','documents.access_info','sheets.list','sheets.read_range','tables.list','tables.describe','records.list','records.read']);
-export function resourceURL(value:unknown){if(typeof value!=='string'||value.length>4096)throw Error('dingtalk_url_invalid');const url=new URL(value);if(url.protocol!=='https:'||url.hostname!=='alidocs.dingtalk.com'||!/^\/i\/nodes\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)||url.username||url.password)throw Error('dingtalk_url_unsupported');return url.origin+url.pathname.replace(/\/$/,'');}
+export function resourceURL(value:unknown){if(typeof value!=='string'||value.length>4096)throw Error('dingtalk_url_invalid');const url=new URL(value);if(url.protocol!=='https:'||url.hostname!=='alidocs.dingtalk.com'||!/^\/i\/nodes\/[a-zA-Z0-9_-]{1,128}\/?$/.test(url.pathname)||url.username||url.password)throw Error('dingtalk_url_unsupported');return url.origin+url.pathname.replace(/\/$/,'');}
 export function accessDrafts(stateRoot:string,scope:string):SkillAccessDraft[]{const root=join(stateRoot,'workspace-skills','requests',hash(scope));return existsSync(root)?readdirSync(root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file)).slice(0,200).map(file=>JSON.parse(readFileSync(join(root,file),'utf8')) as SkillAccessDraft):[];}
 export function saveAccessDraft(stateRoot:string,draft:SkillAccessDraft){const root=join(stateRoot,'workspace-skills','requests',hash(draft.scope));mkdirSync(root,{recursive:true,mode:0o700});const file=join(root,draft.id+'.json'),temp=file+'.tmp';writeFileSync(temp,JSON.stringify(draft),{mode:0o600});renameSync(temp,file);}
 const string=(value:unknown,max=2048)=>{if(typeof value!=='string'||!value.trim()||value.length>max)throw Error('skill_input_invalid');return value;};
 export class DingTalkResources {
-  readonly connection:CommunicationsConnection;readonly config:SkillConfiguration;readonly materials:SkillMaterials;readonly root:string;readonly scope:string;readonly agentId:string;readonly current:()=>void;readonly beforeSubmit:()=>Promise<void>;readonly readSignal?:AbortSignal;
-  constructor(connection:CommunicationsConnection,config:SkillConfiguration,stateRoot:string,scope:string,agentId:string,current:()=>void,beforeSubmit:()=>Promise<void>=async()=>{},readSignal?:AbortSignal){this.connection=connection;this.config=config;this.scope=scope;this.agentId=agentId;this.current=current;this.beforeSubmit=beforeSubmit;this.readSignal=readSignal;this.materials=new SkillMaterials(stateRoot,scope);this.root=join(stateRoot,'workspace-skills','requests',hash(scope));}
+  readonly connection:CommunicationsConnection;readonly config:SkillConfiguration;readonly materials:SkillMaterials;readonly root:string;readonly scope:string;readonly agentId:string;readonly current:()=>void;readonly beforeSubmit:()=>Promise<void>;readonly readSignal?:AbortSignal;readonly stateRoot:string;readonly cwd?:string;
+  constructor(connection:CommunicationsConnection,config:SkillConfiguration,stateRoot:string,scope:string,agentId:string,current:()=>void,beforeSubmit:()=>Promise<void>=async()=>{},readSignal?:AbortSignal,cwd?:string){this.connection=connection;this.config=config;this.scope=scope;this.agentId=agentId;this.current=current;this.beforeSubmit=beforeSubmit;this.readSignal=readSignal;this.stateRoot=stateRoot;this.cwd=cwd;this.materials=new SkillMaterials(stateRoot,scope);this.root=join(stateRoot,'workspace-skills','requests',hash(scope));}
   path(suffix:string){return 'libraries/'+encodeURIComponent(this.connection.config.libraryId||'default')+'/sources/'+encodeURIComponent(this.config.sourceId)+'/dingtalk/'+suffix;}
   async capabilities(){this.current();const result=await this.connection.archive<any>(this.path('capabilities'));this.current();if(result.sourceId!==this.config.sourceId||result.sourceAccountId!==this.config.sourceAccountId)throw Error('skill_source_account_changed');return result;}
   async read(url:string,operation:string,input:unknown={},options?:ServiceRequestOptions){
@@ -32,6 +33,7 @@ export class DingTalkResources {
   }
   async request(action:string,input:Record<string,unknown>):Promise<unknown>{
     this.current();
+    if(['write','upload','write.receipt'].includes(action))return new DingTalkWrites(this).request(action,input,resourceURL);
     if(action==='access.receipt'){
       // Receipts belong to the original request, not the source's current login/account.
       const draft=this.draft(string(input.requestId));

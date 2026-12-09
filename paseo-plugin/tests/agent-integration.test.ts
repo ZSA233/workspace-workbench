@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext, PluginBeforeRequests } from "@getpaseo/plugin/server";
@@ -79,6 +79,12 @@ test("registered projects need no bridge setup; old sessions acquire their own r
     assert.equal(resumed.env.WORKBENCH_AGENT_TOKEN, token, "same Agent can recover its exact identity again");
     const existing = await hooks.get('agent.session_open')!({request: {...open, env: restored.env, mcpServers: {unrelated}}});
     assert.deepEqual(Object.keys(existing.mcpServers), ['unrelated'], 'a saved-token session does not receive a second runtime entry');
+    mkdirSync(join(root,'workspace-skills'),{recursive:true});
+    const brokenPolicy=join(root,'workspace-skills/project-dingtalk.json');writeFileSync(brokenPolicy,'{');
+    const withoutSkill=await hooks.get('agent.session_open')!({request:{...open,agentId:'skill-unavailable-session'}});
+    assert.ok(withoutSkill.env.WORKBENCH_AGENT_TOKEN,'an unavailable Skill must preserve the native session identity');
+    assert.ok(withoutSkill.mcpServers['workspace-workbench']);assert.equal(withoutSkill.env.WORKBENCH_SKILL_GATEWAY,undefined);
+    rmSync(brokenPolicy);
     const collision = {...open, agentId:'unrelated-collision', mcpServers: {'workspace-workbench':unrelated}};
     assert.deepEqual(await hooks.get('agent.session_open')!({request:collision}),collision);
     const other = await hooks.get("agent.session_open")!({ request: { ...open, agentId: "parallel-session" } });

@@ -1,8 +1,9 @@
 import { WorkspaceSkillReads } from './reads.ts';
+import { ProjectSkills,prepareProjectSkill } from './project.ts';
 import { actualPlanningState } from '../session-planning.ts';
 import { realpathSync } from '../io/fs.ts';
 import type { PaseoApi, PaseoAgent } from '@getpaseo/client';
-import type { SkillCall, SkillInstallation, SkillSession, SkillStatus, SkillTarget } from '../../shared/workspace-skills.ts';
+import type { SkillCall, SkillInstallation, SkillSession, SkillStatus, SkillTarget,ProjectSkillStatus } from '../../shared/workspace-skills.ts';
 import { skillConfigurationSchema } from '../../shared/workspace-skills.ts';
 import type { WorkbenchExtensions } from '../extensions.ts';
 import { resolveProject, withProject, type ProjectRoute } from '../projects.ts';
@@ -12,17 +13,18 @@ import { liveAgentIdentity } from '../agent-identity.ts';
 import { skillPackage } from './packages.ts';
 import { SkillInstallations, within } from './installations.ts';
 import { discoverCodexSkill } from './discovery.ts';
-import { DingTalkResources, accessDrafts, saveAccessDraft } from './dingtalk.ts';
+import { DingTalkResources, accessDrafts, saveAccessDraft,resourceURL } from './dingtalk.ts';
 import type { z } from 'zod';
 import { workspaceSkillsRpc } from '../../shared/workspace-skills.ts';
-export type SkillBinding={cwd:string;revision:number;version:string;openedAt:number};
+export type SkillBinding={cwd:string;revision:number;version:string;openedAt:number;projectRevision?:number};
 export function skillBindingKey(agentId:string,packageId:string){return `workspace-skill-binding:${agentId}:${packageId}`;}
-export function bindWorkspaceSkills(route:ProjectRoute,cwd:string,agentId:string){
+export async function bindWorkspaceSkills(route:ProjectRoute,cwd:string,agentId:string){
   // Called only at the host session-open boundary, never retroactively after install.
+  await prepareProjectSkill(route,cwd);
   return withProject({projectConfig:route.configPath},()=>{
-    const store=new SkillInstallations(route.stateRoot),row=store.read(cwd,'dingtalk-resources');
+    const store=new SkillInstallations(route.stateRoot),row=new ProjectSkills(route).effective(store.read(cwd,'dingtalk-resources'));
     if(!row?.enabled||store.integrity(row)!=='intact')return false;
-    writeState(skillBindingKey(agentId,row.packageId),{cwd,revision:row.revision,version:row.version,openedAt:Date.now()} satisfies SkillBinding);return true;
+    writeState(skillBindingKey(agentId,row.packageId),{cwd,revision:row.revision,version:row.version,projectRevision:row.projectRevision,openedAt:Date.now()} satisfies SkillBinding);return true;
   });
 }
 async function activeAgents(api:PaseoApi):Promise<PaseoAgent[]>{
@@ -52,24 +54,23 @@ export class WorkspaceSkills {
       return owner?[{...owner,cwd}]:[];
     });
     const targets=[...new Map([...roots,...extra].map(root=>[root.workspaceId+'\0'+root.cwd,root])).values()];
-    // Never put a discoverable skill above another Workspace. This also excludes a source root containing managed worktrees.
-    return targets.filter(root=>!within(root.cwd,route.treesRoot)&&!roots.some(other=>other.workspaceId!==root.workspaceId&&within(root.cwd,other.cwd))).map(({roots:_roots,...target})=>target);
+    return targets.filter(root=>new ProjectSkills(route).belongs(root.cwd)).map(({roots:_roots,...target})=>target);
   }
   scope(route:ProjectRoute,row:SkillInstallation,agentId:string){return digest({project:route.configPath,workspace:row.instanceKey,cwd:row.cwd,packageId:row.packageId,configuration:row.configuration,agentId});}
   async resource(route:ProjectRoute,row:SkillInstallation,agentId:string,current:()=>void,beforeSubmit?:()=>Promise<void>,signal?:AbortSignal){
     if(!row.configuration)throw Error('skill_source_not_configured');
     const source=await this.extensions.skillConnection(route.configPath,row.configuration.connectionRevision);
-    return new DingTalkResources(source.connection,row.configuration,route.stateRoot,this.scope(route,row,agentId),agentId,()=>{source.current();current();},beforeSubmit,signal);
+    return new DingTalkResources(source.connection,row.configuration,route.stateRoot,this.scope(route,row,agentId),agentId,()=>{source.current();current();},beforeSubmit,signal,row.cwd);
   }
-  async status(route:ProjectRoute,target:SkillTarget,id:string,api:PaseoApi,verify=false):Promise<SkillStatus>{
-    const store=new SkillInstallations(route.stateRoot),row=store.read(target.cwd,id),bundle=skillPackage(id);
+  async status(route:ProjectRoute,target:SkillTarget,id:string,api:PaseoApi,verify=false,agents?:PaseoAgent[]):Promise<SkillStatus>{
+    const store=new SkillInstallations(route.stateRoot),row=new ProjectSkills(route).effective(store.read(target.cwd,id)),bundle=skillPackage(id);
     if(row&&row.instanceKey!==target.instanceKey)throw Error('skill_workspace_replaced');
     const result:SkillStatus={target,packageId:id,name:bundle.name,version:bundle.version,location:store.location(target.cwd,id),installation:row,integrity:store.integrity(row),discovery:{state:'unverified',detail:'点击核验，按实际工作目录查询 Codex'},sessions:[],drafts:[]};
     if(verify&&row?.enabled)result.discovery=await discoverCodexSkill(target.cwd,id);
-    const listed=await activeAgents(api);
+    const listed=agents||await activeAgents(api);
     for(const agent of listed.filter(agent=>agent.cwd===target.cwd&&!agent.archivedAt)){
       const binding=withProject({projectConfig:route.configPath},()=>readState<SkillBinding>(skillBindingKey(agent.id,id)));
-      const bound=Boolean(row?.enabled&&binding?.cwd===target.cwd&&binding?.revision===row.revision);
+      const bound=Boolean(row?.enabled&&binding?.cwd===target.cwd&&binding?.revision===row.revision&&binding.projectRevision===row.projectRevision);
       const session:SkillSession={agentId:agent.id,title:agent.title||agent.id,provider:agent.provider,binding:bound,state:bound?'unverified':'reopen_required'};
       if(verify&&bound&&agent.provider==='codex'){
         try{let timer:ReturnType<typeof setTimeout>|undefined;const commands=await Promise.race([api.agents.ref(agent.id).commands(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('skill_session_probe_timeout')),5000);})]).finally(()=>clearTimeout(timer));session.state=!commands.error&&commands.commands.some(command=>command.kind==='skill'&&command.name===id)?'reported':'unverified';session.detail=commands.error||'宿主仅报告技能名称；不能证明相同名称的内容版本已热加载';}catch{session.detail='宿主命令查询不可用';}
@@ -83,12 +84,61 @@ export class WorkspaceSkills {
     }
     return result;
   }
-  async manage(input:z.infer<typeof workspaceSkillsRpc.input>,api:PaseoApi){
+  async manageProject(input:z.infer<typeof workspaceSkillsRpc.input>,route:ProjectRoute,targets:SkillTarget[],api:PaseoApi){
+    const project=new ProjectSkills(route),store=new SkillInstallations(route.stateRoot);
+    let policy=project.read(),source:Awaited<ReturnType<WorkbenchExtensions['skillConnection']>>|undefined;
+    const result:ProjectSkillStatus={name:route.displayName,area:project.area,revision:policy.revision,enabled:policy.enabled,configuration:policy.configuration,sources:[],connectionState:'unavailable',workspaces:[],drafts:[]};
+    try{
+      source=await this.extensions.skillConnection(route.configPath);
+      const directory=await source.connection.archive<any>('libraries/'+encodeURIComponent(source.connection.config.libraryId||'default')+'/sources');source.current();
+      result.sources=directory.items.filter((item:any)=>item.provider==='dingtalk'&&item.enabled&&item.status?.authenticated).map((item:any)=>({id:item.id,name:item.name||item.id,sourceAccountId:item.status?.identity?.profile})).filter((item:any)=>item.sourceAccountId);
+      result.connectionRevision=source.revision;result.connectionState='available';
+    }catch(error){result.error=error instanceof Error?error.message:String(error);}
+    if(input.action==='project.save'){
+      if(!source)throw Error('skill_connection_unavailable');
+      const chosen=input.configuration?.sourceId?result.sources.find(item=>item.id===input.configuration?.sourceId):result.sources.length===1?result.sources[0]:undefined;
+      if(!chosen?.sourceAccountId)throw Error('skill_select_source');
+      const configuration=skillConfigurationSchema.parse({...input.configuration,sourceId:chosen.id,sourceAccountId:chosen.sourceAccountId,connectionRevision:source.revision});
+      if(input.configuration&&input.configuration.sourceAccountId!==chosen.sourceAccountId)throw Error('skill_source_account_changed');
+      if(configuration.defaultFolderUrl)configuration.defaultFolderUrl=resourceURL(configuration.defaultFolderUrl);
+      const cap=await source.connection.archive<any>('libraries/'+encodeURIComponent(source.connection.config.libraryId||'default')+'/sources/'+encodeURIComponent(chosen.id)+'/dingtalk/capabilities');source.current();
+      if(!cap.available||cap.sourceAccountId!==configuration.sourceAccountId||cap.sourceId!==chosen.id)throw Error('skill_source_account_changed');
+      if(configuration.allowWrites&&!['documents.create','documents.append','documents.update','files.upload'].every(op=>cap.writeOperations?.some((item:any)=>item.operation===op)))throw Error('skill_write_service_upgrade_required');
+      policy=project.save(input.projectRevision,true,configuration);
+      // Existing sessions keep their old binding; future sessions bind centrally.
+      for(const target of targets.slice(0,200)){try{project.provision(target);}catch{/* visible as modified/needs attention below */}}
+    }
+    if(input.action==='project.disable')policy=project.save(input.projectRevision,false);
+    Object.assign(result,{revision:policy.revision,enabled:policy.enabled,configuration:policy.configuration});
+    if(source&&policy.configuration){
+      try{
+        const config=policy.configuration,cap=await source.connection.archive<any>('libraries/'+encodeURIComponent(source.connection.config.libraryId||'default')+'/sources/'+encodeURIComponent(config.sourceId)+'/dingtalk/capabilities');source.current();
+        if(cap.sourceAccountId!==config.sourceAccountId||cap.sourceId!==config.sourceId||source.revision!==config.connectionRevision)throw Error('skill_source_account_changed');
+        result.connectionState=cap.available?'available':'source_unavailable';
+        result.writeAvailable=['documents.create','documents.append','documents.update','files.upload'].every(op=>cap.writeOperations?.some((item:any)=>item.operation===op));
+      }catch(error){result.connectionState='unavailable';result.error=error instanceof Error?error.message:String(error);}
+    }
+    const agents=await activeAgents(api);
+    for(const target of targets){
+      const row=project.effective(store.read(target.cwd,input.packageId));
+      const status=await this.status(route,target,input.packageId,api,false,agents);
+      let state=!policy.enabled?'disabled':!row?'on_next_session':store.integrity(row)==='modified'?'modified':!row.enabled||status.sessions.some(s=>!s.binding)?'reopen_required':'ready';
+      if(!policy.revision&&row?.enabled&&!row.inheritedFrom)state='legacy_enabled';
+      if(input.action==='project.verify'&&input.cwd===target.cwd&&row?.enabled){const discovery=await discoverCodexSkill(target.cwd,input.packageId);state=discovery.state==='discovered'?state:discovery.state;}
+      result.workspaces.push({target,state,sessions:status.sessions});result.drafts.push(...status.drafts);
+    }
+    return {project:result};
+  }
+  async manage(input:z.infer<typeof workspaceSkillsRpc.input>,api:PaseoApi):Promise<{targets?:SkillTarget[];status?:SkillStatus;project?:ProjectSkillStatus}>{
     const route=resolveProject(input),targets=await this.targets(route,api);
+    if(input.action.startsWith('project.'))return this.manageProject(input,route,targets,api);
     if(input.action==='targets')return {targets};
     const target=targets.find(target=>target.workspaceId===input.workspaceId&&target.cwd===input.cwd);if(!target)throw Error('skill_target_unavailable_or_shared_parent');
+    if(input.action==='install'&&(within(target.cwd,route.treesRoot)||targets.some(other=>other.workspaceId!==target.workspaceId&&within(target.cwd,other.cwd))))throw Error('skill_target_unavailable_or_shared_parent');
     const store=new SkillInstallations(route.stateRoot),id=input.packageId;
-    const prior=store.read(target.cwd,id);if(prior&&prior.instanceKey!==target.instanceKey)throw Error('skill_workspace_replaced');
+    const prior=new ProjectSkills(route).effective(store.read(target.cwd,id));if(prior&&prior.instanceKey!==target.instanceKey)throw Error('skill_workspace_replaced');
+    if(new ProjectSkills(route).read().revision>0&&['install','disable','remove','configure'].includes(input.action))throw Error('skill_use_project_settings');
+    if(prior?.inheritedFrom&&['approve','deny'].includes(input.action)&&input.projectRevision!==prior.projectRevision)throw Error('skill_project_revision_conflict');
     if(['disable','remove','configure','approve','deny'].includes(input.action)&&(!prior||prior.revision!==input.revision))throw Error('skill_revision_conflict');
     if(input.action==='install')store.install(target,id,input.revision);
     if(input.action==='disable')store.disable(target.cwd,id,input.revision);
@@ -103,7 +153,7 @@ export class WorkspaceSkills {
     if(input.action==='approve'||input.action==='deny'){
       if(!prior?.enabled||prior.configuration?.accessPolicy==='deny')throw Error('skill_access_requests_disabled');
       let found=false;const status=await this.status(route,target,id,api);
-      for(const session of status.sessions.filter(s=>s.agentId===input.draftAgentId)){const draft=accessDrafts(route.stateRoot,this.scope(route,prior,session.agentId)).find(draft=>draft.id===input.draftId);if(!draft)continue;if(draft.state!=='pending')throw Error('skill_access_not_pending');if(store.read(target.cwd,id)?.revision!==input.revision)throw Error('skill_revision_conflict');draft.state=input.action==='approve'?'approved':'denied';saveAccessDraft(route.stateRoot,draft);found=true;break;}
+      for(const session of status.sessions.filter(s=>s.agentId===input.draftAgentId)){const draft=accessDrafts(route.stateRoot,this.scope(route,prior,session.agentId)).find(draft=>draft.id===input.draftId);if(!draft)continue;if(draft.state!=='pending')throw Error('skill_access_not_pending');const current=new ProjectSkills(route).effective(store.read(target.cwd,id));if(!current||current.revision!==input.revision||current.projectRevision!==prior.projectRevision)throw Error('skill_revision_conflict');draft.state=input.action==='approve'?'approved':'denied';saveAccessDraft(route.stateRoot,draft);found=true;break;}
       if(!found)throw Error('skill_access_request_missing');
     }
     const status=await this.status(route,target,id,api,input.action==='verify');
@@ -120,17 +170,17 @@ export class WorkspaceSkills {
       const identity=await liveAgentIdentity(input.token,api);
       if(!identity||identity.cwd!==input.cwd||resolveProject({directory:identity.cwd}).configPath!==route.configPath)throw Error('skill_session_access_denied');
       const target=(await this.targets(route,api)).find(target=>target.cwd===identity.cwd);if(!target)throw Error('skill_target_unavailable');
-      const store=new SkillInstallations(route.stateRoot),row=store.read(identity.cwd,input.packageId);
+      const store=new SkillInstallations(route.stateRoot),project=new ProjectSkills(route),row=project.effective(store.read(identity.cwd,input.packageId));
       if(!row?.enabled||row.instanceKey!==target.instanceKey||store.integrity(row)!=='intact')throw Error('skill_disabled_or_modified');
       const binding=readState<SkillBinding>(skillBindingKey(identity.agentId,input.packageId));
-      if(binding?.cwd!==row.cwd||binding.revision!==row.revision)throw Error('skill_session_reopen_required');
-      const current=()=>{const live=readState<{agentId:string;cwd:string;revoked?:boolean}>(`context:${input.token}`);if(!live||live.revoked||live.agentId!==identity.agentId||live.cwd!==identity.cwd)throw Error('skill_session_revoked');const now=store.read(row.cwd,row.packageId);if(!now?.enabled||now.revision!==row.revision||store.integrity(now)!=='intact')throw Error('skill_authorization_changed');};
+      if(binding?.cwd!==row.cwd||binding.revision!==row.revision||binding.projectRevision!==row.projectRevision)throw Error('skill_session_reopen_required');
+      const current=()=>{const live=readState<{agentId:string;cwd:string;revoked?:boolean}>(`context:${input.token}`);if(!live||live.revoked||live.agentId!==identity.agentId||live.cwd!==identity.cwd)throw Error('skill_session_revoked');const now=project.effective(store.read(row.cwd,row.packageId));if(!now?.enabled||now.revision!==row.revision||now.projectRevision!==row.projectRevision||store.integrity(now)!=='intact')throw Error('skill_authorization_changed');};
       const owner=digest({project:route.configPath,packageId:row.packageId,token:input.token,agentId:identity.agentId,cwd:row.cwd,instance:row.instanceKey,revision:row.revision});
       if(input.action==='read.result'||input.action==='read.cancel')return this.reads.poll(owner,input.input.id,input.action==='read.cancel');
       const beforeSubmit=async()=>{const agent=(await api.agents.ref(identity.agentId).refresh())?.agent;if(!agent||agent.archivedAt||agent.cwd!==identity.cwd)throw Error('skill_session_revoked');if(actualPlanningState(agent)!=='execute')throw Error('skill_access_requires_execution_mode');};
       let resourceCurrent=current;
       const read=async(signal?:AbortSignal)=>{current();const resource=await this.resource(route,row,identity.agentId,current,beforeSubmit,signal);resourceCurrent=resource.current;return resource.request(input.action,input.input);};
-      if(input.action==='read'||input.action==='original'){if(input.input._workbenchReadProtocol!==1)throw Error('skill_package_update_required');return this.reads.start(owner,read,()=>resourceCurrent());}
+      if(['read','original','write','upload'].includes(input.action)){if(input.input._workbenchReadProtocol!==1)throw Error('skill_package_update_required');return this.reads.start(owner,read,()=>resourceCurrent());}
       return {ok:true,result:await read()};
     });
   }

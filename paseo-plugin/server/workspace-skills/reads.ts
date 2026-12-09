@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 const LIFETIME_MS=180000;
 type ReadJob={owner:string;current:()=>void;controller:AbortController;timer:ReturnType<typeof setTimeout>;done:boolean;result?:unknown;error?:string};
-/** Long service reads outlive one host RPC, with bounded ownership and retention. */
+/** Owned long calls run once and outlive one host RPC. Polls never replay them. */
 export class WorkspaceSkillReads {
   private jobs=new Map<string,ReadJob>();
   private active=0;

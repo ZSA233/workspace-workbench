@@ -28,6 +28,6 @@ Workbench 只提供当前安装插件的 `workspace-workbench` HTTP MCP 入口�
 
 The existing create tool accepts additive purpose/source metadata. The same session-owned HTTP MCP entry supplies these fields and advisory results; no extra MCP server or mandatory workflow step is introduced. See [Workspace purpose and guidance](workspace-purpose-guidance.md) for defaults, instance identity, test carriers and production scope.
 
-## 按工作区启用的技能调用
+## 按项目启用的技能调用
 
-工作区技能继续使用上述唯一 HTTP 网关。`workbench/skills/call` 是按需的通用宿主方法，不注册新的钉钉 MCP 或扩展全会话工具目录；技能文件和 session-open 环境仅在选定实际 cwd 启用。请求仍核验同一项目、活跃会话身份、Workspace 实例、安装/配置修订与来源账号。更新后重新打开会话绑定当前修订；发现列表刷新和宿主 commands 的名称报告不能证明旧会话热加载内容版本。详见 [工作区技能分发](workspace-skills.md)。
+工作区技能继续使用上述唯一 HTTP 网关。`workbench/skills/call` 是按需的通用宿主方法，不注册新的钉钉 MCP 或扩展全会话工具目录；项目设置统一启用，session-open 在注册 Workspace 的实际 cwd 自动准备技能文件和绑定环境，旧的逐 Workspace 安装保留兼容。请求仍核验同一项目、活跃会话身份、Workspace 实例、安装/配置修订与来源账号。更新后重新打开会话绑定当前修订；发现列表刷新和宿主 commands 的名称报告不能证明旧会话热加载内容版本。详见 [项目钉钉能力](project-dingtalk-resources.md)。

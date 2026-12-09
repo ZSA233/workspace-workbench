@@ -186,12 +186,12 @@ test('session token, actual cwd, workspace instance and opened configuration are
   const service=new WorkspaceSkills({} as any);service.targets=async()=>[s.target];
   await withProject({projectConfig:config},async()=>{
     writeState('context:token',{agentId:'agent-a',cwd:s.a});const input={projectConfig:config,token:'token',cwd:s.a,packageId:row.packageId,action:'capabilities',input:{}};
-    await assert.rejects(service.call(input,api),/reopen_required/);assert.equal(bindWorkspaceSkills(route,s.a,'agent-a'),true);
+    await assert.rejects(service.call(input,api),/reopen_required/);assert.equal(await bindWorkspaceSkills(route,s.a,'agent-a'),true);
     await assert.rejects(service.call({...input,cwd:s.b},api),/access_denied/);await assert.rejects(service.call({...input,token:'wrong'},api),/access_denied/);
     await assert.rejects(service.call(input,api),/source_not_configured/);
-    assert.ok(withProject({projectConfig:config},()=>bindWorkspaceSkills(route,s.a,'agent-a')));
+    assert.ok(await withProject({projectConfig:config},()=>bindWorkspaceSkills(route,s.a,'agent-a')));
     store.configure(s.a,row.packageId,row.revision,{sourceId:'s',sourceAccountId:'a',connectionRevision:1,accessPolicy:'deny'});await assert.rejects(service.call(input,api),/reopen_required/);
-    bindWorkspaceSkills(route,s.a,'agent-a');let complete!:(value:unknown)=>void,calls=0,connected=true;
+    await bindWorkspaceSkills(route,s.a,'agent-a');let complete!:(value:unknown)=>void,calls=0,connected=true;
     service.resource=async(_route,_row,_agent,current)=>({current:()=>{current();if(!connected)throw Error('project_connection_changed');},request:async()=>{calls++;return new Promise(resolve=>{complete=resolve;});}} as any);
     const read={...input,action:'read',input:{url,operation:'documents.fetch',_workbenchReadProtocol:1}};
     await assert.rejects(service.call({...read,input:{url,operation:'documents.fetch'}},api),/package_update_required/);assert.equal(calls,0);

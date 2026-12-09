@@ -7,7 +7,7 @@ try {
   if (!config) throw Error('skill_session_reopen_required');
   url = new URL(config.url);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/mcp') throw Error('skill_gateway_invalid');
-  const packageId=request.packageId || 'dingtalk-resources',longRead=packageId==='dingtalk-resources'&&['read','original'].includes(request.action);
+  const packageId=request.packageId || 'dingtalk-resources',longRead=packageId==='dingtalk-resources'&&['read','original','write','upload'].includes(request.action);
   const deadline=Date.now()+(longRead?180000:55000);
   const invoke=async(action,input)=>{
     const remaining=deadline-Date.now();if(remaining<=0)throw Error('skill_read_timeout');

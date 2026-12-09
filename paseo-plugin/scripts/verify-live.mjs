@@ -228,6 +228,16 @@ try {
       return false;
     }
   });
+  if(process.env.WORKBENCH_LIVE_SKILLS_ONLY==='1'){
+    for(const config of configs)await wait(async()=>{const value=await rpc(config,'observer.health');return value.ok&&value.result.implementation==='node';});
+    await wait(async()=>{const value=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.mcp.status',{});return value.state==='ready';});
+    report.checks.push('actual plugin and project workers ready for focused document capability UI');
+    console.log(JSON.stringify({kind:'ui-ready',url:`http://127.0.0.1:${port}`,project:resolve(configs[0],'..'),continueFile:join(root,'continue')}));
+    await wait(()=>existsSync(join(root,'continue')),600000);
+    await execFileAsync(cli,['plugin','disable','workspace-workbench-paseo','--host',`127.0.0.1:${port}`,'--json'],{env,timeout:60000});
+    await wait(()=>configs.every(config=>!existsSync(join(resolve(config,'..'),'s.sock'))));
+    report.checks.push('focused UI host unload reclaimed project sockets');
+  }else{
   if (process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1') await verifyMcpIdentity({client,root,configs,wait,report,
     reload: () => execFileAsync(cli, ['plugin','reload','workspace-workbench-paseo','--host',`127.0.0.1:${port}`,'--json'], {env,timeout:120000}),
   });
@@ -657,6 +667,7 @@ fs.writeFileSync(${JSON.stringify(proof)},JSON.stringify({first:collect(process.
   report.checks.push(
     "actual plugin unload exited workers and reclaimed sockets",
   );
+  }
   report.ok = true;
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {

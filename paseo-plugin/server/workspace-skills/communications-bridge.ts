@@ -12,14 +12,14 @@ const resolvedSkill = projection.extend({
   binding: z.string().min(1).max(8192), consumerId: text, nativeSessionId: text, skillId: text, version: text,
   installationId: text, installationRevision: z.number().int().positive(), expiresAt: z.number().int().positive(),
 });
-const invocation = z.object({
-  requestId: text, runId: z.string().max(512).optional(), state: text, submissionState: z.string().max(512).optional(),
-  result: z.unknown().optional(), error: z.unknown().optional(), execution: z.unknown(), receipt: z.unknown().optional(),
+export const invocation = z.object({
+  requestId: text, runId: z.string().max(512).nullish(), state: text, submissionState: z.string().max(512).optional(),
+  result: z.unknown().optional(), error: z.unknown().optional(), execution: z.unknown().optional(), receipt: z.unknown().optional(),
   awaitingReview: z.boolean().optional(), restricted: z.boolean().optional(), isError: z.boolean().optional(), ok: z.boolean().optional(),
 });
 const requestIdField = text.refine(value => value !== '.' && value !== '..' && !/[\u0000-\u001f\u007f]/u.test(value));
-const invokeInput = z.object({ toolId: text, arguments: jsonObject, requestId: requestIdField }).strict();
-const receiptInput = z.object({ requestId: requestIdField }).strict();
+export const invokeInput = z.object({ toolId: text, arguments: jsonObject, requestId: requestIdField });
+export const receiptInput = z.object({ requestId: requestIdField });
 type ResolvedSkill = z.infer<typeof resolvedSkill>;
 type WriteRecord = {
   fingerprint: string; binding: string; version: string; installationRevision: number; completed: boolean;

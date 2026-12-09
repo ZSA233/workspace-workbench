@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const bridgeText = z.string().min(1).max(512);
 export const bridgeObject = z.record(z.string(), z.unknown());
 const tool = z.object({
-  id: bridgeText, name: bridgeText, description: z.string().optional(), inputSchema: bridgeObject, readOnly: z.boolean(),
+  id: bridgeText, name: bridgeText, description: z.string().nullish(), inputSchema: bridgeObject, readOnly: z.boolean(),
   version: bridgeText, revision: z.number().int().nonnegative(),
 });
 export const bridgeProjection = z.object({ tools: z.array(tool).max(64), resources: z.unknown() });

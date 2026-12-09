@@ -4,12 +4,12 @@ import { z } from 'zod';
 const skillId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/);
 const version = z.string().min(1).max(200).refine(value => value.trim() !== '' && value !== '.' && value !== '..' && !/[\u0000-\u001f\u007f]/u.test(value));
 const toolIds = z.array(z.string().min(1).max(512)).max(64);
-const adapters = z.array(z.string().min(1).max(128)).max(16);
+const adapters = z.array(z.string().min(1).max(128)).max(16).default([]);
 const versionSummary = z.object({ version, name: z.string().min(1).max(240), toolIds, adapters });
 
 export const communicationsSkillVersion = versionSummary.extend({
   id: skillId,
-  description: z.string().max(2000).optional(),
+  description: z.string().max(2000).nullish(),
   instructions: z.string().min(1).max(48000),
   enabled: z.boolean(),
   available: z.boolean(),

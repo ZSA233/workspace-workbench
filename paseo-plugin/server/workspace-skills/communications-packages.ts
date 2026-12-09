@@ -5,7 +5,7 @@ import { SkillInstallations } from './installations.ts';
 import { hostSkillCaller } from './packages.ts';
 import { ProjectSkills } from './project.ts';
 
-type Definition = { id: string; version: string; name: string; description?: string; instructions: string };
+type Definition = { id: string; version: string; name: string; description?: string | null; instructions: string };
 
 export class CommunicationsPackages {
   readonly area: string;

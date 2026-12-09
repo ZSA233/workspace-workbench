@@ -121,7 +121,8 @@ export function registerAgentIntegration(server: PluginServerContext): () => voi
         catch(error){console.warn('workbench_skill_unavailable',error instanceof Error?error.message:String(error));}
         const skillGateway=skillEnabled ? await mcpGatewayConfig(project.configPath,token,'interactive',undefined,{waitForReady:false}) : undefined;
         const environment={...(request.env||{})};delete environment.WORKBENCH_SKILL_GATEWAY;
-        const instructions=skillEnabled?new ProjectSkills(project).instructions():undefined;
+        const sharedSkills=new ProjectSkills(project);
+        const instructions=skillEnabled&&sharedSkills.read().enabled?sharedSkills.instructions():undefined;
         const appended=(request as SessionOpen).appendSystemPrompt||[];
         return { ...request,
           ...(mcpConfig || {}),

@@ -7,6 +7,7 @@ import type { PluginServerContext, PluginBeforeRequests } from "@getpaseo/plugin
 import { registerAgentIntegration } from "../server/agent-integration.ts";
 import { withProject } from "../server/projects.ts";
 import { readState } from "../server/session-state.ts";
+import { SkillInstallations } from '../server/workspace-skills/installations.ts';
 
 import { McpGatewayManager, setMcpGateway } from "../server/mcp-gateway.ts";
 
@@ -79,6 +80,10 @@ test("registered projects need no bridge setup; old sessions acquire their own r
     assert.equal(resumed.env.WORKBENCH_AGENT_TOKEN, token, "same Agent can recover its exact identity again");
     const existing = await hooks.get('agent.session_open')!({request: {...open, env: restored.env, mcpServers: {unrelated}}});
     assert.deepEqual(Object.keys(existing.mcpServers), ['unrelated'], 'a saved-token session does not receive a second runtime entry');
+    const legacySkills=new SkillInstallations(root),legacyRow=legacySkills.install({cwd:root,workspaceId:'legacy',workspaceName:'Legacy',instanceKey:'legacy'},'dingtalk-resources');
+    const legacySession=await hooks.get('agent.session_open')!({request:{...open,agentId:'legacy-skill-session'}});
+    assert.ok(legacySession.env.WORKBENCH_SKILL_GATEWAY);assert.equal(legacySession.appendSystemPrompt,undefined,'an explicitly installed legacy Skill keeps its native catalog location');
+    legacySkills.remove(root,legacyRow.packageId,legacyRow.revision);
     mkdirSync(join(root,'workspace-skills'),{recursive:true});
     const brokenPolicy=join(root,'workspace-skills/project-dingtalk.json');writeFileSync(brokenPolicy,'{');
     const withoutSkill=await hooks.get('agent.session_open')!({request:{...open,agentId:'skill-unavailable-session'}});

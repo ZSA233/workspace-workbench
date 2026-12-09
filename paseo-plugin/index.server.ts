@@ -1,3 +1,5 @@
+import { communicationsSkillsRpc } from './shared/communications-skills';
+import { manageCommunicationsSkills } from './server/workspace-skills/communications';
 import { workspaceSkillsRpc, skillCallRpc } from './shared/workspace-skills';
 import { WorkspaceSkills } from './server/workspace-skills/service';
 import { ProjectSkills } from './server/workspace-skills/project';
@@ -210,6 +212,7 @@ export default function contribute(server: PluginServerContext) {
   });
   measured.handle(diagnosticsQuery, input => handleDiagnostics(input, metrics));
   measured.handle(mcpStatusQuery, input => handleMcpStatus(input));
+  measured.handle(communicationsSkillsRpc, input => manageCommunicationsSkills(input, extensions));
   measured.handle(projectRuntimeSettingsGet, (input) => withProject(input, () => handleProjectRuntimeSettingsGet(input)));
   measured.handle(projectRuntimeSettingsUpdate, (input) => withProject(input, () => handleProjectRuntimeSettingsUpdate(input)));
   measured.handle(projectBackendStart, async (input) => ({ ...await handleProjectBackendStart(input), hostTransport: host.status(), rpcMetrics: metrics.snapshot() }));

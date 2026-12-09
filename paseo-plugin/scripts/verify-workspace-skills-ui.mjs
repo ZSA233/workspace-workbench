@@ -15,9 +15,27 @@ import WebSocket from 'ws';
 import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
-const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false;const receipts=new Map();
+const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false,mismatchVersion=false;const receipts=new Map();
+const centralRequests=[];
+const centralVersion=version=>({
+ id:'requirement-ledger',name:'需求登记',version,description:'登记当前项目的需求',
+ instructions:'版本 '+version+' 的需求登记说明',toolIds:[version==='1.0.0'?'ledger.read':'ledger.append'],
+ adapters:['codex','eino'],revision:2,enabled:true,available:true,
+});
 const service=createServer(async(req,res)=>{
- const url=req.url||'';if(/\/sources$/.test(url)){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{items:[{id:'dingtalk:fixture',provider:'dingtalk',name:'示例钉钉账号',enabled:true,status:{authenticated:true,identity:{profile:'fixture-account'}}}]}}));return;}
+ const url=req.url||'';
+ if(url.startsWith('/v2/archive/agent/')){
+  centralRequests.push([req.method,url]);
+  const reply=data=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data}));};
+  if(req.method==='GET'&&url==='/v2/archive/agent/skills'){
+   const {instructions,...current}=centralVersion('2.0.0');
+   reply({protocolVersion:1,items:[{...current,versions:['2.0.0','1.0.0'].map(version=>({version,name:'需求登记',toolIds:centralVersion(version).toolIds,adapters:['codex','eino']}))}]});return;
+  }
+  const version=/^\/v2\/archive\/agent\/skills\/requirement-ledger\/versions\/(1\.0\.0|2\.0\.0)$/.exec(url)?.[1];
+  if(req.method==='GET'&&version){reply(centralVersion(mismatchVersion?'2.0.0':version));return;}
+  res.statusCode=403;res.end('central execution must stay unavailable');return;
+ }
+ if(/\/sources$/.test(url)){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{items:[{id:'dingtalk:fixture',provider:'dingtalk',name:'示例钉钉账号',enabled:true,status:{authenticated:true,identity:{profile:'fixture-account'}}}]}}));return;}
  if(url.includes('/dingtalk/')){
   if(url.endsWith('/capabilities')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',available:true,writeOperations:['documents.create','documents.append','documents.update','files.upload'].map(operation=>({operation,readOnly:false})),operations:['documents.inspect','documents.fetch','documents.access_info'].map(operation=>({operation,readOnly:true,inputSchema:{type:'object'}}))}}));return;}
   if(url.endsWith('/read')){let raw='';for await(const chunk of req)raw+=chunk;const input=JSON.parse(raw);assert.equal(input.sourceAccountId,'fixture-account');res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',nodeId:'fixture-node',...(input.operation==='documents.access_info'?{state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',name:'示例审批人',canNotify:true}]}:{state:'permission_required',readable:false,nextAction:'inspect_access',diagnostic:{code:'document_permission_denied'}})}}));return;}
@@ -55,6 +73,24 @@ try{
  await skills.getByText('已有会话重新打开后生效。',{exact:true}).waitFor();
  assert.equal(await page.getByTestId('skills-folder').count(),0);
  assert.equal(await page.getByTestId('communications-service-token').count(),0);
+ const library=page.getByTestId('communications-skills-library');
+ await library.getByText('待授权',{exact:true}).waitFor();
+ await library.getByRole('button',{name:'查看',exact:true}).click();
+ await library.getByText('ledger.append',{exact:true}).waitFor();
+ await library.getByRole('button',{name:'1.0.0',exact:true}).click();
+ await library.getByText('ledger.read',{exact:true}).waitFor();
+ assert.equal(await library.getByText('ledger.append',{exact:true}).count(),0);
+ mismatchVersion=true;
+ await assert.rejects(rpc('communications-skills',{action:'detail',connectionRevision:2,id:'requirement-ledger',version:'1.0.0'}),/skill_version_mismatch/);
+ mismatchVersion=false;
+ await library.getByRole('button',{name:'选入区域',exact:true}).click();
+ await library.getByText('区域已选 1.0.0',{exact:true}).waitFor();
+ assert.equal(await library.getByText('已授权',{exact:true}).count(),0);
+ const savedSkill=(await rpc('communications-skills',{action:'list',connectionRevision:2})).selections.items[0];
+ assert.deepEqual(savedSkill,{id:'requirement-ledger',version:'1.0.0',name:'需求登记'});
+ assert.equal(existsSync(join(ui.project,'.agents/skills/requirement-ledger')),false);
+ check('central machine inventory stays pending authorization; exact historical detail and area selection never use latest tools');
+
  check('primary Tools & Skills tab uses the existing Communications connection and installs once at area scope');
  const installed=(await rpc('workspace-skills',{action:'project.status'})).project;
  await rpc('workspace-skills',{action:'project.save',projectRevision:installed.revision,configuration:{...installed.configuration,allowWrites:true,defaultFolderUrl:'https://alidocs.dingtalk.com/i/nodes/folder'}});
@@ -64,13 +100,16 @@ try{
  const skillRoot=join(ui.project,'.agents/skills/dingtalk-resources');assert.ok(existsSync(join(skillRoot,'SKILL.md')));assert.equal(existsSync(join(target.cwd,'.agents')),false);
  const protocolRoot=join(dirname(ui.project),'codex-protocol'),launch=readdirSync(protocolRoot).filter(name=>name.endsWith('.json')).map(name=>JSON.parse(readFileSync(join(protocolRoot,name),'utf8'))).find(thread=>thread.cwd===target.cwd);
  assert.ok(launch?.skillInstructions?.includes(join(skillRoot,'SKILL.md')),JSON.stringify({launch,expected:skillRoot}));
- assert.ok(launch.skillInstructions.includes('实际工作目录'));assert.equal(existsSync(join(targetA.cwd,'.agents')),false);
+ assert.ok(launch.skillInstructions.includes('实际工作目录'));assert.doesNotMatch(launch.skillInstructions,/需求登记|ledger\./);assert.equal(existsSync(join(targetA.cwd,'.agents')),false);
  const checked=await rpc('workspace-skills',{action:'project.status'});assert.ok(checked.project.workspaces.find(item=>item.target.cwd===target.cwd).sessions.find(item=>item.agentId===agent.id).binding);
  check('actual provider launch receives canonical Skill path; old and newly created independent Git Workspaces have no .agents copies');
  const project=JSON.parse(readFileSync(projectConfig,'utf8')),stateRoot=resolve(dirname(projectConfig),project.stateRoot),token=JSON.parse(readFileSync(join(stateRoot,'orchestration',digest('session:'+agent.id)+'.json'),'utf8')).token;
  const gateway=JSON.parse(readFileSync(join(dirname(ui.project),'paseo','workspace-workbench','gateway.json'),'utf8'));
  const gatewayConfig={url:'http://127.0.0.1:'+gateway.port+'/mcp',headers:{Authorization:'Bearer '+token,'X-Workbench-Gateway-Key':gateway.key,'X-Workbench-Project':projectConfig,'X-Workbench-Role':'interactive'}};
  const caller=async(action,input={})=>JSON.parse((await promisify(execFile)(process.execPath,[join(skillRoot,'scripts/call.mjs'),JSON.stringify({action,input})],{cwd:target.cwd,env:{...process.env,WORKBENCH_SKILL_GATEWAY:JSON.stringify(gatewayConfig)},timeout:20000})).stdout);
+ const denied=await rpc('skill-call',{token,cwd:target.cwd,packageId:'requirement-ledger',action:'ledger.read',input:{}});
+ assert.deepEqual(denied,{ok:false,error:{code:'skill_disabled_or_modified'}});
+ assert.ok(centralRequests.length>0&&centralRequests.every(([method,url])=>method==='GET'&&url.includes('/agent/skills')));
  const gap=await caller('read',{url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',operation:'documents.fetch'});assert.equal(gap.result.state,'permission_required');assert.ok(gap.result.materialId);
  const input={requestId:'ui-write',operation:'documents.append',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',input:{content:'隔离夹具更新'}};
  dropWrite=true;const unknown=await caller('write',input);assert.equal(unknown.result.state,'unknown');assert.equal(writes,1);dropWrite=false;
@@ -93,12 +132,20 @@ try{
  await page.screenshot({path:join(output,'mcp-desktop.png')});report.screenshots.push(join(output,'mcp-desktop.png'));
  await panel.getByRole('tab',{name:'Skills',exact:true}).click();
  await skills.getByText('已启用',{exact:true}).waitFor();
+ await library.getByRole('button',{name:'查看',exact:true}).click();
+ await library.getByText('ledger.read',{exact:true}).waitFor();
  await page.screenshot({path:join(output,'skills-desktop.png')});report.screenshots.push(join(output,'skills-desktop.png'));
  await page.setViewportSize({width:390,height:844});
- await skills.getByText('区域技能',{exact:true}).waitFor();
+ await skills.getByText('内置技能',{exact:true}).waitFor();
  const bounds=await skills.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391,JSON.stringify(bounds));
  assert.equal(await panel.evaluate(element=>element.scrollWidth>element.clientWidth+1),false);
  await page.screenshot({path:join(output,'skills-mobile.png')});report.screenshots.push(join(output,'skills-mobile.png'));
+ await library.getByRole('button',{name:'2.0.0',exact:true}).click();
+ await library.getByText('ledger.append',{exact:true}).waitFor();
+ await library.getByRole('button',{name:'切换区域版本',exact:true}).click();
+ await library.getByText('区域已选 2.0.0',{exact:true}).waitFor();
+ await library.getByRole('button',{name:'移出区域',exact:true}).click();
+ await library.getByRole('button',{name:'选入区域',exact:true}).waitFor();
  await skills.getByRole('button',{name:'停用',exact:true}).click();
  await skills.getByText('未启用',{exact:true}).waitFor();
  await assert.rejects(caller('capabilities'),error=>/disabled_or_modified/.test(error.stdout||error.message));

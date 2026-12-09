@@ -10,6 +10,7 @@ import { TabButton, type makeStyles } from './components/ui';
 import { Button, Card, Field, Label, Row, Toggle } from './extensions/project-communications/ui';
 import { ScrollView } from './native-components';
 import type { TopicsClient } from './use-topics';
+import { CommunicationsSkillsPanel } from './communications-skills-panel';
 import { WorkspaceSkillsPanel } from './workspace-skills-panel';
 
 type Props = {
@@ -37,8 +38,11 @@ export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, 
       <TabButton active={page === 'mcp'} label="MCP" onPress={() => setPage('mcp')} theme={theme} styles={styles} />
     </View>
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 12 }}>
-      {page === 'skills' ? <WorkspaceSkillsPanel projectConfig={projectConfig} foreground={foreground}
-        connectionRevision={client.connection?.revision} /> : <Card>
+      {page === 'skills' ? <>
+        {client.connection?.hasToken ? <CommunicationsSkillsPanel key={client.connection.revision} projectConfig={projectConfig}
+          connectionRevision={client.connection.revision} foreground={foreground} /> : null}
+        <WorkspaceSkillsPanel projectConfig={projectConfig} foreground={foreground} connectionRevision={client.connection?.revision} />
+      </> : <Card>
         <Label strong>Workspace Workbench</Label>
         <Label muted>{locale === 'zh-CN' ? '原生会话由 Workbench 自动接入一个 HTTP MCP。' : 'Workbench supplies one HTTP MCP connection per native session.'}</Label>
         <Row>

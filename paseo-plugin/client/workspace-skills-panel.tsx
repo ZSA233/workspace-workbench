@@ -4,6 +4,11 @@ import { useRpc } from '@getpaseo/plugin/client';
 import { Button, Card, Label, Row, Section } from './extensions/project-communications/ui';
 import { workspaceSkillsRpc, type ProjectSkillStatus, type SkillAccessDraft } from '../shared/workspace-skills';
 
+const draftStatus: Record<SkillAccessDraft['state'], string> = {
+  pending: '待确认', approved: '已允许本次申请', denied: '已拒绝',
+  sending: '正在确认提交结果', unknown: '提交结果待确认', received: '已收到提交结果',
+};
+
 type Props = { projectConfig: string; foreground: boolean; connectionRevision?: number };
 
 export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevision }: Props) {
@@ -54,13 +59,15 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
       setBusy(false);
     }
   }
+  const sessions = new Map(project?.workspaces.flatMap(item => item.sessions.map(session => [session.agentId, session.title] as const)));
+  const recentDrafts = project?.drafts.filter(draft => draft.state !== 'pending') || [];
   const pendingDrafts = project?.drafts.filter(draft => draft.state === 'pending') || [];
 
   const canEnable = project?.connectionState === 'available' && (project.configuration || project.sources.length === 1);
   return <View testID="workspace-skills-panel" style={{ gap: 12 }}>
     <Row>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Label strong>区域技能</Label>
+        <Label strong>内置技能</Label>
         {project ? <Label muted>{project.area}</Label> : null}
       </View>
       {busy ? <ActivityIndicator size="small" /> : null}
@@ -79,7 +86,8 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
     </Card> : null}
     {pendingDrafts.length ? <Section title="待确认的文档权限申请">
       {pendingDrafts.map(draft => <Card key={draft.scope + draft.id}>
-        <Label strong>{draft.roleName || draft.role}</Label>
+        <Label strong>{draft.roleName ? draft.roleName + '（' + draft.role + '）' : draft.role}</Label>
+        <Label muted>发起会话 {sessions.get(draft.agentId) || draft.agentId}</Label>
         <Label>{draft.url}</Label>
         <Label muted>{draft.reason}</Label>
         <Label muted>审批人 {draft.approverIds.map(id => draft.approverNames?.[id] || id).join('、')}</Label>
@@ -87,6 +95,17 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
           <Button disabled={busy} variant="primary" onPress={() => void resolveDraft(draft, 'approve')}>允许本次申请</Button>
           <Button disabled={busy} onPress={() => void resolveDraft(draft, 'deny')}>拒绝</Button>
         </Row>
+      </Card>)}
+    </Section> : null}
+    {recentDrafts.length ? <Section title="文档权限申请记录" collapsible initiallyOpen={false}>
+      {recentDrafts.map(draft => <Card key={draft.scope + draft.id}>
+        <Label strong>{draftStatus[draft.state]}</Label>
+        <Label>{draft.url}</Label>
+        <Label muted>发起会话 {sessions.get(draft.agentId) || draft.agentId}</Label>
+        <Label muted>申请 ID {draft.requestId}</Label>
+        {draft.state === 'unknown' || draft.state === 'sending' ? <Label warning>请到 Communications 核对提交结果。</Label> : null}
+        {draft.receipt?.submissionState === 'submitted' ? <Label muted>已提交，等待审批。</Label> : null}
+        {draft.receipt ? <Section title="服务回执" collapsible initiallyOpen={false}><Label>{JSON.stringify(draft.receipt, null, 2)}</Label></Section> : null}
       </Card>)}
     </Section> : null}
     {error || project?.error ? <Label warning>{error || project?.error}</Label> : null}

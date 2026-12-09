@@ -15,6 +15,7 @@ const resolvedSkill = projection.extend({
 const invocation = z.object({
   requestId: text, runId: z.string().max(512).optional(), state: text, submissionState: z.string().max(512).optional(),
   result: z.unknown().optional(), error: z.unknown().optional(), execution: z.unknown(), receipt: z.unknown().optional(),
+  awaitingReview: z.boolean().optional(), restricted: z.boolean().optional(), isError: z.boolean().optional(), ok: z.boolean().optional(),
 });
 const requestIdField = text.refine(value => value !== '.' && value !== '..' && !/[\u0000-\u001f\u007f]/u.test(value));
 const invokeInput = z.object({ toolId: text, arguments: jsonObject, requestId: requestIdField }).strict();
@@ -23,9 +24,16 @@ type ResolvedSkill = z.infer<typeof resolvedSkill>;
 type WriteRecord = {
   fingerprint: string; binding: string; version: string; installationRevision: number; completed: boolean;
 };
-const isTerminal = (result: z.infer<typeof invocation>) =>
-  result.state === 'verified' || result.state === 'rejected' ||
-  (['blocked', 'not_submitted'].includes(result.state) && result.submissionState === 'not_submitted');
+function settlesWrite(receipt: z.infer<typeof invocation>) {
+  if (receipt.awaitingReview) return false;
+  if (receipt.submissionState === 'not_submitted' &&
+      ['failed', 'rejected', 'blocked', 'not_submitted'].includes(receipt.state)) return true;
+  if (receipt.state !== 'complete' || receipt.submissionState !== 'submitted' ||
+      receipt.error || receipt.restricted || receipt.isError || receipt.ok === false) return false;
+  const result = jsonObject.safeParse(receipt.result);
+  return result.success && result.data.ok !== false && !result.data.isError && !result.data.error &&
+    !result.data.restricted && result.data.state !== 'restricted';
+}
 const unknownWrite = (requestId: string) => ({ requestId, state: 'uncertain', submissionState: 'awaiting_receipt' });
 
 export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensions: WorkbenchExtensions) {
@@ -61,7 +69,7 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
       return { ok: false, error: { code: 'skill_write_pending', requestId: original } };
     };
     const recordOutcome = (record: WriteRecord, result: z.infer<typeof invocation>) => {
-      if (!record.completed && isTerminal(result)) writeState(journalKey(requestId), { ...record, completed: true });
+      if (!record.completed && settlesWrite(result)) writeState(journalKey(requestId), { ...record, completed: true });
       return { ok: true, result };
     };
     const readResult = (data: unknown) => {

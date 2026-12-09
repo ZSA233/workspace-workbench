@@ -76,8 +76,8 @@ const service=createServer(async(req,res)=>{
     assert.equal(input.binding,centralBinding);
     assert.ok(centralGrant.tools.some(tool=>tool.id===input.toolId));
     const readOnly=input.toolId.endsWith('.read');
-    const result={requestId:input.requestId,runId:'fixture-run',state:readOnly?'verified':'received',
-     submissionState:readOnly?'verified':'awaiting_review',result:readOnly?{rows:1}:{published:false},execution:{}};
+    const result={requestId:input.requestId,runId:'fixture-run',state:readOnly?'complete':'waiting',
+     submissionState:'submitted',awaitingReview:!readOnly,result:readOnly?{rows:1}:{published:false},execution:{}};
     if(!readOnly){
      centralWrites++;
      centralReceipts.set(input.requestId,result);
@@ -219,14 +219,18 @@ try{
  assert.deepEqual(await invokeFromHost({...centralWrite,arguments:{text:'different'}}),{ok:false,error:{code:'skill_request_id_conflict'}});
  assert.equal(centralWrites,1);
  const centralReceipt=(await callCentral('central.receipt',{requestId:centralWrite.requestId})).result;
- assert.equal(centralReceipt.submissionState,'awaiting_review');
+ assert.equal(centralReceipt.submissionState,'submitted');
+ assert.equal(centralReceipt.awaitingReview,true);
  assert.equal(centralReceipt.result.published,false);
- assert.equal((await callCentral('central.invoke',centralWrite)).result.state,'received');
+ assert.equal((await callCentral('central.invoke',centralWrite)).result.state,'waiting');
  assert.equal(centralWrites,1);
  assert.deepEqual(await invokeFromHost({...centralWrite,requestId:'draft-is-still-pending'}),blocked);
- centralReceipts.set(centralWrite.requestId,{...centralReceipt,state:'verified',submissionState:'verified'});
- assert.equal((await callCentral('central.receipt',{requestId:centralWrite.requestId})).result.state,'verified');
- assert.equal((await callCentral('central.invoke',{...centralWrite,requestId:'explicit-after-verification'})).result.state,'received');
+ centralReceipts.set(centralWrite.requestId,{...centralReceipt,state:'complete',awaitingReview:false,result:{ok:false,isError:true}});
+ await callCentral('central.receipt',{requestId:centralWrite.requestId});
+ assert.deepEqual(await invokeFromHost({...centralWrite,requestId:'restricted-result-still-pending'}),blocked);
+ centralReceipts.set(centralWrite.requestId,{...centralReceipt,state:'complete',awaitingReview:false,result:{ok:true}});
+ assert.equal((await callCentral('central.receipt',{requestId:centralWrite.requestId})).result.state,'complete');
+ assert.equal((await callCentral('central.invoke',{...centralWrite,requestId:'explicit-after-verification'})).result.state,'waiting');
  assert.equal(centralWrites,2);
  const forged=await rpc('skill-call',{token,cwd:targetA.cwd,packageId:centralId,action:'central.resolve',input:{}});
  assert.deepEqual(forged,{ok:false,error:{code:'skill_session_access_denied'}});

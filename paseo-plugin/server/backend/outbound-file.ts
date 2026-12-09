@@ -3,11 +3,11 @@ import { fileVersion } from './file-roots.ts';
 import { FILE_CHUNK_BYTES } from '../../shared/files.ts';
 import { hash, WorkbenchError } from './storage.ts';
 
-/** Bounded server-to-server reads. These never enter the browser download queue. */
+/** Explicit, bounded server-to-server reads use the document reader's scope.
+ * These never enter the browser download queue or grant mutation permission. */
 export async function readOutboundFile(roots:FileRoots,input:{workspaceId:string;instance:string;path:string;version:string;offset:number}) {
  const context=await roots.context(input.workspaceId,input.instance);
- if(roots.metadata(context,input.path))throw new WorkbenchError('path_protected','Select an ordinary file');
- const handle=await roots.read(context,input.path);
+ const handle=await roots.read(context,input.path,{inspect:true});
  try {
   const stat=await handle.stat();
   if(!stat.isFile()||stat.size<=0||stat.size>20*1024*1024)throw new WorkbenchError('outbound_file_limit','Files must be between 1 byte and 20 MiB');

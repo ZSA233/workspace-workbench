@@ -16,6 +16,6 @@ export function nativeFileRelativePath(path: string, sessionDirectory: string, d
   const windows = /^[A-Za-z]:\//.test(root), left = windows ? full.toLowerCase() : full, right = windows ? root.toLowerCase() : root;
   if (!left.startsWith(right + '/')) return;
   const relative = full.slice(root.length + 1);
-  if (!relative || relative.split('/').some(part => ['.git', '.workspace', '.workspace-workbench'].includes(part.toLowerCase()) || part.toLowerCase().startsWith('.workbench-transfer-'))) return;
+  if (!relative || relative.split('/').some(part => part.toLowerCase().startsWith('.workbench-transfer-'))) return;
   return relative;
 }

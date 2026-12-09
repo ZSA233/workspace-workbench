@@ -56,7 +56,7 @@ function DocumentBody({selection:s,selections,...props}:Props&{selection:Documen
   const button=(label:string,press:()=>void,disabled=false)=><Pressable key={label} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={press} style={{paddingHorizontal:9,paddingVertical:7,opacity:disabled?.4:1}}><Text style={{color:c.foreground,fontSize:12}}>{label}</Text></Pressable>;
   const reload=useCallback(()=>{setError('');void reader.load(true);},[reader]);
   const onDimensions=useCallback((value:{width:number;height:number})=>setDimensions({version:state.page?.version||'',...value}),[state.page?.version]);
-  const downloadDisabled=!ready||!state.page||state.changed||state.page.readOnly===true;
+  const downloadDisabled=!ready||!state.page||state.changed;
   const download=()=>run(()=>transfers.download(s.workspaceId,s.instance,[s.path],s.path.split('/').at(-1)!,state.page?{[s.path]:state.page.version}:undefined));
   const menu=(close:()=>void)=>{
     const item=(label:string,press:()=>void,disabled=false,keep=false)=><Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={()=>{if(!keep)close();press();}} style={{minHeight:36,justifyContent:'center',paddingHorizontal:9,paddingVertical:8,opacity:disabled?.4:1}}><Text style={{color:c.foreground,fontSize:12}}>{label}</Text></Pressable>;

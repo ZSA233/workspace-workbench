@@ -15,6 +15,7 @@ import { nativeFileSelections } from './native-file-state';
 import { nativeFileRelativePath } from './native-file-location';
 import { nativeFileRpc } from '../shared/native-file';
 import { saveNativeFile } from './save-native-file';
+import {prepareNativeOutboundEntry} from './files-outbound-selection';
 import { FilesOutboundDialog } from './files-outbound-dialog';
 import type { OutboundEntry } from '../shared/outbound';
 
@@ -47,7 +48,7 @@ export default function FilesWorkspacePanel({ project, scope, workspace, selecte
   const button = (text: string, onPress: () => void, selected = false) => <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={{ paddingVertical: 10, paddingHorizontal: 8 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{selected ? '✓ ' : ''}{text}</Text></Pressable>;
   return <View style={{ flex: 1, minHeight: 0 }}>
     {nativeAvailability === 'unavailable' ? <Text style={{ color: c.foregroundMuted, fontSize: 11, padding: 7 }}>{zh ? '此客户端暂不支持自动选择会话文件' : 'Automatic chat file selection is unavailable on this client'}</Text> : null}
-    <FilesManager key={`${scope}:${workspace.id}:${display.fileRoot || ''}`} scope={scope} workspace={display} store={store} theme={theme} toolbarStart={<>{toolbar}<Pressable accessibilityRole="button" accessibilityLabel={zh?'钉钉发送记录':'DingTalk send history'} onPress={()=>setOutboundEntries([])} style={{padding:7}}><Text style={{color:c.foreground,fontSize:12}}>{zh?'发送记录':'Send history'}</Text></Pressable></>} onSendFiles={setOutboundEntries} foreground={foreground} refreshNonce={refreshNonce} sortedListing={sortedListing} decorationsEnabled={decorationsEnabled}
+    <FilesManager key={`${scope}:${workspace.id}:${display.fileRoot || ''}`} scope={scope} workspace={display} store={store} theme={theme} toolbarStart={<>{toolbar}<Pressable accessibilityRole="button" accessibilityLabel={zh?'钉钉发送记录':'DingTalk send history'} onPress={()=>setOutboundEntries([])} style={{padding:7}}><Text style={{color:c.foreground,fontSize:12}}>{zh?'发送记录':'Send history'}</Text></Pressable></>} onSendFiles={setOutboundEntries} onPrepareNativeFile={target=>prepareNativeOutboundEntry(target,nativeRpc)} foreground={foreground} refreshNonce={refreshNonce} sortedListing={sortedListing} decorationsEnabled={decorationsEnabled}
       nativeFile={nativeFile} nativeRelativePath={match?.id === workspace.id ? match.path : undefined} nativeDirectory={sessionDirectory}
       onDismissNativeFile={() => { if (nativeFile) nativeFileSelections.dismiss(nativeFile); }}
       onOpenNativeHtml={()=>{if(nativeFile)openNativeHtml(nativeFile);}}

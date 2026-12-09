@@ -11,7 +11,12 @@ export type OutboundPreview = { id:string; accountId:string; botId?:string; send
 export type OutboundDelivery = { id:string; previewId:string; accountId:string; botId?:string; sender:string; target:OutboundRecipient; files:OutboundPart[]; state:string; revision:number; execution:{state:string;waitReason?:string} };
 export type OutboundSource = {id:string;name:string};
 export type OutboundPreparation = { id:string; sourceId:string; state:'preparing'|'ready'|'sending'|'submitted'|'failed'; files:Array<{name:string;bytes:number}>; preview?:OutboundPreview; delivery?:OutboundDelivery; error?:string; updatedAt:number };
-export const outboundEntry = z.object({workspaceId:z.string().min(1),instance:z.string().min(1),path:z.string().min(1).max(32768),version:z.string().min(1)});
+export const outboundEntry = z.union([
+ z.object({source:z.literal('workspace').optional(),workspaceId:z.string().min(1),instance:z.string().min(1),path:z.string().min(1).max(32768),version:z.string().min(1)}),
+ z.object({source:z.literal('native'),serverId:z.string().min(1).max(512),workspaceId:z.string().min(1).max(512),path:z.string().min(1).max(32768),version:z.string().regex(/^[a-f0-9]{64}$/)}),
+]);
+export type NativeOutboundEntry = Extract<z.infer<typeof outboundEntry>,{source:'native'}>;
+export const outboundFileName=(path:string)=>path.replace(/\\/g,'/').split('/').at(-1)!;
 const key=z.string().regex(/^[a-f0-9]{64}$/);
 const requestId=z.string().min(1).max(128);
 export const outboundRequest=z.discriminatedUnion('action',[

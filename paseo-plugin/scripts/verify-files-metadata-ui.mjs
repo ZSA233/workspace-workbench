@@ -19,8 +19,9 @@ export async function verifyFilesMetadataUi({ page, ui, rpc, output, report, che
   const head = await rpc({ action: 'document', workspaceId: 'main', path: 'one/.git/HEAD' });
   assert.equal(head.readOnly, true); assert.match(head.text, /ref: refs\/heads\//);
   await row('one/.git/HEAD').click({ button: 'right' });
-  for (const name of ['Upload here', 'New folder', 'Paste here', 'Rename', 'Delete permanently…', 'Cut', 'Copy', 'Download / ZIP'])
+  for (const name of ['Upload here', 'New folder', 'Paste here', 'Rename', 'Delete permanently…', 'Cut', 'Copy'])
     assert.equal(await page.getByRole('button', { name, exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button',{name:'Download / ZIP',exact:true}).isDisabled(),false);
   await page.keyboard.press('Escape');
   await page.getByText('File actions', { exact: true }).waitFor({ state: 'hidden' });
   await row('.workspace-workbench').click(); await row('.workspace-workbench/readonly-proof.txt').waitFor();
@@ -35,7 +36,7 @@ export async function verifyFilesMetadataUi({ page, ui, rpc, output, report, che
   check('Git and Workbench metadata expand in the real file tree, expose read-only badges and keep write controls disabled');
   await row('.workspace-workbench/readonly-proof.txt').dblclick();
   await page.getByText('Read-only metadata inspection proof', { exact: false }).filter({ visible: true }).first().waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Download', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Download', exact: true }).isDisabled(), false);
   await page.screenshot({ path: join(output, 'metadata-readonly-document.png') }); report.screenshots.push('metadata-readonly-document.png');
   await page.getByRole('button', { name: 'Back to files', exact: true }).click();
   await page.getByRole('button', { name: 'Workspace Workbench', exact: true }).first().click();

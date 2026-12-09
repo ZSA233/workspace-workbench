@@ -18,7 +18,7 @@ import { RequirementUpdates } from './requirement-updates.ts';
 import type { RequirementRef } from '../shared/extensions/project-communications/requirements.ts';
 import { ArchiveIssues } from './archive-issues.ts';
 import { ArchiveOutbound } from './archive-outbound.ts';
-import type { OutboundRequest } from '../shared/outbound.ts';
+import type { NativeOutboundEntry, OutboundRequest } from '../shared/outbound.ts';
 import { queryObserver } from './observer.ts';
 import { TopicMaterials } from './topic-materials.ts';
 import { TopicMaterialSnapshots } from './topic-material-snapshots.ts';
@@ -216,7 +216,7 @@ export class WorkbenchExtensions {
     }
     return client.action(request);
   }
-  async outbound(projectConfig:string,revision:number|undefined,request:OutboundRequest):Promise<unknown>{
+  async outbound(projectConfig:string,revision:number|undefined,request:OutboundRequest,readNative?:(entry:NativeOutboundEntry,offset:number)=>Promise<{data:string;sha256:string;size:number;offset:number}>):Promise<unknown>{
     const route=resolveProject({projectConfig}),id='project-communications',settings=this.connectionSettings(route,id);
     if(revision!==undefined&&revision!==settings.revision)throw Error('project_connection_changed');
     const current=()=>{
@@ -228,6 +228,10 @@ export class WorkbenchExtensions {
     const scope=JSON.stringify([route.configPath,settings.revision,archiveApiConfig(settings.config)]);
     const outbound=new ArchiveOutbound(connection,route.stateRoot,scope,async(entry,offset)=>{
       current();
+      if(entry.source==='native'){
+        if(!readNative)throw Error('native_file_unavailable');
+        const result=await readNative(entry,offset);current();return result;
+      }
       const result=await withProject({projectConfig},()=>queryObserver({method:'files.request',params:{action:'outbound-read',...entry,offset}}));
       if(!result.ok)throw Error(result.error?.message||'outbound_file_unavailable');
       return result.result as {data:string;sha256:string;size:number;offset:number};

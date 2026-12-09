@@ -59,7 +59,7 @@ test('protected files support preview, document paging and syntax without creati
   } finally { await f.close(); }
 });
 
-test('metadata write, rename, delete, copy, move and archive guards remain authoritative', async () => {
+test('metadata write, rename, delete, copy and move guards remain authoritative', async () => {
   const f = await fixture();
   try {
     const before = await readFile(f.configPath, 'utf8'), head = await readFile(join(f.repo, '.git/HEAD'), 'utf8');
@@ -70,7 +70,6 @@ test('metadata write, rename, delete, copy, move and archive guards remain autho
     for (const path of ['.git/HEAD', '.workspace-workbench/project.json', '.workspace-workbench/notes']) {
       for (const operation of ['delete', 'rename', 'move', 'copy'])
         await assert.rejects(f.call({ action: 'mutate', id: operation + '-' + path.length, operation, entries: [{ workspaceId: 'main', path }], destination: { workspaceId: 'main', path: '' }, name: 'changed', confirm: true }), /protected/);
-      await assert.rejects(f.call({ action: 'download', id: 'download-' + path.length, paths: [path] }), /ordinary directories/);
     }
     await assert.rejects(f.call({ action: 'mutate', id: 'copy-into-metadata', operation: 'copy', entries: [{ workspaceId: 'main', path: 'README.md' }], destination: { workspaceId: 'main', path: '.workspace-workbench/notes' } }), /protected/);
     const context = await f.files.roots.context('main');
@@ -109,7 +108,9 @@ test('a managed Workspace stays writable while viewing its tree through the main
     const repositoryPath = relative(created.treePath, created.repositories[0].worktreePath).split('\\').join('/');
     const repository = page.entries.find((entry: any) => entry.path === repositoryPath);
     assert.ok(repository); assert.equal(repository.readOnly, true); assert.equal(repository.protected, true);
-    await assert.rejects(f.call({ action: 'download', id: 'internal-repo-blocked', paths: [repository.path] }), /ordinary directories/);
+    await f.call({action:'download',id:'readonly-repo',paths:[repository.path]});
+    const archive=await downloadReady(f,'readonly-repo');assert.ok(archive.size>0);
+    await f.call({action:'control',id:'readonly-repo',command:'cancel'});
     await assert.rejects(f.call({ action: 'upload', id: 'main-blocked', path: '', name: 'blocked', size: 0, modifiedAt: 1 }), /protected/);
     const managed = await f.call({ action: 'list', workspaceId: created.id, path: '' }); assert.equal(managed.readOnly, undefined);
     const gitFile = relative(created.treePath, join(created.repositories[0].worktreePath, '.git')).split('\\').join('/');
@@ -133,4 +134,35 @@ test('choosing metadata itself as the main file root cannot bypass its write pro
       await assert.rejects(f.call({ action: 'mkdir', id: 'blocked-root', path: '', name: 'blocked' }), /protected/);
     }
   } finally { await f.close(); }
+});
+
+async function downloadReady(f:Awaited<ReturnType<typeof fixture>>,id:string) {
+ const end=Date.now()+3000;
+ while(Date.now()<end){
+  const task=await f.call({action:'task',id});
+  if(['active','ready_to_save','failed'].includes(task.state)){assert.notEqual(task.state,'failed',task.error);return task;}
+  await new Promise(r=>setTimeout(r,5));
+ }
+ throw Error('download did not become ready');
+}
+test('explicit read-only exports keep original bytes across direct, deferred and ZIP reads without enabling writes',async()=>{
+ const f=await fixture();try{
+  const path='.workspace-workbench/notes/readme.md',text=await readFile(join(f.repo,path),'utf8');
+  const page=await f.call({action:'document',path});assert.equal(page.readOnly,true);
+  await f.call({action:'download',id:'explicit',paths:[path],versions:{[path]:page.version}});
+  await downloadReady(f,'explicit');
+  assert.equal(Buffer.from((await f.call({action:'read',id:'explicit',offset:0})).data,'base64').toString(),text);
+  await f.call({action:'download',id:'deferred',paths:[path],defer:true});
+  await f.call({action:'download-selection',id:'deferred',offset:1,paths:['.git/HEAD'],final:true});
+  await downloadReady(f,'deferred');
+  const zip=Buffer.from((await f.call({action:'read',id:'deferred',offset:0})).data,'base64');
+  assert.ok(zip.includes(Buffer.from('.workspace-workbench/notes/readme.md')));assert.ok(zip.includes(Buffer.from('.git/HEAD')));
+  await f.call({action:'download',id:'folder',paths:['.workspace-workbench/notes']});
+  await downloadReady(f,'folder');assert.ok(Buffer.from((await f.call({action:'read',id:'folder',offset:0})).data,'base64').includes(Buffer.from('notes/readme.md')));
+  await writeFile(join(f.repo,path),'changed after selection');
+  await assert.rejects(f.call({action:'read',id:'explicit',offset:0}),/changed/);
+  await mkdir(join(f.local,'.workbench-transfer-private'));await writeFile(join(f.local,'.workbench-transfer-private/data'),'private');
+  await assert.rejects(f.call({action:'download',id:'private',paths:['.workspace-workbench/.workbench-transfer-private/data']}),/protected/);
+  await assert.rejects(f.call({action:'mutate',id:'delete-note',operation:'delete',entries:[{workspaceId:'main',path}],confirm:true}),/protected/);
+ }finally{await f.close();}
 });

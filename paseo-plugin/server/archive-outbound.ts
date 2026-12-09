@@ -3,6 +3,7 @@ import { File as NodeFile } from 'node:buffer';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
 import { join } from 'node:path';
 import type { CommunicationsConnection } from './communications-connection.ts';
+import { outboundFileName } from '../shared/outbound.ts';
 import type { OutboundDelivery, OutboundFile, OutboundPage, OutboundPreparation, OutboundPreview, OutboundRequest, OutboundSource } from '../shared/outbound.ts';
 
 type Prepare=Extract<OutboundRequest,{action:'prepare'}>;
@@ -78,7 +79,7 @@ export class ArchiveOutbound {
      job=this.load(id);
      if(JSON.stringify(job.request)!==JSON.stringify(input))throw Error('outbound_request_conflict');
     }else{
-     job={id,scope:this.scope,sourceId:input.sourceId,state:'preparing',request:input,uploaded:[],files:input.entries.map(e=>({name:e.path.split('/').at(-1)!,bytes:0})),updatedAt:Date.now()};
+     job={id,scope:this.scope,sourceId:input.sourceId,state:'preparing',request:input,uploaded:[],files:input.entries.map(e=>({name:outboundFileName(e.path),bytes:0})),updatedAt:Date.now()};
      this.save(job);
     }
     if(job.state==='preparing'||job.state==='failed')this.start(job);
@@ -157,7 +158,7 @@ export class ArchiveOutbound {
     if(chunk.offset!==offset||digest(bytes)!==chunk.sha256||!bytes.length||chunk.size<=0||chunk.size>20*1024*1024||size>=0&&chunk.size!==size||offset+bytes.length>chunk.size)throw Error('outbound_file_conflict');
     size=chunk.size;parts.push(bytes);hash.update(bytes);offset+=bytes.length;
    } while(offset<size);
-   const name=entry.path.split('/').at(-1)!;
+   const name=outboundFileName(entry.path);
    const form=new FormData(),sha256=hash.digest('hex');
    form.append('requestId','workbench-upload:'+job.id+':'+i);
    form.append('name',name);form.append('sha256',sha256);form.append('bytes',String(size));

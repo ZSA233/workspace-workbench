@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { NativeFileSelections } from '../client/native-file-state.ts';
 import { readNativeFileContext, nativeFileModuleIds, nativeFileEntryUrl, type NativeFileModules } from '../client/native-file-context.ts';
 import { nativeFileRelativePath } from '../client/native-file-location.ts';
-import { handleNativeFile } from '../server/native-file.ts';
+import { handleNativeFile,readNativeOutboundFile } from '../server/native-file.ts';
 import { nativeFileRequest } from '../shared/native-file.ts';
 import type { HostConnection } from '../server/host-connection.ts';
 import { FilesTreeState } from '../client/files-tree-store.ts';
@@ -92,11 +92,13 @@ test('entry discovery ignores lazy attachment scripts and rejects another origin
   assert.throws(() => nativeFileEntryUrl([entry, { ...entry, src: '/_expo/static/js/web/index-ff22.js' }], base), /unavailable/);
 });
 
-test('file-browser matching uses path boundaries, normalizes relative paths and leaves protected data to native download', () => {
+test('file-browser matching uses path boundaries and includes explicitly selected read-only files', () => {
   assert.equal(nativeFileRelativePath('nested/../报告.md', '/project', '/project'), '报告.md');
   assert.equal(nativeFileRelativePath('/project-other/file', '/project', '/project'), undefined);
   assert.equal(nativeFileRelativePath('C:\\Work\\File.txt', 'C:\\Work', 'c:\\work'), 'File.txt');
-  assert.equal(nativeFileRelativePath('.workspace/验证结果.md', '/project', '/project'), undefined);
+  assert.equal(nativeFileRelativePath('.workspace/验证结果.md', '/project', '/project'), '.workspace/验证结果.md');
+  assert.equal(nativeFileRelativePath('.workspace-workbench/worktrees/a/报告.md', '/project', '/project'), '.workspace-workbench/worktrees/a/报告.md');
+  assert.equal(nativeFileRelativePath('.workbench-transfer-private/data', '/project', '/project'), undefined);
   assert.equal(nativeFileRelativePath('/worktrees/a/report.md', '/project', '/worktrees/a'), 'report.md');
 });
 
@@ -115,9 +117,16 @@ test('native export binds the real native workspace, rejects escapes and detects
     const metadata: any = await handleNativeFile(host, request('报告.md'));
     assert.equal(metadata.name, '报告.md'); assert.equal(metadata.size, Buffer.byteLength('第一版'));
     assert.deepEqual(calls, [[directory, '报告.md']], 'root is derived from the native session, never a client-supplied directory');
+    const selected:any=await handleNativeFile(host,request('报告.md',{action:'stat',serverId:'host'}));
+    assert.equal(selected.revision,metadata.revision);assert.equal(selected.serverId,'host');
+    assert.equal(calls.length,1,'preparing an outbound reference issues no download token');
+    const outbound={source:'native' as const,serverId:'host',workspaceId:'native-session',path:'报告.md',version:selected.revision};
+    assert.equal(Buffer.from((await readNativeOutboundFile(host,outbound,0)).data,'base64').toString(),'第一版');
+    await assert.rejects(readNativeOutboundFile(host,{...outbound,serverId:'other-host'},0),/宿主不匹配/);
     const chunk: any = await handleNativeFile(host, request('报告.md', { action: 'chunk', revision: metadata.revision }));
     assert.equal(Buffer.from(chunk.base64, 'base64').toString(), '第一版');
     await writeFile(join(directory, '报告.md'), '已经变化的第二版');
+    await assert.rejects(readNativeOutboundFile(host,outbound,0),/改变/);
     await assert.rejects(handleNativeFile(host, request('报告.md', { action: 'chunk', revision: metadata.revision })), /改变/);
     for (const path of ['../outside', join(root, 'outside'), 'escape']) await assert.rejects(handleNativeFile(host, request(path)), /工作区内/);
     await assert.rejects(handleNativeFile(host, request('报告.md', { workspaceId: 'unknown' })), /工作区不可用/);

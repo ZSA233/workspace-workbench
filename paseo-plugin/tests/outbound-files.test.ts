@@ -12,7 +12,7 @@ import { readOutboundFile } from '../server/backend/outbound-file.ts';
 import { stat } from 'node:fs/promises';
 import { pollOutbound,outboundState,outboundExecutionLabel } from '../client/outbound-display.ts';
 
-test('outbound server reads pin workspace instance and file version and reject metadata and symlinks',async()=>{
+test('outbound server reads pin workspace instance and file version and support explicit read-only files and reject escapes and symlinks',async()=>{
  const root=await mkdtemp(join(tmpdir(),'wb-outbound-files-'));
  let workspaces:Workspaces|undefined;
  try{
@@ -26,7 +26,12 @@ test('outbound server reads pin workspace instance and file version and reject m
   await writeFile(file,'changed');
   await assert.rejects(readOutboundFile(roots,{...request,offset:512*1024}),/changed/);
   await assert.rejects(readOutboundFile(roots,{...request,path:'../outside'}));
-  await assert.rejects(readOutboundFile(roots,{...request,path:'repo/.git/config'}),/ordinary|protected/);
+  const metadata=join(repo,'.git/config'),metadataVersion=fileVersion(await stat(metadata));
+  const exported=await readOutboundFile(roots,{...request,path:'repo/.git/config',version:metadataVersion});
+  assert.ok(Buffer.from(exported.data,'base64').toString().includes('[core]'));
+  await mkdir(join(repo,'.workspace'),{recursive:true});const note=join(repo,'.workspace/report.md');await writeFile(note,'explicit read-only note');
+  const noteRead=await readOutboundFile(roots,{...request,path:'repo/.workspace/report.md',version:fileVersion(await stat(note))});
+  assert.equal(Buffer.from(noteRead.data,'base64').toString(),'explicit read-only note');
   await symlink(tmpdir(),join(root,'escape'));
   await assert.rejects(readOutboundFile(roots,{...request,path:'escape/file.pdf'}));
   await assert.rejects(readOutboundFile(roots,{...request,instance:'another'}));

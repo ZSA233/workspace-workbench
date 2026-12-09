@@ -205,6 +205,7 @@ export class FileTasks {
     return { nextOffset: input.offset + previous.size };
   }
   async download(input: Extract<FileRequest, { action: 'download' }>) {
+    // An explicit export has the document reader's scope, not mutation permission.
     const context = await this.roots.context(input.workspaceId, input.instance);
     const name = input.paths.length === 1 ? basename(input.paths[0]) : 'files';
     const { defer, ...legacyInput } = input;
@@ -212,8 +213,8 @@ export class FileTasks {
     if (this.journal.get(input.id)) return this.journal.view(this.journal.create(candidate));
     candidate.private.selectionVersions = Object.create(null);
     for (const path of input.paths) {
-      if (!path || this.roots.metadata(context, path)) throw new WorkbenchError('path_protected', 'Select files or ordinary directories');
-      const info = await lstat(await this.roots.path(context, path)); if(input.versions?.[path]&&input.versions[path]!==fileVersion(info))throw new WorkbenchError('file_source_changed','The previewed file changed; refresh before downloading'); candidate.private.selectionVersions[path] = fileVersion(info);
+      if (!path) throw new WorkbenchError('path_protected', 'Select files or ordinary directories');
+      const info = await lstat(await this.roots.path(context, path, {inspect:true})); if(input.versions?.[path]&&input.versions[path]!==fileVersion(info))throw new WorkbenchError('file_source_changed','The previewed file changed; refresh before downloading'); candidate.private.selectionVersions[path] = fileVersion(info);
       if (input.paths.length === 1 && info.isFile()) candidate.private.version = fileVersion(info);
     }
     if (input.defer) { candidate.selectionPending = true; candidate.selectionCount = input.paths.length; }
@@ -234,8 +235,8 @@ export class FileTasks {
         if (!task.selectionPending) throw new WorkbenchError('file_request_conflict', 'Download selection is already complete');
         const versions: Json = Object.create(null);
         for (const path of input.paths) {
-          if (!path || this.roots.metadata(context, path)) throw new WorkbenchError('path_protected', 'Select files or ordinary directories');
-          const version = fileVersion(await lstat(await this.roots.path(context, path))), previous = task.private.selectionVersions[path] || versions[path];
+          if (!path) throw new WorkbenchError('path_protected', 'Select files or ordinary directories');
+          const version = fileVersion(await lstat(await this.roots.path(context, path, {inspect:true}))), previous = task.private.selectionVersions[path] || versions[path];
           if (previous && previous !== version) throw new WorkbenchError('file_source_changed', 'Selected source changed after the download was queued');
           versions[path] = version;
         }
@@ -305,12 +306,14 @@ export class FileTasks {
       this.running.set(id, flight);
     }
   }
-  private async *walk(context: FileRoot, value: string, readOnly = false, skipped?: () => void): AsyncGenerator<{ path: string; full: string; stat: Stats }> {
-    if (readOnly && this.roots.metadata(context, value)) { skipped?.(); return; }
-    const full = await this.roots.path(context, value);
-    if (this.roots.protected(context, value) && !(readOnly && context.repositories.has(full))) throw new WorkbenchError('path_protected', `Protected entry: ${value}`);
+  private async *walk(context: FileRoot, value: string, readOnly = false, skipped?: () => void, inspection = false): AsyncGenerator<{ path: string; full: string; stat: Stats }> {
+    // Only an explicitly selected read-only export carries inspection into its children.
+    // Ordinary repository archives/copies still omit implicitly reached metadata.
+    if (readOnly && (this.roots.privateTransfer(context, value) || !inspection && this.roots.metadata(context, value))) { skipped?.(); return; }
+    const full = await this.roots.path(context, value, {inspect:inspection});
+    if (!inspection && this.roots.protected(context, value) && !(readOnly && context.repositories.has(full))) throw new WorkbenchError('path_protected', `Protected entry: ${value}`);
     const stat = await lstat(full); yield { path: value, full, stat };
-    if (stat.isDirectory()) { const directory = await import('node:fs/promises').then(fs => fs.opendir(full)); for await (const entry of directory) yield* this.walk(context, value + '/' + entry.name, readOnly, skipped); }
+    if (stat.isDirectory()) { const directory = await import('node:fs/promises').then(fs => fs.opendir(full)); for await (const entry of directory) yield* this.walk(context, value + '/' + entry.name, readOnly, skipped, inspection); }
   }
   private async prepareDownload(task: StoredTask) {
     if (task.selectionPending) throw new WorkbenchError('file_selection_incomplete', 'The download selection is incomplete; finish selecting or cancel and select again');
@@ -318,16 +321,16 @@ export class FileTasks {
     const unique = new Set(input.paths), selectedPaths = [...unique].filter(path => { const parts = this.roots.parts(path); for (let n = 1; n < parts.length; n++) if (unique.has(parts.slice(0, n).join('/'))) return false; return true; });
     const parents = selectedPaths.map(path => this.roots.parts(path).slice(0,-1));
     const common = [...parents[0]]; for (const parts of parents.slice(1)) while (common.length && common.some((part, i) => parts[i] !== part)) common.pop();
-    for (const path of selectedPaths) if (task.private.selectionVersions?.[path] && fileVersion(await lstat(await this.roots.path(context, path))) !== task.private.selectionVersions[path]) throw new WorkbenchError('file_source_changed', 'Selected source changed after the download was queued; create a new download');
+    for (const path of selectedPaths) if (task.private.selectionVersions?.[path] && fileVersion(await lstat(await this.roots.path(context, path, {inspect:true}))) !== task.private.selectionVersions[path]) throw new WorkbenchError('file_source_changed', 'Selected source changed after the download was queued; create a new download');
     const archiveRoot = join(context.root, ...common);
-    const firstPath = await this.roots.path(context, input.paths[0]), first = await lstat(firstPath);
+    const firstPath = await this.roots.path(context, input.paths[0], {inspect:true}), first = await lstat(firstPath);
     if (input.paths.length === 1 && first.isFile()) {
       if (task.private.version && task.private.version !== fileVersion(first)) throw new WorkbenchError('file_source_changed', 'Source changed; create a new download');
       task.private.source = input.paths[0]; task.private.version = fileVersion(first); task.size = first.size;
       if (task.private.delegating && !task.private.snapshot) {
         await rm(this.part(task.id), { force: false }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
         await copyFileChunks(firstPath, this.part(task.id), () => this.check(task));
-        this.check(task); await this.roots.path(context, input.paths[0]);
+        this.check(task); await this.roots.path(context, input.paths[0], {inspect:true});
         if (fileVersion(await lstat(firstPath)) !== task.private.version) throw new WorkbenchError('file_source_changed', 'Source changed while preparing browser download');
         const snapshot = await open(this.part(task.id), constants.O_RDONLY | constants.O_NOFOLLOW); try { await snapshot.sync(); } finally { await snapshot.close(); }
         task.private.snapshot = true;
@@ -357,7 +360,7 @@ export class FileTasks {
     const flight = pipeline(zip.outputStream, output); void flight.catch(() => {});
     try {
       for (const selected of selectedPaths) {
-        for await (const item of this.walk(context, selected, true, () => { task.excluded = (task.excluded || 0)+1; })) {
+        for await (const item of this.walk(context, selected, true, () => { task.excluded = (task.excluded || 0)+1; }, this.roots.metadata(context, selected))) {
           this.check(task);
           const zipPath = relative(archiveRoot, item.full).replaceAll('\\', '/');
           if (zipPath.startsWith('../')) throw new WorkbenchError('download_scope_invalid', 'Download path escaped its common directory');
@@ -369,7 +372,7 @@ export class FileTasks {
           else if (item.stat.isFile()) {
             const version = fileVersion(item.stat), roots = this.roots;
             zip.addReadStreamLazy(zipPath, { size: item.stat.size, mtime: item.stat.mtime, compress: !/\.(?:zip|gz|tgz|bz2|xz|7z|rar|png|jpe?g|webp|mp[34])$/i.test(item.path) }, callback => {
-              void this.roots.read(context, item.path).then(async handle => {
+              void this.roots.read(context, item.path, {inspect:true}).then(async handle => {
                 if (fileVersion(await handle.stat()) !== version) { await handle.close(); throw new WorkbenchError('file_source_changed', 'A source file changed while preparing the archive'); }
                 const stream = Readable.from((async function* () {
                   try { let offset = 0; for (;;) { const buffer = Buffer.alloc(FILE_CHUNK_BYTES); const r = await handle.read(buffer, 0, buffer.length, offset); if (!r.bytesRead) break; offset += r.bytesRead; yield buffer.subarray(0, r.bytesRead); } if (fileVersion(await handle.stat()) !== version) throw new WorkbenchError('file_source_changed', 'Source changed while archiving'); }
@@ -392,7 +395,7 @@ export class FileTasks {
     if(input.confirmedOffset!==undefined)await this.ack({action:'ack',id:input.id,offset:input.confirmedOffset});
     const task = this.journal.require(input.id), context = await this.context(task);
     if (task.direction !== 'download' || !['active', 'ready_to_save'].includes(task.state)) throw new WorkbenchError('file_task_not_active', 'Download is not active');
-    const file = task.private.archive || task.private.snapshot ? await open(this.part(task.id), constants.O_RDONLY | constants.O_NOFOLLOW) : await this.roots.read(context, task.private.source);
+    const file = task.private.archive || task.private.snapshot ? await open(this.part(task.id), constants.O_RDONLY | constants.O_NOFOLLOW) : await this.roots.read(context, task.private.source, {inspect:true});
     try {
       if (!task.private.archive && !task.private.snapshot && fileVersion(await file.stat()) !== task.private.version) throw new WorkbenchError('file_source_changed', 'Source changed; restart the download');
       if (input.offset > task.size!) throw new WorkbenchError('file_offset_conflict', 'Offset exceeds file size');

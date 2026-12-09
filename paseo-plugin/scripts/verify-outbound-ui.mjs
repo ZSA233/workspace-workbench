@@ -12,8 +12,9 @@ import { startService,until } from '../tests/helpers/communications-service.mjs'
 import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 const plugin=resolve(import.meta.dirname,'..'),root=mkdtempSync('/tmp/wb-outbound-qa-'),proof=mkdtempSync('/tmp/wb-outbound-proof-');
 const project=join(root,'project'),home=join(root,'paseo'),registry=join(root,'projects.json'),ledger=join(root,'sends.jsonl');
-let service,daemon,client,browser,logs='';
+let service,daemon,client,browser,page,logs='';
 const checks=[];
+const sendCount=()=>existsSync(ledger)?readFileSync(ledger,'utf8').trim().split('\n').length:0;
 const check=text=>{checks.push(text);console.log(JSON.stringify({check:text}));};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 try{
@@ -22,6 +23,8 @@ try{
  git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
  writeFileSync(join(repo,'report.pdf'),'synthetic document');writeFileSync(join(repo,'chart.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64'));
  git('add','.');git('commit','-qm','fixture');
+ const readonlyPath='.workspace-workbench/worktrees/work/客户端协议.md',readonlyText='# 客户端协议\n\n明确选择的工作区文档。\n';
+ mkdirSync(join(project,'.workspace-workbench/worktrees/work'),{recursive:true});writeFileSync(join(project,readonlyPath),readonlyText);
  const config=join(project,'project.json');
  writeFileSync(config,JSON.stringify({schemaVersion:1,project:{id:'outbound-qa'},sourceRoot:project,stateRoot:join(project,'state'),socketPath:join(project,'s.sock'),repositories:[{id:'one',path:'one'}],discovery:{mode:'manual'},management:{enabled:true}}));
  writeFileSync(registry,JSON.stringify({configs:[config]}));
@@ -58,12 +61,14 @@ try{
   }
  }
  browser=await chromium.launch({headless:true,executablePath:executable});
- const page=await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN'}),errors=[],warnings=[];
+ page=await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN'});const errors=[],warnings=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')warnings.push(m.text());});
+ await page.addInitScript(()=>{window.__exportSaves=[];window.showSaveFilePicker=async options=>{const chunks=[];return {createWritable:async()=>({write:async bytes=>chunks.push(...new Uint8Array(bytes)),close:async()=>window.__exportSaves.push({name:options.suggestedName,bytes:chunks}),abort:async()=>{}})};};});
  const avatar=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAIAAABaGO0eAAAA70lEQVR4nO3RMQ0CAQAEQYSgEZ3IoaGhAQV05PfJzeYEXDKXx/Nl4S75g/EBALA9AAC2BwDA9r4CXG93++EAANgeAADbAwBgewAAbA8AgO0BALA9AAC2BwDA9gAA2B4AANs7AuA9E4A4AHEA4gDEAYgDEAcgDkAcgDgAcQDiAMQBiAMQByAOQByAOABxAOIAxAGIAxAHIA5AHIA4AHEA4gDEAYgDEAcgDkAcgDgAcQDiAMQBiDspgAE47wAA2B4AANsDAGB7AABsDwCA7QEAsD0AALYHAMD2AADYHoB/A7BjBgDA9gAA2B4AANsDEO8D97fe16TJ2KEAAAAASUVORK5CYII=','base64');
  await page.route('https://static.dingtalk.com/media/workbench-outbound-fixture*.png',route=>route.request().url().includes('broken')?route.abort():route.fulfill({status:200,contentType:'image/png',body:avatar}));
  await openIsolatedWorkbench(page,url,'outbound-qa');
  assert.equal(new URL(page.url()).host,new URL(url).host);assert.ok((await page.title()).length>0);
+ if(!process.env.WORKBENCH_NATIVE_EXPORT_ONLY){
  await page.getByRole('tab',{name:/^(Files|文件)$/}).click();
  await page.locator('[data-file-path="one"]').click();
  await page.locator('[data-file-path="one/report.pdf"]').click();
@@ -81,7 +86,7 @@ try{
  await page.screenshot({path:join(proof,'desktop-preview.png')});
  await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).click();
  await page.getByText(/^(平台已接收全部文件|All files accepted)$/).waitFor({timeout:20000});
- assert.equal(readFileSync(ledger,'utf8').trim().split('\n').length,2);
+ assert.equal(sendCount(),2);
  check('desktop multi-selection uploads two original files and bot sends once per file to the newest group');
  await page.screenshot({path:join(proof,'desktop-receipts.png')});
  await page.getByRole('button',{name:/^(关闭|Close)$/,exact:true}).last().click();
@@ -92,7 +97,7 @@ try{
  await page.getByRole('button',{name:/最近项目群.*(平台已接收全部文件|All files accepted)/}).click();
  await page.getByText(/^(平台已接收全部文件|All files accepted)$/).waitFor();
  await page.screenshot({path:join(proof,'mobile-restored.png')});
- assert.equal(readFileSync(ledger,'utf8').trim().split('\n').length,2);
+ assert.equal(sendCount(),2);
  check('mobile history restores the same receipts after a full page reload without resubmitting');
  await page.getByRole('button',{name:/^(关闭|Close)$/,exact:true}).last().click();
  if(!await page.locator('[data-file-path="one/chart.png"]').isVisible())await page.locator('[data-file-path="one"]').click();
@@ -134,13 +139,94 @@ try{
  check('person search reads native result/meta identities and bot sends without an existing direct conversation');
  check('desktop and mobile render group/peer avatars in recipients and previews; missing or failed images retain name fallbacks');
 
+ await page.getByRole('button',{name:/^(关闭|Close)$/,exact:true}).last().click();
+ }
+ const baselineSends=existsSync(ledger)?sendCount():0;
+ // Explicit selections in read-only/worktree directories remain exportable.
+ await page.setViewportSize({width:1440,height:1000});
+ await openIsolatedWorkbench(page,url,'outbound-qa');await page.getByRole('tab',{name:/^(Files|文件)$/}).click();
+ for(const path of ['.workspace-workbench','.workspace-workbench/worktrees','.workspace-workbench/worktrees/work']){
+  const row=page.locator(`[data-file-path="${path}"]`);await row.waitFor();
+  if(await row.getByRole('button').getAttribute('aria-expanded')!=='true')await row.click();
+ }
+ const readonlyRow=page.locator(`[data-file-path="${readonlyPath}"]`);await readonlyRow.waitFor();
+ assert.match(await readonlyRow.innerText(),/只读|Read only/);
+ await readonlyRow.click({button:'right'});
+ const downloadMenu=page.getByRole('button',{name:/^(下载 \/ ZIP|Download \/ ZIP)$/});
+ assert.equal(await downloadMenu.isDisabled(),false);
+ assert.equal(await page.getByRole('button',{name:/^(发送到钉钉…|Send to DingTalk…)$/}).isDisabled(),false);
+ for(const name of [/^(重命名|Rename)$/,/^(永久删除…|Delete permanently…)$/,/^(剪切|Cut)$/])assert.equal(await page.getByRole('button',{name}).isDisabled(),true);
+ await downloadMenu.click();await page.waitForFunction(()=>window.__exportSaves.length===1);
+ assert.equal(Buffer.from((await page.evaluate(()=>window.__exportSaves[0])).bytes).toString(),readonlyText);
+ await readonlyRow.click({button:'right'});await page.getByRole('button',{name:/^(发送到钉钉…|Send to DingTalk…)$/}).click();
+ await page.getByRole('button',{name:'最近项目群',exact:true}).click();await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).click();
+ await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).waitFor({timeout:20000});
+ assert.equal(sendCount(),baselineSends,'preview never sends');
+ await page.screenshot({path:join(proof,'readonly-file-send-preview.png')});
+ await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).click();await page.getByText(/^(平台已接收全部文件|All files accepted)$/).waitFor({timeout:20000});
+ assert.equal(sendCount(),baselineSends+1);
+ await page.getByRole('button',{name:/^(关闭|Close)$/,exact:true}).last().click();
+ await readonlyRow.dblclick();const document=page.getByTestId('workbench-document-panel');await document.waitFor();
+ await document.getByRole('button',{name:/^(下载|Download)$/,exact:true}).click();await page.waitForFunction(()=>window.__exportSaves.length===2);
+ assert.equal(Buffer.from((await page.evaluate(()=>window.__exportSaves[1])).bytes).toString(),readonlyText);
+ check('read-only worktree files support right-click download, explicit DingTalk preview/send and preview-page download with exact nonzero bytes while mutations stay disabled');
+
+ // Real host selection, not injected plugin props: the same native file strip as the report.
+ const native=await client.createWorkspace({source:{kind:'directory',path:project},title:'会话文件导出验收',idempotencyKey:'native-file-outbound'});assert.ok(native.workspace?.id);await client.setWorkspaceTitle(native.workspace.id,'会话文件导出验收');
+ const nativeURL=new URL(page.url()),hostPath=nativeURL.pathname.match(/^\/h\/[^/]+/)?.[0];assert.ok(hostPath);nativeURL.pathname=hostPath+'/workspace/'+native.workspace.id;
+ await page.goto(nativeURL.href);await page.getByText('会话文件导出验收',{exact:true}).first().waitFor({timeout:20000});
+ const modules=await page.evaluate(async()=>{
+  const script=[...document.scripts].find(s=>s.defer&&/\/_expo\/static\/js\/web\/index-[a-f0-9]+\.js$/.test(new URL(s.src).pathname));
+  const source=await(await fetch(script.src)).text(),chunks=source.split(/(?=__d\(function\()/);
+  const find=term=>{const c=chunks.find(c=>c.startsWith('__d(function(')&&c.includes(term));if(!c)throw Error('Missing host module '+term);return Number(c.match(/\},(\d+),\[[\d,]*\]\);/)[1]);};
+  return {opener:find('e.openWorkspaceFileFromExplorer='),layout:find('"useWorkspaceLayoutStore",'),keys:find('e.buildWorkspaceTabPersistenceKey='),route:find('e.parseHostWorkspaceRouteFromPathname=')};
+ });
+ await page.evaluate(({ids,path})=>{
+  const route=window.__r(ids.route).parseHostWorkspaceRouteFromPathname(location.pathname),layout=window.__r(ids.layout).useWorkspaceLayoutStore,key=window.__r(ids.keys).buildWorkspaceTabPersistenceKey(route);
+  window.__r(ids.opener).openWorkspaceFileFromExplorer({filePath:path,persistenceKey:key,openWorkspaceTabInFocusedPane:(workspaceKey,target,placement)=>layout.getState().openTab({workspaceKey,target,intent:'reveal',placement}),revealWorkspaceTab:()=>{}});
+ },{ids:modules,path:readonlyPath});
+ await page.getByRole('button',{name:/^(打开 Workspace Workbench|Open Workspace Workbench)$/}).click();
+ await page.getByRole('tab',{name:/^(Files|文件)$/}).click();
+ await page.getByTestId('files-native-selection').getByText('客户端协议.md',{exact:true}).waitFor({timeout:15000});
+ assert.equal(await page.getByRole('button',{name:/^(发送到钉钉|Send to DingTalk)$/}).isDisabled(),false);
+ await page.getByRole('button',{name:/^(下载选中文件|Download selected files)$/}).click();await page.waitForFunction(()=>window.__exportSaves.length===1);
+ assert.equal(Buffer.from((await page.evaluate(()=>window.__exportSaves[0])).bytes).toString(),readonlyText);
+ await page.getByRole('button',{name:/^(发送到钉钉|Send to DingTalk)$/}).click();
+ await page.getByRole('button',{name:'最近项目群',exact:true}).click();await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).click();
+ await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).waitFor({timeout:20000});
+ assert.equal(sendCount(),baselineSends+1);
+ await page.screenshot({path:join(proof,'native-file-send-preview.png')});
+ await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).click();await page.getByText(/^(平台已接收全部文件|All files accepted)$/).waitFor({timeout:20000});
+ assert.equal(sendCount(),baselineSends+2);
+ await page.setViewportSize({width:430,height:1000});await delay(600);
+ const accepted=page.getByText(/^(平台已接收全部文件|All files accepted)$/).filter({visible:true});
+ if(!await accepted.isVisible().catch(()=>false)){
+  let filesTab=page.getByRole('tab',{name:/^(Files|文件)$/}).filter({visible:true}).last();
+  const bounds=await filesTab.boundingBox({timeout:800}).catch(()=>null);
+  if(!bounds||bounds.x<0||bounds.x+bounds.width>431){
+   const controls=page.getByRole('button').filter({visible:true});
+   const toggle=await controls.evaluateAll(nodes=>nodes.map((node,index)=>{const r=node.getBoundingClientRect();return{index,top:r.top,right:r.right,width:r.width,label:node.getAttribute('aria-label')}}).filter(r=>r.top<65&&r.width<60&&r.right>innerWidth-25).sort((a,b)=>b.right-a.right)[0]);
+   assert.ok(toggle,'native phone side-panel toggle');await controls.nth(toggle.index).click();
+   const workbench=page.getByRole('tab',{name:'Workspace Workbench',exact:true}).filter({visible:true}).last();if(await workbench.isVisible().catch(()=>false))await workbench.click();
+  }
+  filesTab=page.getByRole('tab',{name:/^(Files|文件)$/}).filter({visible:true}).last();await filesTab.click();
+  await page.getByTestId('files-native-selection').filter({visible:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/^(发送到钉钉|Send to DingTalk)$/}).filter({visible:true}).isDisabled(),false);
+  await page.getByRole('button',{name:/^(钉钉发送记录|DingTalk send history)$/}).filter({visible:true}).click();
+  await page.getByRole('button',{name:/最近项目群.*(平台已接收全部文件|All files accepted)/}).first().click();
+ }
+ await accepted.waitFor();assert.equal(sendCount(),baselineSends+2,'phone receipt recovery never resends');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.screenshot({path:join(proof,'native-file-send-mobile.png'),animations:'disabled'});
+ check('native conversation file selection downloads exact bytes and enters the same explicit recipient/preview/receipt flow, without depending on tree selection or a managed Workspace ID');
+
  assert.equal(errors.length,0,JSON.stringify(errors));
  assert.equal(await page.getByText(/Internal Server Error|Uncaught Error|Something went wrong/).count(),0);
  check('page identity, meaningful content, framework-overlay absence and console exception checks passed');
  console.log(JSON.stringify({kind:'focused-outbound-actual-host',checks,proof,warnings,browser:'Browser plugin not available; existing Playwright Chromium',realPlatform:false}));
-}catch(error){console.error(logs.slice(-12000));throw error;}
+}catch(error){if(page){await page.screenshot({path:join(proof,'failure.png'),fullPage:true}).catch(()=>{});writeFileSync(join(proof,'failure.html'),await page.content().catch(()=>''));console.error(JSON.stringify({proof,url:page.url()}));}console.error(logs.slice(-2000));throw error;}
 finally{
  await browser?.close();await client?.close();
  if(daemon){daemon.kill('SIGTERM');await Promise.race([new Promise(r=>daemon.once('exit',r)),delay(5000)]);if(daemon.exitCode===null)daemon.kill('SIGKILL');}
- await service?.close();rmSync(root,{recursive:true,force:true});
+ await service?.close();rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});
 }

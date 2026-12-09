@@ -9,7 +9,7 @@ import { newFileId } from './files-platform';
 import { outboundError, outboundExecutionLabel, outboundState, pollOutbound } from './outbound-display';
 import { OutboundRecipientAvatar } from './outbound-recipient-avatar';
 import { communicationsConnectionRpc } from '../shared/extensions';
-import { outboundRpc, type OutboundEntry, type OutboundPage, type OutboundPreparation, type OutboundRecipient, type OutboundRequest, type OutboundSource } from '../shared/outbound';
+import { outboundFileName, outboundRpc, type OutboundEntry, type OutboundPage, type OutboundPreparation, type OutboundRecipient, type OutboundRequest, type OutboundSource } from '../shared/outbound';
 
 export function FilesOutboundDialog({project,entries,theme,onClose}:{project:string;entries:OutboundEntry[];theme:any;onClose():void}){
  const zh=useWorkbenchLocale()==='zh-CN',c=theme.colors,cache=useQueryClient();
@@ -108,7 +108,7 @@ export function FilesOutboundDialog({project,entries,theme,onClose}:{project:str
     </Pressable>;})}
    </ScrollView>
   </>:<>
-   <ScrollView style={{maxHeight:72,flexGrow:0}}>{label((zh?'已选文件：':'Selected files: ')+entries.map(e=>e.path.split('/').at(-1)).join('、'))}</ScrollView>
+   <ScrollView style={{maxHeight:72,flexGrow:0}}>{label((zh?'已选文件：':'Selected files: ')+entries.map(e=>outboundFileName(e.path)).join('、'))}</ScrollView>
    <View style={{flexDirection:'row',flexWrap:'wrap'}}>
     {sources.data?.map(s=>button((sourceId===s.id?'✓ ':'')+s.name,()=>{setSource(s.id);setSelected(undefined);} ))}
    </View>

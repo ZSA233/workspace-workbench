@@ -6,7 +6,7 @@ import { DingTalkWrites } from './dingtalk-writes.ts';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, readdirSync } from '../io/fs.ts';
 import { join } from 'node:path';
 export const DINGTALK_READ_TIMEOUT_MS=75000;
-const readOperations=new Set(['documents.inspect','documents.fetch','documents.elements','documents.access_info','sheets.list','sheets.read_range','tables.list','tables.describe','records.list','records.read']);
+const readOperations=new Set(['documents.inspect','documents.fetch','documents.elements','documents.access_info','sheets.list','sheets.read_range','tables.list','tables.describe','records.list','records.read','folders.list']);
 export function resourceURL(value:unknown){if(typeof value!=='string'||value.length>4096)throw Error('dingtalk_url_invalid');const url=new URL(value);if(url.protocol!=='https:'||url.hostname!=='alidocs.dingtalk.com'||!/^\/i\/nodes\/[a-zA-Z0-9_-]{1,128}\/?$/.test(url.pathname)||url.username||url.password)throw Error('dingtalk_url_unsupported');return url.origin+url.pathname.replace(/\/$/,'');}
 export function accessDrafts(stateRoot:string,scope:string):SkillAccessDraft[]{const root=join(stateRoot,'workspace-skills','requests',hash(scope));return existsSync(root)?readdirSync(root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file)).slice(0,200).map(file=>JSON.parse(readFileSync(join(root,file),'utf8')) as SkillAccessDraft):[];}
 export function saveAccessDraft(stateRoot:string,draft:SkillAccessDraft){const root=join(stateRoot,'workspace-skills','requests',hash(draft.scope));mkdirSync(root,{recursive:true,mode:0o700});const file=join(root,draft.id+'.json'),temp=file+'.tmp';writeFileSync(temp,JSON.stringify(draft),{mode:0o600});renameSync(temp,file);}
@@ -57,7 +57,10 @@ export class DingTalkResources {
     if(!capabilities.available)throw Error('skill_source_unavailable_authorize_source');
     if(action==='read'){
       const operation=string(input.operation);if(!capabilities.operations?.some((item:any)=>item.operation===operation&&item.readOnly===true))throw Error('skill_operation_unavailable');
-      const url=resourceURL(input.url),result=await this.read(url,operation,input.input||{},{timeoutMs:DINGTALK_READ_TIMEOUT_MS,signal:this.readSignal});
+      const url=resourceURL(input.url);
+      const params=input.input as Record<string,unknown>||{};
+      const {limit,cursor,workspaceId}=params;
+      const result=await this.read(url,operation,operation==='folders.list'?{limit,cursor,workspaceId}:params,{timeoutMs:DINGTALK_READ_TIMEOUT_MS,signal:this.readSignal});
       const material=this.materials.save(Buffer.from(JSON.stringify(result)),{url,originalUrl:input.url,sourceId:this.config.sourceId,sourceAccountId:this.config.sourceAccountId,operation,nodeId:result.nodeId,version:result.version,updateTime:result.updateTime},'application/json');
       return {state:result.state,readable:result.readable===true,textAvailable:result.textAvailable,nextAction:result.nextAction,diagnostic:result.diagnostic,nodeId:result.nodeId,name:result.name,extension:result.extension,contentType:result.contentType,updateTime:result.updateTime,nodeType:result.nodeType,type:result.type,format:result.format,downloadAvailable:result.downloadAvailable,...material,
         // Access choices are small and actionable. Full resource content stays in frozen material.

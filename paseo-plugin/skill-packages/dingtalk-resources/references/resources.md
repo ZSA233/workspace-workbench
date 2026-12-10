@@ -6,6 +6,7 @@
 - `read`：input 为 `{url,operation,input?}`。inspect 判断节点；fetch 读 Markdown、HTML 静态文本及文本文件；elements 读 JSONML/HTML 元素；access_info 查询真实可申请角色与审批人。
 - `sheets.list` 通过 read 调用；`sheets.read_range` 的 input 需要 sheetId 和 rangeAddress，最多 10,000 单元格。
 - `tables.list` / `tables.describe`（tableId）；`records.list`（tableId，可加 query/cursor/limit/filters/sort/fieldIds，单页最多100）/ `records.read`（tableId、recordId）。以 capabilities 返回 schema 为准，分页面读取。
+- `folders.list` 通过 `read` 调用，url 为父文件夹链接。input 可传 `{limit?,cursor?,workspaceId?}`，默认每页 20 项，最多 50 项。通过 material 读取冻结的列表及下一页游标。核实创建结果时可只读查看父文件夹，未知写回执仍只查原 requestId。
 - `original`：input 为 `{url}`，原件上限20 MiB。返回材料标识，不向模型返回带签名下载地址。
 - `material`：input 为 `{materialId,offset?,length?}`，读取已冻结来源的文本或原件 base64 分块，每次最多24 KiB。原件可用通用脚本解码保存后交给已有文件解析工具，不能执行未知文件。材料按账号、会话隔离。
 
@@ -25,6 +26,7 @@
 
 项目开启「编辑与上传」且当前会话处于执行模式后可用。所有动作保持同一个请求编号直到结果明确，不循环重发。
 
+- 创建文件夹：确认 capabilities 的 writeOperations 包含 folders.create，再用 `write`，input 为 `{requestId,operation:"folders.create",url:"<父文件夹链接>",input:{name,workspaceId?}}`。名称最多 50 个字符。省略 url 时使用项目默认位置。workspaceId 以服务返回的 schema 和目标范围为准。旧服务缺少此能力时，仍可按其已声明的能力编辑和上传。
 - 创建在线文档：`write`，input 为 `{requestId,operation:"documents.create",url:"<文件夹链接>",input:{name,content}}`，或用 `contentFile:"相对路径.md"` 代替 content。省略 url 时使用项目默认位置。
 - 追加 Markdown：`write`，input 为 `{requestId,operation:"documents.append",url:"<在线文档链接>",input:{content}}`，也支持 contentFile。追加前后会读回核对原内容和新增内容。
 - 修改在线文档：先用 `read` 的 documents.elements 读取 material 中的完整 JSONML 与 revision，编辑本地 JSON 后 `write`，input 为 `{requestId,operation:"documents.update",url,input:{expectedRevision},contentFile:"编辑后的.json"}`，文件为 `{jsonml:[...]}`；也可直接在 input.input 中传 jsonml。单次 JSONML 上限24KB，保持单次原子覆盖；较大更新应拆成用户认可的有界改动。仅修改预期节点、保留未知属性。平台版本冲突不会写入，重新读取并审阅差异后再提交新操作。

@@ -18,12 +18,16 @@ import { writeState } from '../server/session-state.ts';
 const folder='https://alidocs.dingtalk.com/i/nodes/folder',document='https://alidocs.dingtalk.com/i/nodes/document';
 async function fixture(){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-project-dingtalk-'))),cwd=join(root,'workspace');mkdirSync(cwd);
- const state={writes:0,stages:0,drop:false,available:true,account:'account',receipts:new Map<string,any>(),lastBody:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
+ const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
  const server=createServer(async(req,res)=>{
   const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));const bytes=Buffer.concat(chunks),url=new URL(req.url!,'http://fixture');
   const send=(data:unknown)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data}));};
   if(url.pathname.endsWith('/sources'))return send({items:[{id:'source',name:'项目钉钉',provider:'dingtalk',enabled:true,status:{authenticated:true,identity:{profile:state.account}}}]});
-  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:[],writeOperations:['documents.create','documents.append','documents.update','files.upload'].map(operation=>({operation,readOnly:false}))});
+  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[])].map(operation=>({operation,readOnly:false}))});
+  if(url.pathname.endsWith('/read')){
+   state.lastRead=JSON.parse(bytes.toString());
+   return send({sourceId:'source',sourceAccountId:'account',state:'readable',readable:true,nodeId:'folder',items:[{name:'交付',type:'folder'}],cursor:'next-page'});
+  }
   if(url.pathname.endsWith('/files')){state.stages++;assert.ok(bytes.includes(state.original));return send({id:'staged',sha256:hash(state.original),bytes:state.original.length});}
   if(url.pathname.endsWith('/write')){
    state.writes++;const body=JSON.parse(bytes.toString());state.lastBody=body;
@@ -130,5 +134,38 @@ test('uploads preserve Excel bytes, use default folder, and reject symlinks, esc
   writeFileSync(join(s.cwd,'large'),Buffer.alloc(1025));assert.throws(()=>skillLocalFile(s.cwd,'large',1024),/limit/);
   writeFileSync(join(s.cwd,'edit.json'),JSON.stringify({jsonml:['root',{sectPr:{}}]}));
   const edit=await s.resource('edit').request('write',{requestId:'edit',operation:'documents.update',url:document,input:{expectedRevision:42},contentFile:'edit.json'}) as any;assert.equal(edit.state,'verified');assert.equal(s.state.lastBody.input.expectedRevision,42);assert.deepEqual(s.state.lastBody.input.jsonml,['root',{sectPr:{}}]);
+ }finally{await s.close();}
+});
+
+
+test('folder operations are optional, preserve receipts and list through frozen materials', async () => {
+ const s=await fixture();try {
+  const input={requestId:'folder-write',operation:'folders.create',url:folder,input:{name:'交付',workspaceId:'workspace_1',displayLabel:'ignored'}};
+  await assert.rejects(s.resource().request('write',input),/skill_write_operation_unavailable/);
+  s.state.folderWrites=true;
+  for(const name of ['  ','长'.repeat(51)])await assert.rejects(s.resource().request('write',{...input,input:{name}}),/skill_write_name_invalid/);
+  await assert.rejects(s.resource().request('write',{...input,input:{name:'交付',workspaceId:'../outside'}}),/skill_write_workspace_invalid/);
+  await assert.rejects(s.resource('planning',async()=>{throw Error('execution_mode');}).request('write',input),/execution_mode/);
+  assert.equal(s.state.writes,0);
+
+  s.state.drop=true;
+  const lost=await s.resource().request('write',{...input,url:undefined}) as any;
+  assert.equal(lost.state,'unknown');
+  assert.equal(s.state.lastBody.url,folder);
+  assert.deepEqual(s.state.lastBody.input,{name:'交付',workspaceId:'workspace_1'});
+  await s.resource().request('write',{...input,input:{...input.input,displayLabel:'changed'}});
+  await assert.rejects(s.resource().request('write',{...input,requestId:'new-id'}),/receipt_pending/);
+  assert.equal((await s.resource().request('write.receipt',{requestId:input.requestId}) as any).state,'verified');
+  assert.equal(s.state.writes,1);
+  const listInput={limit:5,cursor:'page-1',workspaceId:'workspace_1'};
+  const reader=s.resource('planning',async()=>{throw Error('execution_mode');});
+  const listed=await reader.request('read',{url:folder,operation:'folders.list',input:{...listInput,displayLabel:'ignored'}}) as any;
+  assert.equal(listed.readable,true);
+  assert.deepEqual(s.state.lastRead,{url:folder,sourceAccountId:'account',operation:'folders.list',input:listInput});
+  assert.equal(listed.items,undefined);
+  const material=await reader.request('material',{materialId:listed.materialId}) as any;
+  const page=JSON.parse(Buffer.from(material.data,'base64').toString('utf8'));
+  assert.deepEqual(page.items,[{name:'交付',type:'folder'}]);
+  assert.equal(page.cursor,'next-page');
  }finally{await s.close();}
 });

@@ -9,12 +9,16 @@ type Attempt={requestId:string;serviceRequestId:string;scope:string;agentId:stri
 const canonical=(value:any):any=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const identity=(value:unknown)=>hash(JSON.stringify(canonical(value)));
 const text=(value:unknown)=>{if(typeof value!=='string'||!value.trim()||value.length>512||value.includes('\0'))throw Error('skill_write_input_invalid');return value;};
+function validateName(value:unknown,max:number){
+ if(typeof value!=='string'||!value.trim()||Array.from(value).length>max||/[\0\r\n]/.test(value))throw Error('skill_write_name_invalid');
+}
 function validateWrite(operation:string,args:Record<string,unknown>,upload:boolean){
  if(args.workspaceId!==undefined&&(typeof args.workspaceId!=='string'||!/^[-A-Za-z0-9_]{1,128}$/.test(args.workspaceId)))throw Error('skill_write_workspace_invalid');
  if(operation==='files.upload'){if(!upload&&(typeof args.fileId!=='string'||!args.fileId))throw Error('skill_write_file_required');return;}
+ if(operation==='folders.create'){validateName(args.name,50);return;}
  if(operation==='documents.create'||operation==='documents.append'){
   if(typeof args.content!=='string'||!args.content.trim()||Buffer.byteLength(args.content)>256*1024)throw Error('skill_write_content_invalid');
-  if(operation==='documents.create'&&(typeof args.name!=='string'||!args.name.trim()||Array.from(args.name).length>200||/[\0\r\n]/.test(args.name)))throw Error('skill_write_name_invalid');
+  if(operation==='documents.create')validateName(args.name,200);
   return;
  }
  if(operation==='documents.update'){
@@ -69,10 +73,14 @@ export class DingTalkWrites{
   const operation=action==='upload'?'files.upload':text(input.operation);
   if(!cap.writeOperations?.some((item:any)=>item.operation===operation&&item.readOnly===false))throw Error('skill_write_operation_unavailable');
   const target=url(input.url||r.config.defaultFolderUrl),args={...(input.input as Record<string,unknown>||{})};
+  if(operation==='folders.create'){
+   // Additive display fields are not part of the folder mutation or its replay identity.
+   for(const key of Object.keys(args))if(key!=='name'&&key!=='workspaceId')delete args[key];
+  }
   let local:ReturnType<typeof skillLocalFile>|undefined;
   if(action==='upload'){
    local=skillLocalFile(r.cwd,input.filePath);args.fileSHA256=hash(local.bytes);args.fileName=local.name;args.fileBytes=local.bytes.length;
-  }else if(input.contentFile!==undefined){
+  }else if(operation!=='folders.create'&&input.contentFile!==undefined){
    local=skillLocalFile(r.cwd,input.contentFile,256*1024);
    const content=new TextDecoder('utf-8',{fatal:true}).decode(local.bytes);
    if(operation==='documents.update'){const doc=JSON.parse(content);args.jsonml=doc.jsonml;}else args.content=content;

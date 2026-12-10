@@ -7,6 +7,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, readdir
 import { join } from 'node:path';
 export const DINGTALK_READ_TIMEOUT_MS=75000;
 const readOperations=new Set(['documents.inspect','documents.fetch','documents.elements','documents.access_info','sheets.list','sheets.read_range','tables.list','tables.describe','records.list','records.read','folders.list']);
+const originalAccessFailures=new Map([
+  ['document_permission_denied',{state:'permission_required',nextAction:'inspect_access'}],
+  ['document_app_permission_required',{state:'app_permission_required',nextAction:'configure_app_permissions'}],
+  ['document_login_required',{state:'login_required',nextAction:'authorize_source'}],
+]);
 export function resourceURL(value:unknown){if(typeof value!=='string'||value.length>4096)throw Error('dingtalk_url_invalid');const url=new URL(value);if(url.protocol!=='https:'||url.hostname!=='alidocs.dingtalk.com'||!/^\/i\/nodes\/[a-zA-Z0-9_-]{1,128}\/?$/.test(url.pathname)||url.username||url.password)throw Error('dingtalk_url_unsupported');return url.origin+url.pathname.replace(/\/$/,'');}
 export function accessDrafts(stateRoot:string,scope:string):SkillAccessDraft[]{const root=join(stateRoot,'workspace-skills','requests',hash(scope));return existsSync(root)?readdirSync(root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file)).slice(0,200).map(file=>JSON.parse(readFileSync(join(root,file),'utf8')) as SkillAccessDraft):[];}
 export function saveAccessDraft(stateRoot:string,draft:SkillAccessDraft){const root=join(stateRoot,'workspace-skills','requests',hash(draft.scope));mkdirSync(root,{recursive:true,mode:0o700});const file=join(root,draft.id+'.json'),temp=file+'.tmp';writeFileSync(temp,JSON.stringify(draft),{mode:0o600});renameSync(temp,file);}
@@ -53,23 +58,33 @@ export class DingTalkResources {
     }
     const capabilities=await this.capabilities();
     if(action==='material')return this.materials.read(input.materialId,input.offset,input.length);
-    if(action==='capabilities')return capabilities;
+    if(action==='capabilities')return {...capabilities,defaultFolderUrl:this.config.defaultFolderUrl};
     if(!capabilities.available)throw Error('skill_source_unavailable_authorize_source');
     if(action==='read'){
       const operation=string(input.operation);if(!capabilities.operations?.some((item:any)=>item.operation===operation&&item.readOnly===true))throw Error('skill_operation_unavailable');
-      const url=resourceURL(input.url);
+      const target=operation==='folders.list'&&input.url===undefined?this.config.defaultFolderUrl:input.url;
+      const url=resourceURL(target);
       const params=input.input as Record<string,unknown>||{};
       const {limit,cursor,workspaceId}=params;
       const result=await this.read(url,operation,operation==='folders.list'?{limit,cursor,workspaceId}:params,{timeoutMs:DINGTALK_READ_TIMEOUT_MS,signal:this.readSignal});
-      const material=this.materials.save(Buffer.from(JSON.stringify(result)),{url,originalUrl:input.url,sourceId:this.config.sourceId,sourceAccountId:this.config.sourceAccountId,operation,nodeId:result.nodeId,version:result.version,updateTime:result.updateTime},'application/json');
+      const material=this.materials.save(Buffer.from(JSON.stringify(result)),{url,originalUrl:target,sourceId:this.config.sourceId,sourceAccountId:this.config.sourceAccountId,operation,nodeId:result.nodeId,version:result.version,updateTime:result.updateTime},'application/json');
       return {state:result.state,readable:result.readable===true,textAvailable:result.textAvailable,nextAction:result.nextAction,diagnostic:result.diagnostic,nodeId:result.nodeId,name:result.name,extension:result.extension,contentType:result.contentType,updateTime:result.updateTime,nodeType:result.nodeType,type:result.type,format:result.format,downloadAvailable:result.downloadAvailable,...material,
         // Access choices are small and actionable. Full resource content stays in frozen material.
         ...(operation==='documents.access_info'?{availableRoles:result.availableRoles,approvers:result.approvers,requestable:result.requestable}:{}),summary:result.readable===true&&typeof result.content==='string'?result.content.slice(0,1200):undefined};
     }
     if(action==='original'){
       const url=resourceURL(input.url),query=new URLSearchParams({url,sourceAccountId:this.config.sourceAccountId});
-      const file=await this.connection.bytes('/v2/archive/'+this.path('original?'+query),'GET',undefined,20*1024*1024,{timeoutMs:DINGTALK_READ_TIMEOUT_MS,signal:this.readSignal});this.current();
-      return {state:'file_available',textAvailable:false,...this.materials.save(file.bytes,{url,originalUrl:input.url,sourceId:this.config.sourceId,sourceAccountId:this.config.sourceAccountId,operation:'original'},file.mimeType)};
+      try {
+        const file=await this.connection.bytes('/v2/archive/'+this.path('original?'+query),'GET',undefined,20*1024*1024,{timeoutMs:DINGTALK_READ_TIMEOUT_MS,signal:this.readSignal,archiveBinary:true});
+        this.current();
+        return {state:'file_available',textAvailable:false,...this.materials.save(file.bytes,{url,originalUrl:input.url,sourceId:this.config.sourceId,sourceAccountId:this.config.sourceAccountId,operation:'original'},file.mimeType)};
+      }catch(error){
+        this.current();
+        const code=error instanceof Error?error.message:'';
+        const failure=originalAccessFailures.get(code);
+        if(!failure)throw error;
+        return {...failure,url,readable:false,downloadAvailable:false,diagnostic:{code}};
+      }
     }
     if(action==='access.prepare'){
       if(this.config.accessPolicy==='deny')throw Error('skill_access_requests_disabled');

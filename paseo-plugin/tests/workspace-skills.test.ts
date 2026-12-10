@@ -60,7 +60,7 @@ test('actual local Codex discovery sees A as repo scope and does not expose skil
 });
 
 async function service(){
- const state={account:'fixture-account',available:true,business:'readable',submits:0,drop:false,oldApi:false,revision:1,infoCalls:0,readCalls:0,namedApprover:false,lookupAvailable:false,lookupMissing:false,lookupBusinessMissing:false,lookupDrops:false,capabilityCalls:0,lookups:[] as string[],receiptOverride:{} as Record<string,unknown>,persistedReceipt:undefined as Record<string,unknown>|undefined};
+ const state={account:'fixture-account',available:true,business:'readable',submits:0,drop:false,oldApi:false,revision:1,infoCalls:0,readCalls:0,namedApprover:false,lookupAvailable:false,lookupMissing:false,lookupBusinessMissing:false,lookupDrops:false,capabilityCalls:0,lookups:[] as string[],receiptOverride:{} as Record<string,unknown>,persistedReceipt:undefined as Record<string,unknown>|undefined,originalDeniedStatus:undefined as number|undefined};
  const server=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,'Bearer fixture-token');assert.ok(req.url?.startsWith('/gateway/v2/archive/'));
   let data='';for await(const chunk of req)data+=chunk;const input=data?JSON.parse(data):{};
@@ -68,9 +68,21 @@ async function service(){
   if(state.oldApi){res.statusCode=404;res.end('not deployed');return;}
   const base={sourceId:'fixture-source',sourceAccountId:state.account,nodeId:'fixture-node',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',observedAt:123};
   if(req.url?.endsWith('/capabilities')){state.capabilityCalls++;send({...base,available:state.available,operations:['documents.inspect','documents.fetch','documents.elements','documents.access_info','sheets.list','sheets.read_range','tables.list','tables.describe','records.list','records.read'].map(operation=>({operation,readOnly:true,inputSchema:{type:'object'}}))});return;}
-  if(req.url?.endsWith('/read')){assert.equal(input.sourceAccountId,'fixture-account');state.readCalls++;if(input.operation==='documents.access_info'){state.infoCalls++;send({...base,state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',...(state.namedApprover?{name:'示例审批人'}:{}),canNotify:true},{userId:'disabled',canNotify:false}]});return;}
+  if(req.url?.endsWith('/read')){assert.equal(input.sourceAccountId,'fixture-account');state.readCalls++;if(input.operation==='documents.access_info'){state.infoCalls++;send({...base,state:'access_info',requestable:true,availableRoles:[{roleId:'READER'},{roleId:'DOWNLOADER'}],approvers:[{userId:'fixture-owner',...(state.namedApprover?{name:'示例审批人'}:{}),canNotify:true},{userId:'disabled',canNotify:false}]});return;}
    send({...base,state:state.business,readable:state.business==='readable',textAvailable:state.business==='readable',content:'fixture evidence '+ 'x'.repeat(50000),nodeType:'FILE',version:'fixture-version',diagnostic:state.business==='permission_required'?{code:'document_permission_denied'}:undefined,nextAction:state.business==='permission_required'?'inspect_access':undefined});return;}
-  if(req.url?.includes('/original?')){assert.equal(new URL(req.url,'http://fixture').searchParams.get('sourceAccountId'),'fixture-account');res.setHeader('Content-Type','application/octet-stream');res.end(Buffer.from([0,1,2,3]));return;}
+  if(req.url?.includes('/original?')){
+   const query=new URL(req.url,'http://fixture').searchParams;
+   assert.equal(query.get('sourceAccountId'),'fixture-account');assert.equal(query.get('url'),base.url);
+   if(state.originalDeniedStatus!==undefined){
+    res.statusCode=state.originalDeniedStatus;
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify(state.originalDeniedStatus===403
+     ?{error:'document_permission_denied'}
+     :{code:403,message:'document_permission_denied',error:{id:'communications.status_403'}}));
+    return;
+   }
+   res.setHeader('Content-Type','application/octet-stream');res.end(Buffer.from([0,1,2,3]));return;
+  }
   if(req.method==='POST'&&req.url?.endsWith('/access-requests')){state.submits++;state.persistedReceipt={...base,libraryId:'fixture-lib',operation:'documents.request_access',id:'fixture-operation',requestId:input.requestId,request:{role:input.role,approverIds:input.approverIds,reason:input.reason,notifyMode:input.notifyMode||''},submissionState:'submitted',approvalState:'unknown'};if(state.drop){req.socket.destroy();return;}send({...state.persistedReceipt,...state.receiptOverride});return;}
   if(req.method==='GET'&&new URL(req.url!,'http://fixture').pathname.endsWith('/dingtalk/access-requests')){
    const lookup=new URL(req.url!,'http://fixture');assert.equal(lookup.searchParams.get('requestId'),state.persistedReceipt?.requestId);assert.equal(lookup.searchParams.size,1);state.lookups.push(req.url!);
@@ -112,6 +124,38 @@ test('explicit platform choices and user grant gate submission; submitted never 
   const receipt=await r.request('access.submit',{requestId:'request-one'}) as any;assert.equal(receipt.receipt.submissionState,'submitted');assert.equal(receipt.receipt.approvalState,'unknown');assert.equal(s.state.submits,1);
   await r.request('access.submit',{requestId:'request-one'});assert.equal(s.state.submits,1);await r.request('access.receipt',{requestId:'request-one'});assert.equal(s.state.submits,1);
   await assert.rejects(r.request('access.prepare',{...request,reason:'changed'}),/request_conflict/);
+ }finally{await s.close();}
+});
+test('download denial for a shared link can be reviewed and requested without treating submission as access',async()=>{
+ const s=await service();
+ try{
+  const config={...s.config,defaultFolderUrl:'https://alidocs.dingtalk.com/i/nodes/another-folder'};
+  const resource=new DingTalkResources(s.connection,config,s.root,'shared-scope','agent-a',()=>{});
+  for(const status of [200,403,500]){
+   s.state.originalDeniedStatus=status;
+   const denied=await resource.request('original',{url}) as any;
+   assert.equal(denied.state,'permission_required');
+   assert.equal(denied.nextAction,'inspect_access');
+   assert.equal(denied.materialId,undefined);
+  }
+  const info=await resource.request('read',{url,operation:'documents.access_info'}) as any;
+  assert.equal(info.requestable,true);
+  assert.ok(info.availableRoles.some((role:any)=>role.roleId==='DOWNLOADER'));
+  assert.equal(s.state.submits,0);
+  const draft=await resource.request('access.prepare',{...request,role:'DOWNLOADER'}) as any;
+  await assert.rejects(resource.request('access.submit',{requestId:draft.requestId}),/approval_required/);
+  assert.equal(s.state.submits,0);
+  saveAccessDraft(s.root,{...draft,state:'approved'});
+  const submitted=await resource.request('access.submit',{requestId:draft.requestId}) as any;
+  assert.equal(submitted.receipt.submissionState,'submitted');
+  assert.equal(submitted.receipt.approvalState,'unknown');
+  assert.equal((await resource.request('original',{url}) as any).state,'permission_required');
+  s.state.originalDeniedStatus=undefined;
+  const downloaded=await resource.request('original',{url}) as any;
+  assert.equal(downloaded.state,'file_available');
+  const material=await resource.request('material',{materialId:downloaded.materialId}) as any;
+  assert.deepEqual(Buffer.from(material.data,'base64'),Buffer.from([0,1,2,3]));
+  assert.equal(s.state.submits,1);
  }finally{await s.close();}
 });
 test('disconnect and restart retain unknown receipt, block resubmission/new identity, and leave reads usable',async()=>{

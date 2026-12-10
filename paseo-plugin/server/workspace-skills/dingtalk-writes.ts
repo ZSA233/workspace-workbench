@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { hash,within } from './installations.ts';
 import type { DingTalkResources } from './dingtalk.ts';
 const MAX_FILE=20*1024*1024;
+const MAX_CONTENT=256*1024;
 type Attempt={requestId:string;serviceRequestId:string;scope:string;agentId:string;sourceAccountId:string;body:Record<string,any>;identity:string;state:'sending'|'unknown'|'received';receipt?:any;diagnostic?:string};
 const canonical=(value:any):any=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const identity=(value:unknown)=>hash(JSON.stringify(canonical(value)));
@@ -18,8 +19,8 @@ function validateWrite(operation:string,args:Record<string,unknown>,upload:boole
  if(operation==='folders.create'){validateName(args.name,50);return;}
  if(operation==='files.rename'){validateName(args.name,200);return;}
  if(operation==='files.move')return;
- if(operation==='documents.create'||operation==='documents.append'){
-  if(typeof args.content!=='string'||!args.content.trim()||Buffer.byteLength(args.content)>256*1024)throw Error('skill_write_content_invalid');
+ if(operation==='documents.create'||operation==='documents.append'||operation==='documents.sync'){
+  if(typeof args.content!=='string'||!args.content.trim()||Buffer.byteLength(args.content)>MAX_CONTENT)throw Error('skill_write_content_invalid');
   if(operation==='documents.create')validateName(args.name,200);
   return;
  }
@@ -75,19 +76,22 @@ export class DingTalkWrites{
   const operation=action==='upload'?'files.upload':text(input.operation);
   if(!cap.writeOperations?.some((item:any)=>item.operation===operation&&item.readOnly===false))throw Error('skill_write_operation_unavailable');
   const explicitSource=operation==='files.move'||operation==='files.rename';
-  if(explicitSource&&(typeof input.url!=='string'||!input.url.trim()))throw Error('skill_write_source_url_required');
-  const target=url(explicitSource?input.url:input.url||r.config.defaultFolderUrl);
+  const requiresUrl=explicitSource||operation==='documents.sync';
+  if(requiresUrl&&(typeof input.url!=='string'||!input.url.trim()))throw Error('skill_write_source_url_required');
+  const target=url(requiresUrl?input.url:input.url||r.config.defaultFolderUrl);
   const supplied=(input.input||{}) as Record<string,unknown>;
-  // Folder and file management use only the documented mutation fields.
+  if(operation==='documents.sync'&&(supplied.expectedRevision!==undefined||supplied.force!==undefined))throw Error('skill_sync_overwrite_parameters_invalid');
+  // Send only the fields supported by these operations.
   const args:Record<string,unknown>=operation==='folders.create'?{name:supplied.name,workspaceId:supplied.workspaceId}
    :operation==='files.rename'?{name:supplied.name}
    :operation==='files.move'?{destinationUrl:url(supplied.destinationUrl),workspaceId:supplied.workspaceId}
+   :operation==='documents.sync'?{content:supplied.content}
    :{...supplied};
   let local:ReturnType<typeof skillLocalFile>|undefined;
   if(action==='upload'){
    local=skillLocalFile(r.cwd,input.filePath);args.fileSHA256=hash(local.bytes);args.fileName=local.name;args.fileBytes=local.bytes.length;
   }else if(!explicitSource&&operation!=='folders.create'&&input.contentFile!==undefined){
-   local=skillLocalFile(r.cwd,input.contentFile,256*1024);
+   local=skillLocalFile(r.cwd,input.contentFile,MAX_CONTENT);
    const content=new TextDecoder('utf-8',{fatal:true}).decode(local.bytes);
    if(operation==='documents.update'){const doc=JSON.parse(content);args.jsonml=doc.jsonml;}else args.content=content;
   }

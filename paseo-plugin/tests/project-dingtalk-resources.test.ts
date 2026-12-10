@@ -18,12 +18,12 @@ import { writeState } from '../server/session-state.ts';
 const folder='https://alidocs.dingtalk.com/i/nodes/folder',document='https://alidocs.dingtalk.com/i/nodes/document';
 async function fixture(){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-project-dingtalk-'))),cwd=join(root,'workspace');mkdirSync(cwd);
- const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,fileManagement:false,receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
+ const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,fileManagement:false,documentSync:false,receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
  const server=createServer(async(req,res)=>{
   const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));const bytes=Buffer.concat(chunks),url=new URL(req.url!,'http://fixture');
   const send=(data:unknown)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data}));};
   if(url.pathname.endsWith('/sources'))return send({items:[{id:'source',name:'项目钉钉',provider:'dingtalk',enabled:true,status:{authenticated:true,identity:{profile:state.account}}}]});
-  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[]),...(state.fileManagement?['files.move','files.rename']:[])].map(operation=>({operation,readOnly:false}))});
+  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[]),...(state.fileManagement?['files.move','files.rename']:[]),...(state.documentSync?['documents.sync']:[])].map(operation=>({operation,readOnly:false}))});
   if(url.pathname.endsWith('/read')){
    state.lastRead=JSON.parse(bytes.toString());
    return send({sourceId:'source',sourceAccountId:'account',state:'readable',readable:true,nodeId:'folder',items:[{name:'交付',type:'folder'}],cursor:'next-page'});
@@ -159,7 +159,8 @@ test('folder operations are optional, preserve receipts and list through frozen 
   assert.equal(s.state.writes,1);
   const listInput={limit:5,cursor:'page-1',workspaceId:'workspace_1'};
   const reader=s.resource('planning',async()=>{throw Error('execution_mode');});
-  const listed=await reader.request('read',{url:folder,operation:'folders.list',input:{...listInput,displayLabel:'ignored'}}) as any;
+  assert.equal((await reader.request('capabilities',{}) as any).defaultFolderUrl,folder);
+  const listed=await reader.request('read',{operation:'folders.list',input:{...listInput,displayLabel:'ignored'}}) as any;
   assert.equal(listed.readable,true);
   assert.deepEqual(s.state.lastRead,{url:folder,sourceAccountId:'account',operation:'folders.list',input:listInput});
   assert.equal(listed.items,undefined);
@@ -167,6 +168,35 @@ test('folder operations are optional, preserve receipts and list through frozen 
   const page=JSON.parse(Buffer.from(material.data,'base64').toString('utf8'));
   assert.deepEqual(page.items,[{name:'交付',type:'folder'}]);
   assert.equal(page.cursor,'next-page');
+  await reader.request('read',{url:document,operation:'folders.list'});
+  assert.equal(s.state.lastRead.url,document);
+ }finally{await s.close();}
+});
+
+test('document sync reads local Markdown for an explicit target and recovers a lost write without another POST',async()=>{
+ const s=await fixture();
+ try {
+  const content='# Local edit\n\nNew body.\n';
+  writeFileSync(join(s.cwd,'report.md'),content);
+  const sync={requestId:'sync',operation:'documents.sync',url:document,contentFile:'report.md'};
+  const resource=s.resource();
+  await assert.rejects(resource.request('write',sync),/skill_write_operation_unavailable/);
+  s.state.documentSync=true;
+  await assert.rejects(resource.request('write',{...sync,url:undefined}),/skill_write_source_url_required/);
+  await assert.rejects(resource.request('write',{...sync,input:{expectedRevision:5}}),/skill_sync_overwrite_parameters_invalid/);
+  await assert.rejects(resource.request('write',{...sync,contentFile:undefined,input:{content:'   '}}),/skill_write_content_invalid/);
+  assert.equal(s.state.writes,0);
+
+  s.state.drop=true;
+  const submitted=await resource.request('write',{...sync,input:{displayLabel:'ignored'}}) as any;
+  assert.equal(submitted.state,'unknown');
+  assert.equal(s.state.lastBody.url,document);
+  assert.equal(s.state.lastBody.operation,'documents.sync');
+  assert.deepEqual(s.state.lastBody.input,{content});
+  assert.equal((await resource.request('write',sync) as any).state,'unknown');
+  await assert.rejects(resource.request('write',{...sync,requestId:'sync-replacement'}),/skill_write_receipt_pending_do_not_resubmit/);
+  assert.equal((await resource.request('write.receipt',{requestId:sync.requestId}) as any).state,'verified');
+  assert.equal(s.state.writes,1);
  }finally{await s.close();}
 });
 

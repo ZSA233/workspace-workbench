@@ -13,7 +13,7 @@ export class ArchiveServiceError extends Error {
   }
 }
 
-export type ServiceRequestOptions={timeoutMs?:number;signal?:AbortSignal};
+export type ServiceRequestOptions={timeoutMs?:number;signal?:AbortSignal;archiveBinary?:boolean};
 export const DEFAULT_SERVICE_ENDPOINT = 'http://127.0.0.1:47191';
 export function defaultServiceConnection(projectConfig:string):ServiceConnection { return {endpoint:DEFAULT_SERVICE_ENDPOINT,projectId:createHash('sha256').update(projectConfig).digest('hex')}; }
 export function localServiceToken(connection:ServiceConnection):string {
@@ -51,8 +51,19 @@ export class CommunicationsConnection {
       const reader=response.body?.getReader();if(!reader)throw Error('service_empty_response');let bytes=0;const chunks:Uint8Array[]=[];
       try{while(true){const next=await reader.read();if(next.done)break;bytes+=next.value.length;if(bytes>limit)throw Error('service_response_too_large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
       const result=Buffer.concat(chunks);
-      if(!response.ok){let error='service_http_'+response.status;try{const data=JSON.parse(result.toString('utf8'));error=data.error||data.message||error;}catch{}throw Error(response.status>=500?'service_unavailable: '+error:error);}
-      return {bytes:result,mimeType:(response.headers.get('content-type')||'application/octet-stream').split(';')[0]};
+      const mimeType=(response.headers.get('content-type')||'application/octet-stream').split(';')[0];
+      if(!response.ok||options.archiveBinary&&mimeType==='application/json'){
+        let data:{code?:unknown;message?:unknown;error?:unknown}|undefined;
+        try{data=JSON.parse(result.toString('utf8'));}catch{}
+        // Raw archive downloads can return a business error under a different HTTP status.
+        if(options.archiveBinary&&typeof data?.code==='number'&&data.code!==0&&typeof data.message==='string'){
+          throw new ArchiveServiceError(data.code,data.message);
+        }
+        if(response.ok)throw Error('service_unexpected_response');
+        const message=typeof data?.error==='string'?data.error:typeof data?.message==='string'?data.message:'service_http_'+response.status;
+        throw Error(response.status>=500?'service_unavailable: '+message:message);
+      }
+      return {bytes:result,mimeType};
     }catch(error){if(error instanceof TypeError)throw Error('独立沟通服务不可达，请检查服务进程和连接地址');throw error;}
     finally{clearTimeout(timer);this.controller.signal.removeEventListener('abort',cancel);options.signal?.removeEventListener('abort',cancel);}
   }

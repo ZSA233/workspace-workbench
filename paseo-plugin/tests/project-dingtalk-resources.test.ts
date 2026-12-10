@@ -18,12 +18,12 @@ import { writeState } from '../server/session-state.ts';
 const folder='https://alidocs.dingtalk.com/i/nodes/folder',document='https://alidocs.dingtalk.com/i/nodes/document';
 async function fixture(){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-project-dingtalk-'))),cwd=join(root,'workspace');mkdirSync(cwd);
- const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
+ const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,fileManagement:false,receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
  const server=createServer(async(req,res)=>{
   const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));const bytes=Buffer.concat(chunks),url=new URL(req.url!,'http://fixture');
   const send=(data:unknown)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data}));};
   if(url.pathname.endsWith('/sources'))return send({items:[{id:'source',name:'项目钉钉',provider:'dingtalk',enabled:true,status:{authenticated:true,identity:{profile:state.account}}}]});
-  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[])].map(operation=>({operation,readOnly:false}))});
+  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[]),...(state.fileManagement?['files.move','files.rename']:[])].map(operation=>({operation,readOnly:false}))});
   if(url.pathname.endsWith('/read')){
    state.lastRead=JSON.parse(bytes.toString());
    return send({sourceId:'source',sourceAccountId:'account',state:'readable',readable:true,nodeId:'folder',items:[{name:'交付',type:'folder'}],cursor:'next-page'});
@@ -167,5 +167,36 @@ test('folder operations are optional, preserve receipts and list through frozen 
   const page=JSON.parse(Buffer.from(material.data,'base64').toString('utf8'));
   assert.deepEqual(page.items,[{name:'交付',type:'folder'}]);
   assert.equal(page.cursor,'next-page');
+ }finally{await s.close();}
+});
+
+
+test('move and rename require explicit sources and keep the original write identity', async () => {
+ const s=await fixture();try {
+  const move={requestId:'move',operation:'files.move',url:document,input:{destinationUrl:folder,workspaceId:'workspace_1',displayLabel:'ignored'}};
+  const rename={requestId:'rename',operation:'files.rename',url:document,input:{name:'新名称',displayLabel:'ignored'}};
+  await assert.rejects(s.resource().request('write',move),/skill_write_operation_unavailable/);
+  s.state.fileManagement=true;
+  for(const request of [move,rename])await assert.rejects(s.resource().request('write',{...request,url:undefined}),/skill_write_source_url_required/);
+  await assert.rejects(s.resource().request('write',{...move,input:{destinationUrl:'https://example.invalid/'}}),/dingtalk_url_unsupported/);
+  await assert.rejects(s.resource().request('write',{...rename,input:{name:'长'.repeat(201)}}),/skill_write_name_invalid/);
+  assert.equal(s.state.writes,0);
+  assert.equal(existsSync(join(s.root,'workspace-skills/writes',hash('scope'))),false);
+
+  s.state.drop=true;
+  assert.equal((await s.resource().request('write',move) as any).state,'unknown');
+  assert.equal(s.state.lastBody.url,document);
+  assert.deepEqual(s.state.lastBody.input,{destinationUrl:folder,workspaceId:'workspace_1'});
+  assert.equal((await s.resource().request('write',move) as any).state,'unknown');
+  await assert.rejects(s.resource().request('write',{...move,input:{destinationUrl:document}}),/skill_write_request_conflict/);
+  await assert.rejects(s.resource().request('write',rename),/skill_write_receipt_pending_do_not_resubmit/);
+  assert.equal((await s.resource().request('write.receipt',{requestId:move.requestId}) as any).state,'verified');
+  assert.equal(s.state.writes,1);
+
+  s.state.drop=false;
+  assert.equal((await s.resource().request('write',rename) as any).state,'verified');
+  assert.equal(s.state.lastBody.url,document);
+  assert.deepEqual(s.state.lastBody.input,{name:'新名称'});
+  assert.equal(s.state.writes,2);
  }finally{await s.close();}
 });

@@ -16,6 +16,8 @@ function validateWrite(operation:string,args:Record<string,unknown>,upload:boole
  if(args.workspaceId!==undefined&&(typeof args.workspaceId!=='string'||!/^[-A-Za-z0-9_]{1,128}$/.test(args.workspaceId)))throw Error('skill_write_workspace_invalid');
  if(operation==='files.upload'){if(!upload&&(typeof args.fileId!=='string'||!args.fileId))throw Error('skill_write_file_required');return;}
  if(operation==='folders.create'){validateName(args.name,50);return;}
+ if(operation==='files.rename'){validateName(args.name,200);return;}
+ if(operation==='files.move')return;
  if(operation==='documents.create'||operation==='documents.append'){
   if(typeof args.content!=='string'||!args.content.trim()||Buffer.byteLength(args.content)>256*1024)throw Error('skill_write_content_invalid');
   if(operation==='documents.create')validateName(args.name,200);
@@ -72,15 +74,19 @@ export class DingTalkWrites{
   const cap=await r.capabilities();if(!cap.available)throw Error('skill_source_unavailable_authorize_source');
   const operation=action==='upload'?'files.upload':text(input.operation);
   if(!cap.writeOperations?.some((item:any)=>item.operation===operation&&item.readOnly===false))throw Error('skill_write_operation_unavailable');
-  const target=url(input.url||r.config.defaultFolderUrl),args={...(input.input as Record<string,unknown>||{})};
-  if(operation==='folders.create'){
-   // Additive display fields are not part of the folder mutation or its replay identity.
-   for(const key of Object.keys(args))if(key!=='name'&&key!=='workspaceId')delete args[key];
-  }
+  const explicitSource=operation==='files.move'||operation==='files.rename';
+  if(explicitSource&&(typeof input.url!=='string'||!input.url.trim()))throw Error('skill_write_source_url_required');
+  const target=url(explicitSource?input.url:input.url||r.config.defaultFolderUrl);
+  const supplied=(input.input||{}) as Record<string,unknown>;
+  // Folder and file management use only the documented mutation fields.
+  const args:Record<string,unknown>=operation==='folders.create'?{name:supplied.name,workspaceId:supplied.workspaceId}
+   :operation==='files.rename'?{name:supplied.name}
+   :operation==='files.move'?{destinationUrl:url(supplied.destinationUrl),workspaceId:supplied.workspaceId}
+   :{...supplied};
   let local:ReturnType<typeof skillLocalFile>|undefined;
   if(action==='upload'){
    local=skillLocalFile(r.cwd,input.filePath);args.fileSHA256=hash(local.bytes);args.fileName=local.name;args.fileBytes=local.bytes.length;
-  }else if(operation!=='folders.create'&&input.contentFile!==undefined){
+  }else if(!explicitSource&&operation!=='folders.create'&&input.contentFile!==undefined){
    local=skillLocalFile(r.cwd,input.contentFile,256*1024);
    const content=new TextDecoder('utf-8',{fatal:true}).decode(local.bytes);
    if(operation==='documents.update'){const doc=JSON.parse(content);args.jsonml=doc.jsonml;}else args.content=content;

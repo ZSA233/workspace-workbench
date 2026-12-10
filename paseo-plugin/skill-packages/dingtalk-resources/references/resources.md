@@ -6,7 +6,7 @@
 - `read`：input 为 `{url,operation,input?}`。inspect 判断节点；fetch 读 Markdown、HTML 静态文本及文本文件；elements 读 JSONML/HTML 元素；access_info 查询真实可申请角色与审批人。
 - `sheets.list` 通过 read 调用；`sheets.read_range` 的 input 需要 sheetId 和 rangeAddress，最多 10,000 单元格。
 - `tables.list` / `tables.describe`（tableId）；`records.list`（tableId，可加 query/cursor/limit/filters/sort/fieldIds，单页最多100）/ `records.read`（tableId、recordId）。以 capabilities 返回 schema 为准，分页面读取。
-- `folders.list` 通过 `read` 调用，url 为父文件夹链接。input 可传 `{limit?,cursor?,workspaceId?}`，默认每页 20 项，最多 50 项。通过 material 读取冻结的列表及下一页游标。核实创建结果时可只读查看父文件夹，未知写回执仍只查原 requestId。
+- `folders.list` 通过 `read` 调用，url 为父文件夹链接。input 可传 `{limit?,cursor?,workspaceId?}`，默认每页 20 项，最多 50 项。通过 material 读取冻结的文件及目录列表和下一页游标。核实创建结果时可只读查看父文件夹，未知写回执仍只查原 requestId。
 - `original`：input 为 `{url}`，原件上限20 MiB。返回材料标识，不向模型返回带签名下载地址。
 - `material`：input 为 `{materialId,offset?,length?}`，读取已冻结来源的文本或原件 base64 分块，每次最多24 KiB。原件可用通用脚本解码保存后交给已有文件解析工具，不能执行未知文件。材料按账号、会话隔离。
 
@@ -31,6 +31,8 @@
 - 追加 Markdown：`write`，input 为 `{requestId,operation:"documents.append",url:"<在线文档链接>",input:{content}}`，也支持 contentFile。追加前后会读回核对原内容和新增内容。
 - 修改在线文档：先用 `read` 的 documents.elements 读取 material 中的完整 JSONML 与 revision，编辑本地 JSON 后 `write`，input 为 `{requestId,operation:"documents.update",url,input:{expectedRevision},contentFile:"编辑后的.json"}`，文件为 `{jsonml:[...]}`；也可直接在 input.input 中传 jsonml。单次 JSONML 上限24KB，保持单次原子覆盖；较大更新应拆成用户认可的有界改动。仅修改预期节点、保留未知属性。平台版本冲突不会写入，重新读取并审阅差异后再提交新操作。
 - 上传原文件：`upload`，input 为 `{requestId,filePath:"reports/report.xlsx",url:"<文件夹链接>"}`。支持 Markdown、Excel 等，20MiB 上限，字节不转换。创建新文件，不自动覆盖同名文件。知识库文件夹若未返回 workspaceId，可在 input.input 传 workspaceId。
+- 移动节点：在 capabilities 声明 files.move 时用 `write`，input 为 `{requestId,operation:"files.move",url:"<源节点链接>",input:{destinationUrl:"<目标父文件夹链接>",workspaceId?}}`。
+- 重命名节点：在 capabilities 声明 files.rename 时用 `write`，input 为 `{requestId,operation:"files.rename",url:"<源节点链接>",input:{name}}`。名称最多 200 个字符。移动和重命名都必须提供源链接，默认文件夹不会作为源。
 - 查询写入结果：`write.receipt`，input 为 `{requestId}`。只查询原服务回执；断线、重启或404都不应换编号重发。
 
 contentFile/filePath 必须是当前会话目录内的普通文件，不接受符号链接。写入返回 verified/failed/uncertain 状态；failed 的诊断表明已拒绝或未发送，uncertain 不能当作失败重试。在线文档创建/追加最多256KiB UTF-8。Markdown 整篇覆盖不提供原子版本校验，因此不开放；需要整体编辑时使用读回的 JSONML，或按原 Markdown 文件上传。

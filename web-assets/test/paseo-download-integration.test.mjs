@@ -31,13 +31,13 @@ function getDownloadStatusText(file, t) {
 }
 const render = (file) => <View>{file.status === 'error' ? <XCircle /> : null}</View>;`;
 
-async function fixture(t, store = downloadStore) {
+async function fixture(t, store = downloadStore, toast = downloadToast) {
   const directory = await mkdtemp(join(tmpdir(), "paseo-download-recipe-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const app = join(directory, "packages/app/src");
   await Promise.all([
     [storePath, store],
-    [toastPath, downloadToast],
+    [toastPath, toast],
     [englishPath, "export const en = { downloads: { failed: 'Failed' } };"],
     ["i18n/resources/pl.ts", "export const pl = { downloads: { failed: 'Błąd' } };"],
     ["i18n/resources/unrelated.ts", "export const resources = {};"],
@@ -66,4 +66,31 @@ test("an unrecognized token flow stops the adaptation without edits", async (t) 
   await assert.rejects(integrateDownloadHandoff(project.directory), /expected a checked token/);
   assert.equal(await project.read(storePath), original);
   assert.equal(await project.read(toastPath), downloadToast);
+});
+
+test("upstream per-icon imports retain their structure and add the handoff icon without a barrel", async (t) => {
+  const toast = downloadToast.replace("import { XCircle } from 'lucide-react-native';",
+    "import Check from 'lucide-react-native/icons/check';\nimport XCircle from 'lucide-react-native/icons/circle-x';");
+  const project = await fixture(t, downloadStore, toast);
+  await integrateDownloadHandoff(project.directory);
+  const adapted = await project.read(toastPath);
+  assert.match(adapted, /import ArrowDownToLine from "lucide-react-native\/icons\/arrow-down-to-line"/);
+  assert.match(adapted, /import XCircle from 'lucide-react-native\/icons\/circle-x'/);
+  assert.doesNotMatch(adapted, /from ["']lucide-react-native["']/);
+  assert.match(adapted, /file\.status === "delegated"[\s\S]*<ArrowDownToLine/);
+  assert.match(adapted, /file\.status !== "delegated" && \(file\.status === 'error'\)/);
+  assert.match(await project.read(storePath), /token: response\.token/);
+});
+
+test("unrecognized or ambiguous icon ownership stops all source edits", async (t) => {
+  for (const imports of [
+    "import XCircle from 'another-icon-library';",
+    "import { XCircle } from 'lucide-react-native';\nimport XCircle from 'lucide-react-native/icons/circle-x';",
+  ]) {
+    const toast = downloadToast.replace("import { XCircle } from 'lucide-react-native';", imports);
+    const project = await fixture(t, downloadStore, toast);
+    await assert.rejects(integrateDownloadHandoff(project.directory), /expected one XCircle icon import/);
+    assert.equal(await project.read(storePath), downloadStore);
+    assert.equal(await project.read(toastPath), toast);
+  }
 });

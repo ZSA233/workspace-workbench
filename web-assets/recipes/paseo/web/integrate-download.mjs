@@ -152,13 +152,23 @@ function integrateToast(file) {
     find(error.condition, (node) => ts.isPropertyAccessExpression(node) && named(node.name, "status"))
       .map((node) => node.getText(file)),
   )]);
-  const icons = one(file, "Lucide icon imports", file.statements.filter(
-    (node) => ts.isImportDeclaration(node) && named(node.moduleSpecifier, "lucide-react-native") &&
-      node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings),
-  )).importClause.namedBindings.elements;
-  const icon = one(file, "XCircle icon import", icons.filter((node) => named(node.name, "XCircle")));
+  const iconImports = file.statements.filter(ts.isImportDeclaration).flatMap((node) => {
+    const bindings = node.importClause?.namedBindings;
+    if (named(node.moduleSpecifier, "lucide-react-native") && bindings && ts.isNamedImports(bindings)) {
+      return bindings.elements.filter((icon) => named(icon.name, "XCircle")).map((icon) =>
+        ({ start: icon.end, end: icon.end, text: ", ArrowDownToLine" }));
+    }
+    if (named(node.moduleSpecifier, "lucide-react-native/icons/circle-x") && named(node.importClause?.name, "XCircle")) {
+      // Preserve upstream's per-icon imports instead of restoring the barrel.
+      return [insertBefore(file, node, [
+        'import ArrowDownToLine from "lucide-react-native/icons/arrow-down-to-line";',
+      ])];
+    }
+    return [];
+  });
+  const icon = one(file, "XCircle icon import", iconImports);
   return edit(file, [
-    { start: icon.end, end: icon.end, text: ", ArrowDownToLine" },
+    icon,
     insertBefore(file, complete, [
       `if (${complete.expression.left.getText(file)} === "delegated") return t("downloads.handedOff");`,
     ]),

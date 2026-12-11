@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "paseo",
   "repository": "getpaseo/paseo",
-  "recipe_version": "wb.6",
+  "recipe_version": "wb.7",
   "compatible_runtimes": {"@getpaseo/server": ["${upstream_version}"]},
   "capabilities": ["access.download-handoff.v1"],
   "source_transforms": ["web/integrate-download.mjs"],

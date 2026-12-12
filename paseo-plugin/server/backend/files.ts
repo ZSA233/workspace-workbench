@@ -15,6 +15,7 @@ import { FileDecorationsService } from './file-decorations.ts';
 import { RepositoryStatus } from './repository-status.ts';
 import { ObservationScheduler } from './observation-scheduler.ts';
 import { Documents } from './documents.ts';
+import { checkHtmlSize } from './html-preview-limits.ts';
 import { HtmlPreviews } from './html-preview.ts';
 import type { HtmlOperation } from '../../shared/html-preview.ts';
 import { SyntaxService } from './syntax-service.ts';
@@ -54,7 +55,7 @@ export class WorkspaceFiles {
       if(this.roots.previewMetadata(current,value))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
       const handle=await this.roots.read(current,value,{inspect:true});
       try{const before=await handle.stat(),version=fileVersion(before);
-        if(limit!==undefined&&before.size>limit)throw new WorkbenchError('html_preview_limit','HTML file or resource exceeds its preview budget');
+        if(limit!==undefined)checkHtmlSize(value===path?'html':'resource',before.size,limit);
         const bytes=Buffer.alloc(limit===undefined?0:before.size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}
         if(fileVersion(await handle.stat())!==version)throw new WorkbenchError('file_source_changed','File changed while reading');
         await this.roots.context(workspaceId,context.instance);

@@ -4,6 +4,7 @@ import values from 'postcss-value-parser';
 import parseSrcset from 'parse-srcset';
 import { posix } from 'node:path';
 import { HTML_SOURCE_BYTES, HTML_RESOURCE_BYTES, HTML_SNAPSHOT_BYTES, HTML_MAX_DEPTH, HTML_MAX_RESOURCES, htmlSourceText } from '../../shared/html-preview.ts';
+import { checkHtmlSize } from './html-preview-limits.ts';
 import { WorkbenchError } from './storage.ts';
 type Node=DefaultTreeAdapterMap['node'];
 type Element=DefaultTreeAdapterMap['element'];
@@ -37,9 +38,9 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const versions=new Map<string,string|null>(),warnings=new Set<string>(),cache=new Map<string,string>();let inputBytes=0,outputBytes=0;
   const check=()=>{if(signal.aborted)throw new WorkbenchError('html_cancelled','HTML preview cancelled');};
   const warn=(message:string)=>{if(warnings.size<100)warnings.add(message.slice(0,400));};
-  const budget=(n:number)=>{outputBytes+=n;if(outputBytes>HTML_SNAPSHOT_BYTES)throw new WorkbenchError('html_preview_limit','HTML preview exceeds the 16 MiB budget');};
+  const budget=(n:number)=>{outputBytes+=n;checkHtmlSize('snapshot',outputBytes,HTML_SNAPSHOT_BYTES);};
   async function read(name:string,limit:number){check();if(!versions.has(name)&&versions.size>=HTML_MAX_RESOURCES+1)throw new WorkbenchError('html_preview_limit','HTML preview has more than 128 dependencies');
-    try{const result=await files.read(name,limit);if(!versions.has(name)){inputBytes+=result.bytes.length;if(inputBytes>HTML_SNAPSHOT_BYTES)throw new WorkbenchError('html_preview_limit','HTML resources exceed the 16 MiB budget');}versions.set(name,result.version);check();return result;}
+    try{const result=await files.read(name,limit);if(!versions.has(name)){inputBytes+=result.bytes.length;checkHtmlSize('input',inputBytes,HTML_SNAPSHOT_BYTES);}versions.set(name,result.version);check();return result;}
     catch(error){if((error as any).code==='ENOENT')versions.set(name,null);throw error;}
   }
   async function resource(base:string,raw:string,kind:'asset'|'css'|'script',chain:string[]):Promise<string>{
@@ -51,7 +52,8 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
     const name=target.path,key=kind+':'+name;
     if(chain.includes(key)){warn(`Circular CSS import: ${name}`);return '';}
     if(chain.length>=HTML_MAX_DEPTH){warn(`Dependency depth exceeded: ${name}`);return '';}
-    if(cache.has(key))return cache.get(key)!+target.fragment;
+    const cached=cache.get(key);
+    if(cached!==undefined){budget(cached.length);return cached+target.fragment;}
     try{
       const value=await read(name,HTML_RESOURCE_BYTES);
       let bytes=value.bytes;
@@ -80,7 +82,7 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
     });
     root.walkDecls(decl=>{tasks.push(async()=>{decl.value=await cssValue(decl.value,base,chain);});});
     for(const task of tasks){check();await task();}
-    const result=root.toString();if(Buffer.byteLength(result)>HTML_SNAPSHOT_BYTES)throw new WorkbenchError('html_preview_limit','Expanded CSS exceeds the preview budget');return result;
+    const result=root.toString();checkHtmlSize('css',Buffer.byteLength(result),HTML_SNAPSHOT_BYTES);return result;
   }
   const main=await read(path,HTML_SOURCE_BYTES),document=parse(htmlText(main.bytes));
   async function visit(node:Node){check();if(tree.isElementNode(node)){
@@ -120,6 +122,8 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const anchors=tree.createElement('script','http://www.w3.org/1999/xhtml' as any,[]);
   tree.insertText(anchors,`if(location.href==='about:srcdoc')document.addEventListener('click',function(event){var node=event.target.closest&&event.target.closest('a[href^="#"]');if(!node)return;event.preventDefault();var id=node.getAttribute('href').slice(1);try{id=decodeURIComponent(id)}catch{}var target=document.getElementById(id);if(target)target.scrollIntoView();else if(!id)window.scrollTo(0,0);});`);
   tree.appendChild(head,anchors);
-  const bytes=Buffer.from(serialize(document));if(bytes.length>HTML_SNAPSHOT_BYTES)throw new WorkbenchError('html_preview_limit','HTML preview exceeds the 16 MiB budget');
+  const output=serialize(document);
+  checkHtmlSize('snapshot',Buffer.byteLength(output),HTML_SNAPSHOT_BYTES);
+  const bytes=Buffer.from(output);
   check();return {bytes,versions,warnings:[...warnings],version:main.version};
 }

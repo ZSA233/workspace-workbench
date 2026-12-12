@@ -1,5 +1,5 @@
 import { decode, newFileId } from './file-bytes.ts';
-import { HTML_CHUNK_BYTES, HTML_SNAPSHOT_BYTES, type HtmlChunk, type HtmlOperation, type HtmlSnapshot } from '../shared/html-preview.ts';
+import { HTML_CACHE_BYTES, HTML_CHUNK_BYTES, HTML_SNAPSHOT_BYTES, type HtmlChunk, type HtmlOperation, type HtmlSnapshot } from '../shared/html-preview.ts';
 export type HtmlCall=(operation:HtmlOperation)=>Promise<unknown>;
 const aborted=()=>Object.assign(Error('HTML preview cancelled'),{name:'AbortError'});
 const active=new Set<()=>void>();let reserved=0;
@@ -19,7 +19,7 @@ export function readHtmlPreview(call:HtmlCall,progress:(bytes:number)=>void,plat
       snapshot=value;
       check();
       if(value.protocol!==1||!value.snapshotId||!Number.isSafeInteger(value.size)||value.size<=0||value.size>HTML_SNAPSHOT_BYTES||!/^[a-f0-9]{64}$/.test(value.sha256)||!Array.isArray(value.warnings))throw Error('Invalid HTML snapshot');
-      if(reserved+value.size>64*1024*1024)throw Object.assign(Error('Close another HTML preview first'),{code:'html_preview_busy'});
+      if(reserved+value.size>HTML_CACHE_BYTES)throw Object.assign(Error('Close another HTML preview first'),{code:'html_preview_busy'});
       reserved+=value.size;bytes=value.size;const buffer=new Uint8Array(value.size);
       for(let offset=0;offset<value.size;offset+=2*HTML_CHUNK_BYTES){check();const offsets=[offset,offset+HTML_CHUNK_BYTES].filter(n=>n<value.size);
         const parts=await Promise.all(offsets.map(async n=>{const chunk=await call({action:'read',snapshotId:value.snapshotId,offset:n}) as HtmlChunk;check();const data=decode(chunk.data);if(chunk.snapshotId!==value.snapshotId||chunk.size!==value.size||chunk.offset!==n||data.length!==Math.min(HTML_CHUNK_BYTES,value.size-n)||digest(data)!==chunk.sha256)throw Error('HTML snapshot chunk verification failed');return {offset:n,data};}));

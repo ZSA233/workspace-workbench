@@ -13,4 +13,4 @@ export const htmlPreviewRpc=defineRpc({name:'workspace.workbench.html-preview',i
     z.object({kind:z.literal('workbench'),projectConfig:z.string().min(1),workspaceId:z.string().min(1),instance:z.string().min(1),path}),
     z.object({kind:z.literal('native'),workspaceId:z.string().min(1),path}),
   ]),operation:htmlOperation,
-}),output:z.object({ok:z.boolean(),result:z.unknown().optional(),error:z.object({code:z.string(),message:z.string()}).optional()})});
+}),output:z.object({ok:z.boolean(),result:z.unknown().optional(),error:z.object({code:z.string(),message:z.string(),details:z.unknown().optional()}).optional()})});

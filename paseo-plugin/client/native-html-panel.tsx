@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {Platform,Pressable,Text,View} from 'react-native';
 import {useRpc,type PluginWorkspacePanelProps} from '@getpaseo/plugin/client';
 import {nativeFileRpc,type NativeFileDownload} from '../shared/native-file';
-import {HTML_SOURCE_BYTES,htmlSourceText} from '../shared/html-preview';
+import {HTML_INLINE_TEXT_BYTES,htmlSizeMessage,htmlSourceText} from '../shared/html-preview';
 import {CHAT_MEDIA_CHUNK_BYTES,type ChatMediaChunk} from '../shared/chat-media-limits';
 import {HtmlPreviewView} from './html-preview-view';
 import {saveNativeFile} from './save-native-file';
@@ -23,9 +23,18 @@ function NativeHtmlBody({target,theme,file}:{target:NativeFileTarget;theme:any;f
   const key=JSON.stringify([target.workspaceId,target.path]),selected=useMemo(()=>({workspaceId:target.workspaceId,path:target.path}),[key]);
   useEffect(()=>{if(mode!=='source')return;let live=true;setSource('');setError('');
     void(async()=>{
-      if(file){if(file.size>HTML_SOURCE_BYTES)throw Error(zh?'源码超过 2 MiB，请下载查看。':'Source exceeds 2 MiB. Download to read it.');if(file.readBytes){const bytes=await file.readBytes();if(bytes.length>HTML_SOURCE_BYTES)throw Error('Source exceeds 2 MiB. Download to read it.');return htmlSourceText(bytes);}return file.readText();}
+      const checkText=(size:number)=>{
+        if(size>HTML_INLINE_TEXT_BYTES)throw Error(htmlSizeMessage('text',size,HTML_INLINE_TEXT_BYTES,zh));
+      };
+      if(file){
+        checkText(file.size);
+        if(!file.readBytes)return file.readText();
+        const bytes=await file.readBytes();
+        checkText(bytes.length);
+        return htmlSourceText(bytes);
+      }
       const info=await rpcRef.current({...selected,action:'download',offset:0}) as NativeFileDownload;
-      if(info.size>HTML_SOURCE_BYTES)throw Error(zh?'源码超过 2 MiB，请下载查看。':'Source exceeds 2 MiB. Download to read it.');
+      checkText(info.size);
       const bytes=new Uint8Array(info.size);
       for(let offset=0;offset<info.size;offset+=CHAT_MEDIA_CHUNK_BYTES){if(!live)return '';const chunk=await rpcRef.current({...selected,action:'chunk',offset,revision:info.revision}) as ChatMediaChunk;const part=decode(chunk.base64);if(chunk.offset!==offset||chunk.revision!==info.revision||part.length!==Math.min(CHAT_MEDIA_CHUNK_BYTES,info.size-offset))throw Error('File changed; refresh');bytes.set(part,offset);}
       return htmlSourceText(bytes);

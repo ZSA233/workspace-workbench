@@ -1,9 +1,9 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { HTML_CHUNK_BYTES, HTML_PREVIEW_PROTOCOL, HTML_SNAPSHOT_BYTES, isHtmlPath, type HtmlOperation, type HtmlSnapshot } from '../../shared/html-preview.ts';
+import { HTML_CACHE_BYTES, HTML_CHUNK_BYTES, HTML_PREVIEW_PROTOCOL, HTML_SNAPSHOT_BYTES, isHtmlPath, type HtmlOperation, type HtmlSnapshot } from '../../shared/html-preview.ts';
 import { buildHtml, type HtmlFiles } from './html-preview-builder.ts';
 import { WorkbenchError } from './storage.ts';
 const digest=(data:Buffer)=>createHash('sha256').update(data).digest('hex');
-const TTL=5*60_000,CACHE_BYTES=64*1024*1024;
+const TTL=5*60_000;
 type Snapshot=Awaited<ReturnType<typeof buildHtml>>&{key:string;path:string;used:number};
 /** Generation-owned, bounded temporary snapshots. No project/history records are written. */
 export class HtmlPreviews {
@@ -23,7 +23,7 @@ export class HtmlPreviews {
       if(!isHtmlPath(path))throw new WorkbenchError('html_unsupported','Select an HTML file');
       const id=key+'\0'+operation.requestId;
       if(this.cancelled.has(id))throw new WorkbenchError('html_cancelled','HTML preview cancelled');
-      if(this.active.has(id)||this.active.size>=2||this.used()+(this.active.size+1)*HTML_SNAPSHOT_BYTES>CACHE_BYTES)throw new WorkbenchError('html_preview_busy','Close another HTML preview or retry shortly');
+      if(this.active.has(id)||this.active.size>=2||this.used()+(this.active.size+1)*HTML_SNAPSHOT_BYTES>HTML_CACHE_BYTES)throw new WorkbenchError('html_preview_busy','Close another HTML preview or retry shortly');
       const controller=new AbortController();this.active.set(id,controller);
       try{
         const result=await buildHtml(files,path,controller.signal);

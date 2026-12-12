@@ -10,7 +10,16 @@ type Props={source:HtmlSource;version?:string;revision?:number;foreground:boolea
 export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRefresh}:Props){
   const zh=useWorkbenchLocale()==='zh-CN',c=theme.colors,rpc=useRpc(htmlPreviewRpc),rpcRef=useRef(rpc);rpcRef.current=rpc;
   const key=JSON.stringify(source),target=useMemo(()=>JSON.parse(key) as HtmlSource,[key]);
-  const call=useCallback<HtmlCall>(async operation=>{const response=await rpcRef.current({source:target,operation});if(!response.ok)throw Object.assign(Error(response.error?.message||'HTML preview unavailable'),{code:response.error?.code});return response.result;},[target]);
+  const call=useCallback<HtmlCall>(async operation=>{
+    const response=await rpcRef.current({source:target,operation});
+    if(!response.ok){
+      const error=response.error, details=error?.details;
+      const localized=zh&&error?.code==='html_preview_limit'&&details&&typeof details==='object'&&
+        'messageZh' in details&&typeof details.messageZh==='string'?details.messageZh:undefined;
+      throw Object.assign(Error(localized||error?.message||'HTML preview unavailable'),{code:error?.code});
+    }
+    return response.result;
+  },[target,zh]);
   const [state,setState]=useState<{uri?:string;srcDoc?:string;warnings?:string[];error?:string;changed?:boolean;progress?:number}>({}),[retry,setRetry]=useState(0),[details,setDetails]=useState(false);
   const handle=useRef<ReturnType<typeof readHtmlPreview>|undefined>(undefined);
   useEffect(()=>{

@@ -4,6 +4,7 @@ import { resolve, relative, isAbsolute, join, sep } from 'node:path';
 import type { HostConnection } from './host-connection.ts';
 import type { HtmlSource, HtmlOperation } from '../shared/html-preview.ts';
 import type { HtmlFiles } from './backend/html-preview-builder.ts';
+import { checkHtmlSize } from './backend/html-preview-limits.ts';
 import { HtmlPreviews } from './backend/html-preview.ts';
 import { fileVersion } from './backend/file-roots.ts';
 import { WorkbenchError } from './backend/storage.ts';
@@ -35,7 +36,7 @@ export async function nativeHtmlFiles(host:HostConnection,workspaceId:string,req
     if(!value||isAbsolute(value)||value.includes('\\')||parts.some(p=>!p||p==='.'||p==='..'||p.includes('\0'))||htmlPreviewPathProtected(parts)||blockedRoot||protectedPaths.some(internal=>inside(internal,join(root,...parts))))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
     let selected=root;for(const part of parts){selected=join(selected,part);if((await lstat(selected)).isSymbolicLink())throw new WorkbenchError('path_symlink','Page previews cannot follow symbolic links');}
     const handle=await open(selected,constants.O_RDONLY|constants.O_NOFOLLOW);
-    try{const before=await handle.stat();if(!before.isFile())throw new WorkbenchError('file_not_regular','Expected a regular file');if(limit!==undefined&&before.size>limit)throw new WorkbenchError('html_preview_limit','HTML file or resource exceeds its preview budget');
+    try{const before=await handle.stat();if(!before.isFile())throw new WorkbenchError('file_not_regular','Expected a regular file');if(limit!==undefined)checkHtmlSize(value===path?'html':'resource',before.size,limit);
       const bytes=Buffer.alloc(limit===undefined?0:before.size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}const version=fileVersion(before);
       if(fileVersion(await handle.stat())!==version||await realpath(selected)!==selected||fileVersion(await lstat(selected))!==version||await realpath(original)!==hostRoot)throw new WorkbenchError('file_source_changed','File changed while reading');
       return {bytes,version};

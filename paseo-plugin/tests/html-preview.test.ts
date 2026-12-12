@@ -11,7 +11,7 @@ import {HtmlPreviews} from '../server/backend/html-preview.ts';
 import {buildHtml,HTML_POLICY} from '../server/backend/html-preview-builder.ts';
 import {nativeHtmlFiles} from '../server/html-preview.ts';
 import {locateHtmlWorkspace} from '../server/backend/html-preview-location.ts';
-import {HTML_CHUNK_BYTES,HTML_RESOURCE_BYTES,HTML_SOURCE_BYTES,type HtmlSnapshot,type HtmlOperation} from '../shared/html-preview.ts';
+import {HTML_CHUNK_BYTES,HTML_RESOURCE_BYTES,HTML_SOURCE_BYTES,HTML_SNAPSHOT_BYTES,HTML_CACHE_BYTES,HTML_INLINE_TEXT_BYTES,type HtmlSnapshot,type HtmlOperation} from '../shared/html-preview.ts';
 async function fixture(){
  const root=await mkdtemp(join(tmpdir(),'wb-html-')),repo=join(root,'repo');await mkdir(repo);execFileSync('git',['-C',repo,'init','-q']);
  const config=join(root,'project.json');await writeFile(config,JSON.stringify({schemaVersion:1,sourceRoot:root,repositories:[{id:'repo',path:'repo'}],management:{enabled:true}}));
@@ -82,12 +82,42 @@ test('path traversal, internal metadata and symlink resources are never embedded
   await assert.rejects(f.create('../page.html'));await assert.rejects(f.create('aliasdir/page.html'));await assert.rejects(f.create('repo/.git/config'));
  }finally{await f.close();}
 });
+test('inline HTML above 2 MiB works from both file trees without raising the source text or cache limits',async()=>{
+ const mib=1024*1024;
+ assert.equal(HTML_SOURCE_BYTES,32*mib);
+ assert.equal(HTML_SNAPSHOT_BYTES,32*mib);
+ assert.equal(HTML_CACHE_BYTES,64*mib);
+ assert.equal(HTML_INLINE_TEXT_BYTES,2*mib);
+ const f=await fixture(), previews=new HtmlPreviews();
+ try{
+  const page='<script>const picture="data:image/png;base64,'+'A'.repeat(3*mib)+'";</script><p>ready</p>';
+  await writeFile(join(f.root,'page.html'),page);
+  const snapshot=await f.create();
+  assert.ok(snapshot.size>page.length);
+  assert.ok((await f.content('page.html',snapshot)).includes('<p>ready</p>'));
+  const host:any={run:async(fn:any)=>fn({workspaces:{ref:()=>({refresh:async()=>({workspaceDirectory:f.root})})}})};
+  const native=await nativeHtmlFiles(host,'session','page.html',async()=>undefined);
+  const opened=await previews.request(native.files,native.path,{action:'create',requestId:'large-inline'}) as HtmlSnapshot;
+  assert.equal(opened.sha256,snapshot.sha256);
+  await truncate(join(f.root,'page.html'),HTML_SOURCE_BYTES+1);
+  await assert.rejects(previews.request(native.files,native.path,{action:'create',requestId:'too-large'}),
+    (e:any)=>e.code==='html_preview_limit'&&e.details.messageZh.includes('HTML 主文件')&&e.message.includes('33554433 B'));
+ }finally{previews.close();await f.close();}
+});
+
 test('file, expanded snapshot and dependency-count budgets fail without creating transfer tasks',async()=>{
  const f=await fixture();try{
-  await writeFile(join(f.root,'page.html'),'');await truncate(join(f.root,'page.html'),HTML_SOURCE_BYTES+1);await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
-  await writeFile(join(f.root,'page.html'),'<img src="large.png">');await writeFile(join(f.root,'large.png'),'');await truncate(join(f.root,'large.png'),HTML_RESOURCE_BYTES+1);await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
+  await writeFile(join(f.root,'page.html'),'');await truncate(join(f.root,'page.html'),HTML_SOURCE_BYTES+1024*1024);await assert.rejects(f.create(),(e:any)=>e.code==='html_preview_limit'&&/HTML file .*33 MiB.*32 MiB/.test(e.message));
+  await writeFile(join(f.root,'page.html'),'<img src="large.png">');await writeFile(join(f.root,'large.png'),'');await truncate(join(f.root,'large.png'),HTML_RESOURCE_BYTES+1);await assert.rejects(f.create(),(e:any)=>e.code==='html_preview_limit'&&/Linked resource .*4194305 B.*4 MiB/.test(e.message));
   let html='';for(let i=0;i<129;i++){const path=`r${i}.png`;await writeFile(join(f.root,path),'x');html+=`<img src="${path}">`;}await writeFile(join(f.root,'page.html'),html);await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
-  await writeFile(join(f.root,'page.html'),'<img src="full.png">'.repeat(5));await writeFile(join(f.root,'full.png'),Buffer.alloc(3*1024*1024));await assert.rejects(f.create(),e=>(e as any).code==='html_preview_limit');
+  const image='<img src="full.png">';
+  await writeFile(join(f.root,'full.png'),Buffer.alloc(3*1024*1024));
+  await writeFile(join(f.root,'page.html'),image.repeat(5));
+  const large=await f.create();
+  assert.ok(large.size>16*1024*1024&&large.size<HTML_SNAPSHOT_BYTES);
+  await f.call('page.html',{action:'release',snapshotId:large.snapshotId});
+  await writeFile(join(f.root,'page.html'),image.repeat(8));
+  await assert.rejects(f.create(),(e:any)=>e.code==='html_preview_limit'&&/Expanded HTML preview .*32 MiB/.test(e.message));
  }finally{await f.close();}
 });
 test('snapshot ownership, offsets, prior cancellation and retirement are enforced',async()=>{

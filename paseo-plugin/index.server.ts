@@ -122,7 +122,11 @@ export default function contribute(server: PluginServerContext) {
       if(input.source.kind==='native')return {ok:true,result:await htmlPreviews.native(input.source,input.operation)};
       const source=input.source;
       return await withProject(source,()=>queryObserver({method:'html.preview',params:{...source,operation:input.operation}}));
-    }catch(error){return {ok:false,error:{code:(error as any).code||'html_preview_failed',message:error instanceof Error?error.message:String(error)}};}
+    }catch(error){
+      const code=(error as any).code||'html_preview_failed';
+      return {ok:false,error:{code,message:error instanceof Error?error.message:String(error),
+        ...(code==='html_preview_limit'?{details:(error as any).details}:{})}};
+    }
   });
   measured.handle(filesRpc, input => withProject(input, async () => {
     const response = await queryObserver({ method: 'files.request', params: input.request });

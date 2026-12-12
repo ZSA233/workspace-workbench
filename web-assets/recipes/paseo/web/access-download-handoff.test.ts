@@ -24,6 +24,13 @@ vi.mock("@/utils/access-download", async () => {
 const origin = "https://paseo.example";
 const prefix = "/__access/paseo";
 const ticketPath = prefix + "/downloads/" + "a".repeat(64);
+const genericPath = "/__access/downloads/v2/" + "b".repeat(64);
+const modern = "AccessPocket/0.3.44 AccessPocket-Downloads/2";
+const dual = () => Response.json({
+  download_handoff_version: 1,
+  download_handoff_versions: [1, 2],
+  entry_server_id: "srv_entry",
+});
 const token = "12345678-1234-1234-1234-123456789abc";
 const filename = "交接材料.zip";
 const bytes = new Uint8Array([1, 2, 3]);
@@ -33,7 +40,7 @@ const capabilities = () =>
 const anchor = { href: "", download: "", rel: "", click: vi.fn(), remove: vi.fn() };
 const fetch = vi.fn<typeof globalThis.fetch>();
 
-function download() {
+function download(size = bytes.length) {
   const readFile = vi.fn(async () => ({ bytes, size: bytes.length }));
   const saveFile = vi.fn(async () => null);
   const promise = useDownloadStore.getState().startDownload({
@@ -47,7 +54,7 @@ function download() {
       token,
       fileName: filename,
       mimeType: "application/zip",
-      size: bytes.length,
+      size,
       error: null,
     }),
     readFile,
@@ -98,9 +105,54 @@ describe("Access download handoff", () => {
     expect(anchor.href).toBe(origin + ticketPath + suffix);
     expect(anchor.download).toBe(filename);
     expect(anchor.click).toHaveBeenCalledOnce();
-    expect(status()).toBe("delegated");
+    expect(status()).toBeUndefined();
+    expect(useDownloadStore.getState().downloads.size).toBe(0);
     expect(file.readFile).not.toHaveBeenCalled();
     expect(file.saveFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ua: modern, caps: dual, version: 2, ticket: genericPath + "/start" },
+    { ua: modern, caps: capabilities, version: 1, ticket: ticketPath + "/start" },
+    { ua: "AccessPocket/0.3.43", caps: dual, version: 1, ticket: ticketPath + "/start" },
+    { ua: "AccessPocket/0.3.43 AccessPocket-Downloads/20", caps: dual, version: 1, ticket: ticketPath + "/start" },
+    { ua: "WebView2 AccessPocket-Client/abc", caps: dual, version: 1, ticket: ticketPath + "/content" },
+  ])("negotiates v$version for $ua before the session byte limit", async ({ ua, caps, version, ticket }) => {
+    vi.stubGlobal("navigator", { userAgent: ua });
+    fetch.mockResolvedValueOnce(caps()).mockResolvedValueOnce(Response.json({ download_url: ticket }));
+    const file = download(1024 ** 3);
+    await file.promise;
+    const body = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
+    expect(body.handoff_version).toBe(version === 2 ? 2 : undefined);
+    expect(anchor.href).toBe(origin + ticket);
+    expect(anchor.click).toHaveBeenCalledOnce();
+    expect(file.readFile).not.toHaveBeenCalled();
+    expect(file.saveFile).not.toHaveBeenCalled();
+    expect(status()).toBeUndefined();
+  });
+
+  it.each([
+    ticketPath + "/start", genericPath + "/content", genericPath + "/start?redirect=other",
+    genericPath + "/start#x", "/../" + genericPath.slice(1) + "/start",
+  ])("rejects ambiguous or mismatched v2 destinations without retry: %s", async (url) => {
+    vi.stubGlobal("navigator", { userAgent: modern });
+    fetch.mockResolvedValueOnce(dual()).mockResolvedValueOnce(Response.json({ download_url: url }));
+    const file = download();
+    await file.promise;
+    expect(status()).toBe("error");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(anchor.click).not.toHaveBeenCalled();
+    expect(file.readFile).not.toHaveBeenCalled();
+  });
+
+  it("does not consume a source twice after an uncertain POST", async () => {
+    fetch.mockResolvedValueOnce(dual()).mockRejectedValueOnce(new Error("Response lost"));
+    const file = download();
+    await file.promise;
+    expect(status()).toBe("error");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(anchor.click).not.toHaveBeenCalled();
+    expect(file.readFile).not.toHaveBeenCalled();
   });
 
   it.each([404, 405, 204, 200])("continues with Paseo's download when the capability is absent (HTTP %i)", async (code) => {

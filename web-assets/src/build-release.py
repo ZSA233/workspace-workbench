@@ -74,16 +74,25 @@ def build(lock_path, work, output):
     for name in recipe.get('patches', []):
         if not safe(name): raise ValueError('Unsafe patch path')
         subprocess.run(['patch','-p1','--batch','--forward'],cwd=source,input=(recipe_dir/name).read_bytes(),check=True)
-    for name,dest in recipe['copies'].items():
-        if not safe(name) or not safe(dest): raise ValueError('Unsafe adapter path')
-        shutil.copy2(recipe_dir/name,source/dest)
     env={k:v for k,v in os.environ.items() if not k.startswith(('EXPO_PUBLIC_','GH_','GITHUB_','ANDROID_'))}
     env.update(ELECTRON_SKIP_BINARY_DOWNLOAD='1',EXPO_NO_TELEMETRY='1',CI='1',NODE_OPTIONS='--max-old-space-size=4096')
     for name in recipe.get('source_transforms', []):
         if not safe(name) or name not in inventory:
             raise ValueError('Invalid source transform')
-        subprocess.run(['node', str(recipe_dir / name), str(source)], cwd=source,
-                       env=env, check=True, timeout=60)
+        # Preflight and apply in one pass, before any upstream npm install or script.
+        print(f'Checking upstream compatibility: {name}', flush=True)
+        result = subprocess.run(['node', str(recipe_dir / name), str(source)], cwd=source,
+                                env=env, timeout=60)
+        if result.returncode == 78:
+            # Signal only an explicit structural mismatch. Other failures remain retryable.
+            raise SystemExit(78)
+        result.check_returncode()
+    for name,dest in recipe['copies'].items():
+        if not safe(name) or not safe(dest): raise ValueError('Unsafe adapter path')
+        target = source/dest
+        if target.exists() or target.is_symlink():
+            raise ValueError(f'Upstream owns adapter destination: {dest}')
+        shutil.copy2(recipe_dir/name,target)
     for command in recipe['commands']:
         if not isinstance(command,list) or not all(isinstance(s,str) for s in command): raise ValueError('Invalid recipe command')
         subprocess.run(command,cwd=source,env=env,check=True,timeout=1200)

@@ -3,6 +3,6 @@ export async function tryAccessDownload(_input: {
   serverId: string;
   token: string;
   filename: string;
-}): Promise<boolean> {
+}): Promise<false | "delegated"> {
   return false;
 }

@@ -15,6 +15,31 @@ Paseo 模板保留同源 Access HTTP 下载交接，不读取正常 Paseo home�
 稳定版不设大小版本白名单。新版本自动尝试构建，只有源码适配、下载测试和页面加载检查
 全部通过后才发布。预发布版本不自动跟随。
 
+### wb.8 下载交接
+
+构建只修改官方 `stores/download-store.ts`，另附平台适配模块和回归测试。脚本在凭证已校验、
+文件名已解析、传输尚未选择的位置插入一次调用。交接后返回 `delegated` 并关闭当前下载提示，
+最终保存结果由系统显示。图标、提示组件、下载状态类型和翻译沿用上游。无 Access 能力时
+继续官方传输（含官方会话 64 MiB 限制），原生 Paseo 保留原保存入口。发起交接后失败
+只报告错误，不再次使用一次性凭证。
+
+- 能力与创建入口保持同源 v1。只有服务明确返回 `download_handoff_versions` 包含 2，
+  且受支持的 Android Pocket 同时声明独立的 `AccessPocket-Downloads/2` 标记，才附加
+  `handoff_version: 2`。标记仅用于协议选择。v2 只接受固定的
+  `/__access/downloads/v2/{64 位十六进制票据}/start`。其余组合继续 v1，浏览器和
+  Windows 使用原 `content` 链接。主机身份复核、领取和释放由服务端负责。
+- 源码预检和补丁在同一遍完成，先于上游 npm 安装。缺失或歧义的结构返回 78，首次失败
+  仍上传日志、标记作业失败并保留旧版本。定时任务命中相同上游提交与配方内容的失败缓存时
+  只查询状态。手动运行、重跑和代码推送绕过该缓存。缓存过期后允许再次检查。
+  网络、磁盘、编译和测试错误正常重试。修正已发布配方须另升配方版本。
+- 本地检查：Node 22.16+、Python 3.12，执行 `npm --prefix web-assets test` 和
+  `python3.12 -m unittest discover -s web-assets/test -p 'test_*.py'`。上游下载测试、
+  类型检查和打包通过下方构建命令执行。独立宿主验收使用 `WEB_RELEASE_ROOT` 指定
+  含 lock.json、output/ 的目录，提供同版 `PASEO_CLI` 与 `PLAYWRIGHT_MODULE_PATH`
+  后运行 `node web-assets/src/verify-host.mjs`。
+
+### 历史版本
+
 自 `wb.6` 起，网页发布只检查本次网页产物：构建和应用类型检查、下载适配回归、
 压缩包在对应版本的隔离 Paseo 中实际加载，以及发布清单与附件校验。
 页面检查直接加载打包后的资源，不依赖“添加项目”等上游界面的文案和操作流程。

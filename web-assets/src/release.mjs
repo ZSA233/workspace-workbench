@@ -48,6 +48,12 @@ async function recipeInventory(id) {
   }
   await walk();return files;
 }
+// A negative result applies only to this exact source and recipe, never a whole version range.
+export function preflightKey(lock) {
+  const files = Object.entries(lock.recipe_files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const hash = createHash('sha256').update(JSON.stringify(files)).digest('hex');
+  return `web-incompatible-v1-${lock.source_commit}-${hash}`;
+}
 export async function resolveRelease(recipe, version, repository,inventory) {
   const latest=await github(`repos/${recipe.repository}/releases/${version?`tags/v${version}`:'latest'}`);
   if(!latest||latest.draft||latest.prerelease||!/^v\d+\.\d+\.\d+$/.test(latest.tag_name)) throw new Error('Stable upstream release required');
@@ -103,7 +109,7 @@ async function main(){
  const recipe=JSON.parse(await readFile(resolve(root,`web-assets/recipes/${id}/recipe.json`),'utf8'));
  const lock=await resolveRelease(recipe,opts.get('--version'),process.env.GITHUB_REPOSITORY||'ZSA233/workspace-workbench',await recipeInventory(id));
  const output=resolve(opts.get('--output')||resolve(root,'.local/web-release/lock.json'));await mkdir(resolve(output,'..'),{recursive:true});await writeFile(output,JSON.stringify(lock,null,2)+'\n');
- if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`tag=${lock.tag}\nversion=${lock.version}\nupstream_version=${lock.upstream_version}\nneeded=${!lock.exists}\n`,{flag:'a'});
+ if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`tag=${lock.tag}\nversion=${lock.version}\nupstream_version=${lock.upstream_version}\nneeded=${!lock.exists}\npreflight_key=${lock.exists ? "" : preflightKey(lock)}\n`,{flag:'a'});
  console.log(`${lock.tag}: ${lock.exists?'already published':'ready to build'}`);
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))await main();

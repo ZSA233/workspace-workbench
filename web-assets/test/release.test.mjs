@@ -64,3 +64,12 @@ test('publication binds the exact source commit and archive bytes',()=>{
   assert.throws(()=>verifyPublication(lock,{...descriptor,source_commit:'b'.repeat(40)},new Map([['web.tar.gz',archive]])));
   assert.throws(()=>verifyPublication(lock,descriptor,new Map([['web.tar.gz',Buffer.from('changed')]])));
 });
+
+test('a known mismatch cannot suppress another source or a repaired recipe', async () => {
+  const { preflightKey } = await import('../src/release.mjs');
+  const lock = { source_commit: '1'.repeat(40), recipe_files: { 'recipe.json': 'a', 'transform': 'b' } };
+  const failures = new Set([preflightKey(lock)]);
+  assert.ok(failures.has(preflightKey({ ...lock, recipe_files: { transform: 'b', 'recipe.json': 'a' } })));
+  assert.ok(!failures.has(preflightKey({ ...lock, source_commit: '2'.repeat(40) })));
+  assert.ok(!failures.has(preflightKey({ ...lock, recipe_files: { ...lock.recipe_files, transform: 'fixed' } })));
+});

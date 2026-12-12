@@ -1,3 +1,4 @@
+import { installationPreview, installationHealth, skillProgress, skillDraft, reviewInput } from './skill-management.ts';
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
@@ -24,6 +25,16 @@ export const communicationsSkillCatalog = z.object({
   })).max(64),
 });
 
+export function parseCatalog(data: unknown) {
+  const page = z.object({protocolVersion: z.literal(1), items: z.array(z.unknown()).max(64)}).parse(data);
+  const items = page.items.flatMap(raw => {
+    const item = communicationsSkillCatalog.shape.items.element.safeParse(raw);
+    return item.success ? [item.data] : [];
+  });
+  if (new Set(items.map(item=>item.id)).size !== items.length) throw Error('skill_catalog_invalid');
+  return { catalog: { protocolVersion: page.protocolVersion, items }, skipped: page.items.length - items.length };
+}
+
 const selection = z.object({ id: skillId, version, name: z.string().min(1).max(240), installed: z.boolean().optional() });
 export const communicationsSkillSelections = z.object({
   revision: z.number().int().nonnegative(),
@@ -32,18 +43,26 @@ export const communicationsSkillSelections = z.object({
 
 const scope = z.object({ projectConfig: z.string().min(1), connectionRevision: z.number().int().positive() });
 const reference = scope.extend({ id: skillId, version });
+const request = scope.extend({ id: skillId, requestId: z.string().min(1).max(512) });
 export const communicationsSkillsRpc = defineRpc({
   name: 'workspace.workbench.communications-skills',
   input: z.discriminatedUnion('action', [
     scope.extend({ action: z.literal('list') }),
     reference.extend({ action: z.literal('detail') }),
-    reference.extend({ action: z.literal('select'), revision: z.number().int().nonnegative() }),
+    reference.extend({ action: z.literal('select'), revision: z.number().int().nonnegative(),
+      authorityDigest: installationPreview.shape.authorityDigest, installationRevision: installationPreview.shape.revision }),
+    scope.extend({ action: z.literal('activity') }),
+    request.extend({ action: z.literal('receipt') }),
+    request.extend({ action: z.literal('review'), review: reviewInput }),
     scope.extend({ action: z.literal('remove'), id: skillId, revision: z.number().int().nonnegative() }),
   ]),
   output: z.object({
     catalog: communicationsSkillCatalog.optional(),
     detail: communicationsSkillVersion.optional(),
     selections: communicationsSkillSelections.optional(),
+    preview: installationPreview.optional(), previewError: z.string().optional(),
+    health: z.array(installationHealth).optional(), skipped: z.number().optional(),
+    activity: z.array(skillProgress).optional(), progress: skillProgress.optional(), draft: skillDraft.optional(),
     catalogUnavailable: z.boolean().optional(),
   }),
 });

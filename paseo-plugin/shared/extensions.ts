@@ -41,7 +41,7 @@ export const serviceConnectionSchema = z.object({
   watchedGroups: z.array(watchedGroupSchema).max(100).optional(),
 });
 export type ServiceConnection = z.infer<typeof serviceConnectionSchema>;
-export type ServiceConnectionStatus = { revision:number; connection:ServiceConnection; hasToken:boolean; localToken:boolean; connected?:boolean; detail?:string; serviceVersion?:string };
+export type ServiceConnectionStatus = { revision:number; skillRevision?:number; connection:ServiceConnection; hasToken:boolean; localToken:boolean; connected?:boolean; detail?:string; serviceVersion?:string };
 export const communicationsConnectionRpc = defineRpc({ name:'workspace.workbench.communications-connection',
   input:z.object({projectConfig:z.string().min(1),extensionId:z.literal('project-communications'),action:z.enum(['read','configure','check']),revision:z.number().int().optional(),connection:serviceConnectionSchema.optional(),token:z.string().max(16384).optional()}),
   output:z.custom<ServiceConnectionStatus>(),

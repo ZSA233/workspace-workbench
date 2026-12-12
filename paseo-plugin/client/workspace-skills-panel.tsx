@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
-import { Button, Card, Label, Row, Section } from './extensions/project-communications/ui';
-import { workspaceSkillsRpc, type ProjectSkillStatus, type SkillAccessDraft } from '../shared/workspace-skills';
+import { Button, Card, Field, Label, Row, Section, Toggle } from './extensions/project-communications/ui';
+import { workspaceSkillsRpc, type ProjectSkillStatus, type SkillAccessDraft, type SkillConfiguration } from '../shared/workspace-skills';
 
 const draftStatus: Record<SkillAccessDraft['state'], string> = {
   pending: '待确认', approved: '已允许本次申请', denied: '已拒绝',
@@ -16,9 +16,11 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
   const [project, setProject] = useState<ProjectSkillStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [editing,setEditing] = useState<SkillConfiguration>();
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     if (!foreground) return;
+    setEditing(undefined);
     let current = true;
     setBusy(true);
     setError('');
@@ -32,12 +34,13 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
     return () => { current = false; };
   }, [projectConfig, foreground, connectionRevision, refresh]);
 
-  async function change(action: 'project.save' | 'project.disable') {
+  async function change(action: 'project.save' | 'project.disable', configuration = project?.configuration) {
     if (!project || busy) return;
     setBusy(true);
     setError('');
     try {
-      const result = await call({ projectConfig, action, projectRevision: project.revision, configuration: project.configuration });
+      const result = await call({ projectConfig, action, projectRevision: project.revision, configuration });
+      setEditing(undefined);
       setProject(result.project);
     } catch (error) {
       setError(String(error));
@@ -63,7 +66,13 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
   const recentDrafts = project?.drafts.filter(draft => draft.state !== 'pending') || [];
   const pendingDrafts = project?.drafts.filter(draft => draft.state === 'pending') || [];
 
-  const canEnable = project?.connectionState === 'available' && (project.configuration || project.sources.length === 1);
+  const active = project?.configuration;
+  const source = active ? project?.sources.find(item=>item.id===active.sourceId && item.sourceAccountId===active.sourceAccountId)
+    : project?.sources.length===1 ? project.sources[0] : undefined;
+  const canEnable = project?.connectionState === 'available' && Boolean(source);
+  const canRenew = active && source && project?.error === 'project_connection_changed' && project.connectionRevision;
+  const diagnostic = project?.error==='project_connection_changed' ? '服务连接已变更，请重新核验。'
+    : project?.error==='skill_source_account_changed' ? '来源账号已变更，请在 Communications 核对绑定。' : project?.error;
   return <View testID="workspace-skills-panel" style={{ gap: 12 }}>
     <Row>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -76,12 +85,30 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
     {project ? <Card>
       <Label strong>钉钉文档与文件</Label>
       <Label muted>区域内的工作区和新会话共用</Label>
+      {source ? <Label muted>{source.name} · {source.sourceAccountId} · {active?.allowWrites ? '允许直接写入' : '只读'}</Label> : null}
+      {active?.defaultFolderUrl ? <Label muted>默认目录 {active.defaultFolderUrl}</Label> : null}
       <Row>
         <View style={{ flex: 1 }}><Label>{project.enabled ? '已启用' : '未启用'}</Label></View>
+        {project.enabled && active && canEnable && !editing ?
+          <Button disabled={busy} onPress={()=>setEditing({...active})}>区域设置</Button> : null}
         {project.enabled ? <Button disabled={busy} onPress={() => void change('project.disable')}>停用</Button>
           : canEnable ? <Button variant="primary" disabled={busy} onPress={() => void change('project.save')}>安装</Button> : null}
       </Row>
-      {!project.enabled && !canEnable ? <Label muted>请在 Communications 确认服务与授权。</Label> : null}
+      {editing && active && project.enabled ? <>
+        <Field label="默认文件夹链接" value={editing.defaultFolderUrl||''} placeholder="可选，留空时指定目标链接"
+          onChange={url=>setEditing({...editing,defaultFolderUrl:url.trim()||undefined})}/>
+        <Toggle label="允许此区域直接写入" disabled={busy || (!editing.allowWrites && !project.writeAvailable)}
+          checked={Boolean(editing.allowWrites)} onChange={value=>setEditing({...editing,allowWrites:value})}/>
+        <Label muted>仅适用于执行模式。更改后已有会话需重新打开。</Label>
+        <Row>
+          <Button disabled={busy} onPress={()=>setEditing(undefined)}>取消</Button>
+          <Button variant="primary" disabled={busy} onPress={()=>void change('project.save',editing)}>保存区域设置</Button>
+        </Row>
+      </> : null}
+      {canRenew ? <Button disabled={busy} onPress={()=>void change('project.save',
+        {...active!,connectionRevision:project.connectionRevision!,allowWrites:false})}>重新核验并只读启用</Button> : null}
+      {!canEnable && !diagnostic ? <Label muted>{!active && project.sources.length>1
+        ? '有多个已登录来源，请在 Communications 核对来源绑定。' : '请在 Communications 确认服务与授权。'}</Label> : null}
       {project.enabled && project.workspaces.some(item => item.state === 'reopen_required') ? <Label muted>已有会话重新打开后生效。</Label> : null}
     </Card> : null}
     {pendingDrafts.length ? <Section title="待确认的文档权限申请">
@@ -108,6 +135,6 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
         {draft.receipt ? <Section title="服务回执" collapsible initiallyOpen={false}><Label>{JSON.stringify(draft.receipt, null, 2)}</Label></Section> : null}
       </Card>)}
     </Section> : null}
-    {error || project?.error ? <Label warning>{error || project?.error}</Label> : null}
+    {error || diagnostic ? <Label warning>{error || diagnostic}</Label> : null}
   </View>;
 }

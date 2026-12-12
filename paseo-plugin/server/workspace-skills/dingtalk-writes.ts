@@ -48,14 +48,52 @@ export function skillLocalFile(cwd:string|undefined,value:unknown,max=MAX_FILE){
 }
 
 export class DingTalkWrites{
- readonly r:DingTalkResources;readonly root:string;
- constructor(resource:DingTalkResources){this.r=resource;this.root=join(resource.stateRoot,'workspace-skills','writes',hash(resource.scope));}
- file(id:string){return join(this.root,hash(id)+'.json');}
- load(id:string):Attempt|null{
-  if(!existsSync(this.file(id)))return null;const row=JSON.parse(readFileSync(this.file(id),'utf8')) as Attempt;
-  if(row.scope!==this.r.scope||row.agentId!==this.r.agentId||row.sourceAccountId!==this.r.config.sourceAccountId||row.requestId!==id)throw Error('skill_write_scope_changed');return row;
+ readonly r:DingTalkResources;
+ readonly root:string;
+ private readonly legacy:string;
+ private readonly scope:string;
+ constructor(resource:DingTalkResources){
+  this.r=resource;
+  this.scope=resource.writeArea || resource.scope;
+  const base=join(resource.stateRoot,'workspace-skills','writes');
+  this.root=join(base,hash(this.scope));
+  this.legacy=join(base,hash(resource.scope));
  }
- save(row:Attempt){mkdirSync(this.root,{recursive:true,mode:0o700});const file=this.file(row.requestId),temp=file+'.'+randomUUID();writeFileSync(temp,JSON.stringify(row),{mode:0o600});renameSync(temp,file);}
+ load(id:string):Attempt|null{
+  for(const root of new Set([this.root,this.legacy])){
+   for(const dir of [root,join(root,'settled')]){
+    const path=join(dir,hash(id)+'.json');
+    if(!existsSync(path))continue;
+    const row=JSON.parse(readFileSync(path,'utf8')) as Attempt;
+    const shared=root===this.root && Boolean(this.r.writeArea);
+    if(row.scope!==(shared?this.scope:this.r.scope)||row.sourceAccountId!==this.r.config.sourceAccountId||
+       row.requestId!==id||(row.agentId!==this.r.agentId&&(!shared||!this.r.config.allowWrites)))throw Error('skill_write_scope_changed');
+    return row;
+   }
+  }
+  return null;
+ }
+ private checkPending(target:string){
+  for(const root of new Set([this.root,this.legacy])){
+   if(!existsSync(root))continue;
+   for(const name of readdirSync(root)){
+    if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
+    const old=JSON.parse(readFileSync(join(root,name),'utf8')) as Attempt;
+    if(old.receipt?.state==='verified'||old.receipt?.state==='failed')continue;
+    if(old.body.url===target)throw Error('skill_write_receipt_pending_do_not_resubmit '+old.requestId);
+   }
+  }
+ }
+ save(row:Attempt){
+  const root=row.scope===this.scope?this.root:this.legacy;
+  mkdirSync(root,{recursive:true,mode:0o700});
+  const name=hash(row.requestId)+'.json',file=join(root,name),temp=file+'.'+randomUUID();
+  writeFileSync(temp,JSON.stringify(row),{mode:0o600});renameSync(temp,file);
+  if(row.receipt?.state==='verified'||row.receipt?.state==='failed'){
+   const archived=join(root,'settled');
+   mkdirSync(archived,{recursive:true,mode:0o700});renameSync(file,join(archived,name));
+  }
+ }
  view(row:Attempt){return {requestId:row.requestId,state:row.receipt?.state||row.state,operationId:row.receipt?.id,operation:row.body.operation,url:row.receipt?.result?.url||row.body.url,result:row.receipt?.result,diagnostic:row.diagnostic||row.receipt?.diagnostic||row.receipt?.error,nextAction:row.receipt?.state==='verified'?'complete':row.receipt?.state==='failed'?'review_failure':'query_receipt_do_not_resubmit'};}
  accept(row:Attempt,receipt:any){
   const r=this.r;
@@ -96,13 +134,13 @@ export class DingTalkWrites{
    if(operation==='documents.update'){const doc=JSON.parse(content);args.jsonml=doc.jsonml;}else args.content=content;
   }
   validateWrite(operation,args,action==='upload');
-  const serviceRequestId='workbench-'+hash(JSON.stringify([r.scope,id]));
+  const prior=this.load(id);
+  const serviceRequestId=prior?.serviceRequestId || 'workbench-'+hash(JSON.stringify([this.scope,id]));
   const body={url:target,sourceAccountId:r.config.sourceAccountId,requestId:serviceRequestId,operation,input:args};
   // Local identity covers the immutable bytes before staging; service identity includes fileId.
-  const localIdentity=identity(body),prior=this.load(id);
+  const localIdentity=identity(body);
   if(prior){if(prior.identity!==localIdentity)throw Error('skill_write_request_conflict');return this.view(prior);}
-  const attempts=existsSync(this.root)?readdirSync(this.root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file)):[];if(attempts.length>=200)throw Error('skill_write_journal_limit');
-  for(const file of attempts){const old=JSON.parse(readFileSync(join(this.root,file),'utf8')) as Attempt;if(old.body.url===target&&old.receipt?.state!=='verified'&&old.receipt?.state!=='failed')throw Error('skill_write_receipt_pending_do_not_resubmit');}
+  this.checkPending(target);
   if(action==='upload'&&local){
    const form=new FormData();for(const [key,value]of Object.entries({sourceAccountId:r.config.sourceAccountId,requestId:serviceRequestId,name:local.name,sha256:hash(local.bytes),bytes:local.bytes.length}))form.append(key,String(value));
    form.append('file',new NodeFile([local.bytes],local.name,{type:'application/octet-stream'}));
@@ -113,8 +151,8 @@ export class DingTalkWrites{
   await r.beforeSubmit();r.current();
   // Recheck after awaits: two concurrent calls with the same identity dispatch once.
   const concurrent=this.load(id);if(concurrent){if(concurrent.identity!==localIdentity)throw Error('skill_write_request_conflict');return this.view(concurrent);}
-  for(const file of existsSync(this.root)?readdirSync(this.root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file)):[]){const old=JSON.parse(readFileSync(join(this.root,file),'utf8')) as Attempt;if(old.body.url===target&&old.receipt?.state!=='verified'&&old.receipt?.state!=='failed')throw Error('skill_write_receipt_pending_do_not_resubmit');}
-  const row:Attempt={requestId:id,serviceRequestId,scope:r.scope,agentId:r.agentId,sourceAccountId:r.config.sourceAccountId,body,identity:localIdentity,state:'sending'};
+  this.checkPending(target);
+  const row:Attempt={requestId:id,serviceRequestId,scope:this.scope,agentId:r.agentId,sourceAccountId:r.config.sourceAccountId,body,identity:localIdentity,state:'sending'};
   this.save(row);
   try{const receipt=await r.connection.archive<any>(r.path('write'),'POST',body,{timeoutMs:75000,signal:r.readSignal});this.accept(row,receipt);}
   catch(error){row.state='unknown';row.diagnostic=error instanceof Error?error.message:'skill_write_receipt_pending';}

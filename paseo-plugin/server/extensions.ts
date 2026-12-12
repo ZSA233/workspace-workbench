@@ -31,10 +31,15 @@ import { reserveTopicChatMedia } from './backend/chat-media.ts';
 import { digest } from './session-state.ts';
 import type { IssueVersion } from '../shared/extensions/project-communications/issues.ts';
 
-type ProjectConnection={revision:number;config:ServiceConnection;materialsRevision?:number};
+type ProjectConnection={revision:number;config:ServiceConnection;materialsRevision?:number;skillRevision?:number};
 type Settings={version:number;enabled:Record<string,boolean>;connections?:Record<string,ProjectConnection>;[key:string]:unknown};
 type OwnedConnection={connection:CommunicationsConnection;revision:number;ready:Promise<unknown>};
 const archiveApiConfig = ({ publicUrl, ...config }: ServiceConnection) => config;
+// Watching a group and changing a browser URL never change the account used by skills.
+function skillRevision(settings: ProjectConnection) { return settings.skillRevision ?? settings.revision; }
+function skillAuthority(settings: ServiceConnection) {
+  return [settings.endpoint, settings.projectId, settings.libraryId || 'default'];
+}
 /** A UI connector only. It never starts, owns or stops the independent service. */
 export class WorkbenchExtensions {
   readonly registry=builtinExtensionRegistry();
@@ -59,11 +64,18 @@ export class WorkbenchExtensions {
       const browserOnly = input?.token === undefined && current.config.publicUrl !== config.publicUrl &&
         isDeepStrictEqual(archiveApiConfig(current.config), archiveApiConfig(config));
       const next: ProjectConnection = { revision, config };
+      if (input?.token === undefined && isDeepStrictEqual(skillAuthority(current.config), skillAuthority(config))) {
+        next.skillRevision = skillRevision(current);
+      } else {
+        const key = this.key(route,id) + '\0skills';
+        this.archives.get(key)?.connection.close();
+        this.archives.delete(key);
+      }
       if (browserOnly) next.materialsRevision = current.materialsRevision ?? current.revision;
       this.write(route,{...old,connections:{...old.connections,[id]:next}});this.clients.get(this.key(route,id))?.connection.close();this.clients.delete(this.key(route,id));this.archives.get(this.key(route,id))?.connection.close();this.archives.delete(this.key(route,id));
     }
     const current=this.connectionSettings(route,id),file=this.credentialFile(route),hasStored=existsSync(file)&&Boolean(readFileSync(file,'utf8').trim());
-    const result:ServiceConnectionStatus={revision:current.revision,connection:current.config,hasToken:Boolean(this.token(route,current.config)),localToken:!hasStored&&Boolean(localServiceToken(current.config))};
+    const result:ServiceConnectionStatus={revision:current.revision,skillRevision:skillRevision(current),connection:current.config,hasToken:Boolean(this.token(route,current.config)),localToken:!hasStored&&Boolean(localServiceToken(current.config))};
     if(action==='check'){const client=new CommunicationsConnection(current.config,()=>this.token(route,current.config));try{const health=await client.check();result.connected=true;result.serviceVersion=health.version;result.detail='AI 助手已连接';}catch(error){result.connected=false;result.detail=error instanceof Error?error.message:'service_connection_failed';}finally{client.close();}}
     return result;
   }
@@ -80,10 +92,11 @@ export class WorkbenchExtensions {
     catch(error){return {manifest,enabled:true,state:'failed',unread:0,error:error instanceof Error?error.message:'service_unavailable'};}
   }
   async setEnabled(projectConfig:string,id:string,enabled:boolean){const route=resolveProject({projectConfig});this.registry.get(id);const old=this.settings(route);this.write(route,{...old,enabled:{...old.enabled,[id]:enabled}});if(!enabled){this.clients.get(this.key(route,id))?.connection.close();this.clients.delete(this.key(route,id));this.archives.get(this.key(route,id))?.connection.close();this.archives.delete(this.key(route,id));}return this.state(projectConfig,id);}
-  private async archiveClient(route:ProjectRoute,id:string){
+  private async archiveClient(route:ProjectRoute,id:string,skills=false){
     if(this.closed)throw Error('extension_host_unloaded');
-    const settings=this.connectionSettings(route,id),key=this.key(route,id);let owned=this.archives.get(key);
-    if(!owned||owned.revision!==settings.revision){owned?.connection.close();const connection=new CommunicationsConnection(settings.config,()=>this.token(route,settings.config));owned={connection,revision:settings.revision,ready:connection.check()};this.archives.set(key,owned);
+    const settings=this.connectionSettings(route,id),key=this.key(route,id)+(skills?'\0skills':'');
+    const revision=skills?skillRevision(settings):settings.revision;let owned=this.archives.get(key);
+    if(!owned||owned.revision!==revision){owned?.connection.close();const connection=new CommunicationsConnection(settings.config,()=>this.token(route,settings.config));owned={connection,revision,ready:connection.check()};this.archives.set(key,owned);
       const captured=owned;void owned.ready.catch(()=>{if(this.archives.get(key)===captured)this.archives.delete(key);connection.close();});}
     await owned.ready;return owned.connection;
   }
@@ -124,7 +137,7 @@ export class WorkbenchExtensions {
       case 'issues.list':return issues.list(request);
       case 'issues.read':return issues.read(request.issueId,request.version);
       case 'issues.asset':return issues.asset(request.issueId,request.version,request.attachmentId,request.part);
-      case 'group.configure':return archive.configure(request);
+      case 'group.configure':throw Error('请在 Communications 管理群设置，原权限未变更。');
       case 'targets':return targets();
       case 'models':{
         if(!context)throw Error('extension_host_delivery_unavailable');
@@ -239,10 +252,15 @@ export class WorkbenchExtensions {
     return outbound.request(request);
   }
   async skillConnection(projectConfig:string,revision?:number){
-    const route=resolveProject({projectConfig}),settings=this.connectionSettings(route,'project-communications');
-    if(revision!==undefined&&revision!==settings.revision)throw Error('project_connection_changed');
-    const connection=await this.archiveClient(route,'project-communications');
-    return {connection,revision:settings.revision,current:()=>{if(this.closed||this.connectionSettings(route,'project-communications').revision!==settings.revision)throw Error('project_connection_changed');}};
+    const route=resolveProject({projectConfig}),id='project-communications';
+    const at=skillRevision(this.connectionSettings(route,id));
+    const current=()=>{
+      if(this.closed||skillRevision(this.connectionSettings(route,id))!==at)throw Error('project_connection_changed');
+    };
+    if(revision!==undefined&&revision!==at)throw Error('project_connection_changed');
+    const connection=await this.archiveClient(route,id,true);
+    current();
+    return {connection,revision:at,current};
   }
   async close(){this.closed=true;for(const owned of [...this.clients.values(),...this.archives.values()])owned.connection.close();this.clients.clear();this.archives.clear();}
 }

@@ -1,3 +1,4 @@
+import { groupPolicyLabel, groupSettingsUrl } from '../shared/group-settings.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
@@ -598,19 +599,50 @@ test('long original text is preserved as a required document instead of truncate
     s.inProject(() => assert.equal(readStoredArtifact(record.references[0].assetId!).bytes.toString('utf8'), preview.text));
   } finally { await s.close(); }
 });
-test('tool-only updates preserve collection/reply policy and only explicit collect disables reply', async () => {
+test('group policy reads preserve collect plus mentions and never write a legacy permission union', async () => {
   const s = await setup();
   try {
-    s.state.groups[0].discoveryAction = 'investigate'; s.state.groups[0].replyMode = 'restrained';
-    const request = { action: 'group.configure' as const, sourceId: 'dingtalk:fixture', channelId: 'feedback', revision: 1, allowedTools: ['code.search'], requestId: 'tools' };
-    await s.call(request);
-    assert.equal(s.state.groups[0].discoveryAction, 'investigate'); assert.equal(s.state.groups[0].replyMode, 'restrained');
-    assert.deepEqual(s.state.groups[0].customHistory, { retain: true });
-    await s.call({ ...request, revision: 2, requestId: 'collect', collect: true });
-    assert.equal(s.state.groups[0].enabled, false); assert.equal(s.state.groups[0].discoveryAction, 'collect'); assert.equal(s.state.groups[0].replyMode, 'off');
-    await assert.rejects(s.call({ ...request, requestId: 'stale', collect: true }), /revision_conflict/);
+    const group = { ...s.state.groups[0], allowedTools:Array.from({length:35},(_,i)=>'fixture.'+i),
+      topicMode:'collect' as const, discoveryAction:'collect' as const, mentionReplies:true, replyMode:'restrained' as const,
+      accessPolicy:{skillGrants:[{}],agentOverrides:[{}]} };
+    Object.assign(s.state.groups[0],group);
+    assert.equal(groupPolicyLabel(group), '自动收集 · 回复 @ · 工具 35 · 共享技能 1 · 独立授权 1');
+    assert.equal(groupPolicyLabel({...group,topicMode:'investigate',mentionReplies:false}).includes('不回复 @'),true);
+    for (const size of [29,33,35,256]) {
+      const request = {action:'group.configure' as const,sourceId:group.sourceId,channelId:group.channelId,revision:1,
+        collect:true,allowedTools:Array.from({length:size},(_,i)=>'fixture.'+i),requestId:'keep-'+size};
+      assert.ok(topicActionSchema.safeParse(request).success);
+      await assert.rejects(s.call(request), /Communications/);
+    }
+    assert.deepEqual(s.state.groups[0],group);
+    const config={endpoint:s.url,projectId:'legacy-project',libraryId:'A&B',publicUrl:'https://site.example/gateway/cs'};
+    const url=new URL(groupSettingsUrl(config,{sourceId:'ding:a',channelId:'群 +&/'})!);
+    assert.equal(url.pathname,'/gateway/cs/');
+    assert.deepEqual(Object.fromEntries(url.searchParams),{settings:'robot',library:'A&B',sourceId:'ding:a',channelId:'群 +&/'});
+    assert.equal(groupSettingsUrl({...config,publicUrl:undefined},group),undefined);
+    assert.equal(groupSettingsUrl({...config,publicUrl:'https://writer:secret@site.example'},group),undefined);
   } finally { await s.close(); }
 });
+
+test('following and public URLs preserve skill authority but credentials and library changes revoke it',async()=>{
+  const s=await setup();
+  try{
+    const id='project-communications',connection={endpoint:s.url,projectId:'legacy-project',libraryId:'default'};
+    const configure=(revision:number,changes:Partial<typeof s.connection.config>,token?:string)=>
+      s.host.connection(s.config,id,'configure',{revision,connection:{...connection,...changes},token});
+    const first=await s.host.skillConnection(s.config,2);
+    await configure(2,{watchedGroups:[]});
+    const display=await configure(3,{publicUrl:'https://site.example/chat/'});
+    assert.equal(display.skillRevision,2);first.current();
+    assert.equal((await s.host.skillConnection(s.config,2)).connection,first.connection);
+    await configure(4,{},s.token);
+    assert.throws(first.current,/project_connection_changed/);
+    const replacement=await s.host.skillConnection(s.config,5);
+    await configure(5,{libraryId:'another'});
+    assert.throws(replacement.current,/project_connection_changed/);
+  } finally {await s.close();}
+});
+
 test('bounded transport and input contract reject oversized or unrelated actions', async () => {
   const s = await setup();
   try {

@@ -429,12 +429,11 @@ try {
   const settings = page.getByTestId('communications-settings-dialog');
   await settings.waitFor();
   assert.equal((await settings.innerText()).includes('DWS'), false);
-  await settings.getByRole('button', { name: '工具授权 产研反馈群', exact: true }).click();
-  const tools = page.getByTestId('topics-tool-settings');
-  await tools.waitFor(); assert.ok((await tools.innerText()).includes('代码检索'));
-  await tools.getByRole('button', { name: '取消', exact: true }).click();
+  await settings.getByRole('button', { name: '管理群设置 产研反馈群', exact: true }).waitFor();
+  assert.equal(await settings.getByRole('switch',{name:'自动建题'}).count(),0);
+  assert.equal(await page.getByTestId('topics-tool-settings').count(),0);
   await settings.getByRole('button', { name: '完成', exact: true }).click();
-  check('compact settings exposes followed groups and registered tool selection without DWS controls');
+  check('group policy is read-only and managed by Communications');
   await page.setViewportSize({ width: 760, height: 900 });
   await shot('topics-c-narrow');
   assert.ok(await page.getByTestId('topics-send').isVisible());

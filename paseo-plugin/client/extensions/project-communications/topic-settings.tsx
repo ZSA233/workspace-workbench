@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
+import { openExternalUrl } from '@getpaseo/plugin/client';
+import { groupPolicyLabel, groupSettingsUrl } from '../../../shared/group-settings';
 import { Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
-import type { ArchiveChannel, ArchiveGroup, WatchedGroup } from '../../../shared/extensions/project-communications/topics';
+import type { ArchiveChannel, WatchedGroup } from '../../../shared/extensions/project-communications/topics';
 import { groupKey } from '../../../shared/extensions/project-communications/topics';
-import { Button, Dialog, Field, Label, Search, Toggle, ignoreFailure, useColors } from './ui';
-import { Check, MediaCount, TopicIcon, TopicStatus, topicError } from './topic-ui';
+import { Button, Dialog, Field, Label, Search, ignoreFailure, useColors } from './ui';
+import { Check, TopicIcon, TopicStatus, topicError } from './topic-ui';
 
-type ToolDraft = { channel: ArchiveChannel; group?: ArchiveGroup; ids: string[] };
 export function TopicSettings({ client, open, onClose, initialPage }: {
   client: TopicsClient; open: boolean; onClose(): void; initialPage?: string;
 }) {
@@ -17,7 +18,6 @@ export function TopicSettings({ client, open, onClose, initialPage }: {
   const [publicUrl, setPublicUrl] = useState('');
   const [watched, setWatched] = useState<WatchedGroup[]>([]), [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [connected, setConnected] = useState(false);
-  const [tools, setTools] = useState<ToolDraft>(), [toolQuery, setToolQuery] = useState('');
   const [statusOpen, setStatusOpen] = useState(false);
   useEffect(() => {
     if (!client.connection) return;
@@ -44,16 +44,10 @@ export function TopicSettings({ client, open, onClose, initialPage }: {
       watchedGroups: connection && libraryId !== (client.connection.connection.libraryId || 'default') ? [] : watched,
     }, client.connection.revision, connection ? token : undefined);
   });
-  const configure = (channel: ArchiveChannel, group: ArchiveGroup | undefined, collect?: boolean, ids = group?.allowedTools || []) => run(async () => {
-    await client.call({ action: 'group.configure', sourceId: channel.sourceId, channelId: channel.channelId,
-      revision: group?.revision || 0, collect, allowedTools: ids, requestId: 'group-' + Date.now() + '-' + Math.random().toString(36).slice(2) });
-  });
   const selected = new Set(watched.map(groupKey));
   const channels = (client.directory?.channels || []).filter(channel => !filter || channel.name.toLowerCase().includes(filter.toLowerCase()));
   const toggle = (channel: ArchiveChannel) => setWatched(current => selected.has(groupKey(channel))
     ? current.filter(item => groupKey(item) !== groupKey(channel)) : [...current, { sourceId: channel.sourceId, channelId: channel.channelId }]);
-  const draftIds = new Set(tools?.ids);
-  const availableTools = (client.directory?.tools || []).filter(tool => !toolQuery || (tool.name || tool.id).toLowerCase().includes(toolQuery.toLowerCase()));
   const dirty = JSON.stringify(watched) !== JSON.stringify(client.connection?.connection.watchedGroups || []);
   const connectionDirty = endpoint !== client.connection?.connection.endpoint || publicUrl !== (client.connection?.connection.publicUrl || '') ||
     libraryId !== (client.connection?.connection.libraryId || 'default') || token !== undefined;
@@ -90,46 +84,26 @@ export function TopicSettings({ client, open, onClose, initialPage }: {
         </View>
       </> : <>
         <Search value={filter} onChange={setFilter} placeholder="搜索群" />
+        <Label muted>勾选仅更改本区域的关注列表。群回复和授权在 Communications 管理。</Label>
+        {channels.length && !groupSettingsUrl(client.connection?.connection, channels[0]) ?
+          <Button variant="link" onPress={() => setPage('connection')}>配置公网地址以打开群设置</Button> : null}
         {channels.map(channel => {
           const group = client.directory?.groups.find(item => groupKey(item) === groupKey(channel));
-          const collecting = Boolean(group?.autoDiscover && group.discoveryAction === 'collect' && group.replyMode === 'off');
+          const url = groupSettingsUrl(client.connection?.connection, channel);
           return <View key={groupKey(channel)} style={{ gap: 5, borderBottomWidth: 1, borderBottomColor: c.border, paddingVertical: 7 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
               <Check checked={selected.has(groupKey(channel))} disabled={busy} label={'关注 ' + channel.name} onPress={() => toggle(channel)} />
               <View style={{ flex: 1 }}><Text style={{ color: c.foreground, fontSize: 13 }}>{channel.name}</Text></View>
-              <TopicIcon icon="Wrench" label={'工具授权 ' + channel.name} disabled={busy || !client.enabled}
-                onPress={() => { setTools({ channel, group, ids: [...(group?.allowedTools || client.directory?.tools.filter(item => item.builtin).map(item => item.id) || [])] }); setToolQuery(''); }} />
-              <MediaCount icon="Wrench" count={group?.allowedTools.length || 0} label="工具" />
+              {url ? <Button variant="link" icon="ArrowUpRight" label={'管理群设置 ' + channel.name}
+                onPress={() => void openExternalUrl(url).catch(() => setError('无法打开 Communications 群设置'))}>群设置</Button> : null}
             </View>
-            {channel.provider === 'dingtalk' || channel.sourceId.startsWith('dingtalk:') ? <View style={{ paddingLeft: 39, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-              <Toggle label="自动建题" checked={collecting} disabled={busy || !client.enabled} onChange={value => ignoreFailure(configure(channel, group, value, group?.allowedTools || client.directory?.tools.filter(item => item.builtin).map(item => item.id) || []))} />
-              <View {...(Platform.OS === 'web' ? { title: collecting ? '仅建题，群回复关闭' : '在 AI 助手服务处理' } : {})}>
-                <Icon name={collecting ? 'MessageCircleOff' : 'Circle'} size={14} color={collecting ? c.statusSuccess : c.foregroundMuted} />
-              </View>
-            </View> : null}
+            <View style={{ paddingLeft: 39 }}><Label muted>{groupPolicyLabel(group)}</Label></View>
           </View>;
         })}
         {!channels.length ? <Label muted>{client.connection?.hasToken ? '暂无群' : '先连接 AI 助手'}</Label> : null}
       </>}
     </ScrollView>
     <TopicStatus error={error || client.error} state={connected ? '已连接' : ''} onDetails={() => { if (error || client.error) setStatusOpen(true); }} />
-    {tools ? <Dialog title="工具授权" id="topics-tool-settings" onClose={() => setTools(undefined)} width={700} height={600}
-      footer={<><Button onPress={() => setTools(undefined)}>取消</Button><Button variant="primary" disabled={busy} onPress={() => ignoreFailure((async () => {
-        if (await configure(tools.channel, tools.group, undefined, tools.ids)) setTools(undefined);
-      })())}>保存</Button></>}>
-      <ScrollView contentContainerStyle={{ padding: 14, gap: 6 }}>
-        <Search value={toolQuery} onChange={setToolQuery} placeholder="搜索工具" />
-        {availableTools.map(tool => <Pressable key={tool.id} accessibilityRole="checkbox" accessibilityLabel={tool.name || tool.id}
-          aria-checked={draftIds.has(tool.id)} disabled={!tool.enabled || busy} {...(Platform.OS === 'web' ? { title: tool.description || tool.id } : {})}
-          onPress={() => setTools(current => current ? { ...current, ids: draftIds.has(tool.id) ? current.ids.filter(id => id !== tool.id) : [...current.ids, tool.id] } : current)}
-          style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 8, borderBottomWidth: 1, borderBottomColor: c.border, opacity: tool.enabled ? 1 : 0.45 }}>
-          <Icon name={draftIds.has(tool.id) ? 'SquareCheck' : 'Square'} size={17} color={draftIds.has(tool.id) ? c.accent : c.foregroundMuted} />
-          <View style={{ flex: 1 }}><Label lines={1}>{tool.name || tool.id}</Label></View>
-          <Icon name={tool.readOnly ? 'Eye' : 'Wrench'} size={14} color={c.foregroundMuted} />
-        </Pressable>)}
-      </ScrollView>
-      <TopicStatus error={error} onDetails={() => { if (error) setStatusOpen(true); }} />
-    </Dialog> : null}
     {statusOpen ? <Dialog title="连接状态" onClose={() => setStatusOpen(false)} width={540} height={280}>
       <View style={{ padding: 18, gap: 10 }}><Label>{topicError(error || client.error)}</Label><Label muted>{error || client.error}</Label></View>
     </Dialog> : null}

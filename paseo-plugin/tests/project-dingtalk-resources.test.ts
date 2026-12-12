@@ -230,3 +230,43 @@ test('move and rename require explicit sources and keep the original write ident
   assert.equal(s.state.writes,2);
  }finally{await s.close();}
 });
+
+test('area write receipts survive native session and default folder changes, without sharing original materials',async()=>{
+ const s=await fixture();
+ try{
+  const area=(agent:string,defaultFolderUrl:string,key='area')=>new DingTalkResources(s.connection,
+    {...s.config,defaultFolderUrl},s.root,'private-'+agent,agent,()=>{},undefined,undefined,s.cwd,key);
+  const input={requestId:'area-write',operation:'documents.append',url:document,input:{content:'fixture'}};
+  s.state.drop=true;
+  const a=area('a',folder),b=area('b',folder+'-new');
+  assert.equal((await a.request('write',input) as any).state,'unknown');
+  await assert.rejects(b.request('write',{...input,requestId:'replacement'}),/receipt_pending.*area-write/);
+  await assert.rejects(b.request('write',{...input,input:{content:'different'}}),/request_conflict/);
+  await assert.rejects(area('c',folder,'another-area').request('write.receipt',input),/request_missing/);
+  assert.equal((await b.request('write.receipt',{requestId:input.requestId}) as any).state,'verified');
+  assert.equal((await a.request('write',input) as any).state,'verified');
+  assert.equal(s.state.writes,1);
+ }finally{await s.close();}
+});
+
+test('skill settings paginate past 1000 sessions and reject a repeated cursor',async()=>{
+ const s=await fixture();const manager=new WorkspaceSkills({} as any);
+ try{
+  const base=join(s.root,'.workspace-workbench');mkdirSync(base);
+  const config=join(base,'project.json');
+  writeFileSync(config,JSON.stringify({sourceRoot:'..',stateRoot:'state',workspaceRoot:'..'}));
+  const route=resolveProject({projectConfig:config});
+  const target={cwd:s.cwd,workspaceId:'test',workspaceName:'Test',instanceKey:'test'};
+  let pages=0,cycle=false;
+  const api={agents:{list:async()=>{
+   pages++;
+   const last=pages===6;
+   const entries=last?[{agent:{id:'last',cwd:s.cwd}}]:Array.from({length:200},()=>({agent:{cwd:'elsewhere'}}));
+   return {entries,pageInfo:{hasMore:!last,nextCursor:cycle?'same':String(pages)}};
+  }}} as any;
+  const status=await manager.status(route,target,'dingtalk-resources',api);
+  assert.equal(pages,6);assert.equal(status.sessions[0].agentId,'last');
+  cycle=true;pages=0;
+  await assert.rejects(manager.status(route,target,'dingtalk-resources',api),/skill_sessions_incomplete/);
+ }finally{manager.close();await s.close();}
+});

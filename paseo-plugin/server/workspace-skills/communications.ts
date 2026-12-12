@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import {
-  communicationsSkillCatalog, communicationsSkillsRpc, communicationsSkillSelections, communicationsSkillVersion,
+  parseCatalog, communicationsSkillsRpc, communicationsSkillSelections, communicationsSkillVersion,
 } from '../../shared/communications-skills.ts';
-import { ArchiveServiceError } from '../communications-connection.ts';
+import { RemoteInstallation } from './communications-installation.ts';
+import { manageWrite, SkillWrites } from './communications-writes.ts';
 import { communicationsSkillPath, skillGrant } from './communications-contract.ts';
 import type { ServiceConnection } from '../../shared/extensions.ts';
 import { CommunicationsPackages } from './communications-packages.ts';
@@ -18,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { resolveProject, withProject, type ProjectRoute } from '../projects.ts';
 import { digest, readState, writeState } from '../session-state.ts';
 
-const grantRecord = skillGrant.pick({ installationId: true, revision: true });
+const grantRecord = skillGrant.pick({ installationId: true, revision: true, authorityDigest: true });
 const installationState = communicationsSkillSelections.extend({
   grants: z.record(z.string(), grantRecord).default({}),
 });
@@ -36,13 +37,41 @@ export async function manageCommunicationsSkills(
     ...item, installed: Boolean(value.grants[item.id] && packages.ready(item.id, item.version)),
   })) });
 
+  const connect = () => extensions.skillConnection(route.configPath, settings.skillRevision ?? settings.revision);
+  if (input.action === 'activity') {
+    return withProject(input, () => {
+      const activity = Object.values(selections().grants).flatMap(grant =>
+        new SkillWrites(consumerId,grant.installationId).recent());
+      return {activity:activity.sort((a,b)=>Number(a.completed)-Number(b.completed) || b.updatedAt-a.updatedAt)};
+    });
+  }
+  if (input.action === 'receipt' || input.action === 'review') {
+    const grant = selections().grants[input.id];
+    if (!grant) throw Error('skill_installation_unavailable');
+    const source = await connect();
+    const current = () => {
+      source.current();
+      const live = selections(), item = live.items.find(item=>item.id===input.id);
+      if (live.grants[input.id]?.installationId !== grant.installationId ||
+          live.grants[input.id]?.revision !== grant.revision) throw Error('skill_authorization_changed');
+      if (input.action === 'review' && (!item || !packages.ready(item.id,item.version) ||
+          changingInstallations.has(file))) throw Error('skill_authorization_changed');
+    };
+    return withProject(input, () => manageWrite({...source,current,consumerId,skillId:input.id,grant},
+      input.requestId,input.action === 'review' ? input.review : undefined));
+  }
   if (input.action === 'list') {
     try {
-      const source = await extensions.skillConnection(route.configPath, input.connectionRevision);
-      const catalog = communicationsSkillCatalog.parse(await source.connection.archive('agent/skills'));
+      const source = await connect();
+      const parsed = parseCatalog(await source.connection.archive('agent/skills'));
+      const state = selections(), local = status(state), health = [];
+      for (let i=0; i<local.items.length; i+=4) {
+        health.push(...await Promise.all(local.items.slice(i,i+4).map(item => item.installed
+          ? new RemoteInstallation(source,consumerId,item.id).health(item.version,state.grants[item.id])
+          : {id:item.id,state:'damaged' as const})));
+      }
       source.current();
-      if (new Set(catalog.items.map(item => item.id)).size !== catalog.items.length) throw Error('skill_catalog_invalid');
-      return { catalog, selections: status() };
+      return { ...parsed, selections:local, health };
     } catch (error) {
       if (error instanceof Error && error.message === 'project_connection_changed') throw error;
       return { catalogUnavailable: true, selections: status() };
@@ -50,16 +79,26 @@ export async function manageCommunicationsSkills(
   }
 
   const detail = async (id: string, version: string) => {
-    const source = await extensions.skillConnection(route.configPath, input.connectionRevision);
+    const source = await connect();
     const path = communicationsSkillPath(id) + '/versions/' + encodeURIComponent(version);
     const item = communicationsSkillVersion.parse(await source.connection.archive(path));
     source.current();
     if (item.id !== id || item.version !== version) throw Error('skill_version_mismatch');
-    return { item, current: source.current };
+    return { item, source };
   };
   if (input.action === 'detail') {
     const result = await detail(input.id, input.version);
-    return { detail: result.item };
+    if (!result.item.enabled || !result.item.available) return {detail:result.item};
+    try {
+      const preview = await new RemoteInstallation(result.source,consumerId,input.id).preview(input.version);
+      const tools = new Set(preview.tools.map(tool=>tool.id));
+      if (tools.size !== result.item.toolIds.length || result.item.toolIds.some(id=>!tools.has(id))) throw Error('skill_preview_mismatch');
+      return {detail:result.item,preview};
+    } catch (error) {
+      result.source.current();
+      return {detail:result.item,previewError:error instanceof Error && /^[a-z_]+$/.test(error.message)
+        ? error.message : 'skill_preview_unavailable'};
+    }
   }
 
   if (changingInstallations.has(file)) throw Error('skill_installation_busy');
@@ -69,53 +108,18 @@ export async function manageCommunicationsSkills(
     if (current.revision !== input.revision) throw Error('skill_selection_changed');
     const previous = current.items.find(item => item.id === input.id);
     const candidate = input.action === 'select' ? await detail(input.id, input.version) : null;
-    candidate?.current();
+    candidate?.source.current();
     const chosen = candidate?.item;
     if (chosen && (!chosen.enabled || !chosen.available)) throw Error('skill_version_unavailable');
     if (!chosen && !previous) return { selections: status(current) };
     const items = current.items.filter(item => item.id !== input.id);
     if (chosen) items.push({ id: chosen.id, version: chosen.version, name: chosen.name });
     const next = installationState.parse({ ...current, revision: current.revision + 1, items });
+    const source = candidate?.source ?? await connect();
+    const remote = new RemoteInstallation(source,consumerId,input.id);
+    const grant = await remote.configure(chosen?.version || previous!.version,
+      input.action === 'select' ? input : undefined);
     if (!chosen) packages.disable(input.id);
-
-    const source = await extensions.skillConnection(route.configPath, input.connectionRevision);
-    const path = communicationsSkillPath(input.id) + '/installations';
-    const assertScope = (grant: z.infer<typeof skillGrant>) => {
-      source.current();
-      if (grant.consumerId !== consumerId || grant.skillId !== input.id) throw Error('skill_installation_mismatch');
-      return grant;
-    };
-    const readGrant = async () => {
-      try {
-        const query = new URLSearchParams({ consumerId });
-        return assertScope(skillGrant.parse(await source.connection.archive(path + '?' + query)));
-      } catch (error) {
-        if (error instanceof ArchiveServiceError && error.code === 404 && error.message.includes('agent_skill_installation_missing')) return undefined;
-        throw error;
-      }
-    };
-    const existing = await readGrant();
-    const enabled = Boolean(chosen);
-    const version = chosen?.version ?? existing?.version ?? previous!.version;
-    let grant = existing;
-    if (chosen || existing?.enabled) {
-      if (!existing || existing.enabled !== enabled || existing.version !== version) {
-        const revision = existing?.revision ?? 0;
-        const request = { consumerId, version, enabled, revision };
-        source.current();
-        try {
-          grant = assertScope(skillGrant.parse(await source.connection.archive(path, 'POST', {
-            ...request, requestId: 'workbench:' + digest([input.id, request]),
-          })));
-        } catch (error) {
-          if (error instanceof ArchiveServiceError) throw error;
-          grant = await readGrant();
-          if (!grant || grant.version !== version || grant.enabled !== enabled || grant.revision <= revision) throw error;
-        }
-        if (!grant || grant.version !== version || grant.enabled !== enabled || grant.revision <= revision ||
-            existing && grant.installationId !== existing.installationId) throw Error('skill_installation_mismatch');
-      }
-    }
     if (grant) next.grants = { ...next.grants, [input.id]: grantRecord.parse(grant) };
     source.current();
     if (chosen && (!packages.ready(chosen.id, chosen.version) || current.grants[input.id]?.revision !== grant?.revision)) packages.install(chosen);
@@ -163,7 +167,7 @@ export async function bindCommunicationsSkills(
     const row = packages.ready(item.id, item.version);
     if (!row) continue;
     opened[row.packageId] = { id: item.id, version: item.version, installationRevision: row.revision,
-      connectionRevision: settings.revision, instanceKey: target.instanceKey };
+      connectionRevision: settings.skillRevision ?? settings.revision, instanceKey: target.instanceKey };
     paths.push(join(packages.location(item.id), 'SKILL.md'));
   }
   writeState(sessionKey(agentId), opened);
@@ -189,7 +193,7 @@ async function communicationsSkillAuthority(input: SkillCall, api: PaseoApi, ext
   const settings = await extensions.connection(route.configPath, 'project-communications', 'read');
   const { packages, selections, consumerId } = communicationsScope(route, settings.connection);
   const opened = readState<Record<string, OpenedCommunicationsSkill>>(sessionKey(identity.agentId))?.[input.packageId];
-  if (!opened || opened.connectionRevision !== settings.revision || opened.instanceKey !== target.instanceKey) {
+  if (!opened || opened.connectionRevision !== (settings.skillRevision ?? settings.revision) || opened.instanceKey !== target.instanceKey) {
     throw Error('skill_session_reopen_required');
   }
   const grant = selections().grants[opened.id];
@@ -210,7 +214,7 @@ async function communicationsSkillAuthority(input: SkillCall, api: PaseoApi, ext
       throw Error('skill_authorization_changed');
     }
   };
-  const source = await extensions.skillConnection(route.configPath, settings.revision);
+  const source = await extensions.skillConnection(route.configPath,settings.skillRevision ?? settings.revision);
   const recheck = () => { current(); source.current(); };
   recheck();
   const beforeWrite = async () => {

@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { PaseoApi } from '@getpaseo/client';
 import type { SkillCall } from '../../shared/workspace-skills.ts';
 import type { WorkbenchExtensions } from '../extensions.ts';
+import { lookupWrite, readInvocation, SkillWrites, unknownWrite, type WriteRecord } from './communications-writes.ts';
+export { invocation, settlesWrite } from './communications-writes.ts';
 import { ArchiveServiceError } from '../communications-connection.ts';
 import { digest, readState, writeState } from '../session-state.ts';
 import { bridgeText as text, bridgeObject as jsonObject, bridgeProjection as projection, communicationsSkillPath } from './communications-contract.ts';
@@ -12,31 +14,10 @@ const resolvedSkill = projection.extend({
   binding: z.string().min(1).max(8192), consumerId: text, nativeSessionId: text, skillId: text, version: text,
   installationId: text, installationRevision: z.number().int().positive(), expiresAt: z.number().int().positive(),
 });
-export const invocation = z.object({
-  requestId: text, runId: z.string().max(512).nullish(), state: text, submissionState: z.string().max(512).optional(),
-  result: z.unknown().optional(), error: z.unknown().optional(), execution: z.unknown().optional(), receipt: z.unknown().optional(),
-  awaitingReview: z.boolean().optional(), restricted: z.boolean().optional(), isError: z.boolean().optional(), ok: z.boolean().optional(),
-});
 const requestIdField = text.refine(value => value !== '.' && value !== '..' && !/[\u0000-\u001f\u007f]/u.test(value));
 export const invokeInput = z.object({ toolId: text, arguments: jsonObject, requestId: requestIdField });
 export const receiptInput = z.object({ requestId: requestIdField });
 type ResolvedSkill = z.infer<typeof resolvedSkill>;
-type WriteRecord = {
-  fingerprint: string; binding: string; version: string; installationRevision: number; completed: boolean;
-};
-export function settlesWrite(receipt: z.infer<typeof invocation>) {
-  if (receipt.awaitingReview) return false;
-  if (receipt.submissionState === 'not_submitted' &&
-      ['failed', 'rejected', 'blocked', 'not_submitted'].includes(receipt.state)) return true;
-  if (receipt.state !== 'complete' || receipt.submissionState !== 'submitted' ||
-      receipt.error || receipt.restricted || receipt.isError || receipt.ok === false) return false;
-  const result = jsonObject.safeParse(receipt.result);
-  if (!result.success) return receipt.result !== undefined;
-  return result.data.ok !== false && !result.data.isError && !result.data.error &&
-    !result.data.restricted && result.data.state !== 'restricted';
-}
-const unknownWrite = (requestId: string) => ({ requestId, state: 'uncertain', submissionState: 'awaiting_receipt' });
-
 export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensions: WorkbenchExtensions) {
   return withCommunicationsSkill(input, api, extensions, async authority => {
     const { connection, current, beforeWrite, consumerId, sessionId, skillId, version, owner, grant } = authority;
@@ -59,42 +40,34 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
     if (input.action !== 'central.invoke' && input.action !== 'central.receipt') throw Error('skill_action_unavailable');
     const request = input.action === 'central.invoke' ? invokeInput.parse(input.input) : undefined;
     const { requestId } = request ?? receiptInput.parse(input.input);
-    const journalOwner = digest([consumerId, sessionId, grant.installationId]);
-    const journalKey = (id: string) => 'communications-skill-invocation:' + digest([journalOwner, id]);
+    const writes = new SkillWrites(consumerId,grant.installationId);
     const fingerprint = request && digest([request.toolId, request.arguments]);
-    const intentKey = 'communications-skill-intent:' + digest([journalOwner, fingerprint]);
-    const originalReceipt = () => readState<WriteRecord>(journalKey(requestId));
+    // Lazily adopt a pre-upgrade entry from its authenticated original session.
+    const legacyOwner = digest([consumerId,sessionId,grant.installationId]);
+    const find = (id: string) => {
+      const row = writes.find(id);
+      if (row) return row;
+      const legacy = readState<Pick<WriteRecord,'fingerprint'|'binding'|'version'|'installationRevision'|'completed'>>(
+        'communications-skill-invocation:' + digest([legacyOwner,id]));
+      if (!legacy) return;
+      return writes.save({...legacy, requestId:id, id:skillId, toolId:request?.toolId || 'legacy',
+        state:legacy.completed ? 'complete' : 'uncertain', updatedAt:Date.now(), nativeSessionId:sessionId});
+    };
+    const originalReceipt = () => find(requestId);
     const pendingIntent = () => {
-      const original = readState<{ requestId: string }>(intentKey)?.requestId;
-      if (!original || original === requestId || readState<WriteRecord>(journalKey(original))?.completed) return;
-      return { ok: false, error: { code: 'skill_write_pending', requestId: original } };
-    };
-    const recordOutcome = (record: WriteRecord, result: z.infer<typeof invocation>) => {
-      if (!record.completed && settlesWrite(result)) writeState(journalKey(requestId), { ...record, completed: true });
-      return { ok: true, result };
-    };
-    const readResult = (data: unknown) => {
-      const result = invocation.parse(data);
-      if (result.requestId !== requestId) throw Error('skill_invocation_mismatch');
-      return result;
+      if (!fingerprint) return;
+      const legacy = readState<{requestId:string}>('communications-skill-intent:' + digest([legacyOwner,fingerprint]));
+      if (legacy) find(legacy.requestId);
+      const pending = writes.pending(fingerprint);
+      if (pending) return { ok:false, error:{code:'skill_write_pending',requestId:pending.requestId} };
     };
     const receipt = async (record: WriteRecord) => {
-      current();
-      try {
-        const fresh = readState<ResolvedSkill>(bindingKey);
-        const binding = fresh && fresh.expiresAt > Date.now() && fresh.version === record.version &&
-          fresh.installationRevision === record.installationRevision ? fresh.binding : record.binding;
-        const query = new URLSearchParams({ ...scope, version: record.version, binding });
-        const data = await connection.archive(path + '/invocations/' + encodeURIComponent(requestId) + '?' + query);
-        current();
-        return recordOutcome(record, readResult(data));
-      } catch (error) {
-        current();
-        if (error instanceof ArchiveServiceError && error.code === 404 && error.message.includes('agent_skill_invocation_missing')) {
-          return { ok: true, result: unknownWrite(requestId) };
-        }
-        throw error;
-      }
+      const fresh = readState<ResolvedSkill>(bindingKey);
+      const binding = record.nativeSessionId === sessionId && fresh && fresh.expiresAt > Date.now() &&
+        fresh.version === record.version && fresh.installationRevision === record.installationRevision ? fresh.binding : record.binding;
+      const result = await lookupWrite(authority,record,binding);
+      writes.record(record,result);
+      return {ok:true,result};
     };
     const prior = originalReceipt();
     if (prior) {
@@ -120,21 +93,24 @@ export function callCommunicationsSkill(input: SkillCall, api: PaseoApi, extensi
     }
     const stillBlocked = pendingIntent();
     if (stillBlocked) return stillBlocked;
-    const record: WriteRecord | undefined = selected.readOnly ? undefined : {
-      fingerprint: fingerprint!, binding: resolved.binding, version, installationRevision: grant.revision, completed: false,
-    };
-    if (record) {
-      writeState(journalKey(requestId), record);
-      writeState(intentKey, { requestId });
-    }
+    const record = selected.readOnly ? undefined : writes.save({
+      requestId, id:skillId, toolId:request.toolId, nativeSessionId:sessionId, updatedAt:Date.now(),
+      state:'dispatching', submissionState:'unknown', fingerprint:fingerprint!, binding:resolved.binding,
+      version, installationRevision:grant.revision, completed:false,
+    });
     try {
-      const data = await connection.archive(path + '/invoke', 'POST', { ...scope, ...request, binding: resolved.binding });
+      const data = await connection.archive(path + '/invoke', 'POST', {
+        ...scope, ...request, binding:resolved.binding, ...(record ? {intentId:requestId} : {}),
+      });
       current();
-      const result = readResult(data);
-      return record ? recordOutcome(record, result) : { ok: true, result };
+      const result = readInvocation(data,requestId);
+      if (record) writes.record(record,result);
+      return {ok:true,result};
     } catch (error) {
       current();
-      if (selected.readOnly || error instanceof ArchiveServiceError) throw error;
+      if (selected.readOnly) throw error;
+      if (record) writes.record(record,unknownWrite(requestId));
+      if (error instanceof ArchiveServiceError) throw error;
       return { ok: true, result: unknownWrite(requestId) };
     }
   });

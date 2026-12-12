@@ -17,8 +17,8 @@ export function accessDrafts(stateRoot:string,scope:string):SkillAccessDraft[]{c
 export function saveAccessDraft(stateRoot:string,draft:SkillAccessDraft){const root=join(stateRoot,'workspace-skills','requests',hash(draft.scope));mkdirSync(root,{recursive:true,mode:0o700});const file=join(root,draft.id+'.json'),temp=file+'.tmp';writeFileSync(temp,JSON.stringify(draft),{mode:0o600});renameSync(temp,file);}
 const string=(value:unknown,max=2048)=>{if(typeof value!=='string'||!value.trim()||value.length>max)throw Error('skill_input_invalid');return value;};
 export class DingTalkResources {
-  readonly connection:CommunicationsConnection;readonly config:SkillConfiguration;readonly materials:SkillMaterials;readonly root:string;readonly scope:string;readonly agentId:string;readonly current:()=>void;readonly beforeSubmit:()=>Promise<void>;readonly readSignal?:AbortSignal;readonly stateRoot:string;readonly cwd?:string;
-  constructor(connection:CommunicationsConnection,config:SkillConfiguration,stateRoot:string,scope:string,agentId:string,current:()=>void,beforeSubmit:()=>Promise<void>=async()=>{},readSignal?:AbortSignal,cwd?:string){this.connection=connection;this.config=config;this.scope=scope;this.agentId=agentId;this.current=current;this.beforeSubmit=beforeSubmit;this.readSignal=readSignal;this.stateRoot=stateRoot;this.cwd=cwd;this.materials=new SkillMaterials(stateRoot,scope);this.root=join(stateRoot,'workspace-skills','requests',hash(scope));}
+  readonly connection:CommunicationsConnection;readonly config:SkillConfiguration;readonly materials:SkillMaterials;readonly root:string;readonly scope:string;readonly agentId:string;readonly current:()=>void;readonly beforeSubmit:()=>Promise<void>;readonly readSignal?:AbortSignal;readonly stateRoot:string;readonly cwd?:string;readonly writeArea?:string;
+  constructor(connection:CommunicationsConnection,config:SkillConfiguration,stateRoot:string,scope:string,agentId:string,current:()=>void,beforeSubmit:()=>Promise<void>=async()=>{},readSignal?:AbortSignal,cwd?:string,writeArea?:string){this.writeArea=writeArea;this.connection=connection;this.config=config;this.scope=scope;this.agentId=agentId;this.current=current;this.beforeSubmit=beforeSubmit;this.readSignal=readSignal;this.stateRoot=stateRoot;this.cwd=cwd;this.materials=new SkillMaterials(stateRoot,scope);this.root=join(stateRoot,'workspace-skills','requests',hash(scope));}
   path(suffix:string){return 'libraries/'+encodeURIComponent(this.connection.config.libraryId||'default')+'/sources/'+encodeURIComponent(this.config.sourceId)+'/dingtalk/'+suffix;}
   async capabilities(){this.current();const result=await this.connection.archive<any>(this.path('capabilities'));this.current();if(result.sourceId!==this.config.sourceId||result.sourceAccountId!==this.config.sourceAccountId)throw Error('skill_source_account_changed');return result;}
   async read(url:string,operation:string,input:unknown={},options?:ServiceRequestOptions){
@@ -58,11 +58,12 @@ export class DingTalkResources {
     }
     const capabilities=await this.capabilities();
     if(action==='material')return this.materials.read(input.materialId,input.offset,input.length);
-    if(action==='capabilities')return {...capabilities,defaultFolderUrl:this.config.defaultFolderUrl};
+    if(action==='capabilities')return {...capabilities,defaultFolderUrl:this.config.defaultFolderUrl,allowWrites:this.config.allowWrites===true,writeOperations:this.config.allowWrites ? capabilities.writeOperations : []};
     if(!capabilities.available)throw Error('skill_source_unavailable_authorize_source');
     if(action==='read'){
       const operation=string(input.operation);if(!capabilities.operations?.some((item:any)=>item.operation===operation&&item.readOnly===true))throw Error('skill_operation_unavailable');
       const target=operation==='folders.list'&&input.url===undefined?this.config.defaultFolderUrl:input.url;
+      if (operation==='folders.list' && !target) throw Error('skill_default_folder_required');
       const url=resourceURL(target);
       const params=input.input as Record<string,unknown>||{};
       const {limit,cursor,workspaceId}=params;

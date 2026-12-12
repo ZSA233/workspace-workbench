@@ -1,5 +1,5 @@
 import { WorkspaceSkillReads } from './reads.ts';
-import { ProjectSkills,prepareProjectSkill } from './project.ts';
+import { ProjectSkills,prepareProjectSkill,projectSkillTarget } from './project.ts';
 import { actualPlanningState } from '../session-planning.ts';
 import { realpathSync } from '../io/fs.ts';
 import type { PaseoApi, PaseoAgent } from '@getpaseo/client';
@@ -29,7 +29,7 @@ export async function bindWorkspaceSkills(route:ProjectRoute,cwd:string,agentId:
 }
 async function activeAgents(api:PaseoApi):Promise<PaseoAgent[]>{
   const agents:PaseoAgent[]=[],seen=new Set<string>();let cursor:string|undefined;
-  for(let page=0;page<5;page++){
+  for(;;){
     const result=await api.agents.list({filter:{includeArchived:false},page:{limit:200,...(cursor?{cursor}:{})}});
     agents.push(...result.entries.map(({agent})=>agent));if(!result.pageInfo.hasMore)return agents;
     cursor=result.pageInfo.nextCursor||undefined;if(!cursor||seen.has(cursor))break;seen.add(cursor);
@@ -41,7 +41,13 @@ export class WorkspaceSkills {
   readonly reads=new WorkspaceSkillReads();
   close(){this.reads.close();}
   constructor(extensions:WorkbenchExtensions){this.extensions=extensions;}
-  async targets(route:ProjectRoute,api:PaseoApi):Promise<SkillTarget[]>{
+  async targets(route:ProjectRoute,api:PaseoApi,verifiedCwd?:string):Promise<SkillTarget[]>{
+    // The session was just authenticated. Resolve its owner without enumerating
+    // unrelated sessions for each write, receipt check or polling tick.
+    if(verifiedCwd){
+      const target=await projectSkillTarget(route,verifiedCwd);
+      return target?[target]:[];
+    }
     const response=await withProject({projectConfig:route.configPath},()=>queryObserver({method:'workspace.skill-targets',params:{}}));
     if(!response.ok)throw Error(response.error?.message||'skill_targets_unavailable');
     const rows=(response.result as {items:Array<{workspaceId:string;workspaceName:string;instanceKey:string;roots:string[]}>}).items;
@@ -60,7 +66,15 @@ export class WorkspaceSkills {
   async resource(route:ProjectRoute,row:SkillInstallation,agentId:string,current:()=>void,beforeSubmit?:()=>Promise<void>,signal?:AbortSignal){
     if(!row.configuration)throw Error('skill_source_not_configured');
     const source=await this.extensions.skillConnection(route.configPath,row.configuration.connectionRevision);
-    return new DingTalkResources(source.connection,row.configuration,route.stateRoot,this.scope(route,row,agentId),agentId,()=>{source.current();current();},beforeSubmit,signal,row.cwd);
+    // Only the receipt journal follows a shared installation. Materials and
+    // permission requests remain bound to the original workspace and agent.
+    const config = row.configuration;
+    const writeArea = row.packageCwd && row.inheritedFrom === route.configPath ? digest([
+      route.configPath,row.packageId,source.connection.config.endpoint,source.connection.config.libraryId||'default',
+      config.connectionRevision,config.sourceId,config.sourceAccountId,
+    ]) : undefined;
+    return new DingTalkResources(source.connection,config,route.stateRoot,this.scope(route,row,agentId),agentId,
+      ()=>{source.current();current();},beforeSubmit,signal,row.cwd,writeArea);
   }
   async status(route:ProjectRoute,target:SkillTarget,id:string,api:PaseoApi,verify=false,agents?:PaseoAgent[]):Promise<SkillStatus>{
     const store=new SkillInstallations(route.stateRoot),row=new ProjectSkills(route).resolve(target,id),bundle=skillPackage(id);
@@ -100,6 +114,7 @@ export class WorkspaceSkills {
       const chosen=input.configuration?.sourceId?result.sources.find(item=>item.id===input.configuration?.sourceId):result.sources.length===1?result.sources[0]:undefined;
       if(!chosen?.sourceAccountId)throw Error('skill_select_source');
       const configuration=skillConfigurationSchema.parse({...input.configuration,sourceId:chosen.id,sourceAccountId:chosen.sourceAccountId,connectionRevision:source.revision});
+      if(input.configuration&&input.configuration.connectionRevision!==source.revision)throw Error('project_connection_changed');
       if(input.configuration&&input.configuration.sourceAccountId!==chosen.sourceAccountId)throw Error('skill_source_account_changed');
       if(configuration.defaultFolderUrl)configuration.defaultFolderUrl=resourceURL(configuration.defaultFolderUrl);
       const cap=await source.connection.archive<any>('libraries/'+encodeURIComponent(source.connection.config.libraryId||'default')+'/sources/'+encodeURIComponent(chosen.id)+'/dingtalk/capabilities');source.current();
@@ -114,7 +129,8 @@ export class WorkspaceSkills {
     if(source&&policy.configuration){
       try{
         const config=policy.configuration,cap=await source.connection.archive<any>('libraries/'+encodeURIComponent(source.connection.config.libraryId||'default')+'/sources/'+encodeURIComponent(config.sourceId)+'/dingtalk/capabilities');source.current();
-        if(cap.sourceAccountId!==config.sourceAccountId||cap.sourceId!==config.sourceId||source.revision!==config.connectionRevision)throw Error('skill_source_account_changed');
+        if(source.revision!==config.connectionRevision)throw Error('project_connection_changed');
+        if(cap.sourceAccountId!==config.sourceAccountId||cap.sourceId!==config.sourceId)throw Error('skill_source_account_changed');
         result.connectionState=cap.available?'available':'source_unavailable';
         result.writeAvailable=['documents.create','documents.append','documents.update','files.upload'].every(op=>cap.writeOperations?.some((item:any)=>item.operation===op));
       }catch(error){result.connectionState='unavailable';result.error=error instanceof Error?error.message:String(error);}
@@ -170,7 +186,7 @@ export class WorkspaceSkills {
     return withProject(input,async()=>{
       const identity=await liveAgentIdentity(input.token,api);
       if(!identity||identity.cwd!==input.cwd||resolveProject({directory:identity.cwd}).configPath!==route.configPath)throw Error('skill_session_access_denied');
-      const target=(await this.targets(route,api)).find(target=>target.cwd===identity.cwd);if(!target)throw Error('skill_target_unavailable');
+      const target=(await this.targets(route,api,identity.cwd)).find(target=>target.cwd===identity.cwd);if(!target)throw Error('skill_target_unavailable');
       const store=new SkillInstallations(route.stateRoot),project=new ProjectSkills(route),row=project.resolve(target,input.packageId);
       if(!row?.enabled||row.instanceKey!==target.instanceKey||store.integrity(row)!=='intact')throw Error('skill_disabled_or_modified');
       const binding=readState<SkillBinding>(skillBindingKey(identity.agentId,input.packageId));

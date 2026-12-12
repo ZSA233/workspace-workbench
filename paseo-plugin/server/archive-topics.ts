@@ -267,16 +267,4 @@ export class ArchiveTopics {
   }
   private originalPath(id: string) {return '/v2/archive/' + this.path('assets/' + segment(id));}
   original(asset: ArchiveAsset) { return this.connection.bytes(this.originalPath(asset.id), 'GET', undefined, artifactByteLimit(asset.mimeType || '')); }
-  async configure(input: {sourceId: string; channelId: string; revision: number; collect?: boolean; allowedTools: string[]; requestId: string}): Promise<ArchiveGroup> {
-    const groups = await this.connection.archive<{items: ArchiveGroup[]}>(this.path('agent/groups'));
-    const current = groups.items.find(group => groupKey(group) === groupKey(input));
-    if ((current?.revision || 0) !== input.revision) throw Error('agent_revision_conflict');
-    return this.connection.archive<ArchiveGroup>(this.path('agent/groups'), 'PUT', {
-      sourceId: input.sourceId, channelId: input.channelId, revision: input.revision, requestId: input.requestId,
-      // Discovery and permission to reply are separate in the service contract.
-      enabled: input.collect === true ? false : current?.enabled || false, allowedTools: input.allowedTools,
-      ...(input.collect === true ? {analysisEnabled: true, autoDiscover: true, discoveryAction: 'collect', replyMode: 'off'} :
-        input.collect === false ? {autoDiscover: false} : {}),
-    });
-  }
 }

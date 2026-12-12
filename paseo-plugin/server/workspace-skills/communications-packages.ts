@@ -40,7 +40,9 @@ export class CommunicationsPackages {
       'Use the Workbench host caller at ' + JSON.stringify(call) + ' from the current session working directory.',
       'Pass a JSON object as its first argument or via stdin.',
       'Resolve the available tool schemas and resources with ' + JSON.stringify({ packageId: id, action: 'central.resolve' }) + '.',
-      'Invoke only a resolved tool using action central.invoke and input {toolId, arguments, requestId}.',
+      'Include the same packageId on every call. Invoke only a resolved tool using action central.invoke and input {toolId, arguments, requestId}.',
+      'Use the tool effect and the user request to choose an action. For an explicit write use a permitted write tool. Use draft tools only when a draft is requested. If the requested effect is unavailable, explain the limitation.',
+      'Draft decisions belong to the user in Workbench > 工具与技能 > Skills > 写入与草稿. Never publish or discard a draft through the model.',
       'For an uncertain write, call central.receipt with input {requestId} using the original requestId. If blocked by skill_write_pending, use the requestId in that error. A received draft still requires review.',
       '',
     ].join('\n');

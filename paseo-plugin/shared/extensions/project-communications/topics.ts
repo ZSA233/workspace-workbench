@@ -11,7 +11,10 @@ export const watchedGroupSchema = z.object({ sourceId: id, channelId: id });
 export type WatchedGroup = z.infer<typeof watchedGroupSchema>;
 export type ArchiveLibrary = { id: string; name: string; projectId?: string };
 export type ArchiveChannel = WatchedGroup & { id: string; name: string; provider?: string; state?: string };
-export type ArchiveGroup = WatchedGroup & { id: string; name: string; revision: number; enabled: boolean; analysisEnabled?: boolean; autoDiscover?: boolean; discoveryAction?: 'collect' | 'investigate'; replyMode?: 'off' | 'restrained'; allowedTools: string[] };
+export type ArchiveGroup = WatchedGroup & {
+  topicMode?: 'off' | 'collect' | 'investigate'; mentionReplies?: boolean;
+  accessPolicy?: {skillGrants?: unknown[]; agentOverrides?: unknown[]; toolIds?: string[]; sourceAccess?: boolean};
+  id: string; name: string; revision: number; enabled: boolean; analysisEnabled?: boolean; autoDiscover?: boolean; discoveryAction?: 'collect' | 'investigate'; replyMode?: 'off' | 'restrained'; allowedTools: string[] };
 export type ArchiveTool = { id: string; name?: string; description?: string; enabled: boolean; builtin?: boolean; readOnly?: boolean };
 export type ArchiveAsset = { id: string; materialId?:string; name: string; kind?: string; state: string; mimeType?: string; size?: number; sha256?: string; error?: string; role?: 'message' | 'quote';
   sourceId?:string;resourceId?:string;resourceType?:string;resourceRole?:string;resourceMessageId?:string;resourceConversationId?:string };
@@ -70,7 +73,7 @@ export const topicActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('group.messages'), group:watchedGroupSchema, query:z.string().max(500).default(''), cursor:z.string().max(8192).optional() }),
   z.object({ action: z.literal('group.context'), group:watchedGroupSchema, messageId:id }),
   z.object({ action: z.literal('asset'), topicId: id, messageId: id, assetId: id, materialId:id.optional(), contextOf: id.optional(), part: z.enum(['original','video-preview','thumbnail']).optional(), view: z.literal('thumbnail').optional() }),
-  z.object({ action: z.literal('group.configure'), sourceId: id, channelId: id, revision: z.number().int().nonnegative(), collect: z.boolean().optional(), allowedTools: z.array(id).max(32), requestId: id }),
+  z.object({ action: z.literal('group.configure'), sourceId: id, channelId: id, revision: z.number().int().nonnegative(), collect: z.boolean().optional(), allowedTools: z.array(id).max(256), requestId: id }),
   issueStatusAction, issueListAction, issueReadAction, issueAssetAction, ...requirementActions,
   z.object({ action: z.literal('targets') }),
   z.object({ action: z.literal('models') }),

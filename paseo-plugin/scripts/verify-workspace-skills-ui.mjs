@@ -17,6 +17,9 @@ import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
 const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false,mismatchVersion=false;const receipts=new Map();
 const centralRequests=[],centralReceipts=new Map();
+const fixtureTools=Array.from({length:35},(_,index)=>'fixture.'+index);
+Object.assign(archive.state.groups[0],{allowedTools:fixtureTools,topicMode:'collect',mentionReplies:true,replyMode:'restrained'});
+let groupWrites=0;
 let centralGrant,centralWrites=0,dropCentralWrite=false,dropCentralInstallation=true,centralInstallationPosts=0;
 let centralBinding='fixture-opaque-cs-binding',centralRevoked=false;
 const sourceEntryOnly=process.env.WORKBENCH_VERIFY_SOURCE_ENTRY_ONLY==='1';
@@ -30,6 +33,8 @@ const service=createServer(async(req,res)=>{
  if(sourceEntryOnly&&req.headers.authorization!=='Bearer '+archive.token){
   res.writeHead(401,{'content-type':'application/json'});res.end(JSON.stringify({error:'fixture_token_expired'}));return;
  }
+ if(url.endsWith('/agent/groups')&&req.method!=='GET')groupWrites++;
+ if(url==='/v2/archive/agent/tools'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{items:[],builtins:[]}}));return;}
  if(url.startsWith('/v2/archive/agent/')){
   centralRequests.push([req.method,url]);
   const reply=data=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data}));};
@@ -42,9 +47,14 @@ const service=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,'Bearer '+archive.token);
   assert.equal(req.headers['x-workbench-gateway-key'],undefined);
   const toolProjection=version=>centralVersion(version).toolIds.map(id=>({
-   id,name:id,description:id,version:'1',revision:1,readOnly:id.endsWith('.read'),inputSchema:{type:'object'},
+   id,name:id,description:id,version:'1',revision:1,readOnly:id.endsWith('.read'),effect:id.endsWith('.read')?'read':'write',inputSchema:{type:'object'},
   }));
   const route='/v2/archive/agent/skills/requirement-ledger/';
+  if(req.method==='GET'&&url.startsWith(route+'installation-preview?')){
+   const query=new URL(url,'http://fixture').searchParams,version=query.get('version');
+   return reply({skillId:'requirement-ledger',consumerId:query.get('consumerId'),version,available:true,authorityDigest:'digest-'+version,
+    revision:centralGrant?.revision??0,tools:toolProjection(version),resources:[{bindingName:'需求台账',sourceAccountId:'fixture-account',targetId:'fixture-table'}]});
+  }
   if(req.method==='GET'&&url.startsWith(route+'installations?')){
    if(centralGrant)return reply(centralGrant);
    res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:404,message:'agent_skill_installation_missing'}));return;
@@ -58,7 +68,8 @@ const service=createServer(async(req,res)=>{
    if(url===route+'installations'){
     assert.equal(input.nativeSessionId,undefined);
     assert.equal(input.revision,centralGrant?.revision??0);
-    centralGrant={installationId:'fixture-installation',revision:input.revision+1,consumerId:input.consumerId,skillId:'requirement-ledger',
+    if(input.enabled)assert.equal(input.authorityDigest,'digest-'+input.version);
+    centralGrant={available:input.enabled,authorityDigest:input.authorityDigest,installationId:'fixture-installation',revision:input.revision+1,consumerId:input.consumerId,skillId:'requirement-ledger',
      version:input.version,enabled:input.enabled,tools:toolProjection(input.version),resources:[{name:'Fixture ledger'}]};
     centralInstallationPosts++;
     if(dropCentralInstallation){dropCentralInstallation=false;req.socket.destroy();return;}
@@ -185,8 +196,12 @@ try{
  check('central inventory installs the selected historical version and the shared root package contains no credentials');
 
  check('primary Tools & Skills tab uses the existing Communications connection and installs once at area scope');
- const installed=(await rpc('workspace-skills',{action:'project.status'})).project;
- await rpc('workspace-skills',{action:'project.save',projectRevision:installed.revision,configuration:{...installed.configuration,allowWrites:true,defaultFolderUrl:'https://alidocs.dingtalk.com/i/nodes/folder'}});
+ await skills.getByRole('button',{name:'区域设置',exact:true}).click();
+ await skills.getByRole('textbox',{name:'默认文件夹链接'}).fill('https://alidocs.dingtalk.com/i/nodes/folder');
+ await skills.getByRole('switch',{name:'允许此区域直接写入'}).click();
+ await skills.getByRole('button',{name:'保存区域设置',exact:true}).click();
+ await skills.getByText(/fixture-account · 允许直接写入/).waitFor();
+ check('regional writes explicitly enabled through settings and default folder saved');
  const createdB=await rpc('workspace-create',{name:'skills-ui-b',repositories:['one']});assert.ok(createdB.ok,JSON.stringify(createdB));
  const targets=(await rpc('workspace-skills',{action:'targets'})).targets,target=targets.find(item=>item.workspaceId==='skills-ui-b');assert.ok(target);assert.equal(existsSync(join(target.cwd,'.agents/skills/dingtalk-resources/SKILL.md')),false);
  const agent=await api.agents.create({cwd:target.cwd,config:{provider:'codex/recovery-fixture',featureValues:{plan_mode:false}},title:'新工作区会话'});report.agentId=agent.id;
@@ -238,7 +253,14 @@ try{
  const plannerToken=JSON.parse(readFileSync(join(stateRoot,'orchestration',digest('session:'+planner.id)+'.json'),'utf8')).token;
  const planCall=(action,input={})=>rpc('skill-call',{token:plannerToken,cwd:target.cwd,packageId:centralId,action,input});
  assert.equal((await planCall('central.resolve')).ok,true);
- assert.deepEqual(await planCall('central.invoke',{...centralWrite,requestId:'blocked-plan-write'}),{ok:false,error:{code:'skill_access_requires_execution_mode'}});
+ assert.deepEqual(await planCall('central.invoke',{...centralWrite,arguments:{text:'different'},requestId:'blocked-plan-write'}),{ok:false,error:{code:'skill_access_requires_execution_mode'}});
+ assert.equal(centralWrites,2);
+ const resumed=await api.agents.create({cwd:target.cwd,config:{provider:'codex/recovery-fixture',featureValues:{plan_mode:false}},title:'另一个核对会话'});
+ const resumeToken=JSON.parse(readFileSync(join(stateRoot,'orchestration',digest('session:'+resumed.id)+'.json'),'utf8')).token;
+ const resume=(action,input={})=>rpc('skill-call',{token:resumeToken,cwd:target.cwd,packageId:centralId,action,input});
+ await resume('central.resolve');
+ assert.equal((await resume('central.invoke',{...centralWrite,requestId:'new-session-id'})).error.code,'skill_write_pending');
+ assert.equal((await resume('central.receipt',{requestId:'explicit-after-verification'})).result.awaitingReview,true);
  assert.equal(centralWrites,2);
  centralRevoked=true;
  assert.deepEqual(await invokeFromHost({toolId:'ledger.read',arguments:{},requestId:'after-central-revocation'}),
@@ -259,6 +281,20 @@ try{
  assert.equal(submits,0);
  await panel.getByRole('tab',{name:'MCP',exact:true}).click();
  await panel.getByText('网关就绪',{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'管理来源',exact:true}).click();
+ const groupDialog=page.getByTestId('communications-settings-dialog');
+ await groupDialog.getByText('自动收集 · 回复 @ · 工具 35',{exact:true}).waitFor();
+ assert.equal(await groupDialog.getByRole('switch',{name:'自动建题'}).count(),0);
+ await groupDialog.getByRole('checkbox',{name:'关注 产研反馈群'}).click();
+ await groupDialog.getByRole('button',{name:'保存',exact:true}).click();
+ await page.waitForTimeout(500);
+ if(await groupDialog.isVisible())await groupDialog.getByRole('button',{name:'完成',exact:true}).click();
+ const watched=(await rpc('communications-connection',{action:'read',extensionId:'project-communications'})).connection.watchedGroups;
+ assert.equal(watched.length,1);assert.equal(groupWrites,0);
+ assert.equal((await caller('capabilities')).result.allowWrites,true);
+ assert.equal((await callCentral('central.resolve')).result.version,'1.0.0');
+ check('35-tool collect+mention stays read-only; local following keeps both active skill bindings');
+
  const guidance=panel.getByRole('switch',{name:'开发流程引导',exact:true});
  await guidance.click();
  await page.waitForFunction(()=>document.querySelector('[role="switch"][aria-label="开发流程引导"]')?.getAttribute('aria-checked') === 'false');

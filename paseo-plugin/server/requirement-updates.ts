@@ -79,10 +79,11 @@ export class RequirementUpdates {
     if (this.pending().length) throw Error('capability_receipt_pending');
     if (new Set(records.map((ref) => JSON.stringify(ref))).size !== records.length)
       throw Error('duplicate_requirement_selection');
-    const source = await this.archive.source(records[0]);
-    if (!source.statuses.includes(status)) throw Error('invalid_capability_status');
+    const originals = [];
     for (const ref of records) {
-      await this.archive.assertReadable(ref);
+      const binding = await this.archive.source(ref);
+      if (!binding.statuses.includes(status)) throw Error('invalid_capability_status');
+      originals.push(await this.archive.read(ref));
     }
     this.current();
     if (this.pending().length) throw Error('capability_receipt_pending');
@@ -109,7 +110,8 @@ export class RequirementUpdates {
         let receipt: Receipt | undefined;
         try {
           this.current();
-          await this.archive.source(item.ref);
+          const binding = await this.archive.source(item.ref);
+          this.current();
           item.state = 'uncertain';
           this.write(value);
           receipt = await this.archive.connection.archive<Receipt>(
@@ -117,7 +119,12 @@ export class RequirementUpdates {
               `capability-bindings/${encodeURIComponent(item.ref.bindingId)}/requirements/${encodeURIComponent(item.ref.recordId)}`,
             ),
             'PUT',
-            { bindingRevision: source.revision, requestId: requestId + '-' + i, status },
+            {
+              bindingRevision: binding.revision,
+              requestId: requestId + '-' + i,
+              status,
+              expectedDigest: originals[i].contentDigest,
+            },
           );
           await this.observe(item, status, receipt);
         } catch (e) {

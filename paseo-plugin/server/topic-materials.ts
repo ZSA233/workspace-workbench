@@ -16,7 +16,7 @@ import { canonicalArtifactMimeType, supportedArtifact } from '../shared/artifact
 import {messageContent,messagePartKeys,type MessageContent} from '../shared/extensions/project-communications/message-parts.ts';
 
 import { ArchiveRequirements } from './archive-requirements.ts';
-import { requirementMaterialText, requirementRef, requirementKey, type RequirementSelection, type RequirementRef, type SelectedRequirement } from '../shared/extensions/project-communications/requirements.ts';
+import { includedMessages, requirementMaterialText, requirementRef, requirementKey, type RequirementSelection, type RequirementRef, type SelectedRequirement } from '../shared/extensions/project-communications/requirements.ts';
 
 type StoredPreview = TopicMaterialPreview & { scope: string; agentId: string; references: MaterialReference[]; dispatchText?: string;
   issueVersions?: IssueVersion[]; requirementMaterials?: SelectedRequirement[];
@@ -34,10 +34,23 @@ function register(input: Parameters<typeof storeArtifactBytes>[0]) {
     return storeArtifactBytes(input);
   }
 }
+// History shows only the submitted copy for this record. In particular a table
+// reader does not gain the other records, group originals or note of a mixed send.
+function sentCopy({requirement,selection}:SelectedRequirement):SelectedRequirement {
+  const assets=requirement.assets.filter(asset=>selection.assets.includes(asset.id));
+  const messages=requirement.messages?.filter(m=>selection.messages?.includes(m.key)||assets.some(a=>a.messageKey===m.key))
+    .map(m=>({...m,text:selection.messages?.includes(m.key)?selection.messageEdits?.[m.key]??m.text:''}));
+  return {selection,requirement:{...requirement,
+    description:selection.body?selection.editedText??requirement.description:'',
+    notes:selection.body&&selection.editedText===undefined?requirement.notes:undefined,assets,messages}};
+}
 export class TopicMaterials {
   readonly root: string;
   readonly scope: string;
-  constructor(root: string, scope: string) { this.root = root; this.scope = scope; }
+  readonly requirements?:ArchiveRequirements;
+  constructor(root: string, scope: string, requirements?:ArchiveRequirements) {
+    this.root = root; this.scope = scope; this.requirements=requirements;
+  }
   private file(id: string) { return join(this.root, 'extensions', 'topic-materials', hash(id) + '.json'); }
   private write(value: StoredPreview) {
     const file = this.file(value.id); mkdirSync(join(this.root, 'extensions', 'topic-materials'), { recursive: true, mode: 0o700 });
@@ -60,7 +73,7 @@ export class TopicMaterials {
     if (new Set(selections.map(item => item.topicId)).size !== selections.length) throw Error('duplicate_topic_selection');
     if (new Set(issueSelections.map(item => item.issueId)).size !== issueSelections.length) throw Error('duplicate_issue_selection');
     if (selections.length + issueSelections.length + requirementSelections.length > 20 ||
-      selections.reduce((n, item) => n + item.messages.length, 0) + issueSelections.reduce((n, item) => n + Number(item.body) + item.comments.length, 0) + requirementSelections.reduce((n, item) => n + Number(item.body), 0) > 100 ||
+      selections.reduce((n, item) => n + item.messages.length, 0) + issueSelections.reduce((n, item) => n + Number(item.body) + item.comments.length, 0) + requirementSelections.reduce((n, item) => n + Number(item.body)+(item.messages?.length||0), 0) > 100 ||
       selections.reduce((n, item) => n + item.assets.length, 0) + issueSelections.reduce((n, item) => n + item.attachments.length, 0) + requirementSelections.reduce((n, item) => n + item.assets.length, 0) > 20) throw Error('topic_material_limit');
     if(selections.reduce((sum,item)=>sum+item.messages.reduce((count,message)=>count+(message.editedText?.length||0),0),0)>maxMaterialText)throw Error('topic_material_text_limit');
     if (!requirementSelections.length && !issueSelections.length && !selections.some(item => item.messages.length || item.assets.length || item.includeAnalysis)) throw Error('topic_material_empty');
@@ -182,20 +195,21 @@ export class TopicMaterials {
       (value.issues ||= []).push({ id: issue.id, title: issue.title, number: issue.number, version: issue.version,
         messageCount: Number(selection.body) + selection.comments.length, assetCount: attachments.length });
     }
-    const requirements = new ArchiveRequirements(archive.connection, this.root, this.scope);
+    const requirements = this.requirements || new ArchiveRequirements(archive.connection, this.root, this.scope);
     for (const selection of requirementSelections) {
       const requirement = requirements.saved(selection);
       await requirements.assertReadable(selection);
       const selected = { requirement, selection };
+      entries.push(...includedMessages(selected));
       sections.push(requirementMaterialText(selected));
       for (const asset of requirement.assets.filter(asset => selection.assets.includes(asset.id))) {
         // capture() already pinned the selected originals. No live replacement.
         await freezeAsset(JSON.stringify(['requirement', this.scope, requirement.materialId, asset.id]), asset,
           async () => requirements.copies.original(requirement.materialId, asset));
       }
-      (value.requirementMaterials ||= []).push(selected);
+      (value.requirementMaterials ||= []).push(sentCopy(selected));
       (value.requirements ||= []).push({ ref: requirementRef(requirement), title: requirement.title || (selection.body ? requirement.description.slice(0,80) : '') || '未命名需求',
-        materialId: requirement.materialId, messageCount: Number(selection.body), assetCount: selection.assets.length });
+        materialId: requirement.materialId, messageCount: Number(selection.body)+(selection.messages?.length||0), assetCount: selection.assets.length });
     }
     if (bytes + videoFrameBytes > 24 * 1024 * 1024) {
       const frames = new Set(value.videoMaterials?.flatMap(video => video.frames.map(frame => frame.assetId)));
@@ -234,24 +248,36 @@ export class TopicMaterials {
     }
     this.write(value);
     for (const item of value.requirements || []) {
-      const folder = join(this.root, 'extensions', 'requirement-history', hash(this.scope + ':' + requirementKey(item.ref)));
+      const folder = join(this.root, 'extensions', 'requirement-history', hash((this.requirements?.scope||this.scope) + ':' + requirementKey(item.ref)));
       mkdirSync(folder, { recursive: true, mode: 0o700 });
       writeFileSync(join(folder, String(value.createdAt) + '-' + value.id), value.id, { mode: 0o600, flag: 'wx' });
     }
     return this.public(value);
   }
-  history(ref: RequirementRef, cursor?: string) {
-    const folder = join(this.root, 'extensions', 'requirement-history', hash(this.scope + ':' + requirementKey(ref)));
-    let files: string[];
-    try { files = readdirSync(folder).sort().reverse(); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { items: [] }; throw e; }
-    const start = cursor ? files.indexOf(cursor) + 1 : 0;
-    if (cursor && start === 0) throw Error('requirement_history_cursor_invalid');
-    const page = files.slice(start, start + 20);
-    return { items: page.flatMap(file => {
-      const value = this.read(readFileSync(join(folder, file), 'utf8'));
-      const selected = value.requirementMaterials?.find(item => requirementKey(item.selection) === requirementKey(ref));
-      return value.state === 'preview' || !selected ? [] : [{ preview: this.public(value), selected }];
-    }), ...(start + page.length < files.length ? { next: page.at(-1) } : {}) };
+  history(ref: RequirementRef, cursor?: string, prior:{fingerprint:string}[]=[]) {
+    const scope=this.requirements?.scope||this.scope;
+    const keys=new Set([ref.fingerprint,...prior.map(item=>item.fingerprint)].map(fingerprint=>requirementKey({...ref,fingerprint})));
+    const paths=new Map<string,string>();
+    for(const key of keys){
+      const folder=join(this.root,'extensions','requirement-history',hash(scope+':'+key));
+      try{for(const file of readdirSync(folder))paths.set(file,join(folder,file));}
+      catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    }
+    const files=[...paths.keys()].sort().reverse();
+    const start=cursor?files.indexOf(cursor)+1:0;
+    if(cursor&&start===0)throw Error('requirement_history_cursor_invalid');
+    const page=files.slice(start,start+20);
+    return {items:page.flatMap(file=>{
+      const id=readFileSync(paths.get(file)!,'utf8');
+      const value:StoredPreview=JSON.parse(readFileSync(this.file(id),'utf8'));
+      if(value.id!==id||!['sending','uncertain','accepted'].includes(value.state))return [];
+      const selected=value.requirementMaterials?.find(item=>keys.has(requirementKey(item.selection)));
+      if(!selected)return [];
+      // A changed local following list cannot expose the rest of a mixed handoff.
+      const preview=this.public(value);
+      return [{preview:{...preview,text:'',note:undefined,topics:[],issues:[],assets:[],
+        requirements:preview.requirements?.filter(item=>keys.has(requirementKey(item.ref)))},selected:sentCopy(selected)}];
+    }),...(start+page.length<files.length?{next:page.at(-1)}:{})};
   }
   private adoptSession(value: StoredPreview, result: DeliveryResult) {
     if (result.session) { value.session = result.session; value.targetAgentId = result.session.agentId; value.workspaceId = result.session.hostWorkspaceId; }
@@ -281,7 +307,7 @@ export class TopicMaterials {
     }
     if (value.requirements?.length) {
       if (!checkRequirements) throw Error('requirement_material_unavailable');
-      await checkRequirements(value.requirements.map(item => item.ref));
+      await checkRequirements(value.requirementMaterials?.map(item=>item.selection) || value.requirements.map(item => item.ref));
       value = this.read(id);
       if (value.state !== 'preview') return this.public(value);
     }

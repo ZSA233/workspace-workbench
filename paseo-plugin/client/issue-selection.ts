@@ -60,6 +60,8 @@ export function changeIssuePart(basket: IssueBasket, issue: IssueDetail, part: I
     if (!selected) selection.attachments = [...new Map([...selection.attachments, ...value.assets.map(({ id, version }) => ({ id, version }))].map(item => [item.id, item])).values()];
     else if (!hasText) selection.attachments = selection.attachments.filter(item => !value.assets.some(asset => asset.id === item.id));
   }
+  // An edited copy reflects exactly the parts that were selected.
+  delete selection.editedText;
   if (!selection.body && !selection.comments.length && !selection.attachments.length) return removeIssue(basket, issue.id);
   return { ...basket, [issue.id]: { issue, selection } };
 }

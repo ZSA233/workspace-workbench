@@ -1,3 +1,4 @@
+import {projectFixture} from './project-service.ts';
 import { requirementsFixture } from './requirements-service.ts';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -65,6 +66,7 @@ export function archiveFixture() {
 export async function startArchiveFixture() {
   const state = archiveFixture();
   const requirements = requirementsFixture();
+  const project=projectFixture(requirements.state.bindings);
   const token = 'a'.repeat(64);
   const image = readFileSync(new URL('../../../docs/design/archive-topics/concept-c-refined.png', import.meta.url));
   const pdf = Buffer.from('%PDF-1.7\n1 0 obj<</Type/Catalog>>endobj\n%%EOF');
@@ -78,7 +80,8 @@ export async function startArchiveFixture() {
     };
     if (req.headers.authorization !== 'Bearer ' + token) return send('unauthorized', 401);
     if (url.pathname === '/health') return send({ product: 'project-communications-service', apiVersion: 1, version: 'fixture' });
-    if (await requirements.handle(req, res, url)) return;
+    if(await project.handle(url.pathname.replace('/v2/archive/libraries/default/',''), req,send,state.issues))return;
+    if (await requirements.handle(req, res, url, project.state.enabled, video)) return;
     const path = url.pathname.replace(/^\/v2\/archive\//, '');
     const issueRoute = /^libraries\/default\/sources\/tapd%3Aissues\/(.*)$/.exec(path);
     if (issueRoute) {
@@ -199,7 +202,7 @@ export async function startArchiveFixture() {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address() as { port: number };
-  return { state, requirements: requirements.state, token, image, pdf, video, url: 'http://127.0.0.1:' + address.port,
+  return { state, project:project.state, requirements: requirements.state, token, image, pdf, video, url: 'http://127.0.0.1:' + address.port,
     imageHash: createHash('sha256').update(image).digest('hex'),
     close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
   };

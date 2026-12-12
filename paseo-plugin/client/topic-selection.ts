@@ -76,8 +76,14 @@ export function basketCounts(basket: TopicBasket) {
 
 export function materialCounts(basket: TopicBasket, issues: IssueBasket, requirements: RequirementBasket = {}) {
   const topics = basketCounts(basket), selected = Object.values(issues), requested = Object.values(requirements);
+  const originals=new Set(Object.values(basket).flatMap(item=>item.messages.map(topicMessageKey)));
+  for(const {selection,requirement} of requested){
+    for(const message of requirement.messages||[]){
+      if(selection.messages?.includes(message.key))originals.add(topicMessageKey({...message,assets:[]}));
+    }
+  }
   return { topics: topics.topics, issues: selected.length, requirements: requested.length, records: topics.topics + selected.length + requested.length,
-    messages: topics.messages + selected.reduce((count, item) => count + Number(item.selection.body) + item.selection.comments.length, 0) + requested.filter(item => item.selection.body).length,
+    messages: originals.size + selected.reduce((count, item) => count + Number(item.selection.body) + item.selection.comments.length, 0) + requested.reduce((sum,item)=>sum+Number(item.selection.body),0),
     assets: topics.assets + selected.reduce((count, item) => count + item.selection.attachments.length, 0) + requested.reduce((count, item) => count + item.selection.assets.length, 0) };
 }
 

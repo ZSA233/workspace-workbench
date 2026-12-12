@@ -15,8 +15,20 @@ const plugin = resolve(import.meta.dirname, '..'),
   output = process.env.WORKBENCH_VERIFY_OUTPUT || mkdtempSync(join(tmpdir(), 'wb-requirements-ui-'));
 mkdirSync(output, { recursive: true });
 const fixture = await startArchiveFixture();
+fixture.project.enabled = true;
+for (const topic of fixture.state.topics) {
+  topic.sourceAccountId = 'account-a';
+  for (const message of topic.messages) message.sourceAccountId = 'account-a';
+}
+fixture.state.context.sourceAccountId = 'account-a';
 const host = spawn(process.execPath, [join(plugin, 'scripts/verify-live.mjs')], {
-  env: { ...process.env, WORKBENCH_LIVE_UI: '1', WORKBENCH_LIVE_TOPICS: '1', WORKBENCH_VERIFY_OUTPUT: output },
+  env: {
+    ...process.env,
+    WORKBENCH_LIVE_SKILLS_ONLY: '1',
+    WORKBENCH_LIVE_UI: '1',
+    WORKBENCH_LIVE_TOPICS: '1',
+    WORKBENCH_VERIFY_OUTPUT: output,
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let logs = '',
@@ -43,7 +55,14 @@ const ready = new Promise((yes, no) => {
     no(Error('isolated host exited ' + code));
   });
 });
-const report = { kind: 'actual-isolated-paseo-requirements-ui', output, checks: [], screenshots: [], pageErrors: [], ok: false };
+const report = {
+  kind: 'actual-isolated-paseo-requirements-ui',
+  output,
+  checks: [],
+  screenshots: [],
+  pageErrors: [],
+  ok: false,
+};
 const check = (text) => {
   report.checks.push(text);
   console.log(JSON.stringify({ check: text }));
@@ -103,7 +122,12 @@ try {
   });
   await rpc('workspace.workbench.extensions', { action: 'enable' });
   browser = await chromium.launch({ headless: true, executablePath: executable() });
-  page = await browser.newPage({ viewport: { width: 1440, height: 1080 }, locale: 'zh-CN', colorScheme: 'dark' });
+  page = await browser.newPage({
+    viewport: { width: 1440, height: 1080 },
+    locale: 'zh-CN',
+    hasTouch: true,
+    colorScheme: process.env.WB_REQUIREMENT_THEME || 'dark',
+  });
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => report.pageErrors.push(error.message));
   await page.addLocatorHandler(page.getByTestId('plugin-execution-approval'), async (approval) => {
@@ -113,9 +137,11 @@ try {
     if (await onboarding.isVisible()) {
       // Both first-run dialogs can overlap. Dismiss only this isolated home's
       // optional onboarding, then use the visible plugin consent button.
-      await onboarding.getByRole('button', {name: /^(Skip setup|跳过设置)$/, exact: true}).evaluate(button => button.click());
+      await onboarding
+        .getByRole('button', { name: /^(Skip setup|跳过设置)$/, exact: true })
+        .evaluate((button) => button.click());
     }
-    await approval.getByRole('button', {name: /^(Allow|允许)$/, exact: true}).click();
+    await approval.getByRole('button', { name: /^(Allow|允许)$/, exact: true }).click();
   });
   await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByText('话题', { exact: true }).filter({ visible: true }).first().click();
@@ -124,14 +150,48 @@ try {
   await page.getByRole('button', { name: '小修改清单 · 需求池', exact: true }).click();
   const one = page.getByTestId('requirement-one'),
     two = page.getByTestId('requirement-two');
+  const detail = page.getByTestId('requirement-detail-one');
+  const byButton = (item, name) => item.getByRole('button', { name, exact: true });
+  const back = async () => {
+    if (await detail.isVisible()) await byButton(detail, '返回列表').click();
+  };
   await one.waitFor();
+  fixture.requirements.originals.set('inline', await page.getByTestId('requirements-list').screenshot());
+  fixture.requirements.originals.set('attachment', fixture.image);
   await page.getByTestId('requirement-expand-one').click();
-  await one.getByRole('img', { name: '正文截图.png', exact: true }).waitFor();
-  await one.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
+  await detail.getByRole('img', { name: '正文截图.png', exact: true }).waitFor();
+  await detail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
+  await detail.getByRole('img', { name: '群聊截图.png' }).waitFor();
+  await byButton(detail, '查看 正文截图.png').click();
+  const gallery = page.getByTestId('requirement-gallery');
+  await byButton(gallery, '放大').click();
+  await gallery.getByText('150%').waitFor();
+  await byButton(gallery, '下一张').click();
+  await gallery.getByText('独立附件.png').waitFor();
+  await shot('gallery');
+  await byButton(gallery, '上一张').click();
+  await byButton(gallery, '关闭').last().click();
+  await detail.getByRole('img', { name: '复现场景.mp4' }).waitFor();
+  await byButton(detail, '查看 复现场景.mp4').click();
+  const media = page.getByTestId('topics-asset-preview');
+  await media.waitFor();
+  await media.locator('video').evaluate(async (video) => {
+    video.muted = true;
+    await video.play();
+  });
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+  assert.ok((await media.locator('img').count()) >= 3);
+  await shot('context-video');
+  await byButton(media, '关闭').last().click();
+  check('context image, zoom, next, previous and video poster work without a topic');
   await page.getByTestId('requirement-select-one').click();
+  await page.getByTestId('topics-basket').getByLabel('需求 1', { exact: true }).waitFor();
   await page.getByTestId('requirement-select-two').click();
   await page.getByTestId('topics-basket').getByLabel('需求 2', { exact: true }).waitFor();
+  await byButton(detail, '查看 正文截图.png').scrollIntoViewIfNeeded();
+  await detail.getByTestId('requirement-single-status').scrollIntoViewIfNeeded();
   await shot('requirements-desktop');
+  await back();
   check(
     'actual plugin discovers and binds an account/library/table; untitled richText with two paragraphs, inline image and separate original renders and selects',
   );
@@ -173,6 +233,13 @@ try {
     .getByText(/原表状态：待处理（未填写）/)
     .first()
     .waitFor();
+  const copy = dialog.getByTestId('requirement-material-one');
+  await byButton(copy, '编辑发送副本').click();
+  await copy.getByLabel('本次发送副本').fill('这次只分析此副本，不修改原表。');
+  await byButton(copy, '完成副本编辑').click();
+  await copy.getByText('这次只分析此副本，不修改原表。').waitFor();
+  assert.match(fixture.requirements.records[0].descriptionText, /第一段说明/);
+  await dialog.getByTestId('topics-send-note').fill('请归纳改动范围');
   await page.getByTestId('topics-target').click();
   await page
     .getByRole('dialog', { name: '目标会话', exact: true })
@@ -182,12 +249,14 @@ try {
   await dialog.waitFor({ state: 'hidden', timeout: 30000 });
   assert.equal(fixture.requirements.writes, 2);
   assert.ok(fixture.requirements.records.every((record) => record.id === 'three' || record.status === '进行中'));
-  if (!(await page.getByTestId('requirement-detail-one').isVisible())) await page.getByTestId('requirement-expand-one').click();
-  await one.getByRole('button', { name: '刷新发送记录', exact: true }).click();
-  await one.getByText('已发送到会话 · 不代表需求完成', { exact: true }).waitFor();
+  if (!(await page.getByTestId('requirement-detail-one').isVisible()))
+    await page.getByTestId('requirement-expand-one').click();
+  await detail.getByRole('button', { name: '刷新发送记录', exact: true }).click();
+  await detail.getByText('已发送到会话 · 不代表需求完成', { exact: true }).waitFor();
   check(
     'bulk status update writes and reads back independently; shared preview sends the original selection to an actual isolated Paseo session and retains a material/target receipt',
   );
+  await back();
   await page.setViewportSize({ width: 390, height: 900 });
   await page.getByTestId('topics-source-requirements').waitFor();
   const bounds = await page.getByTestId('workbench-topics-panel').boundingBox();
@@ -199,9 +268,11 @@ try {
     .getByRole('button', { name: '关闭', exact: true })
     .last()
     .click();
-  await one.getByRole('button', { name: '更新此条状态', exact: true }).click();
+  await page.getByTestId('requirement-expand-one').click();
+  await page.getByTestId('requirement-single-status').click();
   await shot('requirements-status-phone');
   await page.getByTestId('requirements-status-dialog').getByRole('button', { name: '关闭', exact: true }).last().click();
+  await back();
   await page.getByTestId('topics-basket').getByRole('button', { name: '清空材料', exact: true }).click();
   await page.getByTestId('requirement-select-one').click();
   await page.getByTestId('topics-send').click();
@@ -212,6 +283,11 @@ try {
     const button = document.querySelector('[data-testid=topics-confirm]');
     return button && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
   });
+  await page.getByTestId('topics-model').click();
+  await page.getByTestId('topics-session-picker').getByTestId('topics-provider-codex').waitFor();
+  await byButton(page.getByTestId('topics-session-picker'), '关闭').click();
+  await page.getByTestId('topics-effort').click();
+  await page.getByTestId('topics-session-picker').locator('[data-testid^=topics-effort-]').last().click();
   await shot('requirements-send-phone');
   await page.getByTestId('topics-confirm').click();
   await dialog.waitFor({ state: 'hidden', timeout: 30000 });
@@ -220,9 +296,185 @@ try {
   );
   assert.equal(report.pageErrors.length, 0, JSON.stringify(report.pageErrors));
   assert.equal(fixture.requirements.writes, 2);
+  const resize = async (width) => {
+    await page.setViewportSize({ width, height: width > 800 ? 1080 : 880 });
+    await page.waitForFunction((w) => document.documentElement.clientWidth === w, width);
+    await page.waitForTimeout(200);
+  };
+  const fit = async (item) => {
+    const width = page.viewportSize().width;
+    const overflow = await item.evaluate(
+      (root, w) =>
+        [...root.querySelectorAll('[role="button"],[role="tab"],[role="checkbox"],input,textarea')].flatMap((node) => {
+          const r = node.getBoundingClientRect();
+          return r.width && (r.left < -1 || r.right > w + 1)
+            ? [[node.getAttribute('aria-label') || node.innerText, r.left, r.right]]
+            : [];
+        }),
+      width,
+    );
+    assert.deepEqual(overflow, [], 'controls outside ' + width + 'px ' + JSON.stringify(overflow));
+  };
+  const panel = page.getByTestId('workbench-topics-panel');
+  const basket = page.getByTestId('topics-basket');
+  const choose = async (name) => page.getByTestId('topics-source-' + name).click();
+  await byButton(basket, '清空材料').click();
+  for (const width of [320, 360, 390, 480]) {
+    await resize(width);
+    await page.getByTestId('requirement-expand-one').waitFor();
+    await shot('list-' + width);
+    await fit(panel);
+    await page.getByTestId('requirement-expand-one').tap();
+    await byButton(detail, '查看 正文截图.png').waitFor();
+    assert.equal(await one.isVisible(), false);
+    await detail.getByRole('img', { name: '正文截图.png' }).waitFor();
+    await page.waitForTimeout(120);
+    await shot('detail-' + width);
+    await fit(detail);
+    if (width === 360) {
+      await byButton(detail, '查看前后消息').click();
+      const context = page.getByRole('dialog', { name: '上下文' });
+      await context.getByTestId('topic-message-context-1').waitFor();
+      await shot('wider-context');
+      await byButton(context, '完成').click();
+    }
+    await back();
+    await page.getByTestId('requirements-settings').tap();
+    const settings = page.getByTestId('requirement-settings');
+    await settings.getByText(/协作空间/).waitFor();
+    await settings.getByText('已绑定', { exact: true }).waitFor();
+    await shot('settings-' + width);
+    await fit(settings);
+    await byButton(settings, '取消').click();
+  }
+  check('320/360/390/480 touch list, detail, table settings and watched group context fit');
+  await resize(390);
+  await page.getByTestId('requirements-source').click();
+  await byButton(page, '＋ 绑定新表').click();
+  const settings = page.getByTestId('requirement-settings');
+  await settings.getByLabel('资源名称').fill('移动端需求');
+  await byButton(settings, '默认模板新建').click();
+  await shot('provision');
+  await page.getByTestId('requirement-settings-save').click();
+  await settings.getByText('已识别 9 列').waitFor();
+  assert.equal(fixture.project.provisions, 1);
+  await byButton(settings, '群内使用').click();
+  await settings.getByRole('checkbox', { name: '接收汇总' }).click();
+  await settings.getByRole('checkbox', { name: '登记', exact: true }).click();
+  await shot('grants');
+  await page.getByTestId('requirement-settings-save').click();
+  await settings.waitFor({ state: 'hidden' });
+  await page.getByTestId('requirements-source').getByText('移动端需求').waitFor();
+  assert.equal(fixture.requirements.bindings.length, 2);
+  assert.equal(fixture.state.groups[0].enabled, false);
+  await page.getByTestId('requirements-add').click();
+  const editor = page.getByTestId('requirement-editor');
+  await editor.getByLabel('标题', { exact: true }).fill('移动端列表筛选');
+  await editor.getByLabel('需求说明').fill('新增状态多选');
+  await shot('editor');
+  await byButton(editor, '确认新增').click();
+  await editor.waitFor({ state: 'hidden' });
+  await page.getByTestId('requirement-expand-row3').click();
+  const newDetail = page.getByTestId('requirement-detail-row3');
+  await byButton(newDetail, '编辑').click();
+  await editor.getByLabel('需求说明').fill('新增状态与时间多选');
+  await byButton(editor, '保存到原表').click();
+  await editor.waitFor({ state: 'hidden' });
+  await newDetail.getByText('新增状态与时间多选', { exact: true }).waitFor();
+  await byButton(newDetail, '返回列表').click();
+  assert.equal(fixture.project.notifications, 0);
+  check(
+    'provisioned template and explicit grants, no change to group following, real form creation and digest-protected edit in fixture',
+  );
+  await page.getByTestId('requirement-select-row3').click();
+  await basket.getByLabel('需求 1', { exact: true }).waitFor();
+  await page.getByTestId('requirement-select-one').click();
+  await basket.getByLabel('需求 2', { exact: true }).waitFor();
+  await page.getByTestId('requirements-notify').click();
+  const notice = page.getByTestId('requirement-notice');
+  await notice.getByRole('checkbox', { name: /选择通知群/ }).click();
+  await byButton(notice, '生成预览').click();
+  await notice.getByRole('textbox').fill('两条进展，请复核。');
+  await byButton(notice, '生成预览').click();
+  await byButton(notice, '核对发送').click();
+  assert.equal(fixture.project.notifications, 0);
+  await shot('manual-summary');
+  fixture.project.loseNext = true;
+  await byButton(notice, '确认发送到 1 个群').click();
+  await byButton(notice, '核对原回执').click();
+  await notice.getByText('平台已接收').waitFor();
+  assert.equal(fixture.project.notifications, 1);
+  await byButton(notice, '完成').click();
+  check('separate notification preview, edited copy, explicit confirmation, lost response followed by GET only');
+  await byButton(basket, '清空材料').click();
+  await page.getByTestId('requirement-expand-one').click();
+  await byButton(detail, '查看 群聊截图.png').scrollIntoViewIfNeeded();
+  await shot('record-context');
+  await detail.getByRole('checkbox', { name: '选择原话 小林' }).click();
+  await basket.getByLabel('需求 1', { exact: true }).waitFor();
+  await detail.getByRole('checkbox', { name: '选择需求说明' }).click();
+  await back();
+  await choose('tapd');
+  const issue = fixture.state.issues[0];
+  await page.getByTestId('tapd-expand-' + issue.id).click();
+  await page.getByTestId('issue-change-status').click();
+  const transition = page.getByTestId('issue-transition');
+  await byButton(transition, '已解决').click();
+  await transition.getByLabel('处理说明').fill('复核文件名');
+  await shot('tapd-manual');
+  await byButton(transition, '确认修改 TAPD').click();
+  await transition.getByText('已读回 · 已解决').waitFor();
+  assert.equal(fixture.project.transitions, 1);
+  await byButton(transition, '关闭').last().click();
+  await page
+    .getByTestId('tapd-issue-' + issue.id)
+    .getByText('已解决', { exact: true })
+    .first()
+    .waitFor();
+  await page.getByTestId('tapd-select-' + issue.id).click();
+  await basket.getByLabel('缺陷 1', { exact: true }).waitFor();
+  await choose('group');
+  await page.getByPlaceholder('搜索群聊天').fill('文件列表出现');
+  await page.getByTestId('group-chat-panel').getByTestId('topic-message-message-1').click();
+  await shot('group');
+  await choose('chat');
+  await page.getByPlaceholder('搜索话题').fill('下载附件');
+  await page.getByTestId('topic-select-topic-3').click();
+  await basket.getByLabel('来源 2', { exact: true }).waitFor();
+  await shot('topics');
+  await choose('requirements');
+  await page.getByTestId('topics-send').click();
+  await dialog.getByTestId('requirement-material-one').waitFor();
+  await dialog.getByTestId('tapd-material-' + issue.id).waitFor();
+  await dialog.getByTestId('topic-content-row-message-3').waitFor();
+  assert.equal(await dialog.getByTestId('topic-content-row-message-1').count(), 1);
+  await dialog.getByTestId('topics-send-note').fill('只核对并汇总，勿修改业务。');
+  await shot('mixed');
+  await fit(dialog);
+  await dialog.getByTestId('topics-model').scrollIntoViewIfNeeded();
+  for (const width of [320, 360, 390, 480, 1440]) {
+    await resize(width);
+    await fit(dialog);
+    await shot('send-' + width);
+  }
+  await byButton(dialog, '返回').click();
+  assert.equal(fixture.requirements.writes, 4);
+  await choose('tapd');
+  fixture.project.writable = false;
+  await page.getByTestId('tapd-refresh').click();
+  const panelTapd = page.getByTestId('tapd-issues-panel');
+  await panelTapd.getByText('仅支持原站处理', { exact: true }).waitFor();
+  await byButton(panelTapd, '在 TAPD 查看').waitFor();
+  assert.equal(await panelTapd.getByTestId('issue-change-status').count(), 0);
+  await shot('tapd-read-only');
+  check('TAPD read-only retains the original-site link without a write control');
+  assert.equal(fixture.project.notifications, 1);
+  assert.equal(fixture.project.transitions, 1);
+  check('TAPD required fields, readback, mixed 4-way selection, deduplicated messages, manual cancel without sending');
   report.ok = true;
 } catch (error) {
   report.error = error.stack || String(error);
+  console.error(report.error.slice(0, 340), report.error.split('\n').at(-1));
   process.exitCode = 1;
   if (page) await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {});
 } finally {

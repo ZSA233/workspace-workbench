@@ -1,3 +1,4 @@
+import { readJson } from './project-service.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { RequirementBinding } from '../../shared/extensions/project-communications/requirements.ts';
@@ -15,10 +16,16 @@ export function requirementsFixture() {
     tableId: 'requirements',
     revision: 1,
     enabled: true,
-    fieldMap: { title: 'title', description: 'rich-description', status: 'status', priority: 'priority', attachments: 'files' },
+    fieldMap: {
+      title: 'title',
+      description: 'rich-description',
+      status: 'status',
+      priority: 'priority',
+      attachments: 'files',
+    },
     statuses: ['待处理', '进行中', '待测试', '待上线', '已上线'],
   };
-  const record = (id: string, title: string, status: string) => ({
+  const makeRow = (id: string, title: string, status: string) => ({
     id,
     recordId: id,
     title,
@@ -41,7 +48,7 @@ export function requirementsFixture() {
   });
   const state = {
     bindings: [binding] as RequirementBinding[],
-    records: [record('one', '', ''), record('two', '下载提示', '进行中'), record('three', '已上线修改', '已上线')],
+    records: [makeRow('one', '', ''), makeRow('two', '下载提示', '进行中'), makeRow('three', '已上线修改', '已上线')],
     originals: new Map([
       ['inline', fixturePng(40, 90, 200)],
       ['attachment', fixturePng(210, 70, 40)],
@@ -50,12 +57,14 @@ export function requirementsFixture() {
     writes: 0,
     deny: false,
     unavailable: false,
+    contextAccount: 'account-a',
+    inputs: [] as Record<string, unknown>[],
     lostWriteReply: false,
     pageSize: 2,
   };
   return {
     state,
-    async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+    async handle(req: IncomingMessage, res: ServerResponse, url: URL, extended = false, video?: Buffer) {
       const prefix = '/v2/archive/libraries/default/';
       if (!url.pathname.startsWith(prefix)) return false;
       const path = url.pathname.slice(prefix.length);
@@ -71,7 +80,9 @@ export function requirementsFixture() {
         return true;
       }
       if (path === 'capability-bindings') {
-        send({ items: [...state.bindings, { ...binding, id: 'foreign', libraryId: 'another', credentialRef: 'never expose' }] });
+        send({
+          items: [...state.bindings, { ...binding, id: 'foreign', libraryId: 'another', credentialRef: 'never expose' }],
+        });
         return true;
       }
       if (state.deny) {
@@ -94,9 +105,57 @@ export function requirementsFixture() {
         return true;
       }
       const rest = route[2];
+      const source = state.bindings.find((b) => b.id === route[1])!;
+      const project = (item: (typeof state.records)[number]) =>
+        extended
+          ? {
+              ...item,
+              contentDigest: hash(JSON.stringify(item)),
+              reporter: '小林',
+              createdAt: '2026-12-12T10:00:00+08:00',
+              inlineImages: item.inlineImages.map((image) => ({ ...image, fieldId: source.fieldMap.description })),
+              materials: item.materials.map((asset) => ({ ...asset, fieldId: source.fieldMap.attachments })),
+              attachments: item.materials,
+            }
+          : item;
+      if (extended && rest.includes('/contexts')) {
+        if (rest.endsWith('/contexts')) {
+          const message = {
+            id: 'message-1',
+            version: 'version-message-1',
+            createdAt: Date.parse('2026-11-22T14:32:00+08:00'),
+            sender: '小林',
+            text: '文件列表出现长错误提示后，目录被往下挤了。',
+            assets: [
+              { id: 'image-1', name: '群聊截图.png', mimeType: 'image/png', kind: 'image', state: 'ready' },
+              { id: 'clip', name: '复现场景.mp4', mimeType: 'video/mp4', kind: 'video', state: 'ready' },
+              { id: 'report', name: '场景说明.pdf', mimeType: 'application/pdf', kind: 'file', state: 'ready' },
+            ],
+          };
+          send({
+            items: [
+              {
+                id: 'quote',
+                channelId: 'feedback',
+                sourceId: source.sourceId,
+                sourceAccountId: state.contextAccount,
+                anchorId: message.id,
+                messages: [message, message],
+              },
+            ],
+          });
+        } else {
+          const asset = rest.split('/').at(-1);
+          res.writeHead(200, {
+            'Content-Type': asset === 'clip' ? 'video/mp4' : asset === 'report' ? 'application/pdf' : 'image/png',
+          });
+          res.end(asset === 'clip' ? video : asset === 'report' ? Buffer.from('%PDF-1.7\n%%EOF') : fixturePng(70, 130, 100));
+        }
+        return true;
+      }
       if (rest === 'fields') {
         send({
-          fields: Object.entries(binding.fieldMap).map(([name, fieldId]) => ({
+          fields: Object.entries(source.fieldMap).map(([name, fieldId]) => ({
             fieldId,
             name,
             type: name === 'description' ? 'richText' : name === 'status' ? 'singleSelect' : 'text',
@@ -107,12 +166,34 @@ export function requirementsFixture() {
       const file = /^records\/([^/]+)\/attachments\/([^/]+)$/.exec(rest);
       if (file) {
         const data = state.originals.get(file[2]);
-        if (!data || !['rich-description', 'files'].includes(url.searchParams.get('fieldId') || ''))
+        if (
+          !data ||
+          !['rich-description', 'files', 'description', 'attachments'].includes(url.searchParams.get('fieldId') || '')
+        )
           send('capability_attachment_unavailable', 404);
         else {
           res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
           res.end(data);
         }
+        return true;
+      }
+      if (extended && rest === 'requirements' && req.method === 'POST') {
+        const input = await readJson(req);
+        state.inputs.push(input);
+        state.writes++;
+        const row = makeRow('row' + state.writes, input.title || '', input.status || '待处理');
+        Object.assign(row, {
+          descriptionText: input.description,
+          notes: input.notes,
+          priority: input.priority,
+          inlineImages: [],
+          materials: [],
+        });
+        state.records.unshift(row);
+        const id = hash(JSON.stringify([source.id, input.requestId]));
+        const op = { id, bindingId: source.id, recordId: row.id, state: 'verified' };
+        state.operations.set(id, op);
+        send(op);
         return true;
       }
       if (rest === 'requirements') {
@@ -121,10 +202,13 @@ export function requirementsFixture() {
           query = url.searchParams.get('query') || '',
           status = url.searchParams.get('status') || '';
         send({
-          items: page.filter(
-            (item) =>
-              (!query || (item.title + item.descriptionText).includes(query)) && (!status || item.effectiveStatus === status),
-          ),
+          items: page
+            .filter(
+              (item) =>
+                (!query || (item.title + item.descriptionText).includes(query)) &&
+                (!status || item.effectiveStatus === status),
+            )
+            .map(project),
           hasMore: offset + page.length < state.records.length,
           nextCursor: offset + page.length < state.records.length ? String(offset + page.length) : '',
         });
@@ -141,12 +225,16 @@ export function requirementsFixture() {
         for await (const chunk of req) body += chunk;
         const input = JSON.parse(body);
         state.writes++;
-        record.status = input.status;
-        record.effectiveStatus = input.status;
+        state.inputs.push(input);
+        if (input.status) record.status = record.effectiveStatus = input.status;
+        if (input.description !== undefined) record.descriptionText = input.description;
+        if (input.title !== undefined) record.title = input.title;
+        if (input.notes !== undefined) Object.assign(record, { notes: input.notes });
         const id = hash(JSON.stringify([route[1], input.requestId]));
         const operation = {
           id,
           bindingId: route[1],
+          recordId: record.id,
           libraryId: 'default',
           state: state.lostWriteReply ? 'uncertain' : 'verified',
         };
@@ -155,7 +243,7 @@ export function requirementsFixture() {
           state.lostWriteReply = false;
           send('service_response_lost', 504);
         } else send(operation);
-      } else send(record);
+      } else send(project(record));
       return true;
     },
   };

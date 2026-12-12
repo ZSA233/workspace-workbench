@@ -1,3 +1,5 @@
+import {IssueTransition} from './requirement-actions';
+import {PendingActions} from './resource-controls';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -77,6 +79,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
       </Text>
       {syncNote ? <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{syncNote}</Text> : null}
     </View> : null}
+    <PendingActions client={client} issues/>
     <ScrollView testID="tapd-issues-list" style={{ flex: 1, minHeight: 70 }}>
       {status.isLoading || ready && list.isLoading ? <ActivityIndicator style={{ padding: 20 }} color={c.accent} />
         : !ready && !status.error ? <View style={{ alignItems: 'center', padding: 24, gap: 8 }}><Label muted>{message}</Label>
@@ -138,7 +141,7 @@ function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, exp
         <Text style={[topicTypography.metadata, { flex: 1, minWidth: 110, color: c.foregroundMuted }]}>
           {[value.assignee ? '处理人 ' + value.assignee : '', value.priority].filter(Boolean).join(' · ')}
         </Text>
-        {value.sourceUrl ? <Button variant="link" icon="ArrowUpRight" onPress={() => { void openExternalUrl(value.sourceUrl!).catch(() => setError('TAPD 原记录暂未打开')); }}>在 TAPD 查看</Button> : null}
+        <IssueTransition client={client} issue={value} locked={locked||changed} refresh={()=>void cache.invalidateQueries({queryKey:['archive-issues',client.scopeKey]})}/>
       </View>
       <IssueParts {...{ client, disabled }} issue={value} selection={selected?.selection} onToggle={part => edit(current => changeIssuePart(current, value, part))} />
     </> : <ActivityIndicator color={c.accent} />}

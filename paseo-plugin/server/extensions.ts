@@ -1,3 +1,4 @@
+import {ProjectResources} from './project-resources.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync } from './io/fs.ts';
 import { homedir } from 'node:os';
@@ -31,7 +32,7 @@ import { reserveTopicChatMedia } from './backend/chat-media.ts';
 import { digest } from './session-state.ts';
 import type { IssueVersion } from '../shared/extensions/project-communications/issues.ts';
 
-type ProjectConnection={revision:number;config:ServiceConnection;materialsRevision?:number;skillRevision?:number};
+type ProjectConnection={revision:number;config:ServiceConnection;materialsRevision?:number;skillRevision?:number;requirementsScope?:string};
 type Settings={version:number;enabled:Record<string,boolean>;connections?:Record<string,ProjectConnection>;[key:string]:unknown};
 type OwnedConnection={connection:CommunicationsConnection;revision:number;ready:Promise<unknown>};
 const archiveApiConfig = ({ publicUrl, ...config }: ServiceConnection) => config;
@@ -66,6 +67,9 @@ export class WorkbenchExtensions {
       const next: ProjectConnection = { revision, config };
       if (input?.token === undefined && isDeepStrictEqual(skillAuthority(current.config), skillAuthority(config))) {
         next.skillRevision = skillRevision(current);
+        next.requirementsScope=current.requirementsScope||createHash('sha256').update(JSON.stringify([
+          route.configPath,current.materialsRevision??current.revision,archiveApiConfig(current.config),
+        ])).digest('hex');
       } else {
         const key = this.key(route,id) + '\0skills';
         this.archives.get(key)?.connection.close();
@@ -109,8 +113,8 @@ export class WorkbenchExtensions {
     const materialScope = [route.configPath, settings.materialsRevision ?? settings.revision, archiveApiConfig(settings.config)];
     const scope=createHash('sha256').update(JSON.stringify(materialScope)).digest('hex');
     const archive=new ArchiveTopics(connection,new TopicMaterialSnapshots(route.stateRoot,scope)), issues=new ArchiveIssues(connection);
-    const materials=new TopicMaterials(route.stateRoot,scope);
-    const requirements=new ArchiveRequirements(connection,route.stateRoot,scope);
+    const requirements=new ArchiveRequirements(connection,route.stateRoot,settings.requirementsScope||scope,route.configPath);
+    const materials=new TopicMaterials(route.stateRoot,scope,requirements);
     const currentRequirements=()=>{if(this.closed||this.connectionSettings(route,id).revision!==revision||!this.settings(route).enabled[id])throw Error('project_connection_changed');};
     const updates=new RequirementUpdates(requirements,currentRequirements);
     const targets=()=>topicTargets(route,context);
@@ -123,14 +127,25 @@ export class WorkbenchExtensions {
       case 'group.messages':return archive.groupMessages(request.group,request.query,request.cursor);
       case 'group.context':return archive.groupContext(request.group,request.messageId);
       case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view,request.materialId);
+      case 'requirements.accounts':case 'requirements.discover':case 'requirements.provision':case 'requirements.publish':
+      case 'requirements.save':case 'requirements.previewNotice':case 'requirements.notify':
+      case 'issues.transitions':case 'issues.transition':case 'resources.pending':case 'resources.receipt':
+        return new ProjectResources(requirements,currentRequirements).run(request);
       case 'requirements.operations':return updates.pending();
       case 'requirements.sources':return requirements.sources();
       case 'requirements.bind':if(updates.pending().length)throw Error('capability_receipt_pending');return requirements.bind(request.source,request.revision);
       case 'requirements.list':return requirements.list(request);
-      case 'requirements.read':return requirements.read(request);
+      case 'requirements.read':return requirements.read(request,request.contexts);
       case 'requirements.capture':return requirements.capture(request);
-      case 'requirements.asset':return requirements.asset(request,request.assetId);
-      case 'requirements.history':return materials.history(request,request.cursor);
+      case 'requirements.asset':return requirements.asset(request,request.assetId,request.part);
+      case 'requirements.history':{
+        await requirements.assertReadable(request);
+        const source=await requirements.source(request);
+        const history=materials.history(request,request.cursor,requirements.aliases(source));
+        await requirements.historyContexts(request,source,history.items.map(item=>item.selected.requirement));
+        currentRequirements();
+        return history;
+      }
       case 'requirements.update':return updates.update(request.records,request.status,request.requestId);
       case 'requirements.operation':return updates.reconcile(request.requestId);
       case 'issues.status':return issues.status();

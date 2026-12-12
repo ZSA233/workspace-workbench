@@ -2,7 +2,7 @@ import {useMemo,useState} from 'react';
 import {View} from 'react-native';
 import {Icon,ScrollView,TextInput} from '../../native-components';
 import type {TopicsClient} from '../../use-topics';
-import { requirementMaterialText, requirementKey, type RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
+import { includedMessages, requirementMaterialText, requirementKey, type RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
 import { RequirementSelectedMaterial } from './requirement-content';
 import type {IssueBasket} from '../../issue-selection';
 import {basketContentEntries,type TopicBasket} from '../../topic-selection';
@@ -23,7 +23,7 @@ export function useTopicMaterialDraft(basket:TopicBasket,issues:IssueBasket,sett
   const options=useMemo(()=>({...topicContentOptions(settings,timeZone),aliases}),[settings,timeZone,aliases]);
   const draft=useMemo(()=>{
     const analysis=Object.values(basket).filter(item=>item.includeAnalysis).map(item=>item.analysisText??(item.topic.lastAnswer||item.topic.summary||''));
-    try{return {...prepareTopicContent(basketContentEntries(basket),options,note,[...analysis,...Object.values(issues).map(issueMaterialText),...Object.values(requirements).map(requirementMaterialText)]),error:''};}
+    try{return {...prepareTopicContent([...basketContentEntries(basket),...Object.values(requirements).flatMap(includedMessages)],options,note,[...analysis,...Object.values(issues).map(issueMaterialText),...Object.values(requirements).map(requirementMaterialText)]),error:''};}
     catch(error){return {text:'',rows:[],people:[],conversation:false,unresolved:[],error:error instanceof Error?error.message:String(error)};}
   },[basket,issues,requirements,options,note]);
   return {draft,options};
@@ -31,6 +31,7 @@ export function useTopicMaterialDraft(basket:TopicBasket,issues:IssueBasket,sett
 
 type Props={client:TopicsClient;basket:TopicBasket;issues:IssueBasket;requirements?:RequirementBasket;settings:TopicMaterialSettings;note:string;locked:boolean;
   onSettings(settings:TopicMaterialSettings):void;onEdit(message:ArchiveMessage,text:string|undefined):void;
+  onCopy?(kind:'issue'|'requirement',id:string,text:string|null|undefined):void;
   draft:ReturnType<typeof useTopicMaterialDraft>['draft']};
 const shortName=(name:string,length=18)=>Array.from(name).length>length?Array.from(name).slice(0,length).join('')+'…':name;
 
@@ -43,13 +44,13 @@ export function TopicMaterialActions({basket,issues,requirements={},settings,not
   };
   return <>
     <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:7}}>
-      <View testID="topics-identity-choice" style={{flexDirection:'row',gap:3}}>
+      {draft.rows.length?<><View testID="topics-identity-choice" style={{flexDirection:'row',gap:3}}>
         <Button id="topics-identity-name" icon="UserRound" active={settings.identity==='name'} disabled={locked}
           onPress={()=>onSettings({...settings,identity:'name'})}>保留原名</Button>
         <Button id="topics-identity-alias" icon="CaseUpper" active={settings.identity==='alias'} disabled={locked}
           onPress={()=>onSettings({...settings,identity:'alias'})}>姓名缩写</Button>
       </View>
-      <Badge tone="info">{draft.conversation?'对话 · 按时间':'简洁'}</Badge>
+      <Badge tone="info">{draft.conversation?'对话 · 按时间':'简洁'}</Badge></>:null}
       {preset.id!=='forward'?<Badge>{shortName(preset.name,10)}</Badge>:null}
       {draft.unresolved.length?<Button variant="link" icon="CircleHelp" onPress={()=>setDialog('people')}>{draft.unresolved.length+' 待确认'}</Button>:null}
       <TopicIcon id="topics-material-menu" icon="Ellipsis" label="材料处理与预设" disabled={locked} onPress={()=>setDialog('menu')}/>
@@ -110,7 +111,7 @@ function TemplateEditor({value,canSave,onSave,onClose}:{value:TopicTemplate;canS
   </Dialog>;
 }
 
-export function TopicMaterialRows({client,basket,issues,requirements={},settings,locked,onEdit,draft}:Props){
+export function TopicMaterialRows({client,basket,issues,requirements={},settings,locked,onEdit,onCopy,draft}:Props){
   const c=useColors(),[editing,setEditing]=useState('');
   return <View style={{gap:14}}>
     {draft.rows.map(row=><View key={row.key} testID={'topic-content-row-'+row.message.id} style={{gap:7,paddingLeft:12,borderLeftWidth:2,borderLeftColor:c.accent}}>
@@ -138,12 +139,17 @@ export function TopicMaterialRows({client,basket,issues,requirements={},settings
       </View>
     </View>)}
     {Object.values(basket).filter(item=>item.includeAnalysis).map(item=><View key={item.topic.id} style={{gap:6}}><Label muted>所选分析</Label><Label>{item.analysisText??(item.topic.lastAnswer||item.topic.summary)}</Label></View>)}
-    {Object.values(issues).map(item=><View key={item.issue.id} testID={'tapd-material-'+item.issue.id} style={{gap:7,paddingLeft:12,borderLeftWidth:2,borderLeftColor:c.accent}}>
-      <Label>{issueMaterialText(item)}</Label><IssueOriginals {...{client,item}} />
-    </View>)}
-    {Object.values(requirements).map(item=><View key={requirementKey(item.selection)} style={{gap:7,paddingLeft:12,borderLeftWidth:2,borderLeftColor:c.accent}}>
-      <RequirementSelectedMaterial client={client} item={item}/>
-    </View>)}
+    {Object.values(issues).map(item=><CopyBlock key={item.issue.id} id={'tapd-material-'+item.issue.id}
+      title={'TAPD · '+item.issue.number} locked={locked} original={issueMaterialText({...item,selection:{...item.selection,editedText:undefined}})}
+      edited={item.selection.editedText} change={text=>onCopy?.('issue',item.issue.id,text)}>
+      <Label>{issueMaterialText(item)}</Label><IssueOriginals {...{client,item}}/>
+    </CopyBlock>)}
+    {Object.values(requirements).map(item=><CopyBlock key={requirementKey(item.selection)} id={'requirement-material-'+item.requirement.id}
+      title={'需求 #'+item.requirement.id} locked={locked}
+      original={item.selection.body?[item.requirement.description,item.requirement.notes].filter(Boolean).join('\n'):undefined}
+      edited={item.selection.editedText} change={text=>onCopy?.('requirement',requirementKey(item.selection),text)}>
+      <RequirementSelectedMaterial client={client} item={item} includeMessages={false}/>
+    </CopyBlock>)}
     {draft.error?<Label warning>材料内容暂不可用，请检查预设</Label>:null}
   </View>;
 }
@@ -153,4 +159,19 @@ function IssueOriginals({client,item}:{client:TopicsClient;item:SelectedIssue}){
   return assets.length ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
     {assets.map(asset=><TopicAsset key={asset.id} {...{client,asset}} issue={item.issue} checked disabled onToggle={()=>undefined}/>)}
   </View> : null;
+}
+
+function CopyBlock({id,title,original,edited,locked,children,change}:{id:string;title:string;original?:string;edited?:string;locked:boolean;
+  children:React.ReactNode;change:(text:string|null|undefined)=>void}){
+  const [edit,setEdit]=useState(false),c=useColors();
+  return <View testID={id} style={{borderTopWidth:1,borderColor:c.border,gap:8,paddingTop:10}}>
+    <View style={{flexDirection:'row',alignItems:'center',gap:5}}>
+      <View style={{flex:1,minWidth:0}}><Label strong>{title}</Label></View>
+      {edited!==undefined?<TopicIcon icon="RotateCcw" label="还原副本" onPress={()=>change(undefined)} disabled={locked}/>:null}
+      {original!==undefined?<TopicIcon icon={edit?'Check':'PenLine'} label={edit?'完成副本编辑':'编辑发送副本'}
+        onPress={()=>setEdit(!edit)} disabled={locked}/>:null}
+      <TopicIcon icon="X" label="移除本条材料" disabled={locked} onPress={()=>change(null)}/>
+    </View>
+    {edit&&!locked?<Field label="本次发送副本" value={edited??original??''} onChange={change} multiline/>:children}
+  </View>;
 }

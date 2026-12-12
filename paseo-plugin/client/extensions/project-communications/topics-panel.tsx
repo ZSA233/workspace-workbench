@@ -8,17 +8,17 @@ import { basketContentEntries, materialCounts, materialLimitExceeded, basketSele
 import { removeIssue, type IssueBasket } from '../../issue-selection';
 import { groupKey, type ArchiveTopic, type ArchiveTopicDetail, type TopicMaterialPreview, type TopicPage, type TopicTarget, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
 import { Button, Dialog, Label, Search, ignoreFailure, useColors, useTouch } from './ui';
-import { Check, MediaCount, TopicIcon, TopicStatus, topicError, topicTypography } from './topic-ui';
+import { Check, ContextDialog, MediaCount, TopicIcon, TopicStatus, topicError, topicTypography } from './topic-ui';
 import { TopicRow } from './topic-row';
 import { TopicMaterialBasket } from './topic-basket';
 import { TopicSendDialog } from './topic-send-dialog';
 import { RequirementsPanel } from './requirements-panel';
 import { removeRequirement } from '../../requirement-selection';
-import type { RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
+import type { ContextMessage, RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
 import { TapdIssuesPanel } from './tapd-issues-panel';
 import { GroupChatPanel } from './group-chat-panel';
 import { useTopicSessionPreferences } from '../../use-topic-session-preferences';
-import {defaultTopicMaterialSettings,topicContentPeople,type TopicContentAlias} from '../../../shared/extensions/project-communications/topic-content';
+import {defaultTopicMaterialSettings,topicContentPeople,topicMessageKey,type TopicContentAlias} from '../../../shared/extensions/project-communications/topic-content';
 import {useTopicMaterialDraft} from './topic-material-editor';
 import { topicTargetKey as targetKey,resolveTopicTarget } from '../../topic-target-choice';
 
@@ -31,11 +31,11 @@ type TopicSource = 'chat' | 'group' | 'tapd' | 'requirements';
 function SourceTabs({ source, chatLabel, onChange }: { source: TopicSource; chatLabel: string; onChange(value: TopicSource): void }) {
   const c = useColors(), touch = useTouch();
   return <View testID="topics-source-tabs" accessibilityRole="tablist" accessibilityLabel="材料来源"
-    style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 12, gap: 16, flexWrap: 'wrap', borderBottomWidth: 1, borderBottomColor: c.border }}>
+    style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, justifyContent:'space-between', gap: 3, borderBottomWidth: 1, borderBottomColor: c.border }}>
     {([['chat', chatLabel], ['group', '群聊记录'], ['tapd', 'TAPD 缺陷'], ['requirements', '需求']] as const).map(([key, label]) => <Pressable key={key} testID={'topics-source-' + key}
       accessibilityRole="tab" aria-selected={source === key} accessibilityState={{ selected: source === key }} accessibilityLabel={label} onPress={() => onChange(key)}
       style={{ minHeight: touch ? 44 : 33, justifyContent: 'center', paddingHorizontal: 2, borderBottomWidth: 2, borderBottomColor: source === key ? c.accent : 'transparent' }}>
-      <Text style={[topicTypography.title, { color: source === key ? c.accent : c.foregroundMuted, fontWeight: source === key ? '600' : '400' }]}>{label}</Text>
+      <Text numberOfLines={1} style={[topicTypography.title, { fontSize:13, color: source === key ? c.accent : c.foregroundMuted, fontWeight: source === key ? '600' : '400' }]}>{label}</Text>
     </Pressable>)}
   </View>;
 }
@@ -72,6 +72,10 @@ export function TopicsPanel(props: TopicsPanelProps) {
 function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentWorkspaceId, currentAgentId,currentHostWorkspaceId, onOpenSession }: TopicsPanelProps) {
   const c = useColors(), cache = useQueryClient(), narrow = width > 0 && width < 580;
   const [source, setSource] = useState<TopicSource>('chat');
+  const [visited,setVisited]=useState<Set<TopicSource>>(new Set(['chat']));
+  const [chatGroup,setChatGroup]=useState<WatchedGroup>();
+  const [context,setContext]=useState<ContextMessage>();
+  const inactive=useCallback(()=>{},[]);
   const sourceKey = client.scopeKey + ':' + source, currentSource = useRef(sourceKey); currentSource.current = sourceKey;
   const [sourceFailure, setSourceFailure] = useState<{ key: string; message: string }>();
   const onSourceError = useCallback((message: string) => {
@@ -208,12 +212,20 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     if (items.every(item => basket[item.id])) { edit(current => Object.fromEntries(Object.entries(current).filter(([id]) => !indexed.has(id)))); return; }
     for (const topic of items.filter(item => !basket[item.id]).slice(0, Math.max(0, 20 - counts.records))) await select(topic);
   };
+  const linked:ArchiveTopicDetail|undefined=context?{id:'requirement-group-'+context.key,title:groupName(context),
+    sourceId:context.sourceId,sourceAccountId:context.sourceAccountId,channelId:context.channelId,
+    revision:0,inputRevision:0,status:'',updatedAt:context.createdAt,messages:[],messageCount:0,hasMoreMessages:false,selectionKind:'group'}:undefined;
+  const activePanel=(key:TopicSource)=>({flex:1,minHeight:0,display:source===key?'flex' as const:'none' as const});
+  const scoped=(key:TopicSource)=>({client:source===key?client:{...client,active:false},onError:source===key?onSourceError:inactive});
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
-    <SourceTabs {...{source,chatLabel}} onChange={value => { setSource(value); client.clearError(); }} />
-    {source === 'requirements' ? <RequirementsPanel {...{client,locked,onOpenSession}} onError={onSourceError} onSettings={() => onSettings('连接')} basket={requirements} edit={editRequirements} />
-      : source === 'tapd' ? <TapdIssuesPanel {...{client,locked}} onError={onSourceError} onSettings={() => onSettings('连接')} basket={issues} edit={editIssues} />
-      : source === 'group' ? <GroupChatPanel {...{client,group,basket,edit,locked}} onError={onSourceError} onSettings={onSettings} onGroup={setGroup}
-        groups={watched.map(value=>({...value,name:groupName(value)}))}/> : <>
+    <SourceTabs {...{source,chatLabel}} onChange={value=>{setVisited(old=>new Set([...old,value]));setSource(value);client.clearError();}} />
+    {visited.has('requirements')?<View style={activePanel('requirements')}><RequirementsPanel {...scoped('requirements')} {...{locked,onOpenSession}}
+      onContext={setContext} onSettings={()=>onSettings('连接')} basket={requirements} edit={editRequirements}/></View>:null}
+    {visited.has('tapd')?<View style={activePanel('tapd')}><TapdIssuesPanel {...scoped('tapd')} locked={locked}
+      onSettings={()=>onSettings('连接')} basket={issues} edit={editIssues}/></View>:null}
+    {visited.has('group')?<View style={activePanel('group')}><GroupChatPanel {...scoped('group')} {...{basket,edit,locked}}
+      group={chatGroup} onSettings={onSettings} onGroup={setChatGroup} groups={watched.map(value=>({...value,name:groupName(value)}))}/></View>:null}
+    <View style={activePanel('chat')}>
     <View style={{ padding: 10, gap: 6, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flex: 1, minWidth: 80 }}><Search value={query} onChange={setQuery} placeholder="搜索话题" /></View>
       <Button icon="Users" label={!watched.length ? '选择关注群' : group ? groupName(group) : '全部关注群'}
@@ -222,7 +234,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
         disabled={list.isFetching || client.refreshing} onPress={() => ignoreFailure(client.refresh())} />
       <TopicIcon id="topics-settings" icon="Settings" label="关注设置" onPress={onSettings} />
     </View>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 33, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: c.border }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 33, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <Check checked={items.length > 0 && items.every(item => Boolean(basket[item.id]))}
         disabled={locked || loading.size > 0 || !items.length} label="选择当前页话题" onPress={() => ignoreFailure(selectPage())} />
       <View style={{ flex: 1 }}><Label muted>话题</Label></View>
@@ -252,7 +264,12 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
         })} />)}
       {list.hasNextPage ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多话题</Button></View> : null}
     </ScrollView>
-    </>}
+    </View>
+    {context&&linked?<ContextDialog client={client} topicId={linked.id} group={{sourceId:context.sourceId,sourceAccountId:context.sourceAccountId,channelId:context.channelId}}
+      anchor={context.anchorId} selected={basket[linked.id]?.messages.map(m=>m.id)||[]} selectedAssets={basket[linked.id]?.assetIds||[]}
+      selectedParts={basket[linked.id]?.selectedParts} frozen={basket[linked.id]?.messages} disabled={locked}
+      onMessage={(message,part)=>edit(old=>changeMessage(old,linked,message,context.anchorId,part))}
+      onAsset={(message,asset)=>edit(old=>changeAsset(old,linked,message,asset,context.anchorId))} onClose={()=>setContext(undefined)}/>:null}
     <TopicMaterialBasket {...{ client, basket, issues, requirements, edit, busy, narrow, preview }} hasNote={Boolean(note.trim())} onOpenSession={openSession}
       onClear={clearMaterials} onRemoveIssue={id=>editIssues(current=>removeIssue(current,id))} onRemoveRequirement={key=>editRequirements(current=>removeRequirement(current,key))}
       onEdit={openDelivery}
@@ -269,7 +286,20 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       preferencesReady={preferences.ready} preferencesError={Boolean(preferences.error)} onRetryPreferences={preferences.retry}
       materialSettings={materialSettings} materialDraft={material.draft}
       onMaterialSettings={value=>{preferences.update({material:value});setPreview(undefined);}}
-      onEditText={(message,text)=>edit(current=>editSelectedMessage(current,message,text))}
+      onEditText={(message,text)=>{
+        edit(current=>editSelectedMessage(current,message,text));
+        editRequirements(old=>Object.fromEntries(Object.entries(old).map(([key,item])=>{
+          const m=item.requirement.messages?.find(m=>item.selection.messages?.includes(m.key)&&topicMessageKey({...m,assets:[]})===topicMessageKey(message));
+          if(!m)return [key,item];
+          const messageEdits={...item.selection.messageEdits};
+          if(text===undefined)delete messageEdits[m.key];else messageEdits[m.key]=text;
+          return [key,{...item,selection:{...item.selection,messageEdits}}];
+        })));
+      }}
+      onCopy={(kind,id,text)=>{
+        if(kind==='issue')editIssues(old=>text===null?removeIssue(old,id):{...old,[id]:{...old[id],selection:{...old[id].selection,editedText:text}}});
+        else editRequirements(old=>text===null?removeRequirement(old,id):{...old,[id]:{...old[id],selection:{...old[id].selection,editedText:text}}});
+      }}
       target={selectedTarget} error={shownError} onClose={() => setPreviewOpen(false)} onOpenSession={openSession}
       onNote={value => { setNote(value); setPreview(undefined); }}
       onDestination={value => { setDeliveryChoice({...choice,scope:deliveryScope,destination:value});preferences.update({destination:value}); setPreview(undefined); }}

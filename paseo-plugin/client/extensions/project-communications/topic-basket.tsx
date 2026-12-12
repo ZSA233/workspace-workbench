@@ -16,19 +16,25 @@ export function TopicMaterialBasket({ client, basket, issues, requirements = {},
   busy: boolean; narrow: boolean; preview?: TopicMaterialPreview; hasNote: boolean;
   onSend(): void; onOpenSession?(): void;onEdit():void; onClear(): void; onRemoveIssue(id: string): void;
 }) {
-  const c = useColors(), counts = materialCounts(basket, issues, requirements), [collapsed, setCollapsed] = useState(false);
+  const c = useColors(), counts = materialCounts(basket, issues, requirements);
+  const [expanded,setExpanded]=useState<{narrow:boolean;collapsed:boolean}>();
+  const collapsed=expanded?.narrow===narrow?expanded.collapsed:narrow;
   const hasGroup=Object.values(basket).some(item=>item.topic.selectionKind==='group');
   const overLimit = materialLimitExceeded(counts);
   const uncertain = preview?.state === 'sending' || preview?.state === 'uncertain';
   const locked = busy || uncertain;
+  if(!counts.records)return <View testID="topics-basket" style={{borderTopWidth:1,borderColor:c.border,padding:10,flexDirection:'row',alignItems:'center',gap:8}}>
+    <Text style={[topicTypography.title,{flex:1,color:c.foregroundMuted}]}>未选材料</Text>
+    <Button id="topics-send" variant="primary" disabled icon="Send" onPress={onSend}>发送到会话</Button>
+  </View>;
   return <View testID="topics-basket" style={{ borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface2, maxHeight: 310 }}>
-    <View style={{ paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+    <View style={{ paddingHorizontal: 10, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap:'wrap' }}>
       <Text style={[topicTypography.title, { color: c.foreground }]}>已选</Text>
-      {counts.topics || !counts.issues ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
+      {counts.topics ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
       {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
       {counts.requirements ? <MediaCount icon="ClipboardList" count={counts.requirements} label="需求" /> : null}
       <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
-      <View style={{ flex: 1 }} /><TopicIcon icon={collapsed ? 'ChevronUp' : 'ChevronDown'} label={collapsed ? '展开材料' : '收起材料'} disabled={!counts.records} onPress={() => setCollapsed(value => !value)} />
+      <View style={{ flex: 1 }} /><TopicIcon icon={collapsed ? 'ChevronUp' : 'ChevronDown'} label={collapsed ? '展开材料' : '收起材料'} disabled={!counts.records} onPress={() => setExpanded({narrow,collapsed:!collapsed})} />
       <TopicIcon icon="X" label="清空材料" disabled={locked || !counts.records} onPress={onClear} />
     </View>
     {!collapsed ? <ScrollView testID="topics-basket-items" style={{ maxHeight: 190 }} contentContainerStyle={{ paddingHorizontal: 12 }}>

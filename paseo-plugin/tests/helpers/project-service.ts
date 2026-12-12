@@ -1,0 +1,130 @@
+import type { IncomingMessage } from 'node:http';
+import { createHash } from 'node:crypto';
+import type { IssueDetail } from '../../shared/extensions/project-communications/issues.ts';
+import type { RequirementBinding } from '../../shared/extensions/project-communications/requirements.ts';
+import { templateFields } from '../../shared/extensions/project-communications/project-resources.ts';
+
+export async function readJson(req: IncomingMessage) {
+  let value = '';
+  for await (const part of req) value += part;
+  return JSON.parse(value);
+}
+
+export function projectFixture(bindings: RequirementBinding[]) {
+  const operations = new Map<string, unknown>();
+  const state = {
+    enabled: false,
+    notifications: 0,
+    transitions: 0,
+    provisions: 0,
+    loseNext: false,
+    holdNext: false,
+    writable: true,
+    operations,
+    drafts: new Map<string, { text: string; channelId: string; sha256: string }>(),
+  };
+  const columns = templateFields.map((f) => ({ ...f, fieldId: f.key }));
+  const target = { nodeId: 'base', url: 'https://alidocs.dingtalk.com/i/nodes/base', readable: true };
+  const fieldMap = Object.fromEntries(columns.map((c) => [c.key, c.fieldId]));
+  const access = {
+    id: 'dingtalk:fixture',
+    name: '协作空间',
+    enabled: true,
+    provider: 'dingtalk',
+    status: { authenticated: true, identity: { profile: 'account-a' } },
+  };
+  async function handle(
+    path: string,
+    req: IncomingMessage,
+    send: (data: unknown, status?: number) => void,
+    issues: IssueDetail[],
+  ) {
+    if (!state.enabled) return false;
+    const complete = (key: string, record: unknown) => {
+      if (!state.holdNext) operations.set(key, record);
+      if (state.loseNext || state.holdNext) send('lost_reply', 504);
+      else send(record);
+      state.loseNext = state.holdNext = false;
+      return true;
+    };
+    if (path === 'sources') {
+      send({ items: [access] });
+      return true;
+    }
+    if (path === 'sources/dingtalk%3Afixture/dingtalk/read') {
+      const { operation } = await readJson(req);
+      send({
+        ...target,
+        ...(operation === 'tables.list' ? { tables: [{ tableId: 'requirements', name: '需求清单' }] } : { fields: columns }),
+      });
+      return true;
+    }
+    const transition = /^sources\/tapd%3Aissues\/issues\/(.+)\/transitions$/.exec(path);
+    if (transition) {
+      const issue = issues.find((i) => i.id === transition[1])!;
+      const version = 'platform-' + issue.version;
+      if (req.method === 'GET') {
+        send({
+          writable: state.writable,
+          version,
+          status: issue.status,
+          sourceUrl: issue.sourceUrl,
+          items: state.writable ? [{ id: 'resolved', name: '已解决', requiredFields: ['处理说明'] }] : [],
+        });
+        return true;
+      }
+      const input = await readJson(req);
+      if (!state.writable || input.version !== version || !input.fields?.处理说明) {
+        send('status_conflict', 400);
+        return true;
+      }
+      state.transitions++;
+      issue.status = '已解决';
+      issue.version = 'revision-' + (1 + state.transitions);
+      return complete(input.requestId, { requestId: input.requestId, state: 'verified', status: issue.status });
+    }
+    if (!path.startsWith('project-resources')) return false;
+    if (req.method === 'GET') {
+      const op = operations.get(path.split('/').at(-1)!);
+      if (op) send(op);
+      else send('operation_missing', 404);
+      return true;
+    }
+    const input = await readJson(req);
+    const { requestId } = input;
+    if (path === 'project-resources/provision') {
+      state.provisions++;
+      return complete(requestId, {
+        requestId,
+        state: 'verified',
+        targetId: target.nodeId,
+        tableId: 'requirements',
+        url: target.url,
+        fields: columns,
+        fieldMap,
+      });
+    }
+    if (path === 'project-resources') {
+      const row = { ...input, libraryId: 'default', kind: 'table', revision: input.revision + 1 };
+      const index = bindings.findIndex((b) => b.id === row.id);
+      bindings.splice(index < 0 ? bindings.length : index, 1, row);
+      return complete(requestId, row);
+    }
+    if (path.endsWith('notifications/preview')) {
+      const text = input.text || input.records.map((r: { recordId: string }) => '#' + r.recordId + ' 进度已更新').join('\n');
+      const sha256 = createHash('sha256').update(text).digest('hex');
+      const previewId = 'preview-' + state.drafts.size;
+      const preview = { previewId, text, sha256, channelId: input.channelId, expiresAt: Date.now() + 60000 };
+      state.drafts.set(previewId, preview);
+      send(preview);
+      return true;
+    }
+    if (path.endsWith('notifications') && state.drafts.get(input.previewId)?.sha256 === input.sha256) {
+      state.notifications++;
+      return complete(requestId, { requestId, state: 'verified', deliveryState: 'accepted' });
+    }
+    send('bad_fixture', 400);
+    return true;
+  }
+  return { state, handle };
+}

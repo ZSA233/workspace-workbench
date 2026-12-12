@@ -1,3 +1,5 @@
+import { groupGrant, resourceFieldMap, resourceActions } from './project-resources.ts';
+import type { TopicContentEntry } from './topic-content.ts';
 import { z } from 'zod';
 import { selectableArchiveArtifact } from '../../artifact-limits.ts';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -13,7 +15,11 @@ export const requirementBindingSchema = z.object({
   kind: z.literal('table'),
   enabled: z.boolean(),
   revision: z.number().int().positive(),
-  fieldMap: z.object({ title: id, description: id, status: id, priority: id.optional(), attachments: id.optional() }),
+  fieldMap: resourceFieldMap,
+  projectKey: z.string().max(96).optional(),
+  instructions: z.string().max(4000).optional(),
+  skillVersion: z.string().max(100).optional(),
+  groupGrants: z.array(groupGrant).max(256).optional(),
   statuses: z.array(z.string().min(1).max(100)).min(1).max(32),
 });
 export type RequirementBinding = z.infer<typeof requirementBindingSchema>;
@@ -24,10 +30,13 @@ export type RequirementSources = {
   items: RequirementSource[];
   selected?: RequirementSource;
   revision: number;
+  linked?: string[];
 };
 export const requirementAssetSchema = z.object({
   id: digest,
-  resourceId: z.string().max(128),
+  resourceId: z.string().max(512),
+  contextId: z.string().optional(),
+  messageKey: digest.optional(),
   fieldId: id,
   name: z.string().max(512),
   state: z.string(),
@@ -37,17 +46,39 @@ export const requirementAssetSchema = z.object({
   offset: z.number().int().nonnegative().optional(),
 });
 export type RequirementAsset = z.infer<typeof requirementAssetSchema>;
+export const contextMessageSchema = z.object({
+  key: digest,
+  id: z.string().min(1),
+  version: z.string().min(1),
+  createdAt: z.number().nonnegative(),
+  sourceId: z.string(),
+  sourceAccountId: z.string(),
+  channelId: z.string(),
+  contextId: z.string(),
+  anchorId: z.string(),
+  sender: z.string(),
+  senderId: z.string().optional(),
+  text: z.string().max(120000),
+});
+export type ContextMessage = z.infer<typeof contextMessageSchema>;
 export const requirementDetailSchema = z.object({
   id,
   source: requirementSourceSchema,
   title: z.string().max(4096),
   description: z.string().max(120000),
   descriptionState: z.string(),
+  createdAt: z.string().optional(),
+  contentDigest: digest.optional(),
+  notes: z.string().optional(),
+  reporter: z.string().optional(),
+  number: z.string().optional(),
+  messages: z.array(contextMessageSchema).optional(),
+  contextError: z.boolean().optional(),
   status: z.string(),
   effectiveStatus: z.string(),
   priority: z.string(),
   updatedAt: z.number().nonnegative(),
-  assets: z.array(requirementAssetSchema).max(128),
+  assets: z.array(requirementAssetSchema),
   materialId: digest,
 });
 export type RequirementDetail = z.infer<typeof requirementDetailSchema>;
@@ -57,24 +88,37 @@ export type RequirementRef = z.infer<typeof requirementRefSchema>;
 export const requirementSelectionSchema = requirementRefSchema.extend({
   materialId: digest,
   body: z.boolean(),
+  editedText: z.string().max(120000).optional(),
+  messages: z.array(digest).max(100).optional(),
+  messageEdits: z.record(digest, z.string().max(120000)).optional(),
   assets: z.array(digest).max(20),
 });
 export type RequirementSelection = z.infer<typeof requirementSelectionSchema>;
 export type SelectedRequirement = { requirement: RequirementDetail; selection: RequirementSelection };
 export type RequirementBasket = Record<string, SelectedRequirement>;
 export const requirementActions = [
+  ...resourceActions,
   z.object({ action: z.literal('requirements.sources') }),
   z.object({ action: z.literal('requirements.operations') }),
-  z.object({ action: z.literal('requirements.bind'), source: requirementSourceSchema, revision: z.number().int().nonnegative() }),
+  z.object({
+    action: z.literal('requirements.bind'),
+    source: requirementSourceSchema,
+    revision: z.number().int().nonnegative(),
+  }),
   z.object({
     action: z.literal('requirements.list'),
+    source: requirementRefSchema.omit({ recordId: true }).optional(),
     query: z.string().max(500),
     status: z.string().max(100),
     cursor: z.string().max(4096).optional(),
   }),
-  requirementRefSchema.extend({ action: z.literal('requirements.read') }),
+  requirementRefSchema.extend({ action: z.literal('requirements.read'), contexts: z.boolean().optional() }),
   requirementSelectionSchema.extend({ action: z.literal('requirements.capture') }),
-  requirementSelectionSchema.extend({ action: z.literal('requirements.asset'), assetId: digest }),
+  requirementSelectionSchema.extend({
+    action: z.literal('requirements.asset'),
+    assetId: digest,
+    part: z.enum(['original', 'video-preview']).optional(),
+  }),
   requirementRefSchema.extend({ action: z.literal('requirements.history'), cursor: z.string().max(512).optional() }),
   z.object({
     action: z.literal('requirements.update'),
@@ -117,15 +161,37 @@ export function requirementMaterialHeader(r: RequirementDetail) {
     `来源：${r.source.name} · ${r.source.libraryId} · ${r.source.sourceAccountId}\n表：${r.source.targetId}/${r.source.tableId} · 记录：${r.id}`,
   ].join('\n\n');
 }
+export function requirementMaterialStatus(r: RequirementDetail) {
+  return `原表状态：${r.effectiveStatus}${r.status ? '' : '（未填写）'}${r.priority ? ' · 优先级：' + r.priority : ''}`;
+}
 export function requirementMaterialText({ requirement: r, selection }: SelectedRequirement) {
   return [
     requirementMaterialHeader(r),
-    `原表状态：${r.effectiveStatus}${r.status ? '' : '（未填写）'}${r.priority ? ' · 优先级：' + r.priority : ''}`,
-    selection.body ? r.description : '',
+    requirementMaterialStatus(r),
+    selection.body ? (selection.editedText ?? [r.description, r.notes].filter(Boolean).join('\n')) : '',
     ...r.assets
       .filter((asset) => selection.assets.includes(asset.id))
       .map((asset) => (asset.offset === undefined ? '附件：' : '正文图片：') + asset.name),
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+export function includedMessages({ requirement, selection }: SelectedRequirement): TopicContentEntry[] {
+  return (requirement.messages || [])
+    .filter((m) => selection.messages?.includes(m.key))
+    .map((m) => ({
+      topicId: 'requirement:' + m.key,
+      message: { ...m, assets: [] },
+      includeText: true,
+      editedText: selection.messageEdits?.[m.key],
+    }));
+}
+export function requirementUrl(source: Pick<RequirementSource, 'targetId' | 'tableId'>) {
+  return (
+    'https://alidocs.dingtalk.com/i/nodes/' +
+    encodeURIComponent(source.targetId) +
+    '?' +
+    new URLSearchParams({ tableId: source.tableId })
+  );
 }

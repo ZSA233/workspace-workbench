@@ -21,11 +21,12 @@ type TargetDirectory = { data?: TopicTarget[]; isLoading: boolean; isFetching: b
 const modelName = (target?: TopicTarget) => target?.provider ? [target.provider, target.model || '当前模型'].join(' · ') : '沿用会话模型';
 
 export function TopicSendDialog({ client, basket, issues, requirements = {}, note, destination, newSession, targets, target, workspaceNames, currentAgentId,currentHostWorkspaceId, groupName,
-  busy, preview, error, preferencesReady,preferencesError,onRetryPreferences,materialSettings,materialDraft,onMaterialSettings,onEditText,onClose, onOpenSession, onNote, onDestination, onTarget, onModel, onConfirm }: {
+  busy, preview, error, preferencesReady,preferencesError,onRetryPreferences,materialSettings,materialDraft,onMaterialSettings,onEditText,onCopy,onClose, onOpenSession, onNote, onDestination, onTarget, onModel, onConfirm }: {
   client: TopicsClient; basket: TopicBasket; issues: IssueBasket; requirements?: RequirementBasket; note: string; destination: 'existing' | 'new'; newSession?: TopicNewSession;
   targets: TargetDirectory; target?: TopicTarget; workspaceNames: Record<string, string>; currentAgentId?: string;currentHostWorkspaceId?:string;
   groupName(group: WatchedGroup): string; busy: boolean; preview?: TopicMaterialPreview; error: string; preferencesReady:boolean;preferencesError:boolean;onRetryPreferences():void;
   materialSettings:TopicMaterialSettings;materialDraft:ReturnType<typeof useTopicMaterialDraft>['draft'];onMaterialSettings(value:TopicMaterialSettings):void;onEditText(message:ArchiveMessage,text:string|undefined):void;
+  onCopy(kind:'issue'|'requirement',id:string,text:string|null|undefined):void;
   onClose(): void; onOpenSession?(): void; onNote(value: string): void; onDestination(value: 'existing' | 'new'): void;
   onTarget(target: TopicTarget): void; onModel(model: TopicNewSession): void; onConfirm(): void;
 }) {
@@ -57,7 +58,7 @@ export function TopicSendDialog({ client, basket, issues, requirements = {}, not
         onPress={accepted && onOpenSession ? onOpenSession : onConfirm}>
         {busy ? destination === 'new' ? '创建并发送中' : '发送中' : accepted ? '打开会话' : pending ? '查回执' : destination === 'new' ? '创建并发送' : '确认发送'}
       </Button></>}>
-    <ScrollView testID="topics-send-content" contentContainerStyle={{ padding: 18, gap: 18 }}>
+    <ScrollView testID="topics-send-content" contentContainerStyle={{ padding: 14, gap: 15 }}>
       <View style={{ gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Button icon="MessagesSquare" active={destination === 'existing'} disabled={locked} onPress={() => onDestination('existing')}>已有会话</Button>
@@ -74,6 +75,14 @@ export function TopicSendDialog({ client, basket, issues, requirements = {}, not
         </View> : <TopicSessionControls models={models.data||[]} choice={newSession} locked={locked} loading={models.isLoading}
           refreshing={models.isFetching} unavailable={Boolean(models.error)} onRefresh={()=>{void models.refetch();}} onChange={onModel}/>}
       </View>
+      <View style={{ flexDirection: 'row',flexWrap:'wrap', alignItems: 'center', gap: 8 }}>
+        <Label strong>材料预览</Label>{counts.topics ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
+        {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
+        {counts.requirements ? <MediaCount icon="ClipboardList" count={counts.requirements} label="需求" /> : null}
+        <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
+        <TopicMaterialActions {...{client,basket,issues,requirements,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
+      </View>
+      <TopicMaterialRows {...{client,basket,issues,requirements,note,locked,onCopy}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
       <View style={{ gap: 7 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Icon name="PenLine" size={14} color={c.accent} /><Label strong>本次说明</Label><Label muted>可选</Label></View>
         <TextInput testID="topics-send-note" accessibilityLabel="本次说明" value={note} onChangeText={onNote} editable={!locked}
@@ -81,14 +90,6 @@ export function TopicSendDialog({ client, basket, issues, requirements = {}, not
           style={{ color: c.foreground, backgroundColor: c.surface2, borderColor: c.border, borderWidth: 1, borderRadius: 6,
             fontSize: 13, lineHeight: 21, padding: 10, minHeight: 100, maxHeight: 170, textAlignVertical: 'top' }} />
       </View>
-      <View style={{ flexDirection: 'row',flexWrap:'wrap', alignItems: 'center', gap: 8 }}>
-        <Label strong>所选材料</Label>{counts.topics ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
-        {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
-        {counts.requirements ? <MediaCount icon="ClipboardList" count={counts.requirements} label="需求" /> : null}
-        <MediaCount icon="MessageSquare" count={counts.messages} label="原文" /><MediaCount icon="Image" count={counts.assets} label="附件" />
-        <TopicMaterialActions {...{client,basket,issues,requirements,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
-      </View>
-      <TopicMaterialRows {...{client,basket,issues,requirements,note,locked}} settings={materialSettings} draft={materialDraft} onSettings={onMaterialSettings} onEdit={onEditText}/>
     </ScrollView>
     <TopicStatus id="topics-send-status" error={failure} state={state} onDetails={() => undefined} />
     {picker ? <Dialog title="目标会话" onClose={() => setPicker(false)} width={560} height={500}>

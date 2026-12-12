@@ -25,7 +25,7 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
     const captured = scopeKey;
     // These reads expose their own query state. A late response from an inactive
     // source must not overwrite the shared status of the currently visible one.
-    const queryOwned = request.action.startsWith('issues.') || request.action.startsWith('requirements.')
+    const queryOwned = request.action.startsWith('issues.') || request.action.startsWith('requirements.') || request.action.startsWith('resources.')
       || ['list', 'read', 'directory', 'context', 'asset', 'targets', 'models', 'group.messages', 'group.context'].includes(request.action)
       || request.action === 'preferences' && !request.value;
     try {
@@ -72,6 +72,9 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
       cache.invalidateQueries({ queryKey: ['archive-issues-status', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['archive-issues', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['archive-issue', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['issue-transitions', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['resource-pending', scopeKey] }),
+      cache.invalidateQueries({ queryKey: ['requirements-accounts', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['requirements-sources', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['requirements-list', scopeKey] }),
       cache.invalidateQueries({ queryKey: ['requirements-operations', scopeKey] }),

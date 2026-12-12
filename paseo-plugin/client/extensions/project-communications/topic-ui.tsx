@@ -25,7 +25,8 @@ export const topicTypography = StyleSheet.create({
 });
 
 export function TopicRowStatus({ label, attention }: { label: string; attention: RecordAttention }) {
-  const c = useColors(), color = attention === 'active' ? c.accent : c.foregroundMuted;
+  const c = useColors(), color = /待测试/.test(label) ? '#a17bdf' : /待处理|待上线/.test(label) ? c.statusWarning
+    : /已上线|已完成/.test(label) ? c.statusSuccess : attention === 'active' ? c.accent : c.foregroundMuted;
   return <Text numberOfLines={1} {...(Platform.OS === 'web' ? { title: label } : {})} style={[topicTypography.metadata, {
     color, backgroundColor: tint(color, '14'), borderRadius: 4, maxWidth: 86, paddingHorizontal: 5, paddingVertical: 1,
   }]}>{label}</Text>;
@@ -61,25 +62,25 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
   const c = useColors(), changed = Boolean(onReload), updated = updatedAt > 0 ? topicTime(updatedAt) : '';
   const attention = attentionOverride || recordAttention(status), settled = attention === 'settled';
   return <View testID={id} style={{ borderBottomWidth: 1, borderBottomColor: c.border }}>
-    <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 4, gap: 5, alignItems: 'center', backgroundColor: selected ? tint(c.accent, '18') : undefined }}>
+    <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 5, alignItems: 'center', backgroundColor: selected ? tint(c.accent, '18') : expanded ? tint(c.accent,'0D'):undefined }}>
       <Check id={selectId} checked={selected} disabled={disabled || loading} label={'选择' + recordLabel + ' ' + title} onPress={onSelect} />
       <Pressable testID={expandId} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }} onPress={onExpand}
         style={{ flex: 1, minWidth: 0, paddingVertical: 4, gap: 2 }}>
         <Text numberOfLines={2} style={[topicTypography.title, { color: settled ? c.foregroundMuted : c.foreground, fontWeight: settled ? '400' : '600' }]}>{title}</Text>
-        <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{metadata}</Text>
+        <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{[metadata,updated].filter(Boolean).join(' · ')}</Text>
       </Pressable>
       {extra}
       <View style={{ alignItems: 'flex-end', gap: 2 }}>
         {status ? <TopicRowStatus label={status} attention={attention} /> : null}
-        {changed || updated ? <Text style={[topicTypography.metadata, { color: changed && !settled ? c.statusWarning : c.foregroundMuted }]}>
-          {changed ? '有更新' : '更新于 ' + updated}
+        {changed ? <Text style={[topicTypography.metadata, { color: changed && !settled ? c.statusWarning : c.foregroundMuted }]}>
+          有更新
         </Text> : null}
       </View>
       {onReload ? <TopicIcon icon="RefreshCw" label={reloadLabel || '重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} /> : null}
-      <TopicIcon icon={expanded ? 'ChevronUp' : 'ChevronDown'} label={(expanded ? '收起' : '展开') + recordLabel} onPress={onExpand} busy={loading} />
+      {loading?<ActivityIndicator size="small"/>:null}
     </View>
     {warning ? <View style={{ paddingLeft: 37, paddingRight: 12, paddingVertical: 4 }}><Label warning>{warning}</Label></View> : null}
-    {expanded ? <View testID={detailId} style={{ paddingLeft: 24, paddingRight: 12, paddingVertical: 7, backgroundColor: tint(c.foregroundMuted, '05') }}>
+    {expanded && children ? <View testID={detailId} style={{ paddingLeft: 24, paddingRight: 12, paddingVertical: 7, backgroundColor: tint(c.foregroundMuted, '05') }}>
       <View testID="topic-detail-content" style={{ borderLeftWidth: 1, borderColor: c.border, paddingLeft: 10, gap: 5 }}>{children}</View>
     </View> : null}
   </View>;
@@ -112,6 +113,16 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
 }
 export function topicError(error: string) {
   const messages: Record<string, string> = {
+    issue_transition_fields_required:'请填写状态变更所需字段。',
+    requirement_description_required:'请填写需求说明。',
+    requirement_operation_missing:'原回执暂不可用，请保留原请求并稍后核对。',
+    requirement_context_denied:'该条关联材料已经失效，请重新查看需求。',
+    requirement_table_unavailable:'无法读取多维表，请检查链接与账号权限。',
+    requirement_link_invalid:'请粘贴钉钉多维表的完整链接。',
+    requirement_notification_denied:'当前群未获所选全部资源的查看及通知授权。',
+    requirement_preview_changed:'汇总已变化或过期，请重新生成预览。',
+    requirement_edit_conflict:'需求内容已更新，请重新打开后再编辑。',
+    issue_transition_changed:'缺陷状态或权限已变化，请刷新后核对。',
     requirement_status_readback_unavailable: '原操作已确认，但当前原表未能读回；请核对来源或权限',
     requirement_source_changed: '需求表、账号或配置已变化，请重新选择需求表或材料',
     requirement_copy_invalid: '需求材料副本与来源不符，请重新选材',
@@ -119,7 +130,7 @@ export function topicError(error: string) {
     requirement_update_not_dispatched: '未提交，请在本次结果核对后手动选择是否更新',
     requirement_status_changed: '原操作已确认，原表当前状态与本次不同，请核对原记录',
     capability_account_revoked: '钉钉账号授权不可用，请在档案服务核对授权',
-    capability_mapping_unavailable: '需求字段配置已失效，请在档案服务选择当前说明和状态字段',
+    capability_mapping_unavailable: '请在需求设置中重新核对说明和状态字段',
     capability_binding_disabled: '需求表配置已停用', capability_binding_missing: '需求表配置已不存在',
     capability_record_missing: '需求记录已不可读取', capability_receipt_pending: '原操作结果待核对，请勿重复提交',
     capability_revision_conflict: '需求表配置有更新，请刷新并重新选择',
@@ -171,8 +182,8 @@ export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: {
 type TopicAssetSource = { topicId: string; message: ArchiveMessage; contextOf?: string; issue?: undefined; requirement?: undefined }
   | { issue: Pick<IssueSummary, 'id' | 'version'>; topicId?: undefined; message?: undefined; contextOf?: undefined; requirement?: undefined }
   | { requirement: RequirementDetail; issue?: undefined; topicId?: undefined; message?: undefined; contextOf?: undefined };
-export function TopicAsset({ client, topicId, message, issue, requirement, asset, contextOf, checked, onToggle, disabled, small = false, removable = false, tileWidth = 132 }: TopicAssetSource & {
-  client: TopicsClient; asset: ArchiveAsset; checked: boolean; onToggle: () => void; disabled?: boolean; small?: boolean; removable?: boolean; tileWidth?: number;
+export function TopicAsset({ client, topicId, message, issue, requirement, asset, contextOf, checked, onToggle, disabled, small = false, removable = false, tileWidth = 132, onInspect }: TopicAssetSource & {
+  client: TopicsClient; asset: ArchiveAsset; checked: boolean; onToggle: () => void; disabled?: boolean; small?: boolean; removable?: boolean; tileWidth?: number; onInspect?():void;
 }) {
   const c = useColors(), [open, setOpen] = useState(false), [imageFailed, setImageFailed] = useState(false), image = assetIsImage(asset), video = assetIsVideo(asset);
   const canSelect = selectableArchiveArtifact(asset.mimeType || '', asset.size);
@@ -180,7 +191,7 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
   const materialId=asset.materialId||message?.materialId;
   const source = requirement ? [requirement.materialId] : issue ? [issue.id, issue.version] : [topicId, message.id, materialId || message.version];
   const read = <T,>(part: 'original' | 'video-preview') => requirement
-    ? client.call<T>({ action: 'requirements.asset', ...requirementRef(requirement), materialId: requirement.materialId, body: false, assets: [], assetId: asset.id })
+    ? client.call<T>({ action: 'requirements.asset', ...requirementRef(requirement), materialId: requirement.materialId, body: false, assets: [], assetId: asset.id, part })
     : issue
     ? client.call<T>({ action: 'issues.asset', issueId: issue.id, version: issue.version, attachmentId: asset.id, part })
     : client.call<T>({ action: 'asset', topicId, messageId: message.id, assetId: asset.id, ...(materialId?{materialId}:{}), contextOf, part });
@@ -205,7 +216,7 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
   const videoInfo = [asset.name, videoFileSize(asset.size ?? frames.data?.size)].filter(Boolean).join(' · ');
   return <View style={{ position: 'relative', width, gap: 3 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={'查看 ' + asset.name} {...(Platform.OS === 'web' ? { title: video ? videoInfo + ' · ' + state : state } : {})}
-      onPress={() => setOpen(true)}
+      onPress={onInspect||(() => setOpen(true))}
       style={{ width, height, alignItems: 'center', justifyContent: 'center', gap: 3, borderWidth: 1, borderColor: checked ? c.accent : c.border, borderRadius: 5, overflow: 'hidden', backgroundColor: c.surface2 }}>
       {thumbnail ? <Image source={{ uri: thumbnail }} accessibilityLabel={asset.name} onError={() => setImageFailed(true)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
         : data.isFetching || frames.isFetching ? <ActivityIndicator size="small" color={c.foregroundMuted} />
@@ -262,7 +273,7 @@ export function OriginalMessage({ client, topicId, message, contextOf, selected,
   </TopicMaterial>;
 }
 export function ContextDialog({ client, topicId, group, anchor, selected, selectedParts, frozen, selectedAssets, onMessage, onAsset, onClose, disabled }: {
-  client: TopicsClient; topicId: string; group?:import('../../../shared/extensions/project-communications/topics').WatchedGroup; anchor: string; selected: string[]; selectedParts?:Record<string,string[]>; frozen?:ArchiveMessage[]; selectedAssets: string[]; onMessage: (message: ArchiveMessage,part?:string) => void; onAsset: (message: ArchiveMessage, asset: ArchiveAsset) => void; onClose: () => void; disabled?: boolean;
+  client: TopicsClient; topicId: string; group?:import('../../../shared/extensions/project-communications/topics').WatchedGroup & {sourceAccountId?:string}; anchor: string; selected: string[]; selectedParts?:Record<string,string[]>; frozen?:ArchiveMessage[]; selectedAssets: string[]; onMessage: (message: ArchiveMessage,part?:string) => void; onAsset: (message: ArchiveMessage, asset: ArchiveAsset) => void; onClose: () => void; disabled?: boolean;
 }) {
   const query = useQuery({ queryKey: ['archive-context', client.scopeKey, topicId, anchor, group], queryFn: () => client.call<{ items: ArchiveMessage[] }>(group?{action:'group.context',group,messageId:anchor}:{ action: 'context', topicId, messageId: anchor }),
     enabled: client.active, retry: false, refetchOnWindowFocus: false,

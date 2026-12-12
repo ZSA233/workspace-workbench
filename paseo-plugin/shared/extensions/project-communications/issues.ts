@@ -40,7 +40,7 @@ export type IssueConnection = { manageUrl?: string } & (
 );
 
 export const issueSelectionSchema = z.object({
-  issueId: archiveId, version, body: z.boolean(), comments: z.array(materialRef).max(100), attachments: z.array(materialRef).max(20),
+  issueId: archiveId, version, editedText:z.string().max(120000).optional(), body: z.boolean(), comments: z.array(materialRef).max(100), attachments: z.array(materialRef).max(20),
 });
 export type IssueSelection = z.infer<typeof issueSelectionSchema>;
 export type IssueVersion = Pick<IssueSelection, 'issueId' | 'version'>;
@@ -61,6 +61,7 @@ export function tapdSourceUrl(raw?: string): string | undefined {
 }
 
 export function issueMaterialText({ issue, selection }: SelectedIssue): string {
+  if(selection.editedText!==undefined)return selection.editedText;
   const source = tapdSourceUrl(issue.sourceUrl);
   const comments = issue.comments.filter(comment => selection.comments.some(ref => ref.id === comment.id && ref.version === comment.version));
   const attachments = issueAssets(issue).filter(asset => selection.attachments.some(ref => ref.id === asset.id && ref.version === asset.version));

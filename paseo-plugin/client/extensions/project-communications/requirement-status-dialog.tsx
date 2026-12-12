@@ -1,39 +1,43 @@
+import { newRequestId } from '../../../shared/extensions/project-communications/project-resources';
 import { useState } from 'react';
 import { View } from 'react-native';
 import type { TopicsClient } from '../../use-topics';
-import type { RequirementRef, RequirementUpdate } from '../../../shared/extensions/project-communications/requirements';
+import {
+  requirementTitle,
+  requirementRef,
+  requirementKey,
+  type RequirementDetail,
+  type RequirementUpdate,
+} from '../../../shared/extensions/project-communications/requirements';
 import { ScrollView } from '../../native-components';
 import { Button, Dialog, Label } from './ui';
 import { topicError } from './topic-ui';
 export function RequirementStatusDialog({
   client,
-  records,
-  statuses,
+  items,
   onClose,
   onResult,
 }: {
   client: TopicsClient;
-  records: RequirementRef[];
-  statuses: string[];
+  items: RequirementDetail[];
   onClose(): void;
   onResult(result: RequirementUpdate): void;
 }) {
+  const records = items.map(requirementRef);
+  const statuses = items[0].source.statuses.filter((status) => items.every((row) => row.source.statuses.includes(status)));
   const [status, setStatus] = useState(''),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState<RequirementUpdate>(),
     [error, setError] = useState('');
-  const [requestId] = useState(() =>
-    'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
-      const value = Math.floor(Math.random() * 16);
-      return (char === 'x' ? value : (value & 3) | 8).toString(16);
-    }),
-  );
+  const [requestId] = useState(newRequestId);
   const submit = async () => {
     setBusy(true);
     setError('');
     try {
       const value = await client.call<RequirementUpdate>(
-        result ? { action: 'requirements.operation', requestId } : { action: 'requirements.update', records, status, requestId },
+        result
+          ? { action: 'requirements.operation', requestId }
+          : { action: 'requirements.update', records, status, requestId },
       );
       setResult(value);
       onResult(value);
@@ -48,12 +52,16 @@ export function RequirementStatusDialog({
     <Dialog
       id="requirements-status-dialog"
       title={`更新 ${records.length} 条需求状态`}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       width={520}
       height={460}
       footer={
         <>
-          <Button onPress={onClose}>关闭</Button>
+          <Button onPress={onClose} disabled={busy}>
+            关闭
+          </Button>
           <Button
             id="requirements-status-confirm"
             variant="primary"
@@ -68,7 +76,13 @@ export function RequirementStatusDialog({
       }
     >
       <ScrollView contentContainerStyle={{ padding: 18, gap: 14 }}>
-        <Label>仅修改原表状态；发送到会话不会自动完成需求。</Label>
+        <Label>仅修改所选需求的状态，不通知群聊。</Label>
+        {statuses.length === 0 ? <Label warning>所选表没有相同状态，请分开修改。</Label> : null}
+        {items.map((item) => (
+          <Label muted key={requirementKey(requirementRef(item))}>
+            {item.source.name} · #{item.id} {requirementTitle(item)}
+          </Label>
+        ))}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {statuses.map((value) => (
             <Button key={value} active={status === value} disabled={busy || Boolean(result)} onPress={() => setStatus(value)}>
@@ -87,7 +101,7 @@ export function RequirementStatusDialog({
             </Label>
             {result.items.map((item) => (
               <Label
-                key={item.ref.recordId}
+                key={requirementKey(item.ref)}
                 muted
               >{`${item.ref.recordId} · ${item.state === 'verified' ? '已确认' : item.state === 'failed' ? '失败' : '结果未知'}${item.error ? ' · ' + topicError(item.error) : ''}`}</Label>
             ))}

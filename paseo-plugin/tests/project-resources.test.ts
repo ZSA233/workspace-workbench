@@ -1,0 +1,333 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { ArchiveRequirements } from '../server/archive-requirements.ts';
+import { CommunicationsConnection } from '../server/communications-connection.ts';
+import { requirementContexts } from '../server/requirement-contexts.ts';
+import { ProjectResources } from '../server/project-resources.ts';
+import { RequirementUpdates } from '../server/requirement-updates.ts';
+import { ArchiveTopics } from '../server/archive-topics.ts';
+import { TopicMaterials } from '../server/topic-materials.ts';
+import { selectedRequirement, changeRequirementPart } from '../client/requirement-selection.ts';
+import { requirementKey, requirementRef } from '../shared/extensions/project-communications/requirements.ts';
+import { topicActionSchema } from '../shared/extensions/project-communications/topics.ts';
+import {
+  commonNoticeGroups,
+  defaultInstructions,
+  defaultStatuses,
+  matchFields,
+  templateFields,
+  type ProjectAction,
+  type ResourcePublication,
+  type ResourceReceipt,
+  type ResourceDiscovery,
+  type NoticePreview,
+  type Transition,
+} from '../shared/extensions/project-communications/project-resources.ts';
+import { startArchiveFixture } from './helpers/archive-service.ts';
+
+const account = { sourceId: 'dingtalk:fixture', sourceAccountId: 'account-a' };
+function resource(id: string): ResourcePublication {
+  return {
+    ...account,
+    id,
+    name: '项目需求',
+    targetId: 'base',
+    tableId: id,
+    revision: 0,
+    enabled: true,
+    fieldMap: { description: 'description', status: 'status', attachments: 'attachments', notes: 'notes' },
+    statuses: defaultStatuses,
+    groupGrants: [
+      { channelId: 'feedback', operations: ['read', 'notify'] },
+      { channelId: 'shared', operations: ['read'] },
+    ],
+    instructions: defaultInstructions,
+    skillVersion: '1.0.0',
+  };
+}
+async function setup(t: import('node:test').TestContext) {
+  const fixture = await startArchiveFixture();
+  fixture.project.enabled = true;
+  const root = mkdtempSync(join(tmpdir(), 'wb-project-resources-'));
+  const conn = new CommunicationsConnection(
+    { endpoint: fixture.url, projectId: 'fixture', libraryId: 'default' },
+    () => fixture.token,
+  );
+  const archive = new ArchiveRequirements(conn, root, 'local');
+  const resources = new ProjectResources(archive, () => {});
+  t.after(async () => {
+    conn.close();
+    await fixture.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  async function run<T = ResourceReceipt>(value: ProjectAction) {
+    return (await resources.run(topicActionSchema.parse(value) as ProjectAction)) as T;
+  }
+  const publish = async (item: ResourcePublication) => {
+    const response = await run({ action: 'requirements.publish', resource: item, requestId: randomUUID() });
+    assert.equal(response.state, 'verified');
+    return await archive.source();
+  };
+  return { ...fixture, root, conn, archive, resources, run, publish };
+}
+
+test('smart matching retains custom columns, leaves ambiguity open, does not require a title', () => {
+  const fields = templateFields.map((field) => ({ ...field, id: field.key }));
+  assert.equal(Object.keys(matchFields(fields).mapping).length, 9);
+  const matched = matchFields([
+    { name: '问题描述', type: 'richText', id: 'a' },
+    { name: '正文', type: 'text', id: 'b' },
+    { name: '状态', id: 'c', type: 'singleSelect' },
+    { name: '附件', type: 'text', id: 'd' },
+  ]);
+  assert.deepEqual(matched, { mapping: { status: 'c' }, ambiguous: ['description'] });
+  assert.equal(matchFields(fields, { description: 'notes' }).mapping.description, 'notes');
+  assert.deepEqual(commonNoticeGroups([resource('a'), { ...resource('b'), sourceAccountId: 'b' }]), []);
+});
+test('provision, publication recovery and manual table settings keep old data and local following independent', async (t) => {
+  const { run, project, archive, conn, root, requirements, publish } = await setup(t);
+  const a = { action: 'requirements.discover' as const, url: 'https://alidocs.dingtalk.com/i/nodes/base', ...account };
+  await assert.rejects(run({ ...a, url: 'https://invalid.example/i/nodes/base' }), /link_invalid/);
+  await assert.rejects(run({ ...a, sourceAccountId: 'elsewhere' }), /account_revoked/);
+  const { tables } = await run<ResourceDiscovery>(a);
+  const detail = await run<ResourceDiscovery>({ ...a, tableId: tables[0].id });
+  assert.equal(matchFields(detail.fields).mapping.description, 'description');
+  const provision = {
+    action: 'requirements.provision' as const,
+    ...account,
+    name: '新项目',
+    tableName: '反馈',
+    requestId: randomUUID(),
+  };
+  project.loseNext = true;
+  assert.equal((await run(provision)).state, 'uncertain');
+  const restart = new ProjectResources(new ArchiveRequirements(conn, root, 'local'), () => {});
+  assert.equal(
+    ((await restart.run({ ...provision, requestId: randomUUID() })) as ResourceReceipt).requestId,
+    provision.requestId,
+  );
+  assert.equal((await run({ action: 'resources.receipt', requestId: provision.requestId })).fields?.length, 9);
+  assert.equal(project.provisions, 1);
+  const input = { action: 'requirements.publish' as const, resource: resource('one'), requestId: randomUUID() };
+  project.loseNext = true;
+  assert.equal((await run(input)).state, 'uncertain');
+  assert.equal((await run({ action: 'resources.receipt', requestId: input.requestId })).state, 'verified');
+  const original = await archive.source();
+  const other = await publish(resource('two'));
+  assert.deepEqual((await archive.sources()).linked, ['one', 'two']);
+  assert.equal((await new ArchiveRequirements(conn, root, 'else', 'another').sources()).items.length, 1);
+  assert.deepEqual(conn.config.watchedGroups || [], []);
+  assert.deepEqual(requirements.bindings[0].groupGrants, undefined);
+  const revised = await publish({ ...resource('one'), revision: 1, skillVersion: '2' });
+  assert.equal(archive.aliases(revised)[0].fingerprint, original.fingerprint);
+  await assert.rejects(archive.source({ bindingId: 'one', fingerprint: original.fingerprint }), /source_changed/);
+  assert.equal((await archive.source({ bindingId: 'two', fingerprint: other.fingerprint })).id, other.id);
+});
+test('create without title, edit with digest, bulk status-only and independent group summaries never replay an unknown send', async (t) => {
+  const { run, publish, archive, project, requirements, state } = await setup(t);
+  const source = await publish(resource('linked'));
+  const ref = { bindingId: source.id, fingerprint: source.fingerprint };
+  const create = await run({
+    action: 'requirements.save',
+    ...ref,
+    requestId: randomUUID(),
+    fields: { title: 'unmapped', description: '条目', notes: '详情' },
+  });
+  assert.equal(create.state, 'verified');
+  assert.equal(requirements.inputs[0].title, undefined);
+  const record = await archive.read({ ...ref, recordId: create.recordId! });
+  const edit = {
+    action: 'requirements.save' as const,
+    ...requirementRef(record),
+    expectedDigest: record.contentDigest,
+    requestId: randomUUID(),
+    fields: { description: '第二版', notes: '新详情' },
+  };
+  assert.equal((await run(edit)).state, 'verified');
+  await assert.rejects(run({ ...edit, requestId: randomUUID() }), /edit_conflict/);
+  const second = await publish(resource('other'));
+  const records = [requirementRef(record), { bindingId: second.id, fingerprint: second.fingerprint, recordId: 'two' }];
+  assert.equal((await new RequirementUpdates(archive).update(records, '待上线', randomUUID())).state, 'verified');
+  assert.deepEqual(Object.keys(requirements.inputs[2]).sort(), ['bindingRevision', 'expectedDigest', 'requestId', 'status']);
+  assert.equal((await archive.read(records[0])).description, '第二版');
+  assert.equal(project.notifications, 0);
+  const preview = { action: 'requirements.previewNotice' as const, records, channelId: 'feedback' };
+  await assert.rejects(run({ ...preview, channelId: 'shared' }), /notification_denied/);
+  const draft = await run<NoticePreview>(preview);
+  const edited = await run<NoticePreview>({ ...preview, text: '手动编辑' });
+  assert.notEqual(edited.sha256, draft.sha256);
+  const send = { action: 'requirements.notify' as const, preview: edited, requestId: randomUUID() };
+  await assert.rejects(run({ ...send, preview: { ...edited, text: '偷换' } }), /preview_changed/);
+  assert.equal(project.notifications, 0);
+  project.holdNext = true;
+  assert.equal((await run(send)).state, 'uncertain');
+  assert.equal((await run({ ...send, requestId: randomUUID(), preview: draft })).requestId, send.requestId);
+  await assert.rejects(run({ ...send, preview: draft }), /identity_conflict/);
+  assert.equal((await run({ action: 'resources.receipt', requestId: send.requestId })).state, 'uncertain');
+  project.operations.set(send.requestId, { requestId: send.requestId, state: 'verified', deliveryState: 'accepted' });
+  assert.equal((await run({ action: 'resources.receipt', requestId: send.requestId })).deliveryState, 'accepted');
+  assert.equal((await run({ ...send, requestId: randomUUID() })).requestId, send.requestId);
+  assert.equal(project.notifications, 1);
+  assert.equal(state.requests.filter((r) => r.url.endsWith('/notifications') && r.method === 'POST').length, 1);
+  requirements.bindings.at(-1)!.groupGrants = [];
+  await assert.rejects(run({ ...send, requestId: randomUUID() }), /source_changed/);
+});
+test('TAPD uses live transition version and required fields, rejects read-only, recovers a lost reply by GET', async (t) => {
+  const { run, project, state } = await setup(t);
+  const { id: issueId, version: archived } = state.issues[0];
+  const action = { action: 'issues.transitions' as const, issueId };
+  const { version } = await run<Transition>(action);
+  assert.notEqual(version, archived);
+  const input = { action: 'issues.transition' as const, requestId: randomUUID(), issueId, version, status: 'resolved' };
+  await assert.rejects(run({ ...input, version: archived }), /transition_changed/);
+  await assert.rejects(run(input), /fields_required/);
+  project.writable = false;
+  await assert.rejects(run(input), /transition_changed/);
+  project.writable = true;
+  project.loseNext = true;
+  assert.equal((await run({ ...input, fields: { 处理说明: '已修复' } })).state, 'uncertain');
+  const result = await run({ action: 'resources.receipt', requestId: input.requestId });
+  assert.equal(result.status, '已解决');
+  assert.equal(result.state, 'verified');
+  assert.equal(project.transitions, 1);
+});
+test('record-only original messages and assets stay independent, frozen and re-authorized at handoff', async (t) => {
+  const { publish, archive, requirements, root, conn } = await setup(t);
+  const oldHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = join(root, 'paseo');
+  t.after(() => {
+    if (oldHome) process.env.PASEO_HOME = oldHome;
+    else delete process.env.PASEO_HOME;
+  });
+  const source = await publish(resource('test'));
+  const ref = { bindingId: source.id, fingerprint: source.fingerprint, recordId: 'one' };
+  const row = await archive.read(ref, true);
+  assert.equal(row.messages?.length, 1);
+  const chosen = selectedRequirement(row),
+    key = requirementKey(ref);
+  assert.equal(chosen.selection.assets.length, 2);
+  const msg = row.messages![0];
+  let basket = changeRequirementPart({ [key]: chosen }, row, 'message:' + msg.key);
+  assert.equal(basket[key].selection.assets.length, 2);
+  const image = row.assets.find((a) => a.messageKey === msg.key)!;
+  basket = changeRequirementPart(basket, row, image.id);
+  const selection = { ...basket[key].selection, editedText: '正文副本', messageEdits: { [msg.key]: '原话副本' } };
+  await archive.capture(selection);
+  const materials = new TopicMaterials(root, 'scope', archive);
+  const preview = await materials.preview(new ArchiveTopics(conn), 'workspace', 'target', [], undefined, {
+    requirementSelections: [selection],
+  });
+  assert.match(preview.text, /正文副本/);
+  assert.match(preview.text, /原话副本/);
+  assert.ok(!preview.text.includes(msg.text));
+  assert.equal(preview.assets.length, 3);
+  assert.equal(archive.saved(selection).messages?.[0].text, msg.text);
+  await materials.send(
+    preview.id,
+    'target',
+    async () => ({ delivery: 'accepted' }),
+    undefined,
+    async (refs) => {
+      await Promise.all(refs.map((r) => archive.assertReadable(r)));
+    },
+  );
+  const history = materials.history(ref).items[0];
+  assert.equal(history.selected.requirement.messages?.[0].text, '原话副本');
+  assert.equal(history.selected.requirement.assets.length, 3);
+  assert.equal(history.preview.text, '');
+  const wider = new ArchiveTopics(conn);
+  await assert.rejects(
+    wider.groupContext({ sourceId: account.sourceId, channelId: 'feedback' }, msg.id),
+    /outside_project_scope/,
+  );
+  requirements.contextAccount = 'revoked';
+  await assert.rejects(archive.assertReadable(selection), /context_denied/);
+  assert.equal((await archive.read(ref, true)).contextError, true);
+  await archive.assertReadable(chosen.selection);
+  const old = await publish({ ...resource('test'), revision: 1, skillVersion: '2.0' });
+  const updated = { ...ref, fingerprint: old.fingerprint };
+  const archived = new TopicMaterials(root, 'other-watched-groups', archive).history(
+    updated,
+    undefined,
+    archive.aliases(old),
+  );
+  assert.equal(archived.items.length, 1);
+  const visible = archived.items[0].selected.requirement;
+  await archive.historyContexts(updated, old, [visible]);
+  assert.deepEqual(visible.messages, []);
+  assert.equal(visible.assets.length, 2);
+  await assert.rejects(archive.asset(chosen.selection, image.id), /context_denied/);
+  const picture = await archive.asset(chosen.selection, chosen.selection.assets[0]);
+  assert.ok('base64' in picture);
+  await assert.rejects(archive.assertReadable(chosen.selection), /source_changed/);
+  await assert.rejects(publish({ ...resource('test'), revision: 2, targetId: 'another-table' }), /source_changed/);
+});
+
+test('record history follows only live continuations, deduplicates pages and never widens the first selection', async (t) => {
+  const { publish, archive } = await setup(t);
+  const source = await publish(resource('table'));
+  const row = await archive.read({ bindingId: source.id, fingerprint: source.fingerprint, recordId: 'one' }, true);
+  const make = (id: string, createdAt: number) => ({
+    ...account,
+    id,
+    channelId: 'feedback',
+    anchorId: id,
+    messages: [{ id, createdAt, version: '1', sender: '同事', text: '发言', assets: [] }],
+  });
+  const pages: (string | undefined)[] = [];
+  const cursor = 'opaque:1&next=?%';
+  const context = await requirementContexts(async (next) => {
+    pages.push(next);
+    return next === undefined
+      ? { items: [make('later', 200)], hasMore: true, nextCursor: cursor }
+      : { items: [make('later', 200), make('first', 100)], hasMore: false };
+  }, source);
+  assert.deepEqual(pages, [undefined, cursor]);
+  assert.deepEqual(
+    context.messages.map((m) => m.id),
+    ['first', 'later'],
+  );
+  assert.equal(row.messages?.length, 1);
+  await assert.rejects(
+    requirementContexts(async () => ({ items: [make('later', 200)], hasMore: true, nextCursor: cursor }), source),
+    /cursor_invalid/,
+  );
+});
+test('summary limits apply to UTF-8 bytes and to the number of records, independent of session material limits', () => {
+  const record = { recordId: 'a', bindingId: 'b', fingerprint: 'f'.repeat(64) };
+  const action = {
+    action: 'requirements.previewNotice',
+    channelId: 'g',
+    records: Array.from({ length: 30 }, (_, i) => ({ ...record, recordId: 'r' + i })),
+    text: '汉'.repeat(4000),
+  };
+  assert.equal(topicActionSchema.safeParse(action).success, true);
+  assert.equal(topicActionSchema.safeParse({ ...action, records: [...action.records, record] }).success, false);
+  assert.equal(topicActionSchema.safeParse({ ...action, text: action.text + 'a' }).success, false);
+});
+
+test('each approved channel has its own preview and confirmation even if a receipt is delayed', async (t) => {
+  const { run, publish, project } = await setup(t);
+  const table = resource('both');
+  table.groupGrants[1].operations.push('notify');
+  const source = await publish(table);
+  const records = [{ bindingId: source.id, fingerprint: source.fingerprint, recordId: 'one' }];
+  const previews = await Promise.all(
+    table.groupGrants.map(({ channelId }) =>
+      run<NoticePreview>({ action: 'requirements.previewNotice', records, channelId }),
+    ),
+  );
+  assert.equal(project.notifications, 0);
+  project.loseNext = true;
+  const first = await run({ action: 'requirements.notify', requestId: randomUUID(), preview: previews[0] });
+  const second = await run({ action: 'requirements.notify', requestId: randomUUID(), preview: previews[1] });
+  assert.equal(first.state, 'uncertain');
+  assert.equal(second.state, 'verified');
+  assert.equal(second.channelId, 'shared');
+  assert.equal((await run({ action: 'resources.receipt', requestId: first.requestId })).channelId, 'feedback');
+  assert.equal(project.notifications, 2);
+});

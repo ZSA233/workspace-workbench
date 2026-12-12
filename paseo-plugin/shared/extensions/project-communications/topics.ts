@@ -71,7 +71,7 @@ export const topicActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('messages'), topicId: id, offset: z.number().int().min(0).max(100000) }),
   z.object({ action: z.literal('context'), topicId: id, messageId: id }),
   z.object({ action: z.literal('group.messages'), group:watchedGroupSchema, query:z.string().max(500).default(''), cursor:z.string().max(8192).optional() }),
-  z.object({ action: z.literal('group.context'), group:watchedGroupSchema, messageId:id }),
+  z.object({ action: z.literal('group.context'), group:watchedGroupSchema.extend({sourceAccountId:id.optional()}), messageId:id }),
   z.object({ action: z.literal('asset'), topicId: id, messageId: id, assetId: id, materialId:id.optional(), contextOf: id.optional(), part: z.enum(['original','video-preview','thumbnail']).optional(), view: z.literal('thumbnail').optional() }),
   z.object({ action: z.literal('group.configure'), sourceId: id, channelId: id, revision: z.number().int().nonnegative(), collect: z.boolean().optional(), allowedTools: z.array(id).max(256), requestId: id }),
   issueStatusAction, issueListAction, issueReadAction, issueAssetAction, ...requirementActions,

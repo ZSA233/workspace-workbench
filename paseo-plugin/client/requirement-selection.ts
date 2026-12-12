@@ -13,7 +13,14 @@ export function selectedRequirement(record: RequirementDetail) {
       ...requirementRef(record),
       materialId: record.materialId,
       body: record.descriptionState === 'ready' && Boolean(record.description.trim()),
-      assets: record.assets.filter(requirementAssetSelectable).map((asset) => asset.id),
+      assets: record.assets
+        .filter(
+          (asset) =>
+            !asset.contextId &&
+            (asset.offset !== undefined || asset.mimeType?.startsWith('image/')) &&
+            requirementAssetSelectable(asset),
+        )
+        .map((asset) => asset.id),
     },
   };
 }
@@ -36,6 +43,7 @@ export function changeRequirementPart(
   if (part === 'body') {
     if (record.descriptionState !== 'ready' || !record.description.trim()) return basket;
     selection.body = !selection.body;
+    if (!selection.body) delete selection.editedText;
     if (selection.body)
       selection.assets = [
         ...new Set([
@@ -45,13 +53,22 @@ export function changeRequirementPart(
             .map((asset) => asset.id),
         ]),
       ];
+  } else if (part.startsWith('message:')) {
+    const id = part.slice(8);
+    if (!record.messages?.some((m) => m.key === id && m.text.trim())) return basket;
+    const keys = selection.messages || [];
+    selection.messages = keys.includes(id) ? keys.filter((k) => k !== id) : [...keys, id];
+    if (selection.messageEdits && !selection.messages.includes(id)) {
+      selection.messageEdits = { ...selection.messageEdits };
+      delete selection.messageEdits[id];
+    }
   } else {
     if (!record.assets.some((asset) => asset.id === part && requirementAssetSelectable(asset))) return basket;
     selection.assets = selection.assets.includes(part)
       ? selection.assets.filter((id) => id !== part)
       : [...selection.assets, part];
   }
-  return selection.body || selection.assets.length
+  return selection.body || selection.assets.length || selection.messages?.length
     ? { ...basket, [key]: { requirement: record, selection } }
     : removeRequirement(basket, key);
 }

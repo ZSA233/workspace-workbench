@@ -116,7 +116,7 @@ export function requirementsFixture() {
               createdAt: '2026-12-12T10:00:00+08:00',
               inlineImages: item.inlineImages.map((image) => ({ ...image, fieldId: source.fieldMap.description })),
               materials: item.materials.map((asset) => ({ ...asset, fieldId: source.fieldMap.attachments })),
-              attachments: item.materials,
+              attachments: 'attachments' in item ? item.attachments : item.materials,
             }
           : item;
       if (extended && rest.includes('/contexts')) {

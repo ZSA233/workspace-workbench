@@ -249,6 +249,24 @@ try {
   check(
     'actual plugin discovers and binds an account/library/table; untitled richText with two paragraphs, inline image and separate original renders and selects',
   );
+  // An older service can return a nameless, untyped attachment and a
+  // private context locator. Named files wait for an explicit open.
+  const oldImage = fixture.requirements.originals.get('inline');
+  const textFile = '重现步骤：点击需求附件，再返回需求列表。';
+  fixture.requirements.originals.set('steps', Buffer.from(textFile));
+  fixture.requirements.originals.set('binary', Buffer.from([0, 15, 255, 128]));
+  const oldRow = fixture.requirements.records[2];
+  const legacyFile = { ...oldRow.materials[0], mimeType: '' };
+  Object.assign(oldRow, {
+    context: 'https://internal.example.invalid/?context=' + 'a'.repeat(64) + '&library=default&resource=test',
+    inlineImages: [],
+    materials: [
+      { ...legacyFile, resourceId: 'inline', name: undefined, size: oldImage.length },
+      { ...legacyFile, resourceId: 'steps', name: '操作说明.md' },
+      { ...legacyFile, resourceId: 'binary', name: '设计稿.bin' },
+    ],
+  });
+  const fileReads = () => fixture.state.requests.filter(({ url }) => url.includes('/records/three/attachments/'));
   await page.getByTestId('requirements-filter').click();
   await page
     .getByRole('dialog', { name: '筛选原表状态', exact: true })
@@ -256,6 +274,29 @@ try {
     .click();
   await page.getByTestId('requirements-more').click();
   await page.getByTestId('requirement-three').waitFor();
+  assert.equal(fileReads().length, 0);
+  await page.getByTestId('requirement-expand-three').click();
+  const oldDetail = page.getByTestId('requirement-detail-three');
+  await byButton(oldDetail, '查看 图片.png').click();
+  await gallery.getByRole('img', { name: '图片.png', exact: true }).waitFor();
+  await byButton(gallery, '放大').click();
+  await gallery.getByText('150%').waitFor();
+  await shot('untyped-image');
+  await byButton(gallery, '关闭').last().click();
+  assert.equal(fileReads().length, 1);
+  assert.doesNotMatch(await oldDetail.innerText(), /internal\.example\.invalid/);
+  await byButton(oldDetail, '查看 操作说明.md').click();
+  await media.getByText(textFile, { exact: true }).waitFor();
+  await shot('attachment-text');
+  await byButton(media, '关闭').last().click();
+  await byButton(oldDetail, '查看 设计稿.bin').click();
+  await media.getByText(/此附件无法直接预览/).waitFor();
+  await byButton(media, '打开钉钉原表').waitFor();
+  await shot('attachment-fallback');
+  await byButton(media, '关闭').last().click();
+  assert.equal(fileReads().length, 3);
+  await byButton(oldDetail, '返回列表').click();
+  check('missing name and MIME, byte-detected gallery, text preview and actionable binary fallback without loading unrelated files');
   await page.getByTestId('requirements-filter').click();
   await page
     .getByRole('dialog', { name: '筛选原表状态', exact: true })

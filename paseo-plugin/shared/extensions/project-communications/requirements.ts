@@ -46,6 +46,14 @@ export const requirementAssetSchema = z.object({
   offset: z.number().int().nonnegative().optional(),
 });
 export type RequirementAsset = z.infer<typeof requirementAssetSchema>;
+export type RequirementOriginal = {
+  mimeType: string;
+  base64: string;
+  size: number;
+  preview: 'image' | 'video' | 'text' | 'pdf' | 'file';
+  textPreview?: string;
+  truncated?: boolean;
+};
 export const contextMessageSchema = z.object({
   key: digest,
   origin: z.enum(['group', 'direct']).optional(),

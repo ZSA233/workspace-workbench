@@ -1,5 +1,5 @@
 import { requirementContexts } from './requirement-contexts.ts';
-import { requirementAssets, type RequirementContexts } from './requirement-assets.ts';
+import { enrichLabels, requirementAssets, requirementLabels, type RequirementContexts } from './requirement-assets.ts';
 import { topicVideoPreview } from './topic-video.ts';
 import { MAX_INLINE_VIDEO_BYTES } from '../shared/topic-video.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
@@ -20,19 +20,7 @@ import {
   type RequirementRef,
 } from '../shared/extensions/project-communications/requirements.ts';
 import { artifactByteLimit } from '../shared/artifact-limits.ts';
-const sniffRasterMimeType = (bytes: Buffer) =>
-  bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-    ? 'image/png'
-    : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-      ? 'image/jpeg'
-      : bytes
-            .subarray(0, 6)
-            .toString()
-            .match(/^GIF8[79]a$/)
-        ? 'image/gif'
-        : bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'
-          ? 'image/webp'
-          : undefined;
+import { requirementPreview, requirementSignature } from './requirement-preview.ts';
 const segment = encodeURIComponent;
 // Share only simultaneous reads on the same live connection. In particular
 // neither a completed permission check nor an error is cached for later use.
@@ -76,7 +64,11 @@ type RawRequirement = {
   inlineImages?: Array<{
     resourceId: string;
     fieldId: string;
-    name: string;
+    name?: string;
+    filename?: string;
+    fileName?: string;
+    kind?: string;
+    type?: string;
     state: string;
     mimeType?: string;
     sha256?: string;
@@ -216,19 +208,28 @@ export class ArchiveRequirements {
     // Older helpers may return plain text. Structured descriptions require the
     // service projection; do not stringify a richText object as user content.
     const description = raw.descriptionText ?? (typeof raw.description === 'string' ? raw.description : '');
-    const table = [...(raw.inlineImages || []), ...(raw.materials || raw.attachments || [])].map((asset, index) => ({
-      resourceId: asset.resourceId,
-      fieldId: asset.fieldId,
-      name: asset.name,
-      state: asset.state,
-      size: asset.size,
-      offset: asset.offset,
-      sha256: asset.sha256 || undefined,
-      id: hash(JSON.stringify([source.fingerprint, raw.id, asset.fieldId, asset.resourceId, index])),
-      mimeType: asset.mimeType || 'application/octet-stream',
-    }));
+    const rawFiles = Array.isArray(raw.attachments) ? raw.attachments : [];
+    const hints = new Map(rawFiles.filter((a) => a?.resourceId).map((a) => [a.resourceId, a]));
+    const table = [...(raw.inlineImages || []), ...(raw.materials || rawFiles)].map((asset, index) => {
+      const hint = asset.fieldId === source.fieldMap.attachments ? hints.get(asset.resourceId) : undefined;
+      const labels = requirementLabels(asset);
+      return {
+        resourceId: asset.resourceId,
+        fieldId: asset.fieldId,
+        ...(hint && (!hint.sha256 || !asset.sha256 || hint.sha256 === asset.sha256)
+          ? enrichLabels(labels, requirementLabels(hint))
+          : labels),
+        state: asset.state,
+        size: asset.size,
+        offset: asset.offset,
+        sha256: asset.sha256 || undefined,
+        id: hash(JSON.stringify([source.fingerprint, raw.id, asset.fieldId, asset.resourceId, index])),
+      };
+    });
     if (table.some((asset) => ![source.fieldMap.description, source.fieldMap.attachments].includes(asset.fieldId)))
       throw Error('requirement_record_invalid');
+    // Intentionally omit the legacy context column (an internal CS locator).
+    // Resolve captured messages by binding + row, leaving user links untouched.
     const value = requirementDetailSchema.parse({
       materialId: hash('validation'),
       id: raw.id,
@@ -310,7 +311,7 @@ export class ArchiveRequirements {
       throw Error('requirement_snapshot_expired');
     // The CS contexts endpoint validates live row access. Link those originals
     // to the exact list version the user opened, not a newer table projection.
-    const context = await this.contexts(ref, source).catch(error => {
+    const context = await this.contexts(ref, source).catch((error) => {
       if (/route_missing|service_http_404/.test(String(error))) return { messages: [], assets: [] };
       throw error;
     });
@@ -418,7 +419,7 @@ export class ArchiveRequirements {
           artifactByteLimit(asset.mimeType || 'application/octet-stream'),
           { archiveBinary: true },
         );
-        const mimeType = sniffRasterMimeType(data.bytes) || data.mimeType;
+        const mimeType = requirementSignature(data.bytes) || data.mimeType;
         return { bytes: data.bytes, mimeType };
       });
     }
@@ -470,6 +471,6 @@ export class ArchiveRequirements {
     if (part === 'video-preview') return topicVideoPreview(data.bytes, this.connection.signal);
     if (data.mimeType.startsWith('video/') && data.bytes.length > MAX_INLINE_VIDEO_BYTES)
       throw Error('topic_video_inline_unavailable');
-    return { mimeType: data.mimeType, base64: data.bytes.toString('base64') };
+    return requirementPreview(data);
   }
 }

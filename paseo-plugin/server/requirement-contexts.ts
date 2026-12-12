@@ -11,6 +11,7 @@ import type {
   RequirementAsset,
 } from '../shared/extensions/project-communications/requirements.ts';
 import { requirementHash as hash } from './requirement-copies.ts';
+import { requirementLabels } from './requirement-assets.ts';
 
 const part = z
   .string()
@@ -97,7 +98,6 @@ export async function requirementContexts(page: (cursor?: string) => Promise<unk
         });
         for (const asset of (m.assets || []).filter(assetIsMessageAttachment)) {
           const resourceId = part.parse(asset.id);
-          const mime = asset.mimeType || 'application/octet-stream';
           assets.push({
             id: hash(JSON.stringify([source.fingerprint, item.id, key, resourceId])),
             messageKey: key,
@@ -105,9 +105,8 @@ export async function requirementContexts(page: (cursor?: string) => Promise<unk
             resourceId,
             tableResourceId: typeof asset.resourceId === 'string' ? asset.resourceId : undefined,
             fieldId: 'context',
-            name: asset.name || '附件',
+            ...requirementLabels(asset),
             state: asset.state,
-            mimeType: mime === 'image' ? 'image/png' : mime === 'video' ? 'video/mp4' : mime,
             size: asset.size,
             sha256: asset.sha256 || undefined,
           });

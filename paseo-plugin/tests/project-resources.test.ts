@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ArchiveRequirements } from '../server/archive-requirements.ts';
 import { CommunicationsConnection } from '../server/communications-connection.ts';
 import { requirementContexts } from '../server/requirement-contexts.ts';
@@ -503,6 +503,82 @@ test('direct record keeps the sender and document link, pins one verified table 
   assert.doesNotMatch(preview.text, /internal-direct-id|原话图片\.png/);
   requirements.contextAccount = 'revoked';
   await assert.rejects(archive.assertReadable(selection), /requirement_context_denied/);
+  assert.equal(requirements.writes, 0);
+});
+
+test('legacy nameless table image opens before contexts, then keeps the strongest labels and only one original in preview', async (t) => {
+  const { publish, archive, requirements, root, conn, state } = await setup(t);
+  const oldHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = join(root, 'paseo');
+  t.after(() => {
+    if (oldHome) process.env.PASEO_HOME = oldHome;
+    else delete process.env.PASEO_HOME;
+  });
+  await publish(resource('media'));
+  requirements.directRecordId = 'two';
+  const bytes = requirements.originals.get('attachment')!;
+  const legacy = requirements.records[1];
+  const userLink = 'https://example.invalid/docs/view?context=manual';
+  const context =
+    'https://example.invalid/communications/?context=' + 'a'.repeat(64) + '&library=default&resource=media';
+  const raw = {
+    resourceId: 'attachment',
+    resourceUrl: 'https://private.invalid/untrusted',
+    url: 'https://private.invalid/other',
+  };
+  Object.assign(legacy, { descriptionText: userLink, notes: userLink, context, inlineImages: [], attachments: [raw] });
+  Object.assign(legacy.materials[0], {
+    name: undefined,
+    mimeType: '',
+    size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  });
+  const row = (await archive.list({ query: '', status: '' })).items[1];
+  const ref = requirementRef(row);
+  assert.equal(row.assets[0].name, '附件');
+  assert.equal(row.assets[0].mimeType, 'application/octet-stream');
+  assert.equal(row.messages, undefined);
+  assert.equal(state.requests.filter((r) => /\/(contexts|attachments)\b/.test(r.url)).length, 0);
+  const original = await archive.asset(selectedRequirement(row).selection, row.assets[0].id);
+  assert.ok('base64' in original && original.preview === 'image');
+  assert.equal(original.mimeType, 'image/png');
+  assert.deepEqual(Buffer.from(original.base64, 'base64'), bytes);
+  const linked = await archive.withContexts(ref, row.materialId);
+  assert.equal(linked.assets.length, 1);
+  assert.equal(linked.assets[0].id, row.assets[0].id);
+  assert.equal(linked.assets[0].name, '原话图片.png');
+  assert.equal(linked.assets[0].mimeType, 'image/png');
+  assert.equal(linked.assets[0].contextId, undefined);
+  assert.deepEqual(linked.messages?.[0].linkedAssetIds, [row.assets[0].id]);
+  const selection = { ...selectedRequirement(linked).selection, messages: [linked.messages![0].key] };
+  assert.deepEqual(selection.assets, [row.assets[0].id]);
+  const queue = new TopicMaterials(root, 'scope', archive);
+  const preview = await queue.preview(new ArchiveTopics(conn), 'workspace', 'target', [], undefined, {
+    requirementSelections: [selection],
+  });
+  assert.equal(preview.assets.length, 1);
+  assert.equal(preview.assets[0].mimeType, 'image/png');
+  assert.ok(preview.text.includes(userLink) && preview.text.includes('https://alidocs.dingtalk.com/'));
+  assert.doesNotMatch(
+    JSON.stringify([row, linked, preview, queue.read(preview.id)]),
+    /private\.invalid|communications\/\?context=|cs-context:/,
+  );
+  assert.equal(state.requests.filter((r) => r.url.includes('/attachments/')).length, 1);
+  assert.equal(state.requests.filter((r) => r.url.includes('/assets/')).length, 0);
+
+  // Metadata only, no context/digest evidence. Match by resourceId, never by index.
+  Object.assign(legacy.materials[0], { name: '附件', sha256: undefined });
+  Object.assign(legacy, {
+    attachments: [
+      { resourceId: 'foreign', filename: 'wrong.pdf', type: 'application/pdf' },
+      { ...raw, filename: '旧记录.png', type: 'image' },
+    ],
+  });
+  const file = (await archive.read(ref)).assets[0];
+  assert.equal(file.name, '旧记录.png');
+  assert.equal(file.mimeType, 'image/png');
+  assert.equal(file.sha256, undefined);
+  assert.doesNotMatch(JSON.stringify(file), /private\.invalid/);
   assert.equal(requirements.writes, 0);
 });
 

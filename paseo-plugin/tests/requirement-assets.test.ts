@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { requirementAssets, type RequirementContexts } from '../server/requirement-assets.ts';
+import { requirementAssets, requirementLabels, type RequirementContexts } from '../server/requirement-assets.ts';
+import { requirementPreview } from '../server/requirement-preview.ts';
 import type { ContextAsset } from '../server/requirement-contexts.ts';
 import type { RequirementAsset } from '../shared/extensions/project-communications/requirements.ts';
 
@@ -77,4 +78,42 @@ test('a missing or unavailable table attachment still opens through its pinned c
     assert.equal(result.assets[0].contextId, 'x');
     assert.deepEqual(result.messages?.[1].linkedAssetIds, [result.assets[0].id]);
   }
+});
+
+test('linked originals enrich missing labels without borrowing a download route, including old resource-only evidence', () => {
+  for (const proof of [{ tableResourceId: table.resourceId }, { sha256: digest }]) {
+    const row = { ...table, name: '附件', mimeType: 'application/octet-stream', sha256: proof.sha256 };
+    const result = requirementAssets([row], context({ ...proof, name: '需求图.png' }));
+    assert.equal(result.assets.length, 1);
+    assert.deepEqual(result.assets[0], { ...row, name: '需求图.png', mimeType: 'image/png' });
+    assert.deepEqual(result.messages?.[0].linkedAssetIds, [table.id]);
+    assert.equal(row.name, '附件');
+  }
+  assert.deepEqual(requirementLabels({ name: '附件', filename: 'Photo.PNG', type: 'image', mimeType: '' }), {
+    name: 'Photo.PNG',
+    mimeType: 'image/png',
+  });
+  assert.equal(requirementLabels({ kind: 'image' }).mimeType, 'image/*');
+  assert.equal(requirementLabels({ type: 'video', fileName: '视频.mov' }).mimeType, 'video/quicktime');
+  const placeholder = { ...table, name: '附件', mimeType: 'application/octet-stream' };
+  const result = requirementAssets([placeholder], context({ resourceId: table.resourceId }));
+  assert.equal(result.assets[0].name, '附件');
+  assert.equal(result.assets.length, 2);
+});
+
+test('previews use verified bytes, never render HTML, and keep complete UTF-8 originals across the display limit', () => {
+  const preview = (bytes: Buffer, mimeType = 'application/octet-stream') => requirementPreview({ bytes, mimeType });
+  const bytes = Buffer.from('a'.repeat(65535) + '中文内容');
+  const long = preview(bytes);
+  assert.equal(long.preview, 'text');
+  assert.equal(long.truncated, true);
+  assert.equal(long.textPreview, 'a'.repeat(65535));
+  assert.deepEqual(Buffer.from(long.base64, 'base64'), bytes);
+  const markup = '<script>no()</script>';
+  assert.equal(preview(Buffer.from(markup), 'text/html').textPreview, markup);
+  assert.equal(preview(Buffer.from([0, 255, 7]), 'image/png').preview, 'file');
+  assert.equal(preview(Buffer.from([0xff, 0xfe])).preview, 'file');
+  assert.equal(preview(Buffer.from('   \n')).preview, 'file');
+  assert.equal(preview(Buffer.from('%PDF-1.7\n%%EOF')).preview, 'pdf');
+  assert.notEqual(preview(Buffer.from('not a PDF'), 'application/pdf').preview, 'pdf');
 });

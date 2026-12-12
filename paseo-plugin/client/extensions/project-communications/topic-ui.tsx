@@ -5,7 +5,8 @@ import { Icon, ScrollView, useToast } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import { isPaseoConnectionError } from '../../paseo-connection-errors';
 import type { ArchiveAsset, ArchiveMessage } from '../../../shared/extensions/project-communications/topics';
-import type { RequirementDetail } from '../../../shared/extensions/project-communications/requirements';
+import type { RequirementDetail, RequirementOriginal } from '../../../shared/extensions/project-communications/requirements';
+import { RequirementFile, requirementFileName } from './requirement-file';
 import { requirementRef } from '../../../shared/extensions/project-communications/requirements';
 import type { IssueSummary } from '../../../shared/extensions/project-communications/issues';
 import { assetIsImage, assetIsVideo, assetIsMessageAttachment, messageText, senderName, topicTime, recordAttention, type RecordAttention } from '../../../shared/extensions/project-communications/topics';
@@ -210,7 +211,8 @@ function useMediaVisibility() {
 export function TopicAsset({ client, topicId, message, issue, requirement, asset, contextOf, checked, onToggle, disabled, small = false, removable = false, tileWidth = 132, onInspect }: TopicAssetSource & {
   client: TopicsClient; asset: ArchiveAsset; checked: boolean; onToggle: () => void; disabled?: boolean; small?: boolean; removable?: boolean; tileWidth?: number; onInspect?():void;
 }) {
-  const c = useColors(), [open, setOpen] = useState(false), [imageFailed, setImageFailed] = useState(false), image = assetIsImage(asset), video = assetIsVideo(asset);
+  const c = useColors(), [open, setOpen] = useState(false), [imageFailed, setImageFailed] = useState(false);
+  const imageHint = assetIsImage(asset), videoHint = assetIsVideo(asset);
   const canSelect = selectableArchiveArtifact(asset.mimeType || '', asset.size);
   const {ref, visible} = useMediaVisibility();
   const ready = (visible || open) && client.active && asset.state === 'ready' && canSelect;
@@ -223,28 +225,40 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
     : client.call<T>({ action: 'asset', topicId, messageId: message.id, assetId: asset.id, ...(materialId?{materialId}:{}), contextOf, part });
   const frames = useQuery({
     queryKey: [issue ? 'archive-issue-video' : 'archive-video', client.scopeKey, ...source, asset.id],
-    queryFn: () => read<TopicVideoPreview>('video-preview'), enabled: ready && video,
+    queryFn: () => read<TopicVideoPreview>('video-preview'), enabled: ready && videoHint,
     retry: false, staleTime: Infinity, gcTime: 60000, refetchOnWindowFocus: false,
   });
   const playable = inlineVideo(asset.size ?? frames.data?.size);
+  // Probe small unlabelled table originals only in a visible detail. Large
+  // or named files wait for an explicit open. Selection never loads bytes.
+  const probe = !!requirement && asset.mimeType === 'application/octet-stream' &&
+    asset.size !== undefined && asset.size <= 1024 * 1024 && !/\.[a-z0-9]+$/i.test(asset.name);
   const data = useQuery({
     queryKey: [issue ? 'archive-issue-image' : 'archive-image', client.scopeKey, ...source, asset.id],
-    queryFn: () => read<{ mimeType: string; base64: string }>('original'),
-    enabled: ready && (image || video && open && playable), retry: false, staleTime: Infinity, gcTime: 60000, refetchOnWindowFocus: false,
+    queryFn: () => requirement ? read<RequirementOriginal>('original') : read<{ mimeType: string; base64: string }>('original'),
+    enabled: ready && (videoHint ? open && playable : imageHint || probe || !!requirement && open),
+    retry: false, staleTime: Infinity, gcTime: 60000, refetchOnWindowFocus: false,
   });
+  const original = requirement && data.data && 'preview' in data.data ? data.data as RequirementOriginal : undefined;
+  const preview = original?.preview;
+  const image = preview ? preview === 'image' : imageHint;
+  const video = preview ? preview === 'video' : videoHint;
+  const name = requirementFileName(asset.name, original);
   const uri = data.data ? 'data:' + data.data.mimeType + ';base64,' + data.data.base64 : undefined;
   const poster = frames.data?.frames[0], thumbnail = image ? imageFailed ? undefined : uri : poster ? 'data:' + poster.mimeType + ';base64,' + poster.base64 : undefined;
   const width = small ? 54 : tileWidth, height = small ? 42 : Math.round(tileWidth * 0.64);
   const error = data.error || frames.error;
   const state = asset.state !== 'ready' ? asset.state === 'pending' ? '等待原件' : '原件不可用'
     : !canSelect ? video && asset.size !== undefined && asset.size > MAX_VIDEO_BYTES ? '视频超过 24 MiB' : '附件超过当前交接大小上限'
-      : video ? '可选择并发送原视频' : imageFailed || error ? '预览不可用，仍可发送原件' : asset.name;
+      : video ? '可选择并发送原视频' : requirement && error ? '附件读取失败' : imageFailed || error ? '预览不可用，仍可发送原件' : name;
+  const shortFile = requirement && (preview === 'file' || imageFailed || !canSelect || asset.state !== 'ready' ||
+    preview === 'text' && (original?.textPreview?.length ?? 0) < 240);
   const videoInfo = [asset.name, videoFileSize(asset.size ?? frames.data?.size)].filter(Boolean).join(' · ');
   return <View ref={ref} style={{ position: 'relative', width, gap: 3 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={'查看 ' + asset.name} {...(Platform.OS === 'web' ? { title: video ? videoInfo + ' · ' + state : state } : {})}
-      onPress={onInspect||(() => setOpen(true))}
+    <Pressable accessibilityRole="button" accessibilityLabel={'查看 ' + name} {...(Platform.OS === 'web' ? { title: video ? videoInfo + ' · ' + state : state } : {})}
+      onPress={image && !imageFailed && !error && canSelect && asset.state === 'ready' && onInspect ? onInspect : () => setOpen(true)}
       style={{ width, height, alignItems: 'center', justifyContent: 'center', gap: 3, borderWidth: 1, borderColor: checked ? c.accent : c.border, borderRadius: 5, overflow: 'hidden', backgroundColor: c.surface2 }}>
-      {thumbnail ? <Image source={{ uri: thumbnail }} accessibilityLabel={asset.name} onError={() => setImageFailed(true)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+      {thumbnail ? <Image source={{ uri: thumbnail }} accessibilityLabel={name} onError={() => setImageFailed(true)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
         : data.isFetching || frames.isFetching ? <ActivityIndicator size="small" color={c.foregroundMuted} />
           : <Icon name={asset.state === 'pending' ? 'Clock' : video ? 'Video' : image ? 'Image' : 'FileText'} size={small ? 17 : 24} color={asset.state === 'ready' ? c.foregroundMuted : c.statusWarning} />}
       {video && thumbnail ? <View style={{ position: 'absolute', padding: 5, borderRadius: 20, backgroundColor: '#0009' }}><Icon name="Play" size={small ? 16 : 24} color="#fff" /></View> : null}
@@ -258,9 +272,10 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
     {video && !small ? <Text numberOfLines={2} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{videoInfo}</Text> : null}
     <View style={{ position: 'absolute', top: small ? -8 : 0, right: small ? -8 : undefined, left: small ? undefined : 0, backgroundColor: tint(c.surface1, 'cc'), borderRadius: 4 }}>
       {removable ? <TopicIcon compact icon="X" label={'移除 ' + asset.name} onPress={onToggle} disabled={disabled} />
-        : <Check checked={checked} label={'选择 ' + asset.name} onPress={onToggle} disabled={disabled || asset.state !== 'ready' || !canSelect} />}
+        : <Check checked={checked} label={'选择 ' + name} onPress={onToggle} disabled={disabled || asset.state !== 'ready' || !canSelect} />}
     </View>
-    <Dialog open={open} id="topics-asset-preview" title={asset.name || '附件'} onClose={() => setOpen(false)} width={800} height={700}
+    <Dialog open={open} id="topics-asset-preview" title={name || '附件'} onClose={() => setOpen(false)}
+      width={shortFile ? 500 : 800} height={shortFile ? 330 : 700}
       footer={!disabled ? <Button variant="primary" disabled={asset.state !== 'ready' || !canSelect} onPress={() => { onToggle(); setOpen(false); }}>
         {checked ? '取消选择' : video ? '选择原视频' : '选择附件'}
       </Button> : undefined}>
@@ -268,7 +283,11 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
         {video ? uri ? <TopicVideoPlayer uri={uri} poster={thumbnail} />
           : data.isFetching ? <ActivityIndicator /> : <TopicVideoFile name={asset.name} size={asset.size ?? frames.data?.size} message={state} />
           : image && uri && !imageFailed ? <Image source={{ uri }} accessibilityLabel={asset.name} onError={() => setImageFailed(true)} style={{ minHeight: 320, flex: 1, width: '100%' }} resizeMode="contain" />
-            : data.isFetching ? <ActivityIndicator /> : <Label>{state}</Label>}
+            : data.isFetching ? <ActivityIndicator /> : requirement ?
+              <RequirementFile source={requirement.source} name={name} data={original}
+                message={asset.state !== 'ready' || !canSelect ? state : imageFailed ? '图片无法显示，请保存原件或查看原表。' : undefined} />
+              : <Label>{state}</Label>}
+        {image && uri && !imageFailed && onInspect ? <Button onPress={() => { setOpen(false); onInspect(); }}>放大查看</Button> : null}
         {video && frames.data ? <TopicVideoFrames video={frames.data} /> : null}
         {error ? <><Label warning>{topicError(error.message)}</Label><Button onPress={() => { if (data.error) void data.refetch(); if (frames.error) void frames.refetch(); }}>重试预览</Button></> : null}
       </ScrollView>

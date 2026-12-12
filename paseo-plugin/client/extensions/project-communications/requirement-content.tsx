@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { openExternalUrl } from '@getpaseo/plugin/client';
 import { ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
@@ -14,9 +14,11 @@ import {
   type RequirementSelection,
   type ContextMessage,
   type RequirementAsset,
+  type RequirementOriginal,
 } from '../../../shared/extensions/project-communications/requirements';
 import { assetIsImage, assetIsVideo, topicTime } from '../../../shared/extensions/project-communications/topics';
 import { Dialog, Label, Row, Section, useColors, Button } from './ui';
+import { RequirementFile, requirementFileName } from './requirement-file';
 import { TopicAsset, TopicAssetGrid, TopicMaterial, topicTypography, TopicIcon, Check, topicError } from './topic-ui';
 
 // Preserve the original text, including on copy. Only DingTalk document
@@ -52,6 +54,11 @@ function DocumentText({ text }: { text: string }) {
   );
 }
 
+function pictureKey(client: TopicsClient, record: RequirementDetail, picture: RequirementAsset) {
+  const snapshot = picture.messageKey ? record.materialId : (record.tableMaterialId ?? record.materialId);
+  return ['archive-image', client.scopeKey, snapshot, picture.id];
+}
+
 function Gallery({
   client,
   record,
@@ -66,14 +73,15 @@ function Gallery({
   close: () => void;
 }) {
   const [index, setIndex] = useState(initial),
+    [failed, setFailed] = useState(''),
     [zoom, setZoom] = useState(1),
     [width, setWidth] = useState(280);
   const picture = pictures[index];
   const view = useQuery({
-    queryKey: ['archive-image', client.scopeKey, picture.contextId ? record.materialId : record.tableMaterialId ?? record.materialId, picture.id],
+    queryKey: pictureKey(client, record, picture),
     retry: false,
     queryFn: () =>
-      client.call<{ base64: string; mimeType: string }>({
+      client.call<RequirementOriginal>({
         action: 'requirements.asset',
         ...requirementRef(record),
         materialId: record.materialId,
@@ -89,9 +97,11 @@ function Gallery({
     setIndex(i);
     setZoom(1);
   };
+  const name = requirementFileName(picture.name, view.data);
+  const canZoom = view.data?.preview === 'image' && failed !== picture.id;
   return (
     <Dialog
-      title={picture.name}
+      title={name}
       id="requirement-gallery"
       onClose={close}
       width={940}
@@ -108,21 +118,26 @@ function Gallery({
             disabled={index + 1 >= pictures.length}
             onPress={() => go(index + 1)}
           />
-          <TopicIcon icon="ZoomOut" label="缩小" disabled={zoom <= 1} onPress={() => setZoom(zoom - 0.5)} />
-          <Button variant="ghost" onPress={() => setZoom(1)}>
-            {Math.round(zoom * 100)}%
-          </Button>
-          <TopicIcon icon="ZoomIn" label="放大" disabled={zoom >= 4} onPress={() => setZoom(zoom + 0.5)} />
+          {canZoom ? (
+            <>
+              <TopicIcon icon="ZoomOut" label="缩小" disabled={zoom <= 1} onPress={() => setZoom(zoom - 0.5)} />
+              <Button variant="ghost" onPress={() => setZoom(1)}>
+                {Math.round(zoom * 100)}%
+              </Button>
+              <TopicIcon icon="ZoomIn" label="放大" disabled={zoom >= 4} onPress={() => setZoom(zoom + 0.5)} />
+            </>
+          ) : null}
         </Row>
       }
     >
       <View style={{ flex: 1, minHeight: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-        {view.data ? (
+        {view.data && canZoom ? (
           <ScrollView key={index} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
             <ScrollView horizontal contentContainerStyle={{ flexGrow: 1, alignItems: 'center' }}>
               <Pressable accessibilityLabel="切换原图缩放" onPress={() => setZoom(zoom === 1 ? 2 : 1)}>
                 <Image
-                  accessibilityLabel={picture.name}
+                  accessibilityLabel={name}
+                  onError={() => setFailed(picture.id)}
                   source={{ uri: 'data:' + view.data.mimeType + ';base64,' + view.data.base64 }}
                   resizeMode="contain"
                   style={{ width: width * zoom, height: Math.min(590, Math.max(300, width * 0.8)) * zoom }}
@@ -130,8 +145,15 @@ function Gallery({
               </Pressable>
             </ScrollView>
           </ScrollView>
-        ) : view.error ? (
-          <Label warning>{topicError(view.error.message)}</Label>
+        ) : view.error || view.data ? (
+          <ScrollView contentContainerStyle={{ padding: 16 }}>
+            <RequirementFile
+              source={record.source}
+              name={name}
+              data={view.data}
+              message={view.error ? topicError(view.error.message) : undefined}
+            />
+          </ScrollView>
         ) : (
           <ActivityIndicator />
         )}
@@ -155,17 +177,25 @@ export function RequirementContent({
   onContext?(message: ContextMessage): void;
 }) {
   const c = useColors(),
-    [open, setOpen] = useState(''),
+    cache = useQueryClient(),
+    [gallery, setGallery] = useState<{ pictures: RequirementAsset[]; initial: number }>(),
     [width, setWidth] = useState(240);
-  const pictures = record.assets.filter((asset) => assetIsImage(asset) && requirementAssetSelectable(asset));
-  const index = pictures.findIndex((asset) => asset.id === open);
+  const inspect = (picture: RequirementAsset) => {
+    const pictures = record.assets.filter((asset) => {
+      if (!requirementAssetSelectable(asset)) return false;
+      const original = cache.getQueryData<RequirementOriginal>(pictureKey(client, record, asset));
+      return asset.id === picture.id || (original ? original.preview === 'image' : assetIsImage(asset));
+    });
+    const initial = pictures.findIndex((asset) => asset.id === picture.id);
+    if (initial >= 0) setGallery({ pictures, initial });
+  };
   const media = (asset: RequirementAsset, wide = false) => (
     <TopicAsset
-      key={asset.id}
+      key={pictureKey(client, record, asset).join(':')}
       {...{ client, asset }}
       requirement={record}
       tileWidth={Math.min(wide ? 420 : 160, Math.max(74, width - 46))}
-      onInspect={pictures.some((p) => p.id === asset.id) ? () => setOpen(asset.id) : undefined}
+      onInspect={() => inspect(asset)}
       checked={Boolean(selection?.assets.includes(asset.id))}
       disabled={locked || !onPart || !requirementAssetSelectable(asset)}
       onToggle={() => onPart?.(asset.id)}
@@ -284,9 +314,7 @@ export function RequirementContent({
           })}
         </Section>
       ) : null}
-      {index >= 0 ? (
-        <Gallery client={client} record={record} pictures={pictures} initial={index} close={() => setOpen('')} />
-      ) : null}
+      {gallery ? <Gallery client={client} record={record} {...gallery} close={() => setGallery(undefined)} /> : null}
     </View>
   );
 }

@@ -16,6 +16,7 @@ const plugin = resolve(import.meta.dirname, '..'),
 mkdirSync(output, { recursive: true });
 const fixture = await startArchiveFixture();
 fixture.project.enabled = true;
+fixture.requirements.directRecordId = 'two';
 for (const topic of fixture.state.topics) {
   topic.sourceAccountId = 'account-a';
   for (const message of topic.messages) message.sourceAccountId = 'account-a';
@@ -61,6 +62,7 @@ const report = {
   checks: [],
   screenshots: [],
   pageErrors: [],
+  consoleIssues: [],
   ok: false,
 };
 const check = (text) => {
@@ -130,6 +132,10 @@ try {
   });
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => report.pageErrors.push(error.message));
+  page.on('console', (message) => {
+    if (['warning', 'error'].includes(message.type()) && report.consoleIssues.length < 30)
+      report.consoleIssues.push(message.text().slice(0, 180));
+  });
   await page.addLocatorHandler(page.getByTestId('plugin-execution-approval'), async (approval) => {
     assert.equal(new URL(page.url()).origin, new URL(ui.url).origin);
     assert.ok((await approval.innerText()).includes('workspace-workbench-paseo'));
@@ -144,6 +150,9 @@ try {
     await approval.getByRole('button', { name: /^(Allow|允许)$/, exact: true }).click();
   });
   await openIsolatedWorkbench(page, ui.url, 'a');
+  assert.equal(new URL(page.url()).origin, new URL(ui.url).origin);
+  report.origin = new URL(ui.url).origin;
+  report.title = await page.title();
   await page.getByText('话题', { exact: true }).filter({ visible: true }).first().click();
   await page.getByTestId('topics-source-requirements').click();
   await page.getByTestId('requirements-configure').click();
@@ -192,6 +201,40 @@ try {
   await detail.getByTestId('requirement-single-status').scrollIntoViewIfNeeded();
   await shot('requirements-desktop');
   await back();
+  const directDetail = page.getByTestId('requirement-detail-two');
+  const showDirect = async () => {
+    await page.getByTestId('requirement-expand-two').click();
+    await directDetail.getByText('机器人单聊 · 登记时').waitFor();
+    await directDetail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
+    const link = directDetail.getByRole('link', { name: /alidocs\.dingtalk\.com/ });
+    await link.scrollIntoViewIfNeeded();
+    assert.equal(await link.innerText(), 'https://alidocs.dingtalk.com/i/nodes/example?tableId=demo');
+    assert.equal(await byButton(directDetail, '查看前后消息').count(), 0);
+    assert.equal(await byButton(directDetail, '查看 原话图片.png').count(), 0);
+    assert.equal(await byButton(directDetail, '查看 独立附件.png').count(), 1);
+    assert.doesNotMatch(await directDetail.innerText(), /internal-direct-id/);
+    await directDetail.getByText('已关联附件 · 独立附件.png').scrollIntoViewIfNeeded();
+  };
+  await showDirect();
+  const documentUrl = 'https://alidocs.dingtalk.com/i/nodes/example?tableId=demo';
+  // Intercept the new tab before it can leave the isolated browser.
+  await page.context().route('https://alidocs.dingtalk.com/**', (route) =>
+    route.fulfill({ contentType: 'text/plain', body: 'isolated document fixture' }),
+  );
+  const [document] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 8000 }),
+    directDetail.getByRole('link', { name: documentUrl }).click(),
+  ]);
+  await document.getByText('isolated document fixture').waitFor();
+  assert.equal(document.url(), documentUrl);
+  await document.close();
+  const original = directDetail.getByRole('checkbox', { name: '选择原话 小林' });
+  assert.equal(await original.getAttribute('aria-checked'), 'false');
+  await original.click();
+  await directDetail.getByRole('checkbox', { name: '选择原话 小林', checked: true }).waitFor();
+  await shot('direct-desktop');
+  await byButton(directDetail, '返回列表').click();
+  check('direct registration keeps the document link, optional original and one table copy of the image without group navigation');
   check(
     'actual plugin discovers and binds an account/library/table; untitled richText with two paragraphs, inline image and separate original renders and selects',
   );
@@ -234,6 +277,10 @@ try {
     .first()
     .waitFor();
   const copy = dialog.getByTestId('requirement-material-one');
+  const personalCopy = dialog.getByTestId('requirement-material-two');
+  await dialog.getByTestId('topic-content-row-turn-1').waitFor();
+  assert.equal(await byButton(personalCopy, '查看 独立附件.png').count(), 1);
+  assert.equal(await byButton(personalCopy, '查看 原话图片.png').count(), 0);
   await byButton(copy, '编辑发送副本').click();
   await copy.getByLabel('本次发送副本').fill('这次只分析此副本，不修改原表。');
   await byButton(copy, '完成副本编辑').click();
@@ -322,6 +369,10 @@ try {
   for (const width of [320, 360, 390, 480]) {
     await resize(width);
     await page.getByTestId('requirement-expand-one').waitFor();
+    await showDirect();
+    await fit(directDetail);
+    await shot('direct-' + width);
+    await byButton(directDetail, '返回列表').click();
     await shot('list-' + width);
     await fit(panel);
     await page.getByTestId('requirement-expand-one').tap();

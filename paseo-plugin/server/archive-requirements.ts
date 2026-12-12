@@ -1,4 +1,5 @@
 import { requirementContexts } from './requirement-contexts.ts';
+import { requirementAssets, type RequirementContexts } from './requirement-assets.ts';
 import { topicVideoPreview } from './topic-video.ts';
 import { MAX_INLINE_VIDEO_BYTES } from '../shared/topic-video.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
@@ -56,6 +57,7 @@ type RawRequirement = {
     name: string;
     state: string;
     mimeType?: string;
+    sha256?: string;
     offset?: number;
     size?: number;
   }>;
@@ -183,18 +185,24 @@ export class ArchiveRequirements {
       throw Error('requirement_source_changed');
     return selected;
   }
-  private project(raw: RawRequirement, source: RequirementSource, persist = true) {
+  private project(raw: RawRequirement, source: RequirementSource, persist = true, context?: RequirementContexts) {
     if (!raw.id && raw.recordId) raw = { ...raw, id: raw.recordId };
     if (!raw.id || (raw.recordId && raw.recordId !== raw.id)) throw Error('requirement_record_invalid');
     // Older helpers may return plain text. Structured descriptions require the
     // service projection; do not stringify a richText object as user content.
     const description = raw.descriptionText ?? (typeof raw.description === 'string' ? raw.description : '');
-    const assets = [...(raw.inlineImages || []), ...(raw.materials || raw.attachments || [])].map((asset, index) => ({
-      ...asset,
+    const table = [...(raw.inlineImages || []), ...(raw.materials || raw.attachments || [])].map((asset, index) => ({
+      resourceId: asset.resourceId,
+      fieldId: asset.fieldId,
+      name: asset.name,
+      state: asset.state,
+      size: asset.size,
+      offset: asset.offset,
+      sha256: asset.sha256 || undefined,
       id: hash(JSON.stringify([source.fingerprint, raw.id, asset.fieldId, asset.resourceId, index])),
       mimeType: asset.mimeType || 'application/octet-stream',
     }));
-    if (assets.some((asset) => ![source.fieldMap.description, source.fieldMap.attachments].includes(asset.fieldId)))
+    if (table.some((asset) => ![source.fieldMap.description, source.fieldMap.attachments].includes(asset.fieldId)))
       throw Error('requirement_record_invalid');
     const value = requirementDetailSchema.parse({
       materialId: hash('validation'),
@@ -212,7 +220,7 @@ export class ArchiveRequirements {
       ...(typeof raw.notes === 'string' ? { notes: raw.notes } : {}),
       ...(typeof raw.reporter === 'string' ? { reporter: raw.reporter } : {}),
       ...(raw.number ? { number: String(raw.number) } : {}),
-      assets,
+      ...requirementAssets(table, context),
     });
     const { materialId, ...body } = value;
     return persist ? this.copies.capture(body) : this.copies.identify(body);
@@ -261,18 +269,10 @@ export class ArchiveRequirements {
   async read(ref: RequirementRef, includeContexts = false) {
     const { raw, source } = await this.record(ref);
     if (!includeContexts) return this.project(raw, source);
-    const { materialId: _, ...body } = this.project(raw, source, false);
     try {
-      const context = await this.contexts(ref, source);
-      const parsed = requirementDetailSchema.parse({
-        ...body,
-        materialId: _,
-        messages: context.messages,
-        assets: [...body.assets, ...context.assets],
-      });
-      const { materialId, ...snapshot } = parsed;
-      return this.copies.capture(snapshot);
+      return this.project(raw, source, true, await this.contexts(ref, source));
     } catch (error) {
+      const { materialId: _, ...body } = this.project(raw, source, false);
       if (/route_missing|service_http_404/.test(String(error))) return this.copies.capture(body);
       return this.copies.capture({ ...body, contextError: true });
     }

@@ -48,6 +48,8 @@ export const requirementAssetSchema = z.object({
 export type RequirementAsset = z.infer<typeof requirementAssetSchema>;
 export const contextMessageSchema = z.object({
   key: digest,
+  origin: z.enum(['group', 'direct']).optional(),
+  linkedAssetIds: z.array(digest).optional(),
   id: z.string().min(1),
   version: z.string().min(1),
   createdAt: z.number().nonnegative(),

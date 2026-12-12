@@ -152,7 +152,12 @@ test('create without title, edit with digest, bulk status-only and independent g
   const second = await publish(resource('other'));
   const records = [requirementRef(record), { bindingId: second.id, fingerprint: second.fingerprint, recordId: 'two' }];
   assert.equal((await new RequirementUpdates(archive).update(records, '待上线', randomUUID())).state, 'verified');
-  assert.deepEqual(Object.keys(requirements.inputs[2]).sort(), ['bindingRevision', 'expectedDigest', 'requestId', 'status']);
+  assert.deepEqual(Object.keys(requirements.inputs[2]).sort(), [
+    'bindingRevision',
+    'expectedDigest',
+    'requestId',
+    'status',
+  ]);
   assert.equal((await archive.read(records[0])).description, '第二版');
   assert.equal(project.notifications, 0);
   const preview = { action: 'requirements.previewNotice' as const, records, channelId: 'feedback' };
@@ -292,11 +297,70 @@ test('record history follows only live continuations, deduplicates pages and nev
     ['first', 'later'],
   );
   assert.equal(row.messages?.length, 1);
+  const partial = await requirementContexts(
+    async () => ({
+      items: [
+        make('kept', 300),
+        { ...make('removed', 200), messages: [{ id: 'removed', version: '1', state: 'unavailable' }] },
+      ],
+    }),
+    source,
+  );
+  assert.equal(partial.contextError, true);
+  assert.deepEqual(
+    partial.messages.map((m) => m.id),
+    ['kept'],
+  );
   await assert.rejects(
     requirementContexts(async () => ({ items: [make('later', 200)], hasMore: true, nextCursor: cursor }), source),
     /cursor_invalid/,
   );
 });
+
+test('direct record keeps the sender and document link, pins one verified table image, and never needs a group lookup', async (t) => {
+  const { publish, archive, requirements, root, conn } = await setup(t);
+  const oldHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = join(root, 'paseo');
+  t.after(() => {
+    if (oldHome) process.env.PASEO_HOME = oldHome;
+    else delete process.env.PASEO_HOME;
+  });
+  const source = await publish(resource('personal'));
+  requirements.directRecordId = 'two';
+  const ref = { bindingId: source.id, fingerprint: source.fingerprint, recordId: 'two' };
+  const row = await archive.read(ref, true);
+  const msg = row.messages![0];
+  assert.equal(msg.origin, 'direct');
+  assert.equal(msg.sender, '小林');
+  assert.match(msg.text, /https:\/\/alidocs.dingtalk.com\/i\/nodes\/example\?tableId=demo/);
+  const image = row.assets.find((a) => a.resourceId === 'attachment')!;
+  assert.match(image.sha256!, /^[a-f0-9]{64}$/);
+  assert.equal(image.contextId, undefined);
+  assert.deepEqual(msg.linkedAssetIds, [image.id]);
+  assert.equal(row.assets.length, 2);
+  const key = requirementKey(ref);
+  const { selection } = changeRequirementPart({ [key]: selectedRequirement(row) }, row, 'message:' + msg.key)[key];
+  assert.equal(selection.assets.length, 2);
+  const bytes = requirements.originals.get('attachment')!;
+  requirements.originals.set('attachment', requirements.originals.get('inline')!);
+  await assert.rejects(archive.capture(selection), /artifact_integrity_failed/);
+  requirements.originals.set('attachment', bytes);
+  await archive.capture(selection);
+  requirements.originals.delete('attachment');
+  assert.deepEqual(archive.copies.original(row.materialId, image).bytes, bytes);
+  const materials = new TopicMaterials(root, 'scope', archive);
+  const preview = await materials.preview(new ArchiveTopics(conn), 'workspace', 'target', [], undefined, {
+    requirementSelections: [selection],
+  });
+  assert.equal(preview.assets.filter((a) => a.sha256 === image.sha256).length, 1);
+  assert.equal(materials.read(preview.id).references.length, 2);
+  assert.ok(preview.text.includes(msg.text));
+  assert.doesNotMatch(preview.text, /internal-direct-id|原话图片\.png/);
+  requirements.contextAccount = 'revoked';
+  await assert.rejects(archive.assertReadable(selection), /requirement_context_denied/);
+  assert.equal(requirements.writes, 0);
+});
+
 test('summary limits apply to UTF-8 bytes and to the number of records, independent of session material limits', () => {
   const record = { recordId: 'a', bindingId: 'b', fingerprint: 'f'.repeat(64) };
   const action = {

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import type { ArchiveMessage } from '../shared/extensions/project-communications/topics.ts';
-import { assetIsMessageAttachment, senderName, messageText } from '../shared/extensions/project-communications/topics.ts';
+import {
+  assetIsMessageAttachment,
+  senderName,
+  messageText,
+} from '../shared/extensions/project-communications/topics.ts';
 import type {
   ContextMessage,
   RequirementSource,
@@ -21,19 +25,27 @@ const envelopes = z.object({
       sourceAccountId: part,
       channelId: part,
       anchorId: part,
-      messages: z.array(z.custom<ArchiveMessage>((v) => Boolean(v && typeof v === 'object'))).max(500),
+      origin: z.enum(['group', 'direct']).optional().catch(undefined),
+      messages: z
+        .array(z.custom<ArchiveMessage & { state?: string }>((v) => Boolean(v && typeof v === 'object')))
+        .max(500),
     }),
   ),
   hasMore: z.boolean().optional(),
   nextCursor: z.string().max(8192).nullish(),
 });
 
+// The archive asset id is used for downloading. A table resource id is only
+// proof that the same original is also present on this particular record.
+export type ContextAsset = RequirementAsset & { tableResourceId?: string };
+
 // A record authorization covers its captured evidence, never arbitrary group messages.
 export async function requirementContexts(page: (cursor?: string) => Promise<unknown>, source: RequirementSource) {
   const messages: ContextMessage[] = [],
-    assets: RequirementAsset[] = [];
+    assets: ContextAsset[] = [];
   const seen = new Set<string>(),
     cursors = new Set<string>();
+  let incomplete = false;
   let cursor: string | undefined;
   // Follow only explicit continuations. Never interpret the service cursor as
   // an offset or append new contexts to an already selected copy.
@@ -57,6 +69,12 @@ export async function requirementContexts(page: (cursor?: string) => Promise<unk
           (m.channelId && m.channelId !== channelId)
         )
           throw Error('requirement_context_denied');
+        // The archive uses an id/version stub when an original is no longer
+        // accessible. It cannot authorize a previously frozen message.
+        if (m.state === 'unavailable') {
+          incomplete = true;
+          continue;
+        }
         const id = part.parse(m.id),
           version = part.parse(m.version);
         const key = hash(JSON.stringify([sourceId, sourceAccountId, channelId, id, version]));
@@ -64,6 +82,7 @@ export async function requirementContexts(page: (cursor?: string) => Promise<unk
         seen.add(key);
         messages.push({
           key,
+          origin: item.origin,
           id,
           version,
           sourceId,
@@ -84,6 +103,7 @@ export async function requirementContexts(page: (cursor?: string) => Promise<unk
             messageKey: key,
             contextId: item.id,
             resourceId,
+            tableResourceId: typeof asset.resourceId === 'string' ? asset.resourceId : undefined,
             fieldId: 'context',
             name: asset.name || '附件',
             state: asset.state,
@@ -95,5 +115,9 @@ export async function requirementContexts(page: (cursor?: string) => Promise<unk
       }
     }
   } while (cursor);
-  return { messages: messages.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)), assets };
+  return {
+    messages: messages.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    assets,
+    ...(incomplete ? { contextError: true } : {}),
+  };
 }

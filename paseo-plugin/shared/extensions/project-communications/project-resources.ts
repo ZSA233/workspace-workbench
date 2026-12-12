@@ -170,7 +170,7 @@ export const templateFields = fieldKeys
     ...(key === 'status' ? { options: defaultStatuses } : key === 'priority' ? { options: defaultPriorities } : {}),
   }));
 export const defaultInstructions =
-  '仅在群成员明确 @ 助手并要求登记时记录。结合原话区分新增需求与已有需求的补充。目标不明确或内容冲突时先询问，不重复建单。保留本次登记的原话和附件。';
+  '仅在群内 @ 助手或已授权的单聊中明确要求登记或补充时写入。结合当前话题、引用和相关讨论整理需求、场景与预期，保留相关原话和附件，在线文档附原链接和要点。尊重明确排除的材料。已有需求只做补充，目标不明确或内容冲突时先询问。';
 export function newRequestId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {

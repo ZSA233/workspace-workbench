@@ -58,6 +58,7 @@ export function requirementsFixture() {
     deny: false,
     unavailable: false,
     contextAccount: 'account-a',
+    directRecordId: '',
     inputs: [] as Record<string, unknown>[],
     lostWriteReply: false,
     pageSize: 2,
@@ -119,6 +120,8 @@ export function requirementsFixture() {
             }
           : item;
       if (extended && rest.includes('/contexts')) {
+        const direct = rest.split('/')[1] === state.directRecordId;
+        const image = state.originals.get('attachment');
         if (rest.endsWith('/contexts')) {
           const message = {
             id: 'message-1',
@@ -132,20 +135,43 @@ export function requirementsFixture() {
               { id: 'report', name: '场景说明.pdf', mimeType: 'application/pdf', kind: 'file', state: 'ready' },
             ],
           };
+          const personal = {
+            id: 'turn-1',
+            version: 'version-turn-1',
+            createdAt: message.createdAt,
+            sender: '小林',
+            text: '请登记下载提示的需求，参考 https://alidocs.dingtalk.com/i/nodes/example?tableId=demo',
+            assets: [
+              {
+                id: 'archive-original',
+                resourceId: 'attachment',
+                name: '原话图片.png',
+                state: 'ready',
+                mimeType: 'image/png',
+                sha256: image && createHash('sha256').update(image).digest('hex'),
+              },
+            ],
+          };
           send({
             items: [
               {
-                id: 'quote',
-                channelId: 'feedback',
+                id: direct ? 'direct-context' : 'quote',
+                origin: direct ? 'direct' : undefined,
+                channelId: direct ? 'internal-direct-id' : 'feedback',
                 sourceId: source.sourceId,
                 sourceAccountId: state.contextAccount,
-                anchorId: message.id,
-                messages: [message, message],
+                anchorId: direct ? personal.id : message.id,
+                messages: direct ? [personal] : [message, message],
               },
             ],
           });
         } else {
           const asset = rest.split('/').at(-1);
+          if (direct && asset === 'archive-original' && image) {
+            res.writeHead(200, { 'Content-Type': 'image/png' });
+            res.end(image);
+            return true;
+          }
           res.writeHead(200, {
             'Content-Type': asset === 'clip' ? 'video/mp4' : asset === 'report' ? 'application/pdf' : 'image/png',
           });

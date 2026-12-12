@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
+import { openExternalUrl } from '@getpaseo/plugin/client';
 import { ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import {
@@ -17,6 +18,39 @@ import {
 import { assetIsImage, assetIsVideo, topicTime } from '../../../shared/extensions/project-communications/topics';
 import { Dialog, Label, Row, Section, useColors, Button } from './ui';
 import { TopicAsset, TopicAssetGrid, TopicMaterial, topicTypography, TopicIcon, Check, topicError } from './topic-ui';
+
+// Preserve the original text, including on copy. Only DingTalk document
+// links can open the host browser, and only on an explicit press.
+const documentLink =
+  /(https:\/\/alidocs\.dingtalk\.com\/i\/nodes\/[a-zA-Z0-9_-]{1,128}\/?(?:[?#][a-zA-Z0-9_%&=+?#.\/-]+)?)/g;
+function DocumentText({ text }: { text: string }) {
+  const c = useColors();
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      {text.split(documentLink).map((part, index) =>
+        index % 2 ? (
+          <Text
+            key={index}
+            accessibilityRole="link"
+            style={{ color: c.accent, textDecorationLine: 'underline' }}
+            onPress={() =>
+              void openExternalUrl(part).then(
+                () => setFailed(false),
+                () => setFailed(true),
+              )
+            }
+          >
+            {part}
+          </Text>
+        ) : (
+          part
+        ),
+      )}
+      {failed ? <Text style={{ color: c.statusWarning }}> 无法打开文档，请复制链接</Text> : null}
+    </>
+  );
+}
 
 function Gallery({
   client,
@@ -152,7 +186,7 @@ export function RequirementContent({
           <View key={asset.id} style={{ gap: 8 }}>
             {line ? (
               <Text style={[topicTypography.body, { color: c.foreground }]} selectable>
-                {line}
+                <DocumentText text={line} />
               </Text>
             ) : null}
             {media(asset, true)}
@@ -161,10 +195,14 @@ export function RequirementContent({
       })}
       {text.slice(offset).length ? (
         <Text selectable style={[topicTypography.body, { color: c.foreground }]}>
-          {text.slice(offset).join('')}
+          <DocumentText text={text.slice(offset).join('')} />
         </Text>
       ) : null}
-      {record.notes ? <Label>{record.notes}</Label> : null}
+      {record.notes ? (
+        <Label>
+          <DocumentText text={record.notes} />
+        </Label>
+      ) : null}
     </View>
   );
   const files = record.assets.filter((asset) => !asset.contextId && asset.offset === undefined);
@@ -190,22 +228,28 @@ export function RequirementContent({
           {files.map((asset) => media(asset, assetIsImage(asset) || assetIsVideo(asset)))}
         </TopicAssetGrid>
       ) : null}
-      {record.contextError ? <Label warning>暂时无法读取登记时的原话。</Label> : null}
+      {record.contextError ? (
+        <Label warning>{record.messages?.length ? '部分登记原话暂时无法读取。' : '暂时无法读取登记时的原话。'}</Label>
+      ) : null}
       {record.messages?.length ? (
         <Section title="来源上下文">
           {record.messages.map((m) => {
-            const group = client.directory?.channels.find((g) => g.sourceId === m.sourceId && g.channelId === m.channelId);
+            const direct = m.origin === 'direct';
+            const group = client.directory?.channels.find(
+              (g) => g.sourceId === m.sourceId && g.channelId === m.channelId,
+            );
             const first = !shown.has(m.contextId);
             shown.add(m.contextId);
             const originals = record.assets.filter((a) => a.messageKey === m.key);
+            const linked = record.assets.filter((a) => m.linkedAssetIds?.includes(a.id));
             return (
               <View key={m.key} style={{ gap: 6 }}>
                 {first ? (
                   <Row>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Label muted>{group?.name || m.channelId} · 登记时</Label>
+                      <Label muted>{direct ? '机器人单聊' : group?.name || m.channelId} · 登记时</Label>
                     </View>
-                    {onContext ? (
+                    {!direct && onContext ? (
                       <Button variant="link" onPress={() => onContext(m)}>
                         查看前后消息
                       </Button>
@@ -226,7 +270,12 @@ export function RequirementContent({
                       <Label strong>{m.sender}</Label>
                       <Label muted>{topicTime(m.createdAt)}</Label>
                     </Row>
-                    {m.text ? <Label>{m.text}</Label> : null}
+                    {m.text ? (
+                      <Label>
+                        <DocumentText text={m.text} />
+                      </Label>
+                    ) : null}
+                    {linked.length ? <Label muted>已关联附件 · {linked.map((a) => a.name).join('、')}</Label> : null}
                     {originals.map((a) => media(a, true))}
                   </View>
                 </View>

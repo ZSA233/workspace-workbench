@@ -18,14 +18,15 @@ import {flattenForwarded} from '../../../shared/extensions/project-communication
 import {messageContent} from '../../../shared/extensions/project-communications/message-parts';
 import {MessagePartContent} from './message-part-content';
 
-export function useTopicMaterialDraft(basket:TopicBasket,issues:IssueBasket,settings:TopicMaterialSettings,note:string,aliases:TopicContentAlias[],requirements:RequirementBasket={}){
+export function useTopicMaterialDraft(basket:TopicBasket,issues:IssueBasket,settings:TopicMaterialSettings,note:string,aliases:TopicContentAlias[],requirements:RequirementBasket={},active=true){
   const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai';
   const options=useMemo(()=>({...topicContentOptions(settings,timeZone),aliases}),[settings,timeZone,aliases]);
   const draft=useMemo(()=>{
+    if(!active)return {text:'',rows:[],people:[],conversation:false,unresolved:[],error:''};
     const analysis=Object.values(basket).filter(item=>item.includeAnalysis).map(item=>item.analysisText??(item.topic.lastAnswer||item.topic.summary||''));
     try{return {...prepareTopicContent([...basketContentEntries(basket),...Object.values(requirements).flatMap(includedMessages)],options,note,[...analysis,...Object.values(issues).map(issueMaterialText),...Object.values(requirements).map(requirementMaterialText)]),error:''};}
     catch(error){return {text:'',rows:[],people:[],conversation:false,unresolved:[],error:error instanceof Error?error.message:String(error)};}
-  },[basket,issues,requirements,options,note]);
+  },[active,basket,issues,requirements,options,note]);
   return {draft,options};
 }
 

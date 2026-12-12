@@ -34,6 +34,28 @@ const sniffRasterMimeType = (bytes: Buffer) =>
           ? 'image/webp'
           : undefined;
 const segment = encodeURIComponent;
+// Share only simultaneous reads on the same live connection. In particular
+// neither a completed permission check nor an error is cached for later use.
+const pendingReads = new WeakMap<CommunicationsConnection, Map<string, Promise<unknown>>>();
+async function concurrentRead<T>(connection: CommunicationsConnection, key: string, read: () => Promise<T>) {
+  const pending = pendingReads.get(connection) || new Map<string, Promise<unknown>>();
+  const current = pending.get(key);
+  if (current) return current as Promise<T>;
+  pendingReads.set(connection, pending);
+  const result = read();
+  pending.set(key, result);
+  try {
+    return await result;
+  } finally {
+    pending.delete(key);
+  }
+}
+
+export async function checkRows<T, V>(rows: T[], read: (row: T) => Promise<V>) {
+  const results: V[] = [];
+  for (let i = 0; i < rows.length; i += 4) results.push(...(await Promise.all(rows.slice(i, i + 4).map(read))));
+  return results;
+}
 type SourceChoice = {
   revision: number;
   source?: RequirementSource;
@@ -80,7 +102,7 @@ export class ArchiveRequirements {
     this.connection = connection;
     this.root = root;
     this.scope = scope;
-    this.copies = new RequirementCopies(root, scope);
+    this.copies = new RequirementCopies(root, scope, connection);
   }
   get libraryId() {
     return this.connection.config.libraryId || 'default';
@@ -103,7 +125,8 @@ export class ArchiveRequirements {
     const choice = this.choice();
     let response: { items: unknown[] };
     try {
-      response = await this.connection.archive(this.path('capability-bindings'));
+      const path = this.path('capability-bindings');
+      response = await concurrentRead(this.connection, path, () => this.connection.archive<{ items: unknown[] }>(path));
     } catch (e) {
       if (/archive_route_missing|route_missing|service_http_404/.test(String(e)))
         return { state: 'unavailable', items: [], revision: choice.revision };
@@ -146,7 +169,9 @@ export class ArchiveRequirements {
     );
     if (
       !Array.isArray(description.fields) ||
-      Object.values(found.fieldMap).some((id) => !description.fields!.some((field) => (field.fieldId || field.id) === id))
+      Object.values(found.fieldMap).some(
+        (id) => !description.fields!.some((field) => (field.fieldId || field.id) === id),
+      )
     )
       throw Error('capability_mapping_unavailable');
     this.remember(found, revision);
@@ -178,8 +203,8 @@ export class ArchiveRequirements {
         old.targetId === source.targetId,
     );
   }
-  async source(ref?: Pick<RequirementRef, 'bindingId' | 'fingerprint'>) {
-    const all = await this.sources();
+  async source(ref?: Pick<RequirementRef, 'bindingId' | 'fingerprint'>, catalog?: RequirementSources) {
+    const all = catalog ?? (await this.sources());
     const selected = ref ? all.items.find((b) => b.id === ref.bindingId && all.linked?.includes(b.id)) : all.selected;
     if (!selected || (ref && (ref.bindingId !== selected.id || ref.fingerprint !== selected.fingerprint)))
       throw Error('requirement_source_changed');
@@ -223,7 +248,7 @@ export class ArchiveRequirements {
       ...requirementAssets(table, context),
     });
     const { materialId, ...body } = value;
-    return persist ? this.copies.capture(body) : this.copies.identify(body);
+    return persist ? this.copies.capture(body) : this.copies.offer(body);
   }
   async list(input: {
     query: string;
@@ -249,8 +274,8 @@ export class ArchiveRequirements {
       ...(page.hasMore ? { next: page.nextCursor } : {}),
     };
   }
-  private async record(ref: RequirementRef) {
-    const source = await this.source(ref);
+  private async record(ref: RequirementRef, catalog?: RequirementSources) {
+    const source = await this.source(ref, catalog);
     const raw = await this.connection.archive<RawRequirement>(
       this.path(`capability-bindings/${segment(source.id)}/requirements/${segment(ref.recordId)}`),
     );
@@ -266,8 +291,38 @@ export class ArchiveRequirements {
       source,
     );
   }
-  async read(ref: RequirementRef, includeContexts = false) {
-    const { raw, source } = await this.record(ref);
+  async withContexts(ref: RequirementRef, tableMaterialId: string) {
+    const source = await this.source(ref);
+    let table: RequirementDetail;
+    try {
+      table = this.copies.read(tableMaterialId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      table = await this.read(ref);
+    }
+    if (
+      table.id !== ref.recordId ||
+      table.source.fingerprint !== source.fingerprint ||
+      table.source.id !== source.id ||
+      table.materialId !== tableMaterialId ||
+      table.tableMaterialId
+    )
+      throw Error('requirement_snapshot_expired');
+    // The CS contexts endpoint validates live row access. Link those originals
+    // to the exact list version the user opened, not a newer table projection.
+    const context = await this.contexts(ref, source).catch(error => {
+      if (/route_missing|service_http_404/.test(String(error))) return { messages: [], assets: [] };
+      throw error;
+    });
+    const { materialId, ...body } = requirementDetailSchema.parse({
+      ...table,
+      tableMaterialId,
+      ...requirementAssets(table.assets, context),
+    });
+    return this.copies.capture(body);
+  }
+  async read(ref: RequirementRef, includeContexts = false, catalog?: RequirementSources) {
+    const { raw, source } = await this.record(ref, catalog);
     if (!includeContexts) return this.project(raw, source);
     try {
       return this.project(raw, source, true, await this.contexts(ref, source));
@@ -283,12 +338,18 @@ export class ArchiveRequirements {
       ref = requirementRef(record);
     if (
       JSON.stringify(ref) !==
-      JSON.stringify({ bindingId: selection.bindingId, fingerprint: selection.fingerprint, recordId: selection.recordId })
+      JSON.stringify({
+        bindingId: selection.bindingId,
+        fingerprint: selection.fingerprint,
+        recordId: selection.recordId,
+      })
     )
       throw Error('requirement_copy_invalid');
     if (
       new Set(selection.assets).size !== selection.assets.length ||
-      selection.assets.some((id) => !record.assets.some((asset) => asset.id === id && requirementAssetSelectable(asset)))
+      selection.assets.some(
+        (id) => !record.assets.some((asset) => asset.id === id && requirementAssetSelectable(asset)),
+      )
     )
       throw Error('requirement_copy_invalid');
     const keys = selection.messages || [];
@@ -303,14 +364,28 @@ export class ArchiveRequirements {
       throw Error('requirement_material_unavailable');
     return record;
   }
-  async assertReadable(ref: RequirementRef) {
-    const { source } = await this.record(ref);
+  async assertReadable(ref: RequirementRef, catalog?: RequirementSources, mediaKey?: string) {
+    const { raw, source } = mediaKey
+      ? await concurrentRead(this.connection, mediaKey, () => this.record(ref))
+      : await this.record(ref, catalog);
     if ('materialId' in ref) {
       const selection = ref as RequirementSelection;
-      const saved = this.saved(selection);
+      let saved: RequirementDetail;
+      try {
+        saved = this.saved(selection);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+        // A list projection may have been evicted or the host restarted.
+        // Reconstruct it only if it is byte-for-byte the selected version.
+        if (this.project(raw, source, false).materialId !== selection.materialId)
+          throw Error('requirement_snapshot_expired');
+        saved = this.saved(selection);
+      }
       const assets = saved.assets.filter((a) => a.contextId && selection.assets.includes(a.id));
       if (selection.messages?.length || assets.length) {
-        const live = await this.contexts(ref, source);
+        const live = mediaKey
+          ? await concurrentRead(this.connection, mediaKey + ':contexts', () => this.contexts(ref, source))
+          : await this.contexts(ref, source);
         if (
           selection.messages?.some((k) => !live.messages.some((m) => m.key === k)) ||
           assets.some((a) => !live.assets.some((b) => a.id === b.id))
@@ -318,11 +393,17 @@ export class ArchiveRequirements {
           throw Error('requirement_context_denied');
       }
     }
+    return source;
   }
-  async capture(selection: RequirementSelection) {
+  async assertMany(refs: RequirementRef[]) {
+    if (!refs.length) return;
+    const sources = await this.sources();
+    await checkRows(refs, (ref) => this.assertReadable(ref, sources));
+  }
+  async capture(selection: RequirementSelection, catalog?: RequirementSources, mediaKey?: string) {
+    await this.assertReadable(selection, catalog, mediaKey);
     const record = this.saved(selection);
-    await this.assertReadable(selection);
-    // Sequential bounded reads; selecting an original is the capture boundary.
+    // Freeze only selected originals, never unselected files in a list page.
     for (const asset of record.assets.filter((item) => selection.assets.includes(item.id))) {
       await this.copies.freeze(record.materialId, asset, async () => {
         const data = await this.connection.bytes(
@@ -358,8 +439,8 @@ export class ArchiveRequirements {
     }
   }
   async asset(selection: RequirementSelection, assetId: string, part: 'original' | 'video-preview' = 'original') {
-    const record = this.saved({ ...selection, assets: [assetId], body: false });
-    const asset = record.assets.find((item) => item.id === assetId)!;
+    const single = { ...selection, assets: [assetId], body: false };
+    let record: RequirementDetail;
     // Reconfigured bindings may display previously frozen bytes, never fetch
     // new bytes under a retired mapping or use it to authorize another send.
     const current = this.choice().linked?.find((item) => item.id === selection.bindingId);
@@ -368,11 +449,23 @@ export class ArchiveRequirements {
       current.fingerprint !== selection.fingerprint &&
       this.aliases(current).some((old) => old.fingerprint === selection.fingerprint)
     ) {
+      record = this.saved(single);
       const ref = { bindingId: current.id, fingerprint: current.fingerprint, recordId: record.id };
       await this.assertReadable(ref);
       await this.historyContexts(ref, current, [record]);
       if (!record.assets.some((a) => a.id === assetId)) throw Error('requirement_context_denied');
-    } else await this.capture({ ...selection, assets: [assetId], body: false });
+    } else {
+      const key = JSON.stringify([
+        this.scope,
+        selection.bindingId,
+        selection.fingerprint,
+        selection.recordId,
+        selection.materialId,
+      ]);
+      // Images mounted together on the same detail share one row check.
+      record = await concurrentRead(this.connection, key + ':' + assetId, () => this.capture(single, undefined, key));
+    }
+    const asset = record.assets.find((item) => item.id === assetId)!;
     const data = this.copies.original(record.materialId, asset);
     if (part === 'video-preview') return topicVideoPreview(data.bytes, this.connection.signal);
     if (data.mimeType.startsWith('video/') && data.bytes.length > MAX_INLINE_VIDEO_BYTES)

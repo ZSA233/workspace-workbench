@@ -135,12 +135,13 @@ export class WorkbenchExtensions {
       case 'requirements.sources':return requirements.sources();
       case 'requirements.bind':if(updates.pending().length)throw Error('capability_receipt_pending');return requirements.bind(request.source,request.revision);
       case 'requirements.list':return requirements.list(request);
-      case 'requirements.read':return requirements.read(request,request.contexts);
+      case 'requirements.read':return request.contexts && request.tableMaterialId
+        ? requirements.withContexts(request, request.tableMaterialId)
+        : requirements.read(request,request.contexts);
       case 'requirements.capture':return requirements.capture(request);
       case 'requirements.asset':return requirements.asset(request,request.assetId,request.part);
       case 'requirements.history':{
-        await requirements.assertReadable(request);
-        const source=await requirements.source(request);
+        const source=await requirements.assertReadable(request);
         const history=materials.history(request,request.cursor,requirements.aliases(source));
         await requirements.historyContexts(request,source,history.items.map(item=>item.selected.requirement));
         currentRequirements();
@@ -190,7 +191,7 @@ export class WorkbenchExtensions {
           current();
         };
         const checkRequirements=async (refs:RequirementRef[])=>{
-          for(const ref of refs)await requirements.assertReadable(ref);
+          await requirements.assertMany(refs);
           current();
         };
         if(preview.newSession){

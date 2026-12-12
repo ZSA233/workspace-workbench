@@ -29,6 +29,26 @@ export function removeRequirement(basket: RequirementBasket, key: string) {
   delete next[key];
   return next;
 }
+
+// Selecting rows for status/notification never depends on a successful
+// original download, the presence of body text, or a session's material cap.
+export function toggleRequirementRows(basket: RequirementBasket, rows: RequirementDetail[]): RequirementBasket {
+  const next = { ...basket };
+  const remove = rows.every((row) => basket[requirementKey(requirementRef(row))]);
+  for (const row of rows) {
+    const key = requirementKey(requirementRef(row));
+    if (remove) delete next[key];
+    else next[key] ??= selectedRequirement(row);
+  }
+  return next;
+}
+export function sendableRequirements(basket: RequirementBasket): RequirementBasket {
+  return Object.fromEntries(
+    Object.entries(basket).filter(
+      ([, { selection }]) => selection.body || selection.assets.length || selection.messages?.length,
+    ),
+  );
+}
 export function changeRequirementPart(
   basket: RequirementBasket,
   record: RequirementDetail,
@@ -36,9 +56,16 @@ export function changeRequirementPart(
 ): RequirementBasket {
   const key = requirementKey(requirementRef(record)),
     previous = basket[key];
-  if (previous && previous.requirement.materialId !== record.materialId) return basket;
+  if (
+    previous &&
+    previous.requirement.materialId !== record.materialId &&
+    (previous.requirement.materialId !== record.tableMaterialId ||
+      previous.selection.assets.some((id) => !record.assets.some((asset) => asset.id === id)))
+  )
+    return basket;
   const selection: RequirementSelection = {
     ...(previous?.selection || { ...requirementRef(record), materialId: record.materialId, body: false, assets: [] }),
+    materialId: record.materialId,
   };
   if (part === 'body') {
     if (record.descriptionState !== 'ready' || !record.description.trim()) return basket;

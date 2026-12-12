@@ -29,7 +29,7 @@ export function TopicMaterialBasket({ client, basket, issues, requirements = {},
   </View>;
   return <View testID="topics-basket" style={{ borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface2, maxHeight: 310 }}>
     <View style={{ paddingHorizontal: 10, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap:'wrap' }}>
-      <Text style={[topicTypography.title, { color: c.foreground }]}>已选</Text>
+      <Text style={[topicTypography.title, { color: c.foreground }]}>{counts.requirements ? '会话材料' : '已选'}</Text>
       {counts.topics ? <MediaCount icon={hasGroup?'MessagesSquare':'Layers'} count={counts.topics} label={hasGroup?'来源':'话题'} /> : null}
       {counts.issues ? <MediaCount icon="Bug" count={counts.issues} label="缺陷" /> : null}
       {counts.requirements ? <MediaCount icon="ClipboardList" count={counts.requirements} label="需求" /> : null}

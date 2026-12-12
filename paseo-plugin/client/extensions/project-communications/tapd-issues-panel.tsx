@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { openExternalUrl } from '@getpaseo/plugin/client';
-import { ScrollView } from '../../native-components';
+import { FlatList, ScrollView } from '../../native-components';
 import { changeIssuePart, issueAttachmentSelectable, issuePartSelectable, issuePartSelected, removeIssue, selectIssue, type IssueBasket, type IssuePart } from '../../issue-selection';
 import type { TopicsClient } from '../../use-topics';
 import { retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
@@ -33,7 +33,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
   }, [trimmed]);
   const connected = client.enabled && client.active && Boolean(client.connection?.hasToken);
   const status = useQuery({ queryKey: ['archive-issues-status', client.scopeKey], queryFn: () => client.call<IssueConnection>({ action: 'issues.status' }),
-    enabled: connected, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false, refetchInterval: connected ? 20000 : false });
+    enabled: connected, staleTime: 15000, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false, refetchInterval: connected ? 20000 : false });
   const info = status.data, source = info?.state === 'ready' ? info.source : undefined;
   const projects = source?.projects.filter(item => item.authorization === 'authorized') || [];
   const currentProject = projects.find(item => item.id === project);
@@ -42,7 +42,7 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
     queryKey: ['archive-issues', client.scopeKey, source?.account, projects.map(item => item.id), project, search],
     queryFn: ({ pageParam }) => client.call<IssuePage>({ action: 'issues.list', query: search, projectId: project || undefined, cursor: pageParam }),
     initialPageParam: undefined as string | undefined, getNextPageParam: (page, pages) => page.next && !pages.slice(0, -1).some(item => item.next === page.next) ? page.next : undefined,
-    enabled: connected && Boolean(info) && ready && !tooLong, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false,
+    enabled: connected && Boolean(info) && ready && !tooLong, staleTime: 15000, retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false,
     refetchInterval: connected && ready && !tooLong ? 20000 : false,
   });
   const items = [...new Map((list.data?.pages.flatMap(page => page.items) || []).map(issue => [issue.id, issue])).values()];
@@ -80,15 +80,17 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
       {syncNote ? <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{syncNote}</Text> : null}
     </View> : null}
     <PendingActions client={client} issues/>
-    <ScrollView testID="tapd-issues-list" style={{ flex: 1, minHeight: 70 }}>
-      {status.isLoading || ready && list.isLoading ? <ActivityIndicator style={{ padding: 20 }} color={c.accent} />
+    <FlatList testID="tapd-issues-list" style={{ flex: 1, minHeight: 70 }}
+      data={ready && !tooLong ? items : []} keyExtractor={item=>item.id} initialNumToRender={14} windowSize={5}
+      ListHeaderComponent={status.isLoading || ready && list.isLoading ? <ActivityIndicator style={{ padding: 20 }} color={c.accent} />
         : !ready && !status.error ? <View style={{ alignItems: 'center', padding: 24, gap: 8 }}><Label muted>{message}</Label>
           <Button icon={manageUrl ? 'ArrowUpRight' : 'Link'} onPress={manage}>{manageUrl ? '打开档案服务' : info ? '配置档案服务公网地址' : '连接档案服务'}</Button>
         </View> : !items.length && !status.error && !list.error ? <View style={{ alignItems: 'center', padding: 26 }}><Label muted>{search ? '没有匹配的缺陷' : '暂无分配给你的缺陷'}</Label></View>
-        : items.map(issue => <TapdIssueRow key={issue.id} {...{ client, issue, edit, locked }} selected={basket[issue.id]} projectLabel={projects.find(item => item.id === issue.projectId)?.label || issue.projectId}
-          expanded={expandedId === issue.id} onExpand={() => setExpandedId(current => current === issue.id ? '' : issue.id)} onSelect={() => setExpandedId(issue.id)} />)}
-      {list.hasNextPage && ready && !tooLong ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多缺陷</Button></View> : null}
-    </ScrollView>
+        : null}
+      renderItem={({item:issue}) => <TapdIssueRow key={issue.id} {...{ client, issue, edit, locked }} selected={basket[issue.id]} projectLabel={projects.find(item => item.id === issue.projectId)?.label || issue.projectId}
+          expanded={expandedId === issue.id} onExpand={() => setExpandedId(current => current === issue.id ? '' : issue.id)} onSelect={() => setExpandedId(issue.id)} />}
+      ListFooterComponent={list.hasNextPage && ready && !tooLong ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多缺陷</Button></View> : null}
+    />
     {picker ? <Dialog title="TAPD 项目" onClose={() => setPicker(false)} width={480} height={430}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
         <Button active={!project} onPress={() => { setProject(''); setPicker(false); }}>全部授权项目</Button>
@@ -121,7 +123,7 @@ function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, exp
     if (selected) { edit(current => removeIssue(current, issue.id)); return; }
     setSelecting(true);
     try {
-      const value = await cache.fetchQuery({ ...input, retry: false });
+      const value = await cache.fetchQuery({ ...input, retry: false, staleTime: 20000 });
       edit(current => selectIssue(current, value));
       onSelect();
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }

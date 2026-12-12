@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, useToast } from '../../native-components';
@@ -42,13 +42,14 @@ export function TopicIcon({ icon, label, onPress, disabled = false, active = fal
     {busy ? <ActivityIndicator size="small" color={c.accent} /> : <Icon name={icon} size={compact ? 13 : 17} color={active ? c.accent : c.foregroundMuted} />}
   </Pressable>;
 }
-export function Check({ checked, mixed=false, onPress, label, disabled = false, id }: { checked: boolean; mixed?:boolean; onPress: () => void; label: string; disabled?: boolean; id?: string }) {
+export function Check({ checked, mixed=false, onPress, label, disabled = false, id, caption }: { checked: boolean; mixed?:boolean; onPress: () => void; label: string; disabled?: boolean; id?: string; caption?: string }) {
   const c = useColors(), touch = useTouch();
   return <Pressable testID={id} accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={mixed?'mixed':checked} accessibilityState={{ checked:mixed?'mixed':checked, disabled }}
-    disabled={disabled} onPress={onPress} style={{ minWidth: touch ? 44 : 32, minHeight: touch ? 44 : 32, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.45 : 1 }}>
+    disabled={disabled} onPress={onPress} style={{ minWidth: touch ? 44 : 32, minHeight: touch ? 44 : 32, flexDirection:'row', gap: 7, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.45 : 1 }}>
     <View style={{ width: 17, height: 17, borderRadius: 4, borderWidth: 1, borderColor: checked||mixed ? c.accent : c.foregroundMuted, alignItems: 'center', justifyContent: 'center', backgroundColor: checked||mixed ? c.accent : undefined }}>
       {checked||mixed ? <Icon name={mixed?'Minus':'Check'} size={14} color={c.accentForeground} /> : null}
     </View>
+    {caption ? <Text style={{fontSize:12,color:c.foreground}}>{caption}</Text> : null}
   </Pressable>;
 }
 
@@ -126,6 +127,9 @@ export function topicError(error: string) {
     requirement_status_readback_unavailable: '原操作已确认，但当前原表未能读回；请核对来源或权限',
     requirement_source_changed: '需求表、账号或配置已变化，请重新选择需求表或材料',
     requirement_copy_invalid: '需求材料副本与来源不符，请重新选材',
+    requirement_snapshot_expired: '勾选时的需求版本已不可用，请刷新并重新选择',
+    capability_attachment_unavailable: '需求附件暂不可用，请检查原表或在详情中取消勾选该附件',
+    artifact_integrity_failed: '附件与勾选时的版本不符，请核对后重新选择',
     requirement_material_unavailable: '需求原文未完整读取，请核对档案服务字段配置',
     requirement_update_not_dispatched: '未提交，请在本次结果核对后手动选择是否更新',
     requirement_status_changed: '原操作已确认，原表当前状态与本次不同，请核对原记录',
@@ -149,7 +153,7 @@ export function topicError(error: string) {
     issue_project_not_authorized: 'TAPD 项目授权已变化，请重新选材', issue_record_missing: '缺陷已不可读取，请重新选材',
     issue_query_too_long: '搜索文字过长',
     agent_revision_conflict: '配置有更新，请刷新', settings_revision_conflict: '配置有更新，请刷新',
-    topic_material_limit: '材料数量超限', topic_material_bytes_limit: '附件合计超过 24 MB',
+    topic_material_limit: '会话每次最多选 20 项、100 条原文和 20 个附件', topic_material_bytes_limit: '附件合计超过 24 MB',
     service_response_too_large: '附件超过当前读取上限', topic_material_text_limit: '原文过长，请分次带入',
     artifact_size_exceeded: '附件超过大小上限', artifact_type_not_allowed: '附件格式暂不支持交接',
     topic_video_inline_unavailable: '可查看视频画面，原视频按文件交接',
@@ -182,14 +186,36 @@ export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: {
 type TopicAssetSource = { topicId: string; message: ArchiveMessage; contextOf?: string; issue?: undefined; requirement?: undefined }
   | { issue: Pick<IssueSummary, 'id' | 'version'>; topicId?: undefined; message?: undefined; contextOf?: undefined; requirement?: undefined }
   | { requirement: RequirementDetail; issue?: undefined; topicId?: undefined; message?: undefined; contextOf?: undefined };
+
+type Observer = new (callback: (entries: { isIntersecting: boolean }[]) => void, options: {rootMargin: string}) =>
+  { observe(node: unknown): void; disconnect(): void };
+const ViewportObserver = Platform.OS === 'web' ? (globalThis as {IntersectionObserver?: Observer}).IntersectionObserver : undefined;
+
+function useMediaVisibility() {
+  const ref = useRef<View>(null);
+  const [visible, setVisible] = useState(!ViewportObserver);
+  useEffect(() => {
+    if (!ViewportObserver || !ref.current) return;
+    const observer = new ViewportObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        setVisible(true);
+      }
+    }, {rootMargin: '160px'});
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return {ref, visible};
+}
 export function TopicAsset({ client, topicId, message, issue, requirement, asset, contextOf, checked, onToggle, disabled, small = false, removable = false, tileWidth = 132, onInspect }: TopicAssetSource & {
   client: TopicsClient; asset: ArchiveAsset; checked: boolean; onToggle: () => void; disabled?: boolean; small?: boolean; removable?: boolean; tileWidth?: number; onInspect?():void;
 }) {
   const c = useColors(), [open, setOpen] = useState(false), [imageFailed, setImageFailed] = useState(false), image = assetIsImage(asset), video = assetIsVideo(asset);
   const canSelect = selectableArchiveArtifact(asset.mimeType || '', asset.size);
-  const ready = client.active && asset.state === 'ready' && canSelect;
+  const {ref, visible} = useMediaVisibility();
+  const ready = (visible || open) && client.active && asset.state === 'ready' && canSelect;
   const materialId=asset.materialId||message?.materialId;
-  const source = requirement ? [requirement.materialId] : issue ? [issue.id, issue.version] : [topicId, message.id, materialId || message.version];
+  const source = requirement ? [('messageKey' in asset && asset.messageKey ? undefined : requirement.tableMaterialId) ?? requirement.materialId] : issue ? [issue.id, issue.version] : [topicId, message.id, materialId || message.version];
   const read = <T,>(part: 'original' | 'video-preview') => requirement
     ? client.call<T>({ action: 'requirements.asset', ...requirementRef(requirement), materialId: requirement.materialId, body: false, assets: [], assetId: asset.id, part })
     : issue
@@ -214,7 +240,7 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
     : !canSelect ? video && asset.size !== undefined && asset.size > MAX_VIDEO_BYTES ? '视频超过 24 MiB' : '附件超过当前交接大小上限'
       : video ? '可选择并发送原视频' : imageFailed || error ? '预览不可用，仍可发送原件' : asset.name;
   const videoInfo = [asset.name, videoFileSize(asset.size ?? frames.data?.size)].filter(Boolean).join(' · ');
-  return <View style={{ position: 'relative', width, gap: 3 }}>
+  return <View ref={ref} style={{ position: 'relative', width, gap: 3 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={'查看 ' + asset.name} {...(Platform.OS === 'web' ? { title: video ? videoInfo + ' · ' + state : state } : {})}
       onPress={onInspect||(() => setOpen(true))}
       style={{ width, height, alignItems: 'center', justifyContent: 'center', gap: 3, borderWidth: 1, borderColor: checked ? c.accent : c.border, borderRadius: 5, overflow: 'hidden', backgroundColor: c.surface2 }}>

@@ -1,8 +1,14 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from './io/fs.ts';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { RequirementRef, RequirementUpdate } from '../shared/extensions/project-communications/requirements.ts';
-import type { ArchiveRequirements } from './archive-requirements.ts';
+import {
+  maxStatusBatch,
+  requirementKey,
+  type RequirementRef,
+  type RequirementSources,
+  type RequirementUpdate,
+} from '../shared/extensions/project-communications/requirements.ts';
+import { checkRows, type ArchiveRequirements } from './archive-requirements.ts';
 import { requirementHash as hash } from './requirement-copies.ts';
 type Receipt = { id: string; bindingId: string; libraryId: string; state: string; error?: string };
 const activeUpdates = new Set<string>();
@@ -40,7 +46,12 @@ export class RequirementUpdates {
     this.write(value);
     return value;
   }
-  private async observe(item: RequirementUpdate['items'][number], status: string, receipt: Receipt) {
+  private async observe(
+    item: RequirementUpdate['items'][number],
+    status: string,
+    receipt: Receipt,
+    catalog?: RequirementSources,
+  ) {
     if (
       receipt.id !== item.operationId ||
       receipt.bindingId !== item.ref.bindingId ||
@@ -51,7 +62,7 @@ export class RequirementUpdates {
     item.error = receipt.error;
     if (receipt.state === 'verified') {
       try {
-        const record = await this.archive.read(item.ref);
+        const record = await this.archive.read(item.ref, false, catalog);
         item.observedStatus = record.effectiveStatus;
         if (record.status === status) {
           item.state = 'verified';
@@ -66,7 +77,7 @@ export class RequirementUpdates {
       }
     }
   }
-  async update(records: RequirementRef[], status: string, requestId: string) {
+  async update(records: (RequirementRef & { expectedDigest?: string })[], status: string, requestId: string) {
     // Repeated UI calls only read the existing intent, even after a lost reply.
     try {
       const prior = this.read(requestId);
@@ -77,14 +88,22 @@ export class RequirementUpdates {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
     if (this.pending().length) throw Error('capability_receipt_pending');
-    if (new Set(records.map((ref) => JSON.stringify(ref))).size !== records.length)
+    if (
+      records.length === 0 ||
+      records.length > maxStatusBatch ||
+      new Set(records.map(requirementKey)).size !== records.length
+    )
       throw Error('duplicate_requirement_selection');
-    const originals = [];
-    for (const ref of records) {
-      const binding = await this.archive.source(ref);
+    // Use one binding snapshot for this batch. Each CS write still checks the
+    // binding revision, live permission and the expected row digest. Older
+    // callers without a digest need a separate preflight read.
+    const catalog = await this.archive.sources();
+    const originals = await checkRows(records, async (ref) => {
+      const binding = await this.archive.source(ref, catalog);
       if (!binding.statuses.includes(status)) throw Error('invalid_capability_status');
-      originals.push(await this.archive.read(ref));
-    }
+      const expectedDigest = ref.expectedDigest ?? (await this.archive.read(ref, false, catalog)).contentDigest;
+      return { binding, expectedDigest };
+    });
     this.current();
     if (this.pending().length) throw Error('capability_receipt_pending');
     const value: RequirementUpdate = {
@@ -110,8 +129,7 @@ export class RequirementUpdates {
         let receipt: Receipt | undefined;
         try {
           this.current();
-          const binding = await this.archive.source(item.ref);
-          this.current();
+          const { binding, expectedDigest } = originals[i];
           item.state = 'uncertain';
           this.write(value);
           receipt = await this.archive.connection.archive<Receipt>(
@@ -123,10 +141,10 @@ export class RequirementUpdates {
               bindingRevision: binding.revision,
               requestId: requestId + '-' + i,
               status,
-              expectedDigest: originals[i].contentDigest,
+              expectedDigest,
             },
           );
-          await this.observe(item, status, receipt);
+          await this.observe(item, status, receipt, catalog);
         } catch (e) {
           item.error = e instanceof Error ? e.message : String(e);
           if (

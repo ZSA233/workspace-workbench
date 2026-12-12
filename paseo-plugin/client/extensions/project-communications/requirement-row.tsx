@@ -3,10 +3,10 @@ import { openExternalUrl } from '@getpaseo/plugin/client';
 import { SectionBar } from './resource-controls';
 import { requirementUrl, type ContextMessage } from '../../../shared/extensions/project-communications/requirements';
 import { useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import type { TopicsClient } from '../../use-topics';
-import { changeRequirementPart, removeRequirement } from '../../requirement-selection';
+import { changeRequirementPart } from '../../requirement-selection';
 import {
   requirementRef,
   requirementKey,
@@ -46,16 +46,36 @@ export function RequirementRow({
   onOpenSession?(id: string): void | Promise<void>;
 }) {
   const [error, setError] = useState(''),
-    [partBusy, setPartBusy] = useState(false);
+    [showContext, setShowContext] = useState(false),
+    [showHistory, setShowHistory] = useState(false);
   const ref = requirementRef(record),
     key = requirementKey(ref);
   const detail = useQuery({
-    queryKey: ['requirements-detail', client.scopeKey, key],
-    queryFn: () => client.call<RequirementDetail>({ action: 'requirements.read', contexts: true, ...ref }),
-    enabled: client.active,
+    queryKey: ['requirements-detail', client.scopeKey, key, record.materialId],
+    queryFn: () => client.call<RequirementDetail>({ action: 'requirements.read', ...ref }),
+    enabled: client.active && (!record.contentDigest || record.descriptionState !== 'ready'),
+    staleTime: 15000,
     retry: false,
     refetchOnWindowFocus: false,
   });
+  const live = detail.data || record;
+  const pinned = selected?.requirement || live;
+  const tableMaterialId = pinned.tableMaterialId || pinned.materialId;
+  const context = useQuery({
+    queryKey: ['requirements-detail', client.scopeKey, key, 'originals', tableMaterialId],
+    queryFn: () =>
+      client.call<RequirementDetail>({
+        action: 'requirements.read',
+        ...ref,
+        contexts: true,
+        tableMaterialId,
+      }),
+    enabled: client.active && showContext && !pinned.tableMaterialId,
+    staleTime: 15000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const value = showContext && !pinned.tableMaterialId ? context.data || pinned : pinned;
   const history = useInfiniteQuery({
     queryKey: ['requirements-history', client.scopeKey, key],
     queryFn: ({ pageParam }) =>
@@ -66,33 +86,18 @@ export function RequirementRow({
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next,
-    enabled: client.active,
+    enabled: client.active && showHistory,
+    staleTime: 15000,
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const value = selected?.requirement || detail.data;
-  const change = async (part: string) => {
-    if (partBusy || !value) return;
-    setPartBusy(true);
-    try {
-      setError('');
-      const current = selected ? { [key]: selected } : {};
-      const next = changeRequirementPart(current, value, part);
-      if (next[key]) await client.call({ action: 'requirements.capture', ...next[key].selection });
-      edit((basket) => (next[key] ? { ...basket, [key]: next[key] } : removeRequirement(basket, key)));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setPartBusy(false);
-    }
-  };
-  const live = detail.data || record;
+  const change = (part: string) => edit((basket) => changeRequirementPart(basket, value, part));
   return (
     <View testID={'requirement-detail-' + record.id} style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       <SectionBar title={'需求 #' + record.id} back={onExpand}>
         <Button
           icon="PenLine"
-          disabled={locked || !detail.data || live.descriptionState !== 'ready'}
+          disabled={locked || detail.isLoading || live.descriptionState !== 'ready'}
           onPress={() => onEditRecord(live)}
         >
           编辑
@@ -102,7 +107,7 @@ export function RequirementRow({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Check
             checked={Boolean(selected)}
-            disabled={locked || partBusy}
+            disabled={locked}
             label={selected ? '移除本条材料' : '选择本条材料'}
             onPress={onSelect}
           />
@@ -148,69 +153,82 @@ export function RequirementRow({
           <Label warning>{topicError(error || detail.error?.message || history.error?.message || '')}</Label>
         ) : null}
 
-        {selected && detail.data && selected.requirement.materialId !== detail.data.materialId ? (
+        {selected && tableMaterialId !== live.materialId ? (
           <Label muted>已选材料保持勾选时副本；原表有更新</Label>
         ) : null}
-        {value ? (
-          <RequirementContent
-            {...{ client }}
-            record={value}
-            onContext={onContext}
-            selection={selected?.selection}
-            locked={locked || partBusy}
-            onPart={(part) => {
-              void change(part);
-            }}
-          />
-        ) : detail.isLoading ? (
-          <ActivityIndicator />
+        <RequirementContent
+          client={client}
+          record={value}
+          onContext={onContext}
+          selection={selected?.selection}
+          locked={locked}
+          onPart={change}
+        />
+        {showContext && context.error ? <Label warning>{topicError(context.error.message)}</Label> : null}
+        {showContext && !context.isFetching && !context.error && !value.messages?.length && !value.contextError ? (
+          <Label muted>没有关联原话</Label>
         ) : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {!pinned.tableMaterialId ? (
+            <Button
+              id="requirement-originals"
+              disabled={context.isFetching}
+              onPress={() => (showContext ? setShowContext(false) : setShowContext(true))}
+            >
+              {context.isFetching ? '读取中…' : showContext ? '收起原话' : '查看登记原话'}
+            </Button>
+          ) : null}
           <Button
-            onPress={() => {
-              void history.refetch();
-            }}
+            id="requirement-history"
+            disabled={history.isFetching}
+            onPress={() => (showHistory ? void history.refetch() : setShowHistory(true))}
           >
-            刷新发送记录
+            {history.isFetching ? '读取中…' : showHistory ? '刷新发送记录' : '查看发送记录'}
           </Button>
         </View>
-        {history.data?.pages
-          .flatMap((page) => page.items)
-          .map(({ preview, selected: sent }) => (
-            <View key={preview.id} style={{ gap: 7, paddingVertical: 8 }}>
-              <Label strong>{preview.state === 'accepted' ? '已发送到会话 · 不代表需求完成' : '投递结果待确认'}</Label>
-              <Label muted>
-                {new Date(preview.createdAt).toLocaleString() +
-                  ' · ' +
-                  (preview.targetAgentId || preview.targetId || preview.workspaceId || '新会话待确认')}
-              </Label>
-              <Section title="查看发送副本" collapsible initiallyOpen={false}>
-                <RequirementSelectedMaterial client={client} item={sent} />
-              </Section>
-              {preview.targetAgentId && onOpenSession ? (
-                <Button
-                  onPress={() => {
-                    void Promise.resolve(onOpenSession(preview.targetAgentId!)).catch((e) => setError(String(e)));
-                  }}
-                >
-                  打开已发送会话
-                </Button>
-              ) : null}
-              {preview.state !== 'accepted' ? (
-                <Button
-                  onPress={() => {
-                    void client
-                      .call({ action: 'receipt', id: preview.id })
-                      .then(() => history.refetch())
-                      .catch((e) => setError(String(e)));
-                  }}
-                >
-                  核对投递回执
-                </Button>
-              ) : null}
-            </View>
-          ))}
-        {history.hasNextPage ? (
+        {showHistory && history.data?.pages.every((page) => !page.items.length) ? (
+          <Label muted>暂无发送记录</Label>
+        ) : null}
+        {showHistory &&
+          history.data?.pages
+            .flatMap((page) => page.items)
+            .map(({ preview, selected: sent }) => (
+              <View key={preview.id} style={{ gap: 7, paddingVertical: 8 }}>
+                <Label strong>
+                  {preview.state === 'accepted' ? '已发送到会话 · 不代表需求完成' : '投递结果待确认'}
+                </Label>
+                <Label muted>
+                  {new Date(preview.createdAt).toLocaleString() +
+                    ' · ' +
+                    (preview.targetAgentId || preview.targetId || preview.workspaceId || '新会话待确认')}
+                </Label>
+                <Section title="查看发送副本" collapsible initiallyOpen={false}>
+                  <RequirementSelectedMaterial client={client} item={sent} />
+                </Section>
+                {preview.targetAgentId && onOpenSession ? (
+                  <Button
+                    onPress={() => {
+                      void Promise.resolve(onOpenSession(preview.targetAgentId!)).catch((e) => setError(String(e)));
+                    }}
+                  >
+                    打开已发送会话
+                  </Button>
+                ) : null}
+                {preview.state !== 'accepted' ? (
+                  <Button
+                    onPress={() => {
+                      void client
+                        .call({ action: 'receipt', id: preview.id })
+                        .then(() => history.refetch())
+                        .catch((e) => setError(String(e)));
+                    }}
+                  >
+                    核对投递回执
+                  </Button>
+                ) : null}
+              </View>
+            ))}
+        {showHistory && history.hasNextPage ? (
           <Button
             onPress={() => {
               void history.fetchNextPage();

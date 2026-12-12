@@ -11,7 +11,12 @@ import { ProjectResources } from '../server/project-resources.ts';
 import { RequirementUpdates } from '../server/requirement-updates.ts';
 import { ArchiveTopics } from '../server/archive-topics.ts';
 import { TopicMaterials } from '../server/topic-materials.ts';
-import { selectedRequirement, changeRequirementPart } from '../client/requirement-selection.ts';
+import {
+  selectedRequirement,
+  changeRequirementPart,
+  sendableRequirements,
+  toggleRequirementRows,
+} from '../client/requirement-selection.ts';
 import { requirementKey, requirementRef } from '../shared/extensions/project-communications/requirements.ts';
 import { topicActionSchema } from '../shared/extensions/project-communications/topics.ts';
 import {
@@ -87,6 +92,146 @@ test('smart matching retains custom columns, leaves ambiguity open, does not req
   assert.deepEqual(matched, { mapping: { status: 'c' }, ambiguous: ['description'] });
   assert.equal(matchFields(fields, { description: 'notes' }).mapping.description, 'notes');
   assert.deepEqual(commonNoticeGroups([resource('a'), { ...resource('b'), sourceAccountId: 'b' }]), []);
+});
+
+test('local row selection covers all loaded rows, keeps hidden picks and never needs a file or a body', async (t) => {
+  const { publish, archive, requirements, state } = await setup(t);
+  await publish(resource('local'));
+  const base = (await archive.list({ query: '', status: '' })).items[0];
+  const rows = Array.from({ length: 30 }, (_, i) => ({ ...base, id: String(i) }));
+  const empty = { ...base, id: 'empty', description: '', assets: [] };
+  const key = requirementKey(requirementRef(rows[0]));
+  const earlier = toggleRequirementRows({}, [rows[0], empty]);
+  earlier[key].selection.editedText = '已编辑的副本';
+  const count = state.requests.length;
+  requirements.originals.clear();
+  const all = toggleRequirementRows(earlier, rows);
+  assert.equal(Object.keys(all).length, 31);
+  assert.equal(Object.keys(sendableRequirements(all)).length, 30);
+  assert.equal(all[key].selection.editedText, '已编辑的副本');
+  assert.deepEqual(Object.keys(toggleRequirementRows(all, rows)), [requirementKey(requirementRef(empty))]);
+  assert.equal(state.requests.length, count);
+});
+
+test('list snapshots cross plugin RPC instances and acquire originals only when needed, with no expansion', async (t) => {
+  const { publish, archive, conn, state, root, requirements } = await setup(t);
+  const oldHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = join(root, 'paseo');
+  t.after(() => {
+    if (oldHome) process.env.PASEO_HOME = oldHome;
+    else delete process.env.PASEO_HOME;
+  });
+  await publish(resource('lazy'));
+  const page = await archive.list({ query: '', status: '' });
+  const [first, second] = page.items;
+  const requests = state.requests;
+  const later = new ArchiveRequirements(conn, root, 'local');
+  const chosen = selectedRequirement(first);
+  const ref = requirementRef(first);
+  const key = requirementKey(ref);
+  requests.length = 0;
+  const detail = await later.withContexts(ref, first.materialId);
+  assert.equal(requests.length, 2);
+  assert.equal(detail.tableMaterialId, first.materialId);
+  const next = changeRequirementPart({ [key]: chosen }, detail, 'message:' + detail.messages![0].key)[key];
+  assert.equal(next.requirement.materialId, detail.materialId);
+  assert.deepEqual(next.selection.assets, chosen.selection.assets);
+  assert.equal(next.selection.messages?.length, 1);
+  assert.equal('messages' in chosen.selection, false);
+  await assert.rejects(later.withContexts(requirementRef(second), first.materialId), /snapshot_expired/);
+  const selections = [chosen.selection, selectedRequirement(second).selection];
+  requirements.records[0].descriptionText = '后来的修改';
+  requests.length = 0;
+  const queue = new TopicMaterials(root, 'scope', later);
+  const result = await queue.preview(new ArchiveTopics(conn), 'workspace', 'target', [], undefined, {
+    requirementSelections: selections,
+  });
+  assert.ok(result.text.includes(first.description));
+  assert.ok(!result.text.includes('后来的修改'));
+  assert.equal(requests.filter((r) => r.url.endsWith('/capability-bindings')).length, 1);
+  assert.equal(requests.filter((r) => r.url.includes('/contexts')).length, 0);
+  assert.equal(requests.filter((r) => r.url.includes('/attachments/')).length, 4);
+  assert.equal(result.requirements?.length, 2);
+  requirements.deny = true;
+  let calls = 0;
+  await assert.rejects(
+    queue.send(
+      result.id,
+      'target',
+      async () => {
+        calls++;
+        return { delivery: 'accepted' };
+      },
+      undefined,
+      (refs) => later.assertMany(refs),
+    ),
+    /revoked/,
+  );
+  assert.equal(calls, 0);
+});
+
+test('an evicted list snapshot can only be recovered from the identical current version', async (t) => {
+  const { publish, archive, root, requirements, url, token } = await setup(t);
+  await publish(resource('evicted'));
+  const { items } = await archive.list({ query: '', status: '' });
+  const next = new CommunicationsConnection({ endpoint: url, projectId: 'fixture', libraryId: 'default' }, () => token);
+  t.after(() => next.close());
+  const worker = new ArchiveRequirements(next, root, 'local');
+  requirements.records[0].descriptionText = '改动后的版本';
+  await assert.rejects(worker.capture(selectedRequirement(items[0]).selection), /snapshot_expired/);
+  assert.equal((await worker.capture(selectedRequirement(items[1]).selection)).materialId, items[1].materialId);
+});
+
+test('thumbnails coalesce in-flight row checks, reuse table originals with context, and recheck later', async (t) => {
+  const { publish, archive, state, requirements } = await setup(t);
+  await publish(resource('photos'));
+  const first = (await archive.list({ query: '', status: '' })).items[0];
+  const { selection } = selectedRequirement(first);
+  const photo = (id: string) => archive.asset({ ...selection, body: false, assets: [] }, id);
+  state.requests.length = 0;
+  await Promise.all([...selection.assets, selection.assets[0]].map(photo));
+  assert.equal(state.requests.filter((r) => r.url.endsWith('/capability-bindings')).length, 1);
+  assert.equal(state.requests.filter((r) => r.url.endsWith('/requirements/one')).length, 1);
+  assert.equal(state.requests.filter((r) => r.url.includes('/attachments/')).length, 2);
+  const context = await archive.withContexts(requirementRef(first), first.materialId);
+  requirements.originals.clear();
+  await archive.capture(selectedRequirement(context).selection);
+  assert.equal(state.requests.filter((r) => r.url.includes('/attachments/')).length, 2);
+  requirements.deny = true;
+  await assert.rejects(photo(selection.assets[0]), /revoked/);
+});
+
+test('status-only writes use the displayed digest, one catalog per batch, one write and fresh readback per row', async (t) => {
+  const { publish, archive, state, requirements } = await setup(t);
+  await publish(resource('status-batch'));
+  const { items } = await archive.list({ query: '', status: '' });
+  const records = items.map((row) => ({ ...requirementRef(row), expectedDigest: row.contentDigest }));
+  const requestId = randomUUID();
+  const action = topicActionSchema.parse({ action: 'requirements.update', records, status: '已上线', requestId });
+  assert.equal(action.action, 'requirements.update');
+  const updates = new RequirementUpdates(archive);
+  requirements.originals.clear();
+  state.requests.length = 0;
+  const result = await updates.update(action.records, action.status, requestId);
+  assert.equal(result.state, 'verified');
+  assert.deepEqual(
+    state.requests.map((r) => r.method),
+    ['GET', 'PUT', 'GET', 'PUT', 'GET'],
+  );
+  assert.deepEqual(
+    requirements.inputs.map((r) => r.expectedDigest),
+    items.map((r) => r.contentDigest),
+  );
+  await updates.update(records, action.status, requestId);
+  assert.equal(state.requests.length, 5);
+  await assert.rejects(
+    updates.update([{ ...records[0], expectedDigest: 'f'.repeat(64) }, records[1]], action.status, requestId),
+    /identity_conflict/,
+  );
+  await assert.rejects(
+    updates.update([records[0], { ...records[0], expectedDigest: 'a'.repeat(64) }], action.status, randomUUID()),
+    /duplicate_requirement_selection/,
+  );
 });
 test('provision, publication recovery and manual table settings keep old data and local following independent', async (t) => {
   const { run, project, archive, conn, root, requirements, publish } = await setup(t);

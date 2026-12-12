@@ -1,10 +1,10 @@
 import { maxNoticeRecords } from '../../../shared/extensions/project-communications/project-resources';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TopicsClient } from '../../use-topics';
-import { ScrollView } from '../../native-components';
-import { removeRequirement, selectedRequirement } from '../../requirement-selection';
+import { FlatList } from '../../native-components';
+import { toggleRequirementRows, sendableRequirements } from '../../requirement-selection';
 import {
   requirementKey,
   requirementRef,
@@ -48,7 +48,8 @@ export function RequirementsPanel({
   onError(message: string): void;
   onContext(message: ContextMessage): void;
 }) {
-  const c = useColors();
+  const c = useColors(),
+    cache = useQueryClient();
   const [width, setWidth] = useState(0),
     [columns, setColumns] = useState<Record<string, Column>>({});
   const [picker, setPicker] = useState<'source' | 'filter'>(),
@@ -61,6 +62,7 @@ export function RequirementsPanel({
   const active = client.active && !!client.connection?.hasToken;
   const sources = useQuery({
     queryKey: ['requirements-sources', client.scopeKey],
+    staleTime: 15_000,
     enabled: active,
     retry: false,
     queryFn: () => client.call<RequirementSources>({ action: 'requirements.sources' }),
@@ -76,7 +78,8 @@ export function RequirementsPanel({
   const source = sources.data?.selected;
   const scope = source?.fingerprint || '';
   const column = columns[scope] || empty;
-  const update = (part: Partial<Column>) => setColumns((old) => ({ ...old, [scope]: { ...(old[scope] || empty), ...part } }));
+  const update = (part: Partial<Column>) =>
+    setColumns((old) => ({ ...old, [scope]: { ...(old[scope] || empty), ...part } }));
   const [search, setSearch] = useState({ scope: '', query: '' });
   useEffect(() => {
     const timer = setTimeout(() => setSearch({ scope, query: column.query.trim() }), 200);
@@ -85,6 +88,7 @@ export function RequirementsPanel({
   const query = search.scope === scope ? search.query : column.query.trim();
   const list = useInfiniteQuery({
     queryKey: ['requirements-list', client.scopeKey, scope, query, column.status],
+    staleTime: 15_000,
     queryFn: ({ pageParam }) =>
       client.call<RequirementPage>({
         action: 'requirements.list',
@@ -100,9 +104,14 @@ export function RequirementsPanel({
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const items = [...new Map((list.data?.pages.flatMap((page) => page.items) || []).map((row) => [row.id, row])).values()];
+  const items = useMemo(
+    () => [...new Map((list.data?.pages.flatMap((page) => page.items) || []).map((row) => [row.id, row])).values()],
+    [list.data],
+  );
   const selected = Object.values(basket);
-  const batch = selected.map((item) => item.requirement);
+  const visible = new Map(items.map((item) => [requirementKey(requirementRef(item)), item]));
+  const batch = selected.map(({ requirement, selection }) => visible.get(requirementKey(selection)) ?? requirement);
+  const selectionOnly = selected.length - Object.keys(sendableRequirements(basket)).length;
   const pendingWrites = Boolean(pending.data?.length || pending.error);
   const failure = error || sources.error?.message || list.error?.message || pending.error?.message || '';
   useEffect(() => {
@@ -120,30 +129,36 @@ export function RequirementsPanel({
       setBusy(false);
     }
   };
-  const refresh = () => void work(() => client.refresh());
-  const select = async (record: RequirementDetail) => {
-    const key = requirementKey(requirementRef(record));
-    if (basket[key]) {
-      edit((old) => removeRequirement(old, key));
-      return;
-    }
-    const detail = await client.call<RequirementDetail>({
-      action: 'requirements.read',
-      ...requirementRef(record),
-      contexts: true,
+  const invalidate = (records: RequirementDetail[]) => {
+    const tables = new Set(records.map((item) => item.source.fingerprint));
+    const keys = new Set(records.map((item) => requirementKey(requirementRef(item))));
+    void cache.invalidateQueries({
+      predicate: ({ queryKey: [kind, project, id] }) =>
+        project === client.scopeKey &&
+        ((kind === 'requirements-list' && tables.has(String(id))) ||
+          (kind === 'requirements-detail' && keys.has(String(id))) ||
+          kind === 'requirements-operations'),
     });
-    const chosen = selectedRequirement(detail);
-    if (!chosen.selection.body && !chosen.selection.assets.length) {
-      update({ record });
-      return;
-    }
-    await client.call({ action: 'requirements.capture', ...chosen.selection });
-    edit((old) => ({ ...old, [key]: chosen }));
   };
-  const open = column.record;
+  const refresh = () =>
+    void work(async () => {
+      await Promise.all(
+        [
+          'requirements-sources',
+          'requirements-operations',
+          'requirements-list',
+          'requirements-detail',
+          'requirements-history',
+          'resource-pending',
+        ].map((kind) => cache.invalidateQueries({ queryKey: [kind, client.scopeKey] })),
+      );
+    });
+  const select = (rows: RequirementDetail[]) => edit((old) => toggleRequirementRows(old, rows));
+  const open = column.record && (items.find((row) => row.id === column.record?.id) || column.record);
   const wide = width >= 736,
     visibleList = !open || wide;
-  const all = !!items.length && items.every((row) => basket[requirementKey(requirementRef(row))]);
+  const loaded = items.filter((row) => basket[requirementKey(requirementRef(row))]).length;
+  const all = loaded > 0 && loaded === items.length;
   return (
     <View
       testID="requirements-panel"
@@ -199,7 +214,12 @@ export function RequirementsPanel({
               <View style={{ flex: 1, minWidth: 64 }}>
                 <Search value={column.query} onChange={(query) => update({ query })} placeholder="搜索需求" />
               </View>
-              <Button id="requirements-filter" disabled={!source} icon="ChevronDown" onPress={() => setPicker('filter')}>
+              <Button
+                id="requirements-filter"
+                disabled={!source}
+                icon="ChevronDown"
+                onPress={() => setPicker('filter')}
+              >
                 {column.status || '全部状态'}
               </Button>
             </View>
@@ -216,7 +236,7 @@ export function RequirementsPanel({
                   void work(async () => {
                     await client.call({ action: 'requirements.operation', requestId: value.requestId });
                     await pending.refetch();
-                    await client.refresh();
+                    await cache.invalidateQueries({ queryKey: ['requirements-list', client.scopeKey] });
                   })
                 }
               >
@@ -224,28 +244,39 @@ export function RequirementsPanel({
               </Button>
             </Row>
           ))}
-          <ScrollView testID="requirements-list" style={{ flex: 1, minHeight: 60 }}>
-            {sources.isLoading || list.isLoading ? <ActivityIndicator style={{ padding: 20 }} /> : null}
-            {!source && !sources.isLoading ? (
-              <View style={{ padding: 18, gap: 10 }}>
-                <Label muted>选择已有需求表，或按默认模板新建。</Label>
-                <Button id="requirements-configure" onPress={() => setPicker('source')}>
-                  选择需求表
-                </Button>
-                <Button id="requirements-new-table" variant="primary" onPress={() => setSettings('new')}>
-                  绑定新表
-                </Button>
-                <Button variant="link" onPress={onSettings}>
-                  连接设置
-                </Button>
-              </View>
-            ) : null}
-            {source && !list.isLoading && !items.length ? (
-              <View style={{ padding: 20 }}>
-                <Label muted>本页没有匹配需求</Label>
-              </View>
-            ) : null}
-            {items.map((row) => {
+          <FlatList
+            testID="requirements-list"
+            style={{ flex: 1, minHeight: 60 }}
+            data={items}
+            keyExtractor={(row) => requirementKey(requirementRef(row))}
+            initialNumToRender={16}
+            windowSize={5}
+            extraData={basket}
+            ListHeaderComponent={
+              <>
+                {sources.isLoading || list.isLoading ? <ActivityIndicator style={{ padding: 20 }} /> : null}
+                {!source && !sources.isLoading ? (
+                  <View style={{ padding: 18, gap: 10 }}>
+                    <Label muted>选择已有需求表，或按默认模板新建。</Label>
+                    <Button id="requirements-configure" onPress={() => setPicker('source')}>
+                      选择需求表
+                    </Button>
+                    <Button id="requirements-new-table" variant="primary" onPress={() => setSettings('new')}>
+                      绑定新表
+                    </Button>
+                    <Button variant="link" onPress={onSettings}>
+                      连接设置
+                    </Button>
+                  </View>
+                ) : null}
+                {source && !list.isLoading && !items.length ? (
+                  <View style={{ padding: 20 }}>
+                    <Label muted>本页没有匹配需求</Label>
+                  </View>
+                ) : null}
+              </>
+            }
+            renderItem={({ item: row }) => {
               const ref = requirementRef(row),
                 key = requirementKey(ref),
                 attention = requirementAttention(row.effectiveStatus);
@@ -269,21 +300,27 @@ export function RequirementsPanel({
                   expanded={open?.id === row.id}
                   attentionOverride={attention === 'done' ? 'settled' : attention === 'active' ? 'active' : 'neutral'}
                   disabled={locked || busy}
-                  onSelect={() => void work(() => select(row))}
+                  onSelect={() => select([row])}
                   onExpand={() => update({ record: open?.id === row.id ? undefined : row })}
                 >
                   {null}
                 </TopicRecord>
               );
-            })}
-            {list.hasNextPage ? (
-              <View style={{ padding: 10 }}>
-                <Button id="requirements-more" disabled={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()}>
-                  更多需求
-                </Button>
-              </View>
-            ) : null}
-          </ScrollView>
+            }}
+            ListFooterComponent={
+              list.hasNextPage ? (
+                <View style={{ padding: 10 }}>
+                  <Button
+                    id="requirements-more"
+                    disabled={list.isFetchingNextPage}
+                    onPress={() => void list.fetchNextPage()}
+                  >
+                    更多需求
+                  </Button>
+                </View>
+              ) : null
+            }
+          />
         </View>
         {open ? (
           <RequirementRow
@@ -294,7 +331,7 @@ export function RequirementsPanel({
             selected={basket[requirementKey(requirementRef(open))]}
             locked={locked || busy}
             onExpand={() => update({ record: undefined })}
-            onSelect={() => void work(() => select(open))}
+            onSelect={() => select([open])}
             onUpdate={pendingWrites ? undefined : () => setUpdates([open])}
             onEditRecord={setEditor}
             onContext={onContext}
@@ -304,35 +341,36 @@ export function RequirementsPanel({
       </View>
       {source && visibleList ? (
         <View style={{ padding: 7, borderTopWidth: 1, borderColor: c.border }}>
-          {selected.length > maxNoticeRecords ? <Label warning>每次最多向群里汇总 {maxNoticeRecords} 条需求。</Label> : null}
+          {selectionOnly > 0 ? <Label muted>{selectionOnly} 条未选原文或附件，仅用于状态和汇总</Label> : null}
+          {selected.length > loaded ? (
+            <Row>
+              <Label muted>
+                已选 {selected.length} 条，含列表外 {selected.length - loaded} 条
+              </Label>
+              <Button variant="link" disabled={locked || busy} onPress={() => edit(() => ({}))}>
+                清空需求选择
+              </Button>
+            </Row>
+          ) : null}
+          {selected.length > maxNoticeRecords ? (
+            <Label warning>每次最多向群里汇总 {maxNoticeRecords} 条需求。</Label>
+          ) : null}
           <Row>
             <Check
               checked={all}
+              mixed={!all && loaded > 0}
               id="requirements-select-page"
               disabled={!items.length || busy || locked}
-              label="选择当前页需求"
-              onPress={() =>
-                void work(async () => {
-                  if (all)
-                    edit((old) =>
-                      Object.fromEntries(
-                        Object.entries(old).filter(([k]) => !items.some((i) => requirementKey(requirementRef(i)) === k)),
-                      ),
-                    );
-                  else
-                    for (const row of items
-                      .filter((i) => !basket[requirementKey(requirementRef(i))])
-                      .slice(0, Math.max(0, 20 - selected.length)))
-                      await select(row);
-                })
-              }
+              label={all ? '取消全选已加载的需求' : '全选已加载的需求'}
+              caption={all ? '取消全选' : '全选'}
+              onPress={() => select(items)}
             />
             <Button
               id="requirements-update-selected"
-              disabled={!batch.length || batch.length > 20 || busy || locked || pendingWrites}
+              disabled={!batch.length || busy || locked || pendingWrites}
               onPress={() => setUpdates(batch)}
             >
-              改状态{batch.length ? ' · ' + batch.length : ''}
+              批量改状态{batch.length ? ' · ' + batch.length : ''}
             </Button>
             <View style={{ flex: 1 }} />
             <Button
@@ -402,7 +440,9 @@ export function RequirementsPanel({
           close={() => setEditor(undefined)}
           saved={() => {
             setEditor(undefined);
-            void client.refresh();
+            if (editor === 'new')
+              void cache.invalidateQueries({ queryKey: ['requirements-list', client.scopeKey, scope] });
+            else invalidate([editor]);
           }}
         />
       ) : null}
@@ -414,7 +454,7 @@ export function RequirementsPanel({
             setUpdates(undefined);
             void pending.refetch();
           }}
-          onResult={refresh}
+          onResult={() => invalidate(updates)}
         />
       ) : null}
       {notify ? <NoticeDialog client={client} selected={selected} close={() => setNotify(false)} /> : null}

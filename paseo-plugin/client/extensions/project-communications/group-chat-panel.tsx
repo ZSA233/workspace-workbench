@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { Icon, ScrollView } from '../../native-components';
+import { FlatList, Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import { retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { changeAsset, changeMessage, type TopicBasket } from '../../topic-selection';
@@ -38,20 +38,22 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,onError,b
       <TopicIcon id="group-chat-refresh" icon="RefreshCw" label="刷新群聊天" busy={page.isFetching||client.refreshing}
         disabled={page.isFetching||client.refreshing} onPress={()=>ignoreFailure(client.refresh())}/>
     </View>
-    <ScrollView testID="group-chat-messages" style={{flex:1,minHeight:60}} contentContainerStyle={{padding:12}}>
+    <FlatList testID="group-chat-messages" style={{flex:1,minHeight:60}} contentContainerStyle={{padding:12}}
+      data={items} keyExtractor={item=>item.id} initialNumToRender={12} windowSize={5} ListHeaderComponent={<>
       {page.isLoading?<ActivityIndicator style={{padding:20}}/>:null}
       {!items.length&&!page.isLoading&&(!page.error||Boolean(first))?<View style={{alignItems:'center',padding:24,gap:10}}>
         <Icon name="MessagesSquare" size={26} color={c.foregroundMuted}/><Label muted>{current?'暂无匹配的群聊天':'此项目尚未关注群'}</Label>
         {!current?<Button onPress={onSettings}>选择关注群</Button>:null}
       </View>:null}
-      {record?items.map(message=><OriginalMessage key={message.id} client={client} topicId={record.id} message={message} disabled={locked}
+      </>} renderItem={({item:message})=>record?<OriginalMessage key={message.id} client={client} topicId={record.id} message={message} disabled={locked}
         selected={selected?.messages.some(value=>value.id===message.id)||false} selectedAssets={selected?.assetIds||[]}
         selectedParts={selected?.selectedParts?.[message.id]}
         onMessage={part=>edit(value=>changeMessage(value,record,message,undefined,part))}
-        onAsset={asset=>edit(value=>changeAsset(value,record,message,asset))} onContext={()=>setAnchor(message.id)}/>):null}
+        onAsset={asset=>edit(value=>changeAsset(value,record,message,asset))} onContext={()=>setAnchor(message.id)}/>:null}
+      ListFooterComponent={<>
       {page.hasNextPage?<Button disabled={page.isFetchingNextPage} onPress={()=>ignoreFailure(page.fetchNextPage())}>更早聊天</Button>:null}
       {page.data?.pages.at(-1)?.hasMore&&!page.hasNextPage?<Label muted>后续聊天暂不可读取</Label>:null}
-    </ScrollView>
+      </>} />
     {picker?<Dialog title="选择群聊" onClose={()=>setPicker(false)} width={520} height={460}>
       <ScrollView contentContainerStyle={{padding:16,gap:8}}>{groups.map(value=><Button key={groupKey(value)} align="start"
         active={Boolean(current&&groupKey(current)===groupKey(value))} onPress={()=>{onGroup(value);setAnchor('');setPicker(false);}}>{value.name}</Button>)}</ScrollView>

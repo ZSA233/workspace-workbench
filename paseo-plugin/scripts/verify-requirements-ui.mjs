@@ -73,7 +73,9 @@ function executable() {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE) return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
   if (existsSync(chromium.executablePath())) return chromium.executablePath();
   const cache =
-    process.platform === 'darwin' ? join(homedir(), 'Library/Caches/ms-playwright') : join(homedir(), '.cache/ms-playwright');
+    process.platform === 'darwin'
+      ? join(homedir(), 'Library/Caches/ms-playwright')
+      : join(homedir(), '.cache/ms-playwright');
   for (const name of readdirSync(cache)
     .filter((name) => name.startsWith('chromium_headless_shell-'))
     .sort()
@@ -170,6 +172,9 @@ try {
   await page.getByTestId('requirement-expand-one').click();
   await detail.getByRole('img', { name: '正文截图.png', exact: true }).waitFor();
   await detail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
+  assert.equal(await detail.getByText('来源上下文').count(), 0);
+  await detail.getByTestId('requirement-originals').click();
+  await byButton(detail, '查看 群聊截图.png').scrollIntoViewIfNeeded();
   await detail.getByRole('img', { name: '群聊截图.png' }).waitFor();
   await byButton(detail, '查看 正文截图.png').click();
   const gallery = page.getByTestId('requirement-gallery');
@@ -180,6 +185,7 @@ try {
   await shot('gallery');
   await byButton(gallery, '上一张').click();
   await byButton(gallery, '关闭').last().click();
+  await byButton(detail, '查看 复现场景.mp4').scrollIntoViewIfNeeded();
   await detail.getByRole('img', { name: '复现场景.mp4' }).waitFor();
   await byButton(detail, '查看 复现场景.mp4').click();
   const media = page.getByTestId('topics-asset-preview');
@@ -204,6 +210,7 @@ try {
   const directDetail = page.getByTestId('requirement-detail-two');
   const showDirect = async () => {
     await page.getByTestId('requirement-expand-two').click();
+    await directDetail.getByTestId('requirement-originals').click();
     await directDetail.getByText('机器人单聊 · 登记时').waitFor();
     await directDetail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
     const link = directDetail.getByRole('link', { name: /alidocs\.dingtalk\.com/ });
@@ -218,9 +225,11 @@ try {
   await showDirect();
   const documentUrl = 'https://alidocs.dingtalk.com/i/nodes/example?tableId=demo';
   // Intercept the new tab before it can leave the isolated browser.
-  await page.context().route('https://alidocs.dingtalk.com/**', (route) =>
-    route.fulfill({ contentType: 'text/plain', body: 'isolated document fixture' }),
-  );
+  await page
+    .context()
+    .route('https://alidocs.dingtalk.com/**', (route) =>
+      route.fulfill({ contentType: 'text/plain', body: 'isolated document fixture' }),
+    );
   const [document] = await Promise.all([
     page.context().waitForEvent('page', { timeout: 8000 }),
     directDetail.getByRole('link', { name: documentUrl }).click(),
@@ -234,7 +243,9 @@ try {
   await directDetail.getByRole('checkbox', { name: '选择原话 小林', checked: true }).waitFor();
   await shot('direct-desktop');
   await byButton(directDetail, '返回列表').click();
-  check('direct registration keeps the document link, optional original and one table copy of the image without group navigation');
+  check(
+    'direct registration keeps the document link, optional original and one table copy of the image without group navigation',
+  );
   check(
     'actual plugin discovers and binds an account/library/table; untitled richText with two paragraphs, inline image and separate original renders and selects',
   );
@@ -256,7 +267,9 @@ try {
   await one.waitFor({ state: 'hidden' });
   await page.getByRole('textbox', { name: '搜索需求', exact: true }).fill('');
   await one.waitFor();
-  check('search and original status filter preserve selected materials; an empty filtered page retains its continuation');
+  check(
+    'search and original status filter preserve selected materials; an empty filtered page retains its continuation',
+  );
   await page.getByTestId('requirements-update-selected').click();
   const statusDialog = page.getByTestId('requirements-status-dialog');
   await statusDialog.getByRole('button', { name: '进行中', exact: true }).click();
@@ -298,7 +311,7 @@ try {
   assert.ok(fixture.requirements.records.every((record) => record.id === 'three' || record.status === '进行中'));
   if (!(await page.getByTestId('requirement-detail-one').isVisible()))
     await page.getByTestId('requirement-expand-one').click();
-  await detail.getByRole('button', { name: '刷新发送记录', exact: true }).click();
+  await detail.getByTestId('requirement-history').click();
   await detail.getByText('已发送到会话 · 不代表需求完成', { exact: true }).waitFor();
   check(
     'bulk status update writes and reads back independently; shared preview sends the original selection to an actual isolated Paseo session and retains a material/target receipt',
@@ -318,7 +331,11 @@ try {
   await page.getByTestId('requirement-expand-one').click();
   await page.getByTestId('requirement-single-status').click();
   await shot('requirements-status-phone');
-  await page.getByTestId('requirements-status-dialog').getByRole('button', { name: '关闭', exact: true }).last().click();
+  await page
+    .getByTestId('requirements-status-dialog')
+    .getByRole('button', { name: '关闭', exact: true })
+    .last()
+    .click();
   await back();
   await page.getByTestId('topics-basket').getByRole('button', { name: '清空材料', exact: true }).click();
   await page.getByTestId('requirement-select-one').click();
@@ -383,6 +400,7 @@ try {
     await shot('detail-' + width);
     await fit(detail);
     if (width === 360) {
+      await detail.getByTestId('requirement-originals').click();
       await byButton(detail, '查看前后消息').click();
       const context = page.getByRole('dialog', { name: '上下文' });
       await context.getByTestId('topic-message-context-1').waitFor();
@@ -459,6 +477,7 @@ try {
   check('separate notification preview, edited copy, explicit confirmation, lost response followed by GET only');
   await byButton(basket, '清空材料').click();
   await page.getByTestId('requirement-expand-one').click();
+  await detail.getByTestId('requirement-originals').click();
   await byButton(detail, '查看 群聊截图.png').scrollIntoViewIfNeeded();
   await shot('record-context');
   await detail.getByRole('checkbox', { name: '选择原话 小林' }).click();
@@ -522,6 +541,70 @@ try {
   assert.equal(fixture.project.notifications, 1);
   assert.equal(fixture.project.transitions, 1);
   check('TAPD required fields, readback, mixed 4-way selection, deduplicated messages, manual cancel without sending');
+  // Test with more rows than one status RPC can carry, including a title-only
+  // row and a broken image. Never make a real service connection here.
+  await byButton(basket, '清空材料').click();
+  const template = fixture.requirements.records.find((row) => row.id === 'one');
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    ...template,
+    id: 'bulk' + i,
+    recordId: 'bulk' + i,
+    title: '批量状态测试 ' + (i + 1),
+    descriptionText: i ? '一条独立的测试需求' : '',
+    inlineImages: [],
+    materials: i === 1 ? template.materials : [],
+    status: '待处理',
+    effectiveStatus: '待处理',
+  }));
+  fixture.requirements.pageSize = 30;
+  fixture.requirements.records.splice(0, fixture.requirements.records.length, ...rows);
+  fixture.requirements.originals.delete('attachment');
+  await choose('requirements');
+  await page.getByTestId('requirements-refresh').click();
+  await page.getByTestId('requirement-select-bulk0').waitFor();
+  await resize(390);
+  const selectAll = page.getByTestId('requirements-select-page');
+  const bulkButton = page.getByTestId('requirements-update-selected');
+  const reads = () => fixture.state.requests.filter(({ url }) => url.includes('/capability-bindings')).length;
+  const baseline = reads();
+  await page.getByTestId('requirement-select-bulk0').tap();
+  await page.getByTestId('requirement-select-bulk1').tap();
+  await bulkButton.getByText('批量改状态 · 2').waitFor();
+  assert.equal(await selectAll.getAttribute('aria-checked'), 'mixed');
+  await selectAll.tap();
+  await bulkButton.getByText('批量改状态 · 30').waitFor();
+  assert.equal(await selectAll.getAttribute('aria-checked'), 'true');
+  assert.ok(await bulkButton.isEnabled());
+  await fit(panel);
+  await shot('bulk-selected');
+  await selectAll.tap();
+  assert.equal(await selectAll.getAttribute('aria-checked'), 'false');
+  await selectAll.tap();
+  await bulkButton.tap();
+  await byButton(statusDialog, '进行中').click();
+  await shot('bulk-confirm');
+  assert.equal(reads(), baseline);
+  const before = fixture.requirements.writes;
+  await page.getByTestId('requirements-status-confirm').click();
+  await statusDialog.getByText('已写入并读回确认', { exact: true }).waitFor();
+  assert.equal(fixture.requirements.writes - before, 30);
+  assert.ok(rows.every((row) => row.status === '进行中'));
+  assert.equal(fixture.project.notifications, 1);
+  await byButton(statusDialog, '关闭').last().click();
+  fixture.requirements.lostWriteReply = true;
+  await bulkButton.click();
+  await byButton(statusDialog, '待测试').click();
+  await page.getByTestId('requirements-status-confirm').click();
+  await statusDialog.getByText('结果待核对，请勿重新提交').waitFor();
+  await byButton(statusDialog, '核对原回执').click();
+  await statusDialog.getByText('部分更新完成', { exact: true }).waitFor();
+  await statusDialog.getByText('已确认 1 / 30 条').waitFor();
+  assert.equal(fixture.requirements.writes - before, 31);
+  assert.equal(fixture.project.notifications, 1);
+  assert.deepEqual(report.pageErrors, []);
+  check(
+    'local selection and clear including title-only and unavailable image, all 30 rows in one confirmation, unknown stops without replay',
+  );
   report.ok = true;
 } catch (error) {
   report.error = error.stack || String(error);

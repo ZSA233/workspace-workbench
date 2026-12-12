@@ -82,6 +82,7 @@ export const requirementDetailSchema = z.object({
   updatedAt: z.number().nonnegative(),
   assets: z.array(requirementAssetSchema),
   materialId: digest,
+  tableMaterialId: digest.optional(),
 });
 export type RequirementDetail = z.infer<typeof requirementDetailSchema>;
 export type RequirementPage = { items: RequirementDetail[]; next?: string };
@@ -98,6 +99,7 @@ export const requirementSelectionSchema = requirementRefSchema.extend({
 export type RequirementSelection = z.infer<typeof requirementSelectionSchema>;
 export type SelectedRequirement = { requirement: RequirementDetail; selection: RequirementSelection };
 export type RequirementBasket = Record<string, SelectedRequirement>;
+export const maxStatusBatch = 20;
 export const requirementActions = [
   ...resourceActions,
   z.object({ action: z.literal('requirements.sources') }),
@@ -114,7 +116,11 @@ export const requirementActions = [
     status: z.string().max(100),
     cursor: z.string().max(4096).optional(),
   }),
-  requirementRefSchema.extend({ action: z.literal('requirements.read'), contexts: z.boolean().optional() }),
+  requirementRefSchema.extend({
+    action: z.literal('requirements.read'),
+    contexts: z.boolean().optional(),
+    tableMaterialId: digest.optional(),
+  }),
   requirementSelectionSchema.extend({ action: z.literal('requirements.capture') }),
   requirementSelectionSchema.extend({
     action: z.literal('requirements.asset'),
@@ -124,7 +130,10 @@ export const requirementActions = [
   requirementRefSchema.extend({ action: z.literal('requirements.history'), cursor: z.string().max(512).optional() }),
   z.object({
     action: z.literal('requirements.update'),
-    records: z.array(requirementRefSchema).min(1).max(20),
+    records: z
+      .array(requirementRefSchema.extend({ expectedDigest: digest.optional() }))
+      .min(1)
+      .max(maxStatusBatch),
     status: z.string().min(1).max(100),
     requestId: z.string().uuid(),
   }),

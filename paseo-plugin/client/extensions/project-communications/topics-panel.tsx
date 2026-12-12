@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Icon, ScrollView } from '../../native-components';
+import { FlatList, Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import { isPaseoConnectionError, retryPaseoRead, paseoReadRetryDelay } from '../../paseo-connection-errors';
 import { basketContentEntries, materialCounts, materialLimitExceeded, basketSelections, changeAsset, changeMessage, compact, editSelectedMessage, selectTopic, type TopicBasket } from '../../topic-selection';
@@ -13,7 +13,7 @@ import { TopicRow } from './topic-row';
 import { TopicMaterialBasket } from './topic-basket';
 import { TopicSendDialog } from './topic-send-dialog';
 import { RequirementsPanel } from './requirements-panel';
-import { removeRequirement } from '../../requirement-selection';
+import { removeRequirement, sendableRequirements } from '../../requirement-selection';
 import type { ContextMessage, RequirementBasket } from '../../../shared/extensions/project-communications/requirements';
 import { TapdIssuesPanel } from './tapd-issues-panel';
 import { GroupChatPanel } from './group-chat-panel';
@@ -87,7 +87,8 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   const [linkedTopics, setLinkedTopics] = useState<Record<string, ArchiveTopic>>({});
   useEffect(() => { setLinkedTopics({}); }, [client.scopeKey]);
   const [selection,setSelection]=useState<{basket:TopicBasket;issues:IssueBasket;requirements:RequirementBasket;aliases:TopicContentAlias[];registry:TopicContentAlias[]}>({basket:{},issues:{},requirements:{},aliases:[],registry:[]});
-  const {basket,issues,requirements}=selection;
+  const {basket,issues}=selection;
+  const requirements=useMemo(()=>sendableRequirements(selection.requirements),[selection.requirements]);
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [picker, setPicker] = useState<'group' | ''>('');
   const [note, setNote] = useState('');
@@ -97,8 +98,8 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   const choice=deliveryChoice?.scope===deliveryScope?deliveryChoice:undefined;
   const destination=choice?.destination||(currentHostWorkspaceId||currentAgentId?'existing':preferences.value.destination);
   const materialSettings=preferences.value.material||defaultTopicMaterialSettings;
-  const material=useTopicMaterialDraft(basket,issues,materialSettings,note,selection.aliases,requirements);
   const [preview, setPreview] = useState<TopicMaterialPreview>(), [previewOpen, setPreviewOpen] = useState(false);
+  const material=useTopicMaterialDraft(basket,issues,materialSettings,note,selection.aliases,requirements,previewOpen);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [statusOpen, setStatusOpen] = useState(false);
   const locked = busy || preview?.state === 'sending' || preview?.state === 'uncertain';
   const lockedRef = useRef(locked); lockedRef.current = locked;
@@ -107,7 +108,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     initialPageParam: undefined as { beforeUpdated: number; beforeId: string } | undefined,
     queryFn: ({ pageParam }) => client.call<TopicPage>({ action: 'list', query, group, limit: 30, ...pageParam }),
     getNextPageParam: page => page.hasMore ? page.next : undefined,
-    enabled: source === 'chat' && client.enabled && client.active && Boolean(client.connection?.hasToken),
+    staleTime: 15000, enabled: source === 'chat' && client.enabled && client.active && Boolean(client.connection?.hasToken),
     retry: retryPaseoRead, retryDelay: paseoReadRetryDelay, refetchOnWindowFocus: false, refetchInterval: source === 'chat' && client.active ? 20000 : false,
   });
   const targets = useQuery({
@@ -166,7 +167,10 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       const detail = await cache.fetchQuery({
         queryKey: ['archive-topic', client.scopeKey, topic.id],
         queryFn: () => client.call<ArchiveTopicDetail>({ action: 'read', topicId: topic.id }),
-        staleTime: 0,
+        staleTime: query => {
+          const cached = query.state.data;
+          return cached?.inputRevision === topic.inputRevision && cached.revision === topic.revision ? 15000 : 0;
+        },
       });
       edit(current => selectTopic(current, detail));
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
@@ -220,7 +224,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
     <SourceTabs {...{source,chatLabel}} onChange={value=>{setVisited(old=>new Set([...old,value]));setSource(value);client.clearError();}} />
     {visited.has('requirements')?<View style={activePanel('requirements')}><RequirementsPanel {...scoped('requirements')} {...{locked,onOpenSession}}
-      onContext={setContext} onSettings={()=>onSettings('连接')} basket={requirements} edit={editRequirements}/></View>:null}
+      onContext={setContext} onSettings={()=>onSettings('连接')} basket={selection.requirements} edit={editRequirements}/></View>:null}
     {visited.has('tapd')?<View style={activePanel('tapd')}><TapdIssuesPanel {...scoped('tapd')} locked={locked}
       onSettings={()=>onSettings('连接')} basket={issues} edit={editIssues}/></View>:null}
     {visited.has('group')?<View style={activePanel('group')}><GroupChatPanel {...scoped('group')} {...{basket,edit,locked}}
@@ -240,14 +244,15 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       <View style={{ flex: 1 }}><Label muted>话题</Label></View>
       <MediaCount icon="MessageSquare" count={counts.messages} label="已选原文" /><MediaCount icon="Image" count={counts.assets} label="已选附件" />
     </View>
-    <ScrollView testID="topics-list" style={{ flex: 1, minHeight: 70 }}>
+    <FlatList testID="topics-list" style={{ flex: 1, minHeight: 70 }} data={items} keyExtractor={item=>item.id}
+      initialNumToRender={14} windowSize={5} ListHeaderComponent={<>
       {list.isLoading ? <ActivityIndicator style={{ padding: 20 }} /> : null}
       {!list.isLoading && !items.length ? <View style={{ alignItems: 'center', padding: 30, gap: 10 }}>
         <Icon name="Layers" size={28} color={c.foregroundMuted} /><Label muted>{query ? '没有匹配话题' : !watched.length ? '此项目尚未关注群' : '暂无话题'}</Label>
         {!client.connection?.hasToken ? <Button onPress={onSettings}>连接 AI 助手</Button> : null}
         {client.connection?.hasToken && !watched.length ? <Button onPress={onSettings}>选择关注群</Button> : null}
       </View> : null}
-      {items.map(topic => <TopicRow key={topic.id} {...{ topic, client, narrow }} busy={locked} groupName={groupName(topic)}
+      </>} renderItem={({item: topic}) => <TopicRow key={topic.id} {...{ topic, client, narrow }} busy={locked} groupName={groupName(topic)}
         onNavigate={id => ignoreFailure(client.call<ArchiveTopicDetail>({ action: 'read', topicId: id }).then(detail => {
           setLinkedTopics(current => ({ ...current, [detail.id]: detail }));
           setExpanded(current => new Set([...current, detail.id]));
@@ -261,9 +266,9 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
           const selected = current[detail.id] || { topic: detail, messages: [], assetIds: [], contexts: {}, includeAnalysis: false };
           return compact({ ...current, [detail.id]: { ...selected, includeAnalysis: !selected.includeAnalysis,
             analysisText: selected.includeAnalysis ? undefined : detail.lastAnswer || detail.summary || '' } });
-        })} />)}
-      {list.hasNextPage ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多话题</Button></View> : null}
-    </ScrollView>
+        })} />}
+      ListFooterComponent={list.hasNextPage ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多话题</Button></View> : null}
+    />
     </View>
     {context&&linked?<ContextDialog client={client} topicId={linked.id} group={{sourceId:context.sourceId,sourceAccountId:context.sourceAccountId,channelId:context.channelId}}
       anchor={context.anchorId} selected={basket[linked.id]?.messages.map(m=>m.id)||[]} selectedAssets={basket[linked.id]?.assetIds||[]}

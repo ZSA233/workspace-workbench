@@ -15,7 +15,7 @@ import { issueMaterialText, type IssueSelection, type IssueVersion } from '../sh
 import { canonicalArtifactMimeType, supportedArtifact } from '../shared/artifact-limits.ts';
 import {messageContent,messagePartKeys,type MessageContent} from '../shared/extensions/project-communications/message-parts.ts';
 
-import { ArchiveRequirements } from './archive-requirements.ts';
+import { ArchiveRequirements, checkRows } from './archive-requirements.ts';
 import { includedMessages, requirementMaterialText, requirementRef, requirementKey, type RequirementSelection, type RequirementRef, type SelectedRequirement } from '../shared/extensions/project-communications/requirements.ts';
 
 type StoredPreview = TopicMaterialPreview & { scope: string; agentId: string; references: MaterialReference[]; dispatchText?: string;
@@ -196,9 +196,10 @@ export class TopicMaterials {
         messageCount: Number(selection.body) + selection.comments.length, assetCount: attachments.length });
     }
     const requirements = this.requirements || new ArchiveRequirements(archive.connection, this.root, this.scope);
-    for (const selection of requirementSelections) {
-      const requirement = requirements.saved(selection);
-      await requirements.assertReadable(selection);
+    const sources = requirementSelections.length ? await requirements.sources() : undefined;
+    const prepared = await checkRows(requirementSelections, selection => requirements.capture(selection, sources));
+    for (const [index, selection] of requirementSelections.entries()) {
+      const requirement = prepared[index];
       const selected = { requirement, selection };
       entries.push(...includedMessages(selected));
       sections.push(requirementMaterialText(selected));

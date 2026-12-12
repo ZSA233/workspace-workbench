@@ -70,7 +70,7 @@ function Gallery({
     [width, setWidth] = useState(280);
   const picture = pictures[index];
   const view = useQuery({
-    queryKey: ['archive-image', client.scopeKey, record.materialId, picture.id],
+    queryKey: ['archive-image', client.scopeKey, picture.contextId ? record.materialId : record.tableMaterialId ?? record.materialId, picture.id],
     retry: false,
     queryFn: () =>
       client.call<{ base64: string; mimeType: string }>({

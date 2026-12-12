@@ -17,6 +17,7 @@ import {videoTime,inlineVideo,videoFileSize,type TopicVideoPreview} from '../../
 import { pendingTopicAssets, TOPIC_ASSET_REFRESH_MS } from '../../topic-asset-state';
 import {messageContent,messagePartKeys,partKeys,flattenForwarded} from '../../../shared/extensions/project-communications/message-parts';
 import {MessagePartContent} from './message-part-content';
+import { RecordMenu } from './record-menu';
 
 export const topicTypography = StyleSheet.create({
   title: { fontSize: 12, lineHeight: 18, fontWeight: '600', textAlign: 'left' },
@@ -27,7 +28,7 @@ export const topicTypography = StyleSheet.create({
 
 export function TopicRowStatus({ label, attention }: { label: string; attention: RecordAttention }) {
   const c = useColors(), color = /待测试/.test(label) ? '#a17bdf' : /待处理|待上线/.test(label) ? c.statusWarning
-    : /已上线|已完成/.test(label) ? c.statusSuccess : attention === 'active' ? c.accent : c.foregroundMuted;
+    : attention === 'settled' ? c.statusSuccess : attention === 'active' ? c.accent : c.foregroundMuted;
   return <Text numberOfLines={1} {...(Platform.OS === 'web' ? { title: label } : {})} style={[topicTypography.metadata, {
     color, backgroundColor: tint(color, '14'), borderRadius: 4, maxWidth: 86, paddingHorizontal: 5, paddingVertical: 1,
   }]}>{label}</Text>;
@@ -55,32 +56,51 @@ export function Check({ checked, mixed=false, onPress, label, disabled = false, 
 }
 
 export function TopicRecord({ id, selectId, expandId, detailId, title, metadata, updatedAt, status, selected, expanded,
-  disabled, loading, attentionOverride, onSelect, onExpand, onReload, reloadLabel, extra, warning, recordLabel, children }: {
+  disabled, loading, attentionOverride, onSelect, onExpand, onSend, onStatus, statusAction, onDetails, onReload, reloadLabel, extra, warning, recordLabel, children }: {
   id: string; selectId: string; expandId: string; detailId: string; title: string; metadata: string; updatedAt: number;
   status: string; selected: boolean; expanded: boolean;
   attentionOverride?: RecordAttention; disabled: boolean; loading?: boolean; onSelect(): void; onExpand(): void; onReload?(): void; reloadLabel?:string;
+  onSend(): void; onStatus?(): void; statusAction?: string; onDetails?(): void;
   extra?: ReactNode; warning?: string; recordLabel: string; children: ReactNode;
 }) {
   const c = useColors(), changed = Boolean(onReload), updated = updatedAt > 0 ? topicTime(updatedAt) : '';
   const attention = attentionOverride || recordAttention(status), settled = attention === 'settled';
+  const touch = useTouch();
+  const actions = [
+    { label: expanded ? '收起' : '展开', icon: expanded ? 'ChevronUp' : 'ChevronDown', run: onExpand },
+    ...(onDetails ? [{ label: '完整详情', icon: 'FileText', run: onDetails }] : []),
+    { label: selected ? '取消选择' : '选择材料', icon: selected ? 'Minus' : 'Check', run: onSelect, disabled: disabled || loading },
+    ...(onStatus ? [{ label: statusAction || '修改状态', icon: 'ListChecks', run: onStatus, disabled }] : []),
+    { label: '发送到会话', icon: 'Send', run: onSend, disabled: disabled || loading },
+  ];
+  const badge = status || onStatus ? <TopicRowStatus label={status || '查看状态'} attention={attention} /> : null;
   return <View testID={id} style={{ borderBottomWidth: 1, borderBottomColor: c.border }}>
-    <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 5, alignItems: 'center', backgroundColor: selected ? tint(c.accent, '18') : expanded ? tint(c.accent,'0D'):undefined }}>
+    <RecordMenu title={title} actions={actions}>{openMenu =>
+    <View style={{ flexDirection: 'row', paddingHorizontal: 5, paddingVertical: 5, gap: 3, alignItems: 'center', backgroundColor: selected ? tint(c.accent, '18') : expanded ? tint(c.accent,'0D'):undefined }}>
       <Check id={selectId} checked={selected} disabled={disabled || loading} label={'选择' + recordLabel + ' ' + title} onPress={onSelect} />
-      <Pressable testID={expandId} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }} onPress={onExpand}
-        style={{ flex: 1, minWidth: 0, paddingVertical: 4, gap: 2 }}>
+      <Pressable testID={expandId} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }} onPress={onExpand} onLongPress={openMenu}
+        style={{ flex: 1, minWidth: 0, paddingVertical: 4, gap: 4, alignItems: 'center', flexDirection: 'row' }}>
+        <Icon name={expanded ? 'ChevronDown' : 'ChevronRight'} size={13} color={c.foregroundMuted} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text numberOfLines={2} style={[topicTypography.title, { color: settled ? c.foregroundMuted : c.foreground, fontWeight: settled ? '400' : '600' }]}>{title}</Text>
         <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{[metadata,updated].filter(Boolean).join(' · ')}</Text>
+        </View>
       </Pressable>
       {extra}
       <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        {status ? <TopicRowStatus label={status} attention={attention} /> : null}
+        {onStatus ? <Pressable testID={id + '-status'} accessibilityRole="button"
+          accessibilityLabel={recordLabel + '状态 ' + status + '，' + (statusAction || '修改状态')}
+          disabled={disabled} onPress={onStatus} style={{ flexDirection: 'row', alignItems: 'center', minHeight: touch ? 44 : 32 }}>
+          {badge}<Icon name="ChevronDown" size={12} color={c.foregroundMuted} />
+        </Pressable> : badge}
         {changed ? <Text style={[topicTypography.metadata, { color: changed && !settled ? c.statusWarning : c.foregroundMuted }]}>
           有更新
         </Text> : null}
       </View>
-      {onReload ? <TopicIcon icon="RefreshCw" label={reloadLabel || '重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} /> : null}
+      {onReload ? <TopicIcon compact icon="RefreshCw" label={reloadLabel || '重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} /> : null}
       {loading?<ActivityIndicator size="small"/>:null}
-    </View>
+      <TopicIcon icon="Ellipsis" id={id + '-more'} label={recordLabel + '更多操作'} onPress={openMenu} />
+    </View>}</RecordMenu>
     {warning ? <View style={{ paddingLeft: 37, paddingRight: 12, paddingVertical: 4 }}><Label warning>{warning}</Label></View> : null}
     {expanded && children ? <View testID={detailId} style={{ paddingLeft: 24, paddingRight: 12, paddingVertical: 7, backgroundColor: tint(c.foregroundMuted, '05') }}>
       <View testID="topic-detail-content" style={{ borderLeftWidth: 1, borderColor: c.border, paddingLeft: 10, gap: 5 }}>{children}</View>
@@ -115,6 +135,21 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
 }
 export function topicError(error: string) {
   const messages: Record<string, string> = {
+    issue_write_not_authorized:'没有修改缺陷的权限，请在 TAPD 原站查看。',
+    issue_version_conflict:'缺陷状态已变化，请重新查询流转后确认。',
+    issue_transition_rejected:'TAPD 拒绝了这次流转，请检查权限和必填项。',
+    issue_transition_readback:'TAPD 当前状态与提交目标不一致，请核对原回执。',
+    invalid_issue_required_fields:'请按最新流转选项填写必填项。',
+    invalid_issue_transition:'该流转当前不可用，请重新查询。',
+    resource_record_conflict:'原表内容已变化，请刷新后重新确认。',
+    project_schema_conflict:'原表字段已变化，请核对需求表设置。',
+    resource_status_busy:'正在等待其他状态请求，请稍后再试。',
+    resource_wait_expired:'等待已中断，请核对原回执，不要重复提交。',
+    invalid_capability_status:'所选状态已不可用，请刷新原表。',
+    invalid_requirement_status:'所选状态不在当前表的可用范围内。',
+    capability_operation_missing:'尚未取得原操作回执，请稍后核对。',
+    capability_operation_conflict:'原操作存在冲突，请先核对原回执。',
+    request_identity_conflict:'请求标识与原操作不一致，请先核对原回执。',
     issue_transition_fields_required:'请填写状态变更所需字段。',
     requirement_description_required:'请填写需求说明。',
     requirement_operation_missing:'原回执暂不可用，请保留原请求并稍后核对。',
@@ -125,7 +160,10 @@ export function topicError(error: string) {
     requirement_preview_changed:'汇总已变化或过期，请重新生成预览。',
     requirement_edit_conflict:'需求内容已更新，请重新打开后再编辑。',
     issue_transition_changed:'缺陷状态或权限已变化，请刷新后核对。',
-    requirement_status_readback_unavailable: '原操作已确认，但当前原表未能读回；请核对来源或权限',
+    issue_transition_incomplete:'TAPD 未返回完整的状态或版本，请重新查询。',
+    requirement_operation_invalid:'原回执与所选需求不一致，请核对原表，勿重复提交。',
+    issue_transition_timeout:'TAPD 查询超时，请稍后重试。',
+    requirement_status_readback_unavailable: '原操作已确认，但未能读回原表。请核对来源或权限。',
     requirement_source_changed: '需求表、账号或配置已变化，请重新选择需求表或材料',
     requirement_copy_invalid: '需求材料副本与来源不符，请重新选材',
     requirement_snapshot_expired: '勾选时的需求版本已不可用，请刷新并重新选择',
@@ -235,11 +273,11 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
     asset.size !== undefined && asset.size <= 1024 * 1024 && !/\.[a-z0-9]+$/i.test(asset.name);
   const data = useQuery({
     queryKey: [issue ? 'archive-issue-image' : 'archive-image', client.scopeKey, ...source, asset.id],
-    queryFn: () => requirement ? read<RequirementOriginal>('original') : read<{ mimeType: string; base64: string }>('original'),
-    enabled: ready && (videoHint ? open && playable : imageHint || probe || !!requirement && open),
+    queryFn: () => read<RequirementOriginal | { mimeType: string; base64: string }>('original'),
+    enabled: ready && (videoHint ? open && playable : imageHint || probe || open),
     retry: false, staleTime: Infinity, gcTime: 60000, refetchOnWindowFocus: false,
   });
-  const original = requirement && data.data && 'preview' in data.data ? data.data as RequirementOriginal : undefined;
+  const original = data.data && 'preview' in data.data ? data.data : undefined;
   const preview = original?.preview;
   const image = preview ? preview === 'image' : imageHint;
   const video = preview ? preview === 'video' : videoHint;
@@ -251,8 +289,8 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
   const state = asset.state !== 'ready' ? asset.state === 'pending' ? '等待原件' : '原件不可用'
     : !canSelect ? video && asset.size !== undefined && asset.size > MAX_VIDEO_BYTES ? '视频超过 24 MiB' : '附件超过当前交接大小上限'
       : video ? '可选择并发送原视频' : requirement && error ? '附件读取失败' : imageFailed || error ? '预览不可用，仍可发送原件' : name;
-  const shortFile = requirement && (preview === 'file' || imageFailed || !canSelect || asset.state !== 'ready' ||
-    preview === 'text' && (original?.textPreview?.length ?? 0) < 240);
+  const shortFile = preview === 'file' || imageFailed || !canSelect || asset.state !== 'ready' ||
+    preview === 'text' && (original?.textPreview?.length ?? 0) < 240;
   const videoInfo = [asset.name, videoFileSize(asset.size ?? frames.data?.size)].filter(Boolean).join(' · ');
   return <View ref={ref} style={{ position: 'relative', width, gap: 3 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={'查看 ' + name} {...(Platform.OS === 'web' ? { title: video ? videoInfo + ' · ' + state : state } : {})}
@@ -283,8 +321,8 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
         {video ? uri ? <TopicVideoPlayer uri={uri} poster={thumbnail} />
           : data.isFetching ? <ActivityIndicator /> : <TopicVideoFile name={asset.name} size={asset.size ?? frames.data?.size} message={state} />
           : image && uri && !imageFailed ? <Image source={{ uri }} accessibilityLabel={asset.name} onError={() => setImageFailed(true)} style={{ minHeight: 320, flex: 1, width: '100%' }} resizeMode="contain" />
-            : data.isFetching ? <ActivityIndicator /> : requirement ?
-              <RequirementFile source={requirement.source} name={name} data={original}
+            : data.isFetching ? <ActivityIndicator /> : requirement || original ?
+              <RequirementFile source={requirement?.source} name={name} data={original}
                 message={asset.state !== 'ready' || !canSelect ? state : imageFailed ? '图片无法显示，请保存原件或查看原表。' : undefined} />
               : <Label>{state}</Label>}
         {image && uri && !imageFailed && onInspect ? <Button onPress={() => { setOpen(false); onInspect(); }}>放大查看</Button> : null}

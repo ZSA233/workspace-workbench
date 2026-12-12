@@ -30,7 +30,13 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
       || request.action === 'preferences' && !request.value;
     try {
       const endpoint = ['targets', 'models', 'preview', 'send', 'receipt'].includes(request.action) ? deliveryRpc : rpc;
-      const result = await endpoint({ projectConfig, extensionId: 'project-communications', connectionRevision: revision, request });
+      const route = { projectConfig, extensionId: 'project-communications' as const, connectionRevision: revision };
+      const allowStatusWait = ['issues.transitions','issues.transition','resources.receipt','requirements.save','requirements.update','requirements.operation'].includes(request.action);
+      let result = await endpoint({ ...route, request, ...(allowStatusWait ? { allowStatusWait } : {}) });
+      while (allowStatusWait && result && typeof result === 'object' && 'statusWaitTicket' in result && typeof result.statusWaitTicket === 'string') {
+        if (current.current !== captured) throw Error('project_connection_changed');
+        result = await rpc({ ...route, request: { action:'resources.wait', ticket:result.statusWaitTicket } });
+      }
       if (current.current !== captured) throw Error('project_connection_changed');
       if (!queryOwned) setFailure(undefined);
       return result as T;

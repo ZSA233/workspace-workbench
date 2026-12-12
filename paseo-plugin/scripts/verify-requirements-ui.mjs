@@ -163,13 +163,62 @@ try {
     two = page.getByTestId('requirement-two');
   const detail = page.getByTestId('requirement-detail-one');
   const byButton = (item, name) => item.getByRole('button', { name, exact: true });
+  const menu = page.getByTestId('topic-record-menu');
+  const inline = page.getByTestId('requirement-inline-one');
+  const openDetail = async (id) => {
+    if (!(await page.getByTestId('requirement-open-' + id).isVisible()))
+      await page.getByTestId('requirement-expand-' + id).click();
+    await page.getByTestId('requirement-open-' + id).click();
+  };
   const back = async () => {
     if (await detail.isVisible()) await byButton(detail, '返回列表').click();
   };
   await one.waitFor();
   fixture.requirements.originals.set('inline', await page.getByTestId('requirements-list').screenshot());
   fixture.requirements.originals.set('attachment', fixture.image);
-  await page.getByTestId('requirement-expand-one').click();
+  const rowButton = page.getByTestId('requirement-expand-one');
+  await rowButton.focus();
+  await page.keyboard.press('Enter');
+  await inline.getByRole('checkbox', { name: '选择需求说明' }).waitFor();
+  assert.equal(await detail.count(), 0);
+  await inline.getByRole('checkbox', { name: '选择需求说明' }).click();
+  await inline.getByRole('checkbox', { name: '选择 正文截图.png', checked: false }).waitFor();
+  await inline.getByRole('checkbox', { name: '选择 独立附件.png', checked: false }).click();
+  await shot('inline-selection');
+  await rowButton.click({ button: 'right' });
+  await byButton(menu, '取消选择').waitFor();
+  await shot('requirement-menu');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await rowButton.focus();
+  await page.keyboard.press('Shift+F10');
+  await byButton(menu, '收起').waitFor();
+  await page.waitForFunction(() => document.activeElement?.innerText === '收起');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.innerText), '取消选择');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-testid="requirement-select-one"][aria-checked="false"]').waitFor();
+  await page.getByTestId('requirement-one-more').tap();
+  await byButton(menu, '修改状态').tap();
+  await page.getByTestId('requirements-status-dialog').getByText('更新 1 条需求状态').waitFor();
+  await byButton(page.getByTestId('requirements-status-dialog'), '关闭').last().click();
+  assert.equal(fixture.requirements.writes, 0);
+  fixture.requirements.rejectNext = { code: 409, message: 'capability_revision_conflict' };
+  await page.getByTestId('requirement-one-status').click();
+  const refusal = page.getByTestId('requirements-status-dialog');
+  await byButton(refusal, '进行中').click();
+  await page.getByTestId('requirements-status-confirm').click();
+  await refusal.getByText(/未提交.*需求表配置有更新/).waitFor();
+  assert.equal(await byButton(refusal, '核对原回执').count(), 0);
+  await shot('status-conflict');
+  await byButton(refusal, '关闭').last().click();
+  assert.equal(fixture.requirements.writes, 0);
+  check(
+    'inline body and media are independent; right click, keyboard and touch menus reach selection and manual status only',
+  );
+  await openDetail('one');
   await detail.getByRole('img', { name: '正文截图.png', exact: true }).waitFor();
   await detail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
   assert.equal(await detail.getByText('来源上下文').count(), 0);
@@ -201,6 +250,10 @@ try {
   check('context image, zoom, next, previous and video poster work without a topic');
   await page.getByTestId('requirement-select-one').click();
   await page.getByTestId('topics-basket').getByLabel('需求 1', { exact: true }).waitFor();
+  for (const name of ['复现场景.mp4', '场景说明.pdf']) {
+    await detail.getByRole('checkbox', { name: '选择 ' + name, checked: false }).click();
+    await detail.getByRole('checkbox', { name: '选择 ' + name, checked: true }).waitFor();
+  }
   await page.getByTestId('requirement-select-two').click();
   await page.getByTestId('topics-basket').getByLabel('需求 2', { exact: true }).waitFor();
   await byButton(detail, '查看 正文截图.png').scrollIntoViewIfNeeded();
@@ -209,7 +262,7 @@ try {
   await back();
   const directDetail = page.getByTestId('requirement-detail-two');
   const showDirect = async () => {
-    await page.getByTestId('requirement-expand-two').click();
+    await openDetail('two');
     await directDetail.getByTestId('requirement-originals').click();
     await directDetail.getByText('机器人单聊 · 登记时').waitFor();
     await directDetail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
@@ -276,7 +329,7 @@ try {
   await page.getByTestId('requirement-three').waitFor();
   assert.equal(fileReads().length, 0);
   await page.getByTestId('requirement-expand-three').click();
-  const oldDetail = page.getByTestId('requirement-detail-three');
+  const oldDetail = page.getByTestId('requirement-inline-three');
   await byButton(oldDetail, '查看 图片.png').click();
   await gallery.getByRole('img', { name: '图片.png', exact: true }).waitFor();
   await byButton(gallery, '放大').click();
@@ -295,8 +348,10 @@ try {
   await shot('attachment-fallback');
   await byButton(media, '关闭').last().click();
   assert.equal(fileReads().length, 3);
-  await byButton(oldDetail, '返回列表').click();
-  check('missing name and MIME, byte-detected gallery, text preview and actionable binary fallback without loading unrelated files');
+  await page.getByTestId('requirement-expand-three').click();
+  check(
+    'missing name and MIME, byte-detected gallery, text preview and actionable binary fallback without loading unrelated files',
+  );
   await page.getByTestId('requirements-filter').click();
   await page
     .getByRole('dialog', { name: '筛选原表状态', exact: true })
@@ -350,10 +405,40 @@ try {
   await dialog.waitFor({ state: 'hidden', timeout: 30000 });
   assert.equal(fixture.requirements.writes, 2);
   assert.ok(fixture.requirements.records.every((record) => record.id === 'three' || record.status === '进行中'));
-  if (!(await page.getByTestId('requirement-detail-one').isVisible()))
-    await page.getByTestId('requirement-expand-one').click();
+  if (!(await page.getByTestId('requirement-detail-one').isVisible())) await openDetail('one');
   await detail.getByTestId('requirement-history').click();
   await detail.getByText('已发送到会话 · 不代表需求完成', { exact: true }).waitFor();
+  const timeline = await client.fetchAgentTimeline(session.id, { limit: 100 });
+  const marker = timeline.entries.find(
+    (e) => e.item.type === 'plugin' && e.item.kind === 'workbench-topic-images' && !e.item.data.hidden,
+  );
+  assert.ok(
+    marker &&
+      timeline.entries.some(
+        (e) =>
+          e.item.type === 'user_message' &&
+          (e.item.messageId === marker.item.data.messageId || e.item.clientMessageId === marker.item.data.messageId),
+      ),
+  );
+  const sessionMedia = (assetId) =>
+    client.invokePluginRpc('workspace-workbench-paseo', 'workspace.workbench.topic-chat-media', {
+      ...marker.item.data,
+      agentId: session.id,
+      assetId,
+      action: 'read',
+    });
+  const manifest = await sessionMedia();
+  assert.equal(manifest.images.length, 2);
+  assert.equal(manifest.videos.length, 1);
+  assert.equal(manifest.files.filter((f) => f.mimeType === 'application/pdf' && f.available).length, 1);
+  assert.ok(Buffer.from((await sessionMedia(manifest.videos[0].assetId)).base64, 'base64').equals(fixture.video));
+  for (const image of manifest.images) {
+    const original = Buffer.from((await sessionMedia(image.assetId)).base64, 'base64');
+    assert.ok([...fixture.requirements.originals.values()].some((data) => data.equals(original)));
+  }
+  check(
+    'isolated native receiver timeline has the accepted message, two distinct originals, the original MP4 and an accessible PDF',
+  );
   check(
     'bulk status update writes and reads back independently; shared preview sends the original selection to an actual isolated Paseo session and retains a material/target receipt',
   );
@@ -369,7 +454,7 @@ try {
     .getByRole('button', { name: '关闭', exact: true })
     .last()
     .click();
-  await page.getByTestId('requirement-expand-one').click();
+  await openDetail('one');
   await page.getByTestId('requirement-single-status').click();
   await shot('requirements-status-phone');
   await page
@@ -434,6 +519,11 @@ try {
     await shot('list-' + width);
     await fit(panel);
     await page.getByTestId('requirement-expand-one').tap();
+    await byButton(inline, '查看 正文截图.png').waitFor();
+    assert.equal(await one.isVisible(), true);
+    await fit(inline);
+    await shot('inline-' + width);
+    await page.getByTestId('requirement-open-one').tap();
     await byButton(detail, '查看 正文截图.png').waitFor();
     assert.equal(await one.isVisible(), false);
     await detail.getByRole('img', { name: '正文截图.png' }).waitFor();
@@ -484,7 +574,7 @@ try {
   await shot('editor');
   await byButton(editor, '确认新增').click();
   await editor.waitFor({ state: 'hidden' });
-  await page.getByTestId('requirement-expand-row3').click();
+  await openDetail('row3');
   const newDetail = page.getByTestId('requirement-detail-row3');
   await byButton(newDetail, '编辑').click();
   await editor.getByLabel('需求说明').fill('新增状态与时间多选');
@@ -517,7 +607,7 @@ try {
   await byButton(notice, '完成').click();
   check('separate notification preview, edited copy, explicit confirmation, lost response followed by GET only');
   await byButton(basket, '清空材料').click();
-  await page.getByTestId('requirement-expand-one').click();
+  await openDetail('one');
   await detail.getByTestId('requirement-originals').click();
   await byButton(detail, '查看 群聊截图.png').scrollIntoViewIfNeeded();
   await shot('record-context');
@@ -528,13 +618,43 @@ try {
   await choose('tapd');
   const issue = fixture.state.issues[0];
   await page.getByTestId('tapd-expand-' + issue.id).click();
-  await page.getByTestId('issue-change-status').click();
+  await page.getByTestId('issue-change-status').waitFor();
+  const tapdRow = page.getByTestId('tapd-issue-' + issue.id);
+  await byButton(tapdRow, '查看 复现报告.pdf').click();
+  await media.getByText(/PDF 文件/).waitFor();
+  assert.equal(await byButton(media, '打开钉钉原表').count(), 0);
+  await byButton(media, '关闭').last().click();
+  assert.equal(fixture.state.requests.filter((r) => r.url.endsWith('/transitions')).length, 0);
+  fixture.project.queryFailure = true;
+  await page.getByTestId('tapd-expand-' + issue.id).click({ button: 'right' });
+  await shot('tapd-menu');
+  await byButton(menu, '查看与修改状态').click();
   const transition = page.getByTestId('issue-transition');
+  await transition.getByText(/流转查询失败/).waitFor();
+  await shot('tapd-fetch-failed');
+  fixture.project.queryFailure = false;
+  await byButton(transition, '重新查询流转').click();
   await byButton(transition, '已解决').click();
+  assert.ok(await byButton(transition, '确认修改 TAPD').isDisabled());
   await transition.getByLabel('处理说明').fill('复核文件名');
   await shot('tapd-manual');
+  fixture.project.transitionFailure = { code: 409, message: 'issue_version_conflict' };
   await byButton(transition, '确认修改 TAPD').click();
-  await transition.getByText('已读回 · 已解决').waitFor();
+  await transition.getByText(/未提交.*缺陷状态已变化/).waitFor();
+  assert.equal(fixture.project.transitions, 0);
+  await byButton(transition, '重新查询流转').click();
+  await byButton(transition, '已解决').click();
+  await transition.getByLabel('处理说明').fill('重新核对现场');
+  fixture.project.loseNext = true;
+  await byButton(transition, '确认修改 TAPD').click();
+  await transition.getByText(/结果待核对/).waitFor();
+  await shot('tapd-uncertain');
+  await byButton(transition, '关闭').last().click();
+  await page.getByTestId('tapd-issue-' + issue.id + '-status').click();
+  await byButton(transition, '核对原回执').waitFor();
+  assert.equal(await byButton(transition, '确认修改 TAPD').count(), 0);
+  await byButton(transition, '核对原回执').click();
+  await transition.getByText('已读回 · resolved').waitFor();
   assert.equal(fixture.project.transitions, 1);
   await byButton(transition, '关闭').last().click();
   await page
@@ -550,11 +670,19 @@ try {
   await shot('group');
   await choose('chat');
   await page.getByPlaceholder('搜索话题').fill('下载附件');
-  await page.getByTestId('topic-select-topic-3').click();
+  await page.getByTestId('topic-expand-topic-3').click();
+  await page.getByTestId('topic-detail-topic-3').waitFor();
+  await shot('topic-inline');
+  await page.getByTestId('topic-expand-topic-3').click();
+  await page.getByTestId('topic-row-topic-3-more').tap();
+  await byButton(menu, '选择材料').tap();
   await basket.getByLabel('来源 2', { exact: true }).waitFor();
   await shot('topics');
-  await choose('requirements');
-  await page.getByTestId('topics-send').click();
+  await page.getByTestId('topic-expand-topic-3').click({ button: 'right' });
+  await byButton(menu, '发送到会话').click();
+  await page.getByTestId('topics-send-dialog').waitFor();
+  assert.equal(fixture.project.transitions, 1);
+  assert.equal(fixture.requirements.writes, 4);
   await dialog.getByTestId('requirement-material-one').waitFor();
   await dialog.getByTestId('tapd-material-' + issue.id).waitFor();
   await dialog.getByTestId('topic-content-row-message-3').waitFor();
@@ -570,14 +698,36 @@ try {
   }
   await byButton(dialog, '返回').click();
   assert.equal(fixture.requirements.writes, 4);
+  for (const width of [320, 390]) {
+    await resize(width);
+    for (const [tab, id] of [
+      ['chat', 'topic-row-topic-3'],
+      ['tapd', 'tapd-issue-' + issue.id],
+      ['requirements', 'requirement-one'],
+    ]) {
+      await choose(tab);
+      await page.getByTestId(id + '-more').tap();
+      await byButton(menu, '发送到会话').waitFor();
+      await fit(menu);
+      await shot(tab + '-menu-' + width);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+    }
+  }
+  await resize(1440);
+  check(
+    'three row menus fit mobile screens and failed query, refused transition and lost receipt have distinct recovery actions',
+  );
   await choose('tapd');
   fixture.project.writable = false;
   await page.getByTestId('tapd-refresh').click();
   const panelTapd = page.getByTestId('tapd-issues-panel');
-  await panelTapd.getByText('仅支持原站处理', { exact: true }).waitFor();
+  await page.getByTestId('tapd-issue-' + issue.id + '-status').click();
+  await transition.getByText('仅支持原站处理', { exact: true }).waitFor();
   await byButton(panelTapd, '在 TAPD 查看').waitFor();
-  assert.equal(await panelTapd.getByTestId('issue-change-status').count(), 0);
+  assert.equal(await byButton(transition, '确认修改 TAPD').count(), 0);
   await shot('tapd-read-only');
+  await byButton(transition, '关闭').last().click();
   check('TAPD read-only retains the original-site link without a write control');
   assert.equal(fixture.project.notifications, 1);
   assert.equal(fixture.project.transitions, 1);

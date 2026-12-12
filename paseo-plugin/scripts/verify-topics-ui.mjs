@@ -199,7 +199,7 @@ try {
   const issueRow = page.getByTestId('tapd-issue-' + issue.id);
   const secondRow = page.getByTestId('tapd-issue-' + secondIssue.id);
   await issueRow.getByText('处理中', { exact: true }).waitFor();
-  await issueRow.getByText(/^更新于 /).waitFor();
+  await issueRow.getByText(/ · .*\d{2}:\d{2}$/).waitFor();
   assert.equal(await tapdTab.getAttribute('aria-selected'), 'true');
   await panel.getByRole('button', { name: '更多缺陷', exact: true }).click();
   await secondRow.getByText('已解决', { exact: true }).waitFor();
@@ -210,14 +210,15 @@ try {
   const activeStatus = await renderedText(issueRow.getByText('处理中', { exact: true }));
   assert.notEqual(settledTitle.color, tapdTitle.color);
   assert.ok(settledTitle.weight < tapdTitle.weight);
-  assert.equal((await renderedText(secondRow.getByText('已解决', { exact: true }))).color, settledTitle.color);
+  const settledStatus = await renderedText(secondRow.getByText('已解决', { exact: true }));
+  assert.notEqual(settledStatus.color, activeStatus.color);
   for (const label of ['已关闭', '已完成']) {
     secondIssue.status = label;
     await page.getByTestId('tapd-refresh').click();
     await secondRow.getByText(label, { exact: true }).waitFor();
     assert.equal((await renderedText(secondTitle)).color, settledTitle.color);
     assert.equal((await renderedText(secondTitle)).weight, settledTitle.weight);
-    assert.equal((await renderedText(secondRow.getByText(label, { exact: true }))).color, settledTitle.color);
+    assert.equal((await renderedText(secondRow.getByText(label, { exact: true }))).color, settledStatus.color);
   }
   for (const label of ['新建', '重新打开']) {
     secondIssue.status = label;
@@ -303,25 +304,27 @@ try {
   assert.deepEqual(await chatRow.getByTestId('topic-detail-content').evaluate(element => {
     const css = getComputedStyle(element); return { border: css.borderLeftWidth, padding: css.paddingLeft };
   }), detailFrame);
-  await chatRow.getByText('已确认 · 跟进中', { exact: true }).waitFor();
+  await chatRow.getByText(/ · 已确认 · /).waitFor();
+  assert.equal((await renderedText(chatRow.getByText('跟进中', { exact: true }))).color, activeStatus.color);
   const finishedTopic = fixture.state.topics[1], finishedRow = page.getByTestId('topic-row-topic-2');
   const finishedTitle = finishedRow.getByText(finishedTopic.title, { exact: true });
   for (const [status, label] of [['closed', '已关闭'], ['resolved', '已解决'], ['completed', '已完成']]) {
     finishedTopic.status = status;
     await page.getByTestId('topics-refresh').click();
-    await finishedRow.getByText('已确认 · ' + label, { exact: true }).waitFor();
+    await finishedRow.getByText(label, { exact: true }).waitFor();
+    await finishedRow.getByText(/ · 已确认 · /).waitFor();
     assert.equal((await renderedText(finishedTitle)).color, settledTitle.color);
     assert.equal((await renderedText(finishedTitle)).weight, settledTitle.weight);
-    assert.equal((await renderedText(finishedRow.getByText('已确认 · ' + label, { exact: true }))).color, settledTitle.color);
+    assert.equal((await renderedText(finishedRow.getByText(label, { exact: true }))).color, settledStatus.color);
   }
   finishedTopic.status = 'open';
   await page.getByTestId('topics-refresh').click();
-  await finishedRow.getByText('已确认 · 跟进中', { exact: true }).waitFor();
+  await finishedRow.getByText('跟进中', { exact: true }).waitFor();
   assert.equal((await renderedText(finishedTitle)).color, tapdTitle.color);
   assert.equal((await renderedText(finishedTitle)).weight, tapdTitle.weight);
   finishedTopic.status = 'closed';
   await page.getByTestId('topics-refresh').click();
-  await finishedRow.getByText('已确认 · 已关闭', { exact: true }).waitFor();
+  await finishedRow.getByText('已关闭', { exact: true }).waitFor();
   await shot('dingtalk-topic-hierarchy-desktop');
   check('DingTalk and TAPD share hierarchy and attention: resolved, closed and completed work is muted and lighter; new and reopened work regains attention without changing original status labels');
   assert.equal((await panel.innerText()).includes('mediaId='), false);

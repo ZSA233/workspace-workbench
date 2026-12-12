@@ -6,7 +6,11 @@ import { digest } from './session-state.ts';
 import { requirementHash as hash } from './requirement-copies.ts';
 import type { ArchiveRequirements } from './archive-requirements.ts';
 import { ArchiveServiceError } from './communications-connection.ts';
-import { requirementBindingSchema, type RequirementRef } from '../shared/extensions/project-communications/requirements.ts';
+import { rejectedStatusWrite } from './requirement-updates.ts';
+import {
+  requirementBindingSchema,
+  type RequirementRef,
+} from '../shared/extensions/project-communications/requirements.ts';
 import { tapdSourceUrl } from '../shared/extensions/project-communications/issues.ts';
 import {
   commonNoticeGroups,
@@ -50,11 +54,11 @@ const columns = z
     ),
   );
 const issueTransitions = z.object({
-  writable: z.boolean(),
-  status: z.string(),
-  version: id,
-  sourceUrl: z.string().optional(),
-  reason: z.string().optional(),
+  writable: z.boolean().default(false),
+  status: z.string().nullish(),
+  version: id.or(z.literal('')).nullish(),
+  sourceUrl: z.string().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
   items: z.array(z.object({ id, name: id, requiredFields: z.array(id).nullish() })).nullish(),
 });
 const tableRead = z.object({
@@ -73,9 +77,11 @@ const savedRecord = z.object({
   recordId: z.string().nullish(),
   result: z.object({ recordId: z.string().optional() }).nullish().catch(undefined),
   error: z.string().nullish().catch(undefined),
+  submissionState: z.literal('not_submitted').optional().catch(undefined),
 });
 const operation = z.object({
   requestId: id,
+  submissionState: z.literal('not_submitted').optional().catch(undefined),
   state: z.enum(['dispatching', 'uncertain', 'failed', 'verified']),
   status: z
     .string()
@@ -106,9 +112,9 @@ export class ProjectResources {
       digest([archive.projectKey, archive.connection.config.endpoint, archive.libraryId]),
     );
   }
-  private async request<T = unknown>(path: string, method = 'GET', body?: unknown) {
+  private async request<T = unknown>(path: string, method = 'GET', body?: unknown, timeoutMs?: number) {
     this.current();
-    const value = await this.archive.connection.archive<T>(this.archive.path(path), method, body);
+    const value = await this.archive.connection.archive<T>(this.archive.path(path), method, body, { timeoutMs });
     this.current();
     return value;
   }
@@ -202,9 +208,16 @@ export class ProjectResources {
     return 'sources/' + segment('tapd:issues') + '/issues/' + segment(issueId) + '/transitions';
   }
   private async transitions(issueId: string): Promise<Transition> {
-    const value = issueTransitions.parse(await this.request(this.transitionPath(issueId)));
+    const response = await this.request(this.transitionPath(issueId), 'GET', undefined, 55_000).catch((error) => {
+      if (error instanceof Error && error.name === 'AbortError') throw Error('issue_transition_timeout');
+      throw error;
+    });
+    const value = issueTransitions.parse(response);
+    if (value.writable && (!value.version || !value.status)) throw Error('issue_transition_incomplete');
     return {
       ...value,
+      status: value.status || '',
+      version: value.version || '',
       sourceUrl: tapdSourceUrl(value.sourceUrl),
       items: (value.items || []).map((item) => ({ ...item, requiredFields: item.requiredFields || [] })),
     };
@@ -368,9 +381,14 @@ export class ProjectResources {
         result.status = live.effectiveStatus;
         result.bindingId = input.bindingId;
         result.state = 'verified';
+        if (input.fields.status && live.status !== input.fields.status) {
+          result.state = 'failed';
+          result.error = 'requirement_status_changed';
+        }
       } else if (raw.state === 'failed') {
         result.state = 'failed';
         result.error = String(raw.error || '写入失败');
+        if (raw.submissionState) result.submissionState = raw.submissionState;
       } else result.state = raw.state === 'dispatching' ? 'dispatching' : 'uncertain';
     } else {
       const data = operation.parse(value);
@@ -388,9 +406,26 @@ export class ProjectResources {
           fieldMap: raw.fieldMap,
         });
       }
-      if (data.state === 'verified' && input.action === 'issues.transition') {
-        const live = await this.transitions(input.issueId);
-        if (!data.status || live.status !== data.status) throw Error('issue_transition_readback');
+      if (input.action === 'issues.transition') {
+        const scope = z
+          .object({
+            issueId: id.nullish(),
+            requestedStatus: id.nullish(),
+            sourceId: id.nullish(),
+            libraryId: id.nullish(),
+          })
+          .parse(value);
+        if (
+          (scope.issueId && scope.issueId !== input.issueId) ||
+          (scope.libraryId && scope.libraryId !== this.archive.libraryId) ||
+          (scope.sourceId && scope.sourceId !== 'tapd:issues') ||
+          (scope.requestedStatus && scope.requestedStatus !== input.status)
+        )
+          throw Error('request_identity_conflict');
+        if (data.state === 'verified') {
+          const live = await this.transitions(input.issueId);
+          if (input.status !== data.status || live.status !== data.status) throw Error('issue_transition_readback');
+        }
       }
       if (input.action === 'requirements.notify') {
         result.channelId = input.preview.channelId;
@@ -407,15 +442,25 @@ export class ProjectResources {
     let received = false;
     try {
       try {
-        const value = await (send ? send() : this.request(row.lookup));
+        const value = await (send ? send() : this.request(row.lookup, 'GET', undefined, 55_000));
         received = true;
         delete row.result.error;
         await this.settle(row, value);
       } catch (error) {
         const rejected =
-          send && !received && error instanceof ArchiveServiceError && [400, 401, 403, 404, 422].includes(error.code);
+          send &&
+          !received &&
+          (row.input.action === 'issues.transition' || row.input.action === 'requirements.save'
+            ? rejectedStatusWrite(error, row.input.action === 'issues.transition')
+            : error instanceof ArchiveServiceError && [400, 401, 403, 404, 422].includes(error.code));
         row.result.state = rejected ? 'failed' : 'uncertain';
-        row.result.error = error instanceof ArchiveServiceError ? error.message : '未能核对完整回执';
+        if (rejected) row.result.submissionState = 'not_submitted';
+        row.result.error =
+          error instanceof ArchiveServiceError ||
+          (error instanceof Error &&
+            /^(issue_transition_readback|(?:service_unavailable: )?capability_receipt_pending)$/.test(error.message))
+            ? error.message
+            : '未能核对完整回执';
       }
       this.persist(file, row);
       return row.result;
@@ -434,7 +479,9 @@ export class ProjectResources {
       case 'issues.transitions':
         return this.transitions(input.issueId);
       case 'resources.pending':
-        return this.pending().map((row) => row.result);
+        return this.pending().map((row) =>
+          row.input.action === 'issues.transition' ? { ...row.result, issueId: row.input.issueId } : row.result,
+        );
       case 'resources.receipt': {
         const row = this.read(input.requestId);
         if (!row) throw Error('requirement_operation_missing');
@@ -455,7 +502,13 @@ export class ProjectResources {
     const prepared = await this.prepare(input);
     this.current();
     const intent = prepared.intent || digest({ ...input, requestId: undefined });
-    const blocked = this.pending().find((row) => row.intent === intent);
+    const blocked = this.pending().find(
+      (row) =>
+        row.intent === intent ||
+        (input.action === 'issues.transition' &&
+          row.input.action === input.action &&
+          row.input.issueId === input.issueId),
+    );
     if (blocked) return blocked.result;
     if (claim && existsSync(claim)) {
       const prior = this.read(JSON.parse(readFileSync(claim, 'utf8')).requestId);
@@ -466,10 +519,23 @@ export class ProjectResources {
       input,
       intent,
       lookup: prepared.lookup,
-      result: { requestId: input.requestId, action: input.action, label: prepared.label, state: 'uncertain' },
+      result: {
+        requestId: input.requestId,
+        action: input.action,
+        label: prepared.label,
+        state: 'uncertain',
+        ...(input.action === 'issues.transition' ? { issueId: input.issueId } : {}),
+      },
     };
     this.persist(this.path(input.requestId), row, true);
     if (claim) this.persist(claim, { requestId: input.requestId }, true);
-    return this.execute(row, () => this.request(prepared.path, prepared.method || 'POST', prepared.body));
+    return this.execute(row, () =>
+      this.request(
+        prepared.path,
+        prepared.method || 'POST',
+        prepared.body,
+        input.action === 'issues.transition' || input.action === 'requirements.save' ? 115_000 : undefined,
+      ),
+    );
   }
 }

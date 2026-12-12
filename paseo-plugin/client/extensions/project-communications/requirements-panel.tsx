@@ -4,7 +4,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TopicsClient } from '../../use-topics';
 import { FlatList } from '../../native-components';
-import { toggleRequirementRows, sendableRequirements } from '../../requirement-selection';
+import { selectedRequirement, toggleRequirementRows, sendableRequirements } from '../../requirement-selection';
 import {
   requirementKey,
   requirementRef,
@@ -19,7 +19,7 @@ import {
   type RequirementSource,
 } from '../../../shared/extensions/project-communications/requirements';
 import { Button, Choice, Label, Row, Search, useColors } from './ui';
-import { Check, TopicIcon, TopicRecord } from './topic-ui';
+import { Check, TopicIcon, TopicRecord, topicError } from './topic-ui';
 import { RequirementRow } from './requirement-row';
 import { RequirementStatusDialog } from './requirement-status-dialog';
 import { PendingActions, Picker, problem } from './resource-controls';
@@ -27,7 +27,7 @@ import { RequirementSettings } from './requirement-settings';
 import { NoticeDialog, RequirementEditor } from './requirement-actions';
 
 type Edit = (change: (current: RequirementBasket) => RequirementBasket) => void;
-type Column = { query: string; status: string; record?: RequirementDetail };
+type Column = { query: string; status: string; record?: RequirementDetail; expanded?: string };
 const empty: Column = { query: '', status: '' };
 export function RequirementsPanel({
   client,
@@ -38,6 +38,7 @@ export function RequirementsPanel({
   onOpenSession,
   onError,
   onContext,
+  onSend,
 }: {
   client: TopicsClient;
   basket: RequirementBasket;
@@ -47,6 +48,7 @@ export function RequirementsPanel({
   onOpenSession?(id: string): void | Promise<void>;
   onError(message: string): void;
   onContext(message: ContextMessage): void;
+  onSend(): void;
 }) {
   const c = useColors(),
     cache = useQueryClient();
@@ -59,6 +61,7 @@ export function RequirementsPanel({
     [updates, setUpdates] = useState<RequirementDetail[]>();
   const [editor, setEditor] = useState<RequirementDetail | 'new'>(),
     [notify, setNotify] = useState(false);
+  const [recovery, setRecovery] = useState<RequirementUpdate>();
   const active = client.active && !!client.connection?.hasToken;
   const sources = useQuery({
     queryKey: ['requirements-sources', client.scopeKey],
@@ -154,6 +157,26 @@ export function RequirementsPanel({
       );
     });
   const select = (rows: RequirementDetail[]) => edit((old) => toggleRequirementRows(old, rows));
+  const changeStatus = (rows: RequirementDetail[]) => {
+    if (pendingWrites) {
+      setError(pending.error ? problem(pending.error) : '请先核对上次状态修改的原回执。');
+      return;
+    }
+    setError('');
+    setRecovery(undefined);
+    setUpdates(rows);
+  };
+  const review = (row: RequirementDetail, key: string) => {
+    const picked = basket[key] || selectedRequirement(row);
+    if (!sendableRequirements({ [key]: picked })[key]) {
+      setError('请展开需求，先选择可发送的正文、原话或附件。');
+      update({ record: undefined, expanded: row.id });
+      return;
+    }
+    if (!basket[key]) select([row]);
+    setError('');
+    onSend();
+  };
   const open = column.record && (items.find((row) => row.id === column.record?.id) || column.record);
   const wide = width >= 736,
     visibleList = !open || wide;
@@ -225,6 +248,25 @@ export function RequirementsPanel({
             </View>
           </View>
           <PendingActions client={client} />
+          {recovery ? (
+            <View style={{ padding: 8, gap: 4 }}>
+              <Label warning={recovery.state !== 'verified'}>
+                {recovery.state === 'verified'
+                  ? '已写入并读回确认'
+                  : recovery.state === 'failed'
+                    ? '核对完成，部分或全部未写入'
+                    : '仍待核对，请勿重复提交'}
+              </Label>
+              {recovery.items.map((item) => (
+                <Label key={requirementKey(item.ref)} muted>
+                  #{item.ref.recordId} · {item.error ? topicError(item.error) : item.observedStatus || '待核对'}
+                </Label>
+              ))}
+              <Button variant="link" onPress={() => setRecovery(undefined)}>
+                收起核对结果
+              </Button>
+            </View>
+          ) : null}
           {pending.data?.map((value) => (
             <Row key={value.requestId}>
               <Label warning>
@@ -234,9 +276,17 @@ export function RequirementsPanel({
                 disabled={busy}
                 onPress={() =>
                   void work(async () => {
-                    await client.call({ action: 'requirements.operation', requestId: value.requestId });
-                    await pending.refetch();
-                    await cache.invalidateQueries({ queryKey: ['requirements-list', client.scopeKey] });
+                    setRecovery(
+                      await client.call<RequirementUpdate>({
+                        action: 'requirements.operation',
+                        requestId: value.requestId,
+                      }),
+                    );
+                    await Promise.all(
+                      ['requirements-list', 'requirements-detail', 'requirements-operations'].map((kind) =>
+                        cache.invalidateQueries({ queryKey: [kind, client.scopeKey] }),
+                      ),
+                    );
                   })
                 }
               >
@@ -284,6 +334,9 @@ export function RequirementsPanel({
               const origin = client.directory?.channels.find(
                 (g) => g.sourceId === row.source.sourceId && g.channelId === group,
               )?.name;
+              const expanded = column.expanded === row.id;
+              const toggle = () => update({ record: undefined, expanded: expanded ? undefined : row.id });
+              const details = () => update({ record: row, expanded: undefined });
               return (
                 <TopicRecord
                   key={key}
@@ -297,13 +350,29 @@ export function RequirementsPanel({
                   updatedAt={row.updatedAt}
                   status={row.effectiveStatus}
                   selected={Boolean(basket[key])}
-                  expanded={open?.id === row.id}
+                  expanded={expanded}
                   attentionOverride={attention === 'done' ? 'settled' : attention === 'active' ? 'active' : 'neutral'}
                   disabled={locked || busy}
                   onSelect={() => select([row])}
-                  onExpand={() => update({ record: open?.id === row.id ? undefined : row })}
+                  onExpand={toggle}
+                  onDetails={details}
+                  onStatus={() => changeStatus([row])}
+                  onSend={() => review(row, key)}
                 >
-                  {null}
+                  {expanded ? (
+                    <RequirementRow
+                      client={client}
+                      record={row}
+                      edit={edit}
+                      selected={basket[key]}
+                      locked={locked || busy}
+                      onExpand={toggle}
+                      onDetails={details}
+                      onSelect={() => select([row])}
+                      onEditRecord={setEditor}
+                      onContext={onContext}
+                    />
+                  ) : null}
                 </TopicRecord>
               );
             }}
@@ -332,7 +401,7 @@ export function RequirementsPanel({
             locked={locked || busy}
             onExpand={() => update({ record: undefined })}
             onSelect={() => select([open])}
-            onUpdate={pendingWrites ? undefined : () => setUpdates([open])}
+            onUpdate={() => changeStatus([open])}
             onEditRecord={setEditor}
             onContext={onContext}
             onOpenSession={onOpenSession}
@@ -368,7 +437,7 @@ export function RequirementsPanel({
             <Button
               id="requirements-update-selected"
               disabled={!batch.length || busy || locked || pendingWrites}
-              onPress={() => setUpdates(batch)}
+              onPress={() => changeStatus(batch)}
             >
               批量改状态{batch.length ? ' · ' + batch.length : ''}
             </Button>

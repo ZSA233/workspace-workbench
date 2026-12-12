@@ -155,6 +155,7 @@ export type RequirementUpdate = {
     ref: RequirementRef;
     state: 'pending' | 'verified' | 'failed' | 'uncertain';
     operationId: string;
+    submissionState?: 'not_submitted';
     error?: string;
     observedStatus?: string;
   }>;

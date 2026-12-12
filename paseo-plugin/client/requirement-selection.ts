@@ -71,15 +71,8 @@ export function changeRequirementPart(
     if (record.descriptionState !== 'ready' || !record.description.trim()) return basket;
     selection.body = !selection.body;
     if (!selection.body) delete selection.editedText;
-    if (selection.body)
-      selection.assets = [
-        ...new Set([
-          ...selection.assets,
-          ...record.assets
-            .filter((asset) => asset.offset !== undefined && requirementAssetSelectable(asset))
-            .map((asset) => asset.id),
-        ]),
-      ];
+    // Only the row shortcut defaults to body + table images. A body
+    // checkbox must never re-add an explicitly removed inline original.
   } else if (part.startsWith('message:')) {
     const id = part.slice(8);
     if (!record.messages?.some((m) => m.key === id && m.text.trim())) return basket;

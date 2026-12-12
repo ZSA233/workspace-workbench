@@ -19,10 +19,18 @@ type EditIssues = (change: (current: IssueBasket) => IssueBasket) => void;
 const detailKey = (scope: string, issue: IssueSummary) => ['archive-issue', scope, issue.id, issue.version];
 const statusLabels: Record<string, string> = { pending: '同步中', unavailable: '没有读取权限', stale: '等待更新', 'too-large': '原件超过大小上限' };
 
-export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onError }: {
+export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onError, onSend }: {
   client: TopicsClient; basket: IssueBasket; edit: EditIssues; locked: boolean; onSettings(): void; onError(message: string): void;
+  onSend(): void;
 }) {
   const c = useColors();
+  const cache = useQueryClient();
+  const [target, setTarget] = useState<IssueSummary>();
+  const [observed, setObserved] = useState<Record<string, { version: string; status: string }>>({});
+  const observedStatus = (issue: IssueSummary, status: string, verified: boolean) => {
+    setObserved(current => ({ ...current, [issue.id]: { version: issue.version, status } }));
+    if (verified) void cache.invalidateQueries({ queryKey: ['archive-issues', client.scopeKey] });
+  };
   const [query, setQuery] = useState(''), [project, setProject] = useState(''), [picker, setPicker] = useState(false);
   const [expandedId, setExpandedId] = useState(''), [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -79,7 +87,12 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
       </Text>
       {syncNote ? <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{syncNote}</Text> : null}
     </View> : null}
-    <PendingActions client={client} issues/>
+    <PendingActions client={client} issues onVerified={receipt => {
+      const issue = items.find(row => row.id === receipt.issueId);
+      if (issue && receipt.status) observedStatus(issue, receipt.status, true);
+    }}/>
+    {target ? <IssueTransition client={client} issue={target} locked={locked} close={() => setTarget(undefined)}
+      onObserved={(value, verified) => observedStatus(target, value, verified)}/> : null}
     <FlatList testID="tapd-issues-list" style={{ flex: 1, minHeight: 70 }}
       data={ready && !tooLong ? items : []} keyExtractor={item=>item.id} initialNumToRender={14} windowSize={5}
       ListHeaderComponent={status.isLoading || ready && list.isLoading ? <ActivityIndicator style={{ padding: 20 }} color={c.accent} />
@@ -87,7 +100,9 @@ export function TapdIssuesPanel({ client, basket, edit, locked, onSettings, onEr
           <Button icon={manageUrl ? 'ArrowUpRight' : 'Link'} onPress={manage}>{manageUrl ? '打开档案服务' : info ? '配置档案服务公网地址' : '连接档案服务'}</Button>
         </View> : !items.length && !status.error && !list.error ? <View style={{ alignItems: 'center', padding: 26 }}><Label muted>{search ? '没有匹配的缺陷' : '暂无分配给你的缺陷'}</Label></View>
         : null}
-      renderItem={({item:issue}) => <TapdIssueRow key={issue.id} {...{ client, issue, edit, locked }} selected={basket[issue.id]} projectLabel={projects.find(item => item.id === issue.projectId)?.label || issue.projectId}
+      renderItem={({item:issue}) => <TapdIssueRow key={issue.id} {...{ client, issue, edit, locked, onSend }} selected={basket[issue.id]} projectLabel={projects.find(item => item.id === issue.projectId)?.label || issue.projectId}
+          onStatus={() => setTarget(issue)}
+          observed={observed[issue.id]?.version === issue.version || !issue.status ? observed[issue.id]?.status : undefined}
           expanded={expandedId === issue.id} onExpand={() => setExpandedId(current => current === issue.id ? '' : issue.id)} onSelect={() => setExpandedId(issue.id)} />}
       ListFooterComponent={list.hasNextPage && ready && !tooLong ? <View style={{ padding: 10 }}><Button disabled={list.isFetchingNextPage} onPress={() => ignoreFailure(list.fetchNextPage())}>更多缺陷</Button></View> : null}
     />
@@ -109,23 +124,33 @@ function issueSyncLabel(source: IssueSource | undefined, project: IssueSource['p
   return lastSync ? '同步于 ' + topicTime(lastSync) : '';
 }
 
-function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, expanded, onExpand, onSelect }: {
+function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, expanded, onExpand, onSelect, onSend, onStatus, observed }: {
   client: TopicsClient; issue: IssueSummary; selected?: IssueBasket[string]; projectLabel: string; locked: boolean;
-  edit: EditIssues; expanded: boolean; onExpand(): void; onSelect(): void;
+  edit: EditIssues; expanded: boolean; onExpand(): void; onSelect(): void; onSend(): void; onStatus(): void; observed?: string;
 }) {
   const c = useColors(), cache = useQueryClient(), [selecting, setSelecting] = useState(false), [error, setError] = useState('');
   const changed = Boolean(selected && selected.issue.version !== issue.version);
-  const status = issue.status?.trim() || '';
+  const state = observed || issue.status?.trim() || '';
+  const status = state === 'resolved' ? '已解决' : state === 'new' ? '新建' : state;
   const input = { queryKey: detailKey(client.scopeKey, issue), queryFn: () => client.call<IssueDetail>({ action: 'issues.read', issueId: issue.id, version: issue.version }) };
   const detail = useQuery({ ...input, enabled: expanded && client.active, retry: false, staleTime: 20000, refetchOnWindowFocus: false });
-  const toggle = async () => {
+  const toggle = async (review = false) => {
     setError('');
-    if (selected) { edit(current => removeIssue(current, issue.id)); return; }
+    if (selected) {
+      if (review) onSend();
+      else edit(current => removeIssue(current, issue.id));
+      return;
+    }
     setSelecting(true);
     try {
       const value = await cache.fetchQuery({ ...input, retry: false, staleTime: 20000 });
-      edit(current => selectIssue(current, value));
-      onSelect();
+      const picked = selectIssue({}, value)[issue.id];
+      if (!picked.selection.body && !picked.selection.attachments.length) {
+        onSelect();
+        throw Error('请展开缺陷，选择可用的评论或附件。');
+      }
+      edit(current => current[issue.id] ? current : { ...current, [issue.id]: picked });
+      if (review) onSend();
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setSelecting(false); }
   };
@@ -136,6 +161,7 @@ function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, exp
     title={issue.title} metadata={[issue.number, projectLabel].filter(Boolean).join(' · ')} updatedAt={issue.updatedAt}
     {...{ status, expanded }} recordLabel="缺陷" selected={Boolean(selected)} disabled={locked} loading={selecting}
     onSelect={() => ignoreFailure(toggle())} onExpand={onExpand}
+    onStatus={onStatus} statusAction="查看与修改状态" onSend={() => ignoreFailure(toggle(true))}
     onReload={changed ? () => { edit(current => removeIssue(current, issue.id)); ignoreFailure(detail.refetch()); } : undefined}
     warning={error ? topicError(error) : undefined}>
     {detail.error ? <Label warning>{topicError(detail.error.message)}</Label> : value ? <>
@@ -143,8 +169,11 @@ function TapdIssueRow({ client, issue, selected, projectLabel, locked, edit, exp
         <Text style={[topicTypography.metadata, { flex: 1, minWidth: 110, color: c.foregroundMuted }]}>
           {[value.assignee ? '处理人 ' + value.assignee : '', value.priority].filter(Boolean).join(' · ')}
         </Text>
-        <IssueTransition client={client} issue={value} locked={locked||changed} refresh={()=>void cache.invalidateQueries({queryKey:['archive-issues',client.scopeKey]})}/>
+        {value.sourceUrl ? <Button variant="link" icon="ArrowUpRight"
+          onPress={() => void openExternalUrl(value.sourceUrl!).catch(() => setError('无法打开 TAPD 原站。'))}>在 TAPD 查看</Button> : null}
+        <Button id="issue-change-status" disabled={locked} onPress={onStatus}>查看流转</Button>
       </View>
+      {changed ? <Label muted>已选材料保留原版本。状态操作会核对当前缺陷。</Label> : null}
       <IssueParts {...{ client, disabled }} issue={value} selection={selected?.selection} onToggle={part => edit(current => changeIssuePart(current, value, part))} />
     </> : <ActivityIndicator color={c.accent} />}
   </TopicRecord>;

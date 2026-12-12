@@ -4,7 +4,10 @@ import { View, Text } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
-import type { ResourceReceipt, ProjectAction } from '../../../shared/extensions/project-communications/project-resources';
+import type {
+  ResourceReceipt,
+  ProjectAction,
+} from '../../../shared/extensions/project-communications/project-resources';
 import { Button, Dialog, Label, Row, Search, useColors } from './ui';
 import { TopicIcon, topicError } from './topic-ui';
 
@@ -26,7 +29,10 @@ export function useResourceWrite(client: TopicsClient, refreshOnSuccess = false)
       if (refreshOnSuccess && result.state === 'verified') void client.refresh();
       return result;
     } catch (e) {
-      if (input.action !== 'resources.receipt' && isPaseoConnectionError(e)) {
+      if (
+        input.action !== 'resources.receipt' &&
+        (isPaseoConnectionError(e) || /resource_wait_expired/.test(String(e)))
+      ) {
         setReceipt({ requestId: input.requestId, label: '待核对', action: input.action, state: 'uncertain' });
       } else setError(problem(e));
     } finally {
@@ -48,19 +54,35 @@ export function useResourceWrite(client: TopicsClient, refreshOnSuccess = false)
 }
 
 export const isPending = (row?: ResourceReceipt) => row?.state === 'dispatching' || row?.state === 'uncertain';
-export function PendingActions({ client, issues = false }: { client: TopicsClient; issues?: boolean }) {
-  const rows = useQuery({
+export function usePendingResources(client: TopicsClient) {
+  return useQuery({
     queryKey: ['resource-pending', client.scopeKey],
     enabled: client.active,
     refetchOnWindowFocus: false,
     retry: false,
     queryFn: () => client.call<ResourceReceipt[]>({ action: 'resources.pending' }),
   });
+}
+export function PendingActions({
+  client,
+  issues = false,
+  onVerified,
+}: {
+  client: TopicsClient;
+  issues?: boolean;
+  onVerified?(receipt: ResourceReceipt): void;
+}) {
+  const rows = usePendingResources(client);
   const state = useResourceWrite(client, true);
   const pending = rows.data?.filter((row) => row.action.startsWith('issues.') === issues) || [];
-  if (!pending.length && !state.error && !state.receipt) return null;
+  if (!pending.length && !state.error && !state.receipt && !rows.error) return null;
   return (
     <View style={{ padding: 8, gap: 6 }}>
+      {rows.error ? (
+        <Button variant="link" onPress={() => void rows.refetch()}>
+          待核对回执读取失败，点击重试
+        </Button>
+      ) : null}
       {pending.map((row) => (
         <Row key={row.requestId}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -68,7 +90,11 @@ export function PendingActions({ client, issues = false }: { client: TopicsClien
           </View>
           <Button
             disabled={state.busy}
-            onPress={() => void state.run({ action: 'resources.receipt', requestId: row.requestId })}
+            onPress={() =>
+              void state.run({ action: 'resources.receipt', requestId: row.requestId }).then((result) => {
+                if (result?.state === 'verified') onVerified?.(result);
+              })
+            }
           >
             核对原回执
           </Button>
@@ -95,8 +121,8 @@ export function WriteResult({ receipt, error }: { receipt?: ResourceReceipt; err
                 ? '已读回 · ' + receipt.status
                 : '已确认'
         : isPending(receipt)
-          ? '结果待核对，请查原回执。'
-          : problem(receipt.error || '操作失败')}
+          ? '结果待核对，请查原回执。' + (receipt.error ? ' ' + problem(receipt.error) : '')
+          : (receipt.submissionState === 'not_submitted' ? '未提交 · ' : '') + problem(receipt.error || '操作失败')}
     </Label>
   );
 }
@@ -146,7 +172,14 @@ export function SectionBar({ title, back, children }: { title: string; back: () 
   const c = useColors();
   return (
     <View
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 8, borderBottomWidth: 1, borderColor: c.border }}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        padding: 8,
+        borderBottomWidth: 1,
+        borderColor: c.border,
+      }}
     >
       <TopicIcon icon="ChevronLeft" label="返回列表" onPress={back} />
       <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: '600', flex: 1, minWidth: 0, fontSize: 15 }}>

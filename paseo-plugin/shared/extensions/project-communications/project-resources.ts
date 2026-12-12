@@ -127,6 +127,8 @@ export type ResourceReceipt = {
   label: string;
   state: 'uncertain' | 'dispatching' | 'verified' | 'failed';
   operationId?: string;
+  submissionState?: 'not_submitted';
+  issueId?: string;
   error?: string;
   recordId?: string;
   status?: string;

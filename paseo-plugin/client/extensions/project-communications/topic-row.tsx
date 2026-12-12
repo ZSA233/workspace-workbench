@@ -14,7 +14,7 @@ const topicStates = new Map([['open', '跟进中'], ['closed', '已关闭'], ['p
 export type TopicRowProps = {
   topic: ArchiveTopic; client: TopicsClient; groupName: string; selected?: SelectedTopic;
   expanded: boolean; busy: boolean; loading: boolean; narrow: boolean;
-  onExpand(): void; onSelect(): void;
+  onExpand(): void; onSelect(): void; onSend(): void;
   onNavigate(topicId: string): void;
   onMessage(detail: ArchiveTopicDetail, message: ArchiveMessage, anchor?: string,part?:string): void;
   onAsset(detail: ArchiveTopicDetail, message: ArchiveMessage, asset: ArchiveAsset, anchor?: string): void;
@@ -38,7 +38,7 @@ export function TopicRow(p: TopicRowProps) {
     ? p.selected.analysisText ?? (p.selected.topic.lastAnswer || p.selected.topic.summary || '')
     : data?.lastAnswer || data?.summary || '';
   const association = (p.topic as ArchiveTopicDetail).associationState === 'provisional' ? '归属暂定' : '已确认';
-  const status = association + ' · ' + (topicStates.get(p.topic.status) || p.topic.status);
+  const status = topicStates.get(p.topic.status) || p.topic.status;
   const more = async () => {
     const page = await p.client.call<{ items: ArchiveMessage[]; hasMore: boolean }>({
       action: 'messages', topicId: p.topic.id, offset: detail.data?.messages.length || 0,
@@ -50,10 +50,10 @@ export function TopicRow(p: TopicRowProps) {
   const messages = topicDisplayMessages(detail.data?.messages || [], data?.messages).map(message=>p.selected?.messages.find(saved=>saved.id===message.id)||message);
   return <TopicRecord id={'topic-row-' + p.topic.id} selectId={'topic-select-' + p.topic.id}
     expandId={'topic-expand-' + p.topic.id} detailId={'topic-detail-' + p.topic.id}
-    title={topicTitle(p.topic)} metadata={p.groupName} updatedAt={p.topic.updatedAt} recordLabel="话题"
+    title={topicTitle(p.topic)} metadata={p.groupName + ' · ' + association} updatedAt={p.topic.updatedAt} recordLabel="话题"
     status={status}
     selected={Boolean(p.selected)} expanded={p.expanded} disabled={p.busy} loading={p.loading}
-    onSelect={p.onSelect} onExpand={p.onExpand}
+    onSelect={p.onSelect} onExpand={p.onExpand} onSend={p.onSend}
     onReload={changed ? () => { void detail.refetch(); } : undefined} reloadLabel="读取话题更新"
     extra={!p.narrow ? <>
       <MediaCount icon="MessageSquare" count={data?.messageCount || p.topic.messageCount} label="原文" />

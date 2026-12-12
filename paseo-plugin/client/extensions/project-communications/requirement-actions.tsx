@@ -19,10 +19,10 @@ import {
   type ResourceReceipt,
   type Transition,
 } from '../../../shared/extensions/project-communications/project-resources';
-import type { IssueDetail } from '../../../shared/extensions/project-communications/issues';
+import type { IssueDetail, IssueSummary } from '../../../shared/extensions/project-communications/issues';
 import { Button, Dialog, Field, Row, Label, Section } from './ui';
 import { Check } from './topic-ui';
-import { isPending, problem, useResourceWrite, WriteResult } from './resource-controls';
+import { isPending, problem, usePendingResources, useResourceWrite, WriteResult } from './resource-controls';
 
 export function RequirementEditor({
   client,
@@ -303,130 +303,162 @@ export function IssueTransition({
   client,
   issue,
   locked,
-  refresh,
+  close,
+  onObserved,
 }: {
   client: TopicsClient;
-  issue: IssueDetail;
+  issue: IssueSummary;
   locked: boolean;
-  refresh: () => void;
+  close(): void;
+  onObserved(status: string, verified: boolean): void;
 }) {
   const [linkError, setLinkError] = useState(false);
-  const [open, setOpen] = useState(false),
-    [chosen, setChosen] = useState(''),
-    [fields, setFields] = useState<Record<string, string>>({});
+  const [choice, setChoice] = useState<{ id: string; version: string }>();
+  const [fields, setFields] = useState<Record<string, string>>({});
   const state = useResourceWrite(client);
+  const unresolved = usePendingResources(client);
+  const receipt =
+    state.receipt || unresolved.data?.find((r) => r.action === 'issues.transition' && r.issueId === issue.id);
+  // Only this explicitly opened dialog asks TAPD for current transitions.
+  // Never use the archived issue version as the platform version.
   const transitions = useQuery({
-    queryKey: ['issue-transitions', client.scopeKey, issue.id, issue.version],
+    queryKey: ['issue-transitions', client.scopeKey, issue.id],
     queryFn: () => client.call<Transition>({ action: 'issues.transitions', issueId: issue.id }),
     enabled: client.active,
     retry: false,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
-  const data = transitions.data,
-    sourceUrl = issue.sourceUrl || data?.sourceUrl;
-  const option = data?.items.find((t) => t.id === chosen),
-    pending = isPending(state.receipt);
+  const detail = useQuery({
+    queryKey: ['archive-issue', client.scopeKey, issue.id, issue.version],
+    queryFn: () => client.call<IssueDetail>({ action: 'issues.read', issueId: issue.id, version: issue.version }),
+    enabled: client.active && !transitions.isFetching && !transitions.data?.sourceUrl,
+    staleTime: 20000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const data = transitions.isFetching || transitions.error ? undefined : transitions.data;
+  const sourceUrl = data?.sourceUrl || detail.data?.sourceUrl;
+  const option = choice?.version === data?.version ? data?.items.find((t) => t.id === choice?.id) : undefined;
+  const pending = isPending(receipt);
+  const verified = receipt?.state === 'verified';
+  const blocked =
+    state.busy || locked || verified || !!state.error || receipt?.state === 'failed' || !!unresolved.error;
   const submit = async () => {
-    if (!data) return;
-    const result = await state.run(
-      pending
-        ? { action: 'resources.receipt', requestId: state.receipt!.requestId }
-        : {
-            action: 'issues.transition',
-            requestId: newRequestId(),
-            issueId: issue.id,
-            version: data.version,
-            status: chosen,
-            fields,
-          },
-    );
-    if (result?.state === 'verified') void transitions.refetch();
+    if (blocked && !pending) return;
+    let result: ResourceReceipt | undefined;
+    if (pending && receipt) {
+      result = await state.run({ action: 'resources.receipt', requestId: receipt.requestId });
+    } else {
+      if (!data?.writable || !option) return;
+      result = await state.run({
+        action: 'issues.transition',
+        requestId: newRequestId(),
+        issueId: issue.id,
+        version: data.version,
+        status: option.id,
+        fields,
+      });
+    }
+    if (result?.state === 'verified' && result.status) onObserved(result.status, true);
   };
-  const close = () => {
+  const retryRead = () => {
+    state.reset();
+    setChoice(undefined);
+    setFields({});
+    void transitions.refetch();
+  };
+  const done = () => {
     if (state.busy) return;
-    setOpen(false);
-    if (state.receipt?.state === 'verified') refresh();
+    if (!receipt && data?.status) onObserved(data.status, false);
+    close();
   };
+  const writable = !!(data?.writable && data.items.length);
   return (
-    <>
-      {linkError ? <Label warning>无法打开 TAPD 原站。</Label> : null}
-      {sourceUrl ? (
-        <Button
-          variant="link"
-          icon="ArrowUpRight"
-          onPress={() => void openExternalUrl(sourceUrl).catch(() => setLinkError(true))}
-        >
-          在 TAPD 查看
-        </Button>
-      ) : null}
-      {data?.writable && data.items.length ? (
-        <Button
-          id="issue-change-status"
-          disabled={locked}
-          onPress={() => {
-            if (!pending) {
-              state.reset();
-              setChosen('');
-              setFields({});
-            }
-            setOpen(true);
-          }}
-        >
-          改状态
-        </Button>
-      ) : transitions.isFetched ? (
-        <Label muted>{data?.reason || '仅支持原站处理'}</Label>
-      ) : null}
-      {open ? (
-        <Dialog
-          id="issue-transition"
-          title="修改 TAPD 状态"
-          onClose={close}
-          height={540}
-          width={500}
-          footer={
-            <>
-              <Button disabled={state.busy} onPress={close}>
-                关闭
-              </Button>
-              <Button
-                variant="primary"
-                disabled={
-                  state.busy ||
-                  locked ||
-                  state.receipt?.state === 'verified' ||
-                  (!pending && (!option || option.requiredFields?.some((k) => !fields[k]?.trim())))
-                }
-                onPress={() => void submit()}
-              >
-                {pending ? '核对原回执' : '确认修改 TAPD'}
-              </Button>
-            </>
-          }
-        >
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-            <Label strong>{issue.title}</Label>
-            <Label muted>当前状态 · {data?.status || issue.status}</Label>
-            {data?.items.map((item) => (
+    <Dialog
+      id="issue-transition"
+      title="修改 TAPD 状态"
+      onClose={done}
+      height={480}
+      width={500}
+      footer={
+        <>
+          <Button disabled={state.busy} onPress={done}>
+            关闭
+          </Button>
+          {pending || (writable && !verified) ? (
+            <Button
+              variant="primary"
+              disabled={
+                state.busy ||
+                (!pending && (blocked || !option || option.requiredFields?.some((k) => !fields[k]?.trim())))
+              }
+              onPress={() => void submit()}
+            >
+              {state.busy ? '处理中…' : pending ? '核对原回执' : '确认修改 TAPD'}
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+        <Label strong>
+          {issue.number} · {issue.title}
+        </Label>
+        {transitions.isFetching ? <Label muted>正在向 TAPD 查询最新状态和可用流转…</Label> : null}
+        {transitions.error ? <Label warning>流转查询失败 · {problem(transitions.error)}</Label> : null}
+        {data?.status && !verified ? <Label muted>平台当前状态 · {data.status}</Label> : null}
+        {data && !writable ? (
+          <Label muted>
+            {data.reason ? problem(data.reason) : data.writable ? '当前没有可用流转' : '仅支持原站处理'}
+          </Label>
+        ) : null}
+        {sourceUrl ? (
+          <Button
+            variant="link"
+            icon="ArrowUpRight"
+            align="start"
+            onPress={() => void openExternalUrl(sourceUrl).catch(() => setLinkError(true))}
+          >
+            在 TAPD 查看
+          </Button>
+        ) : null}
+        {linkError ? <Label warning>无法打开 TAPD 原站。</Label> : null}
+        {data && writable && !verified && !pending
+          ? data.items.map((item) => (
               <Button
                 key={item.id}
-                active={chosen === item.id}
-                disabled={pending || state.busy}
+                active={option?.id === item.id}
+                disabled={blocked}
                 onPress={() => {
-                  setChosen(item.id);
+                  setChoice({ id: item.id, version: data.version });
                   setFields({});
                 }}
               >
                 {item.name}
               </Button>
-            ))}
-            {option?.requiredFields?.map((k) => (
+            ))
+          : null}
+        {option?.requiredFields?.length && !pending && !verified ? <Label muted>请填写以下必填项</Label> : null}
+        {option && !pending && !verified
+          ? option.requiredFields?.map((k) => (
               <Field key={k} label={k} value={fields[k] || ''} onChange={(v) => setFields({ ...fields, [k]: v })} />
-            ))}
-            <WriteResult {...state} />
-          </ScrollView>
-        </Dialog>
-      ) : null}
-    </>
+            ))
+          : null}
+        {state.busy ? (
+          <Label muted>{pending ? '正在核对原回执…' : '正在核对权限、写入 TAPD 并读回状态，请勿重复提交。'}</Label>
+        ) : null}
+        <WriteResult receipt={receipt} error={state.error} />
+        {unresolved.error ? <Button onPress={() => void unresolved.refetch()}>读取原回执失败，点击重试</Button> : null}
+        {(state.error || state.receipt?.state === 'failed' || transitions.error || (choice && !option && data)) &&
+        !pending &&
+        !verified ? (
+          <Button disabled={state.busy || transitions.isFetching} onPress={retryRead}>
+            重新查询流转
+          </Button>
+        ) : null}
+        {verified ? <Label muted>已请求刷新列表。归档可能稍后同步，以本次平台读回为准。</Label> : null}
+      </ScrollView>
+    </Dialog>
   );
 }

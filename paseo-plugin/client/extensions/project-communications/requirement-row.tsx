@@ -26,6 +26,7 @@ export function RequirementRow({
   selected,
   edit,
   onExpand,
+  onDetails,
   locked,
   onSelect,
   onUpdate,
@@ -38,6 +39,7 @@ export function RequirementRow({
   selected?: SelectedRequirement;
   edit: Edit;
   onExpand(): void;
+  onDetails?(): void;
   locked: boolean;
   onSelect(): void;
   onUpdate?(): void;
@@ -92,6 +94,46 @@ export function RequirementRow({
     refetchOnWindowFocus: false,
   });
   const change = (part: string) => edit((basket) => changeRequirementPart(basket, value, part));
+  const material = (
+    <>
+      {selected && tableMaterialId !== live.materialId ? <Label muted>已选材料保持勾选时副本；原表有更新</Label> : null}
+      <RequirementContent
+        client={client}
+        record={value}
+        onContext={onContext}
+        selection={selected?.selection}
+        locked={locked}
+        onPart={change}
+      />
+      {showContext && context.error ? <Label warning>{topicError(context.error.message)}</Label> : null}
+      {showContext && !context.isFetching && !context.error && !value.messages?.length && !value.contextError ? (
+        <Label muted>没有关联原话</Label>
+      ) : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {!pinned.tableMaterialId ? (
+          <Button
+            id="requirement-originals"
+            disabled={context.isFetching}
+            onPress={() => (showContext ? setShowContext(false) : setShowContext(true))}
+          >
+            {context.isFetching ? '读取中…' : showContext ? '收起原话' : '查看登记原话'}
+          </Button>
+        ) : null}
+        {onDetails ? (
+          <Button id={'requirement-open-' + record.id} icon="ArrowUpRight" onPress={onDetails}>
+            完整详情
+          </Button>
+        ) : null}
+      </View>
+    </>
+  );
+  if (onDetails)
+    return (
+      <View style={{ gap: 8 }}>
+        {detail.error ? <Label warning>{topicError(detail.error.message)}</Label> : null}
+        {material}
+      </View>
+    );
   return (
     <View testID={'requirement-detail-' + record.id} style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       <SectionBar title={'需求 #' + record.id} back={onExpand}>
@@ -127,7 +169,11 @@ export function RequirementRow({
             {live.effectiveStatus}
           </Button>
           {live.source.fieldMap.priority ? (
-            <Button icon="Flag" disabled={!detail.data || locked} onPress={() => onEditRecord(live)}>
+            <Button
+              icon="Flag"
+              disabled={locked || detail.isLoading || live.descriptionState !== 'ready'}
+              onPress={() => onEditRecord(live)}
+            >
               {live.priority || '优先级'}
             </Button>
           ) : null}
@@ -153,31 +199,8 @@ export function RequirementRow({
           <Label warning>{topicError(error || detail.error?.message || history.error?.message || '')}</Label>
         ) : null}
 
-        {selected && tableMaterialId !== live.materialId ? (
-          <Label muted>已选材料保持勾选时副本；原表有更新</Label>
-        ) : null}
-        <RequirementContent
-          client={client}
-          record={value}
-          onContext={onContext}
-          selection={selected?.selection}
-          locked={locked}
-          onPart={change}
-        />
-        {showContext && context.error ? <Label warning>{topicError(context.error.message)}</Label> : null}
-        {showContext && !context.isFetching && !context.error && !value.messages?.length && !value.contextError ? (
-          <Label muted>没有关联原话</Label>
-        ) : null}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {!pinned.tableMaterialId ? (
-            <Button
-              id="requirement-originals"
-              disabled={context.isFetching}
-              onPress={() => (showContext ? setShowContext(false) : setShowContext(true))}
-            >
-              {context.isFetching ? '读取中…' : showContext ? '收起原话' : '查看登记原话'}
-            </Button>
-          ) : null}
+        {material}
+        <Row>
           <Button
             id="requirement-history"
             disabled={history.isFetching}
@@ -185,7 +208,7 @@ export function RequirementRow({
           >
             {history.isFetching ? '读取中…' : showHistory ? '刷新发送记录' : '查看发送记录'}
           </Button>
-        </View>
+        </Row>
         {showHistory && history.data?.pages.every((page) => !page.items.length) ? (
           <Label muted>暂无发送记录</Label>
         ) : null}

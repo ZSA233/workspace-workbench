@@ -56,7 +56,7 @@ export class CommunicationsConnection {
         let data:{code?:unknown;message?:unknown;error?:unknown}|undefined;
         try{data=JSON.parse(result.toString('utf8'));}catch{}
         // Raw archive downloads can return a business error under a different HTTP status.
-        if(options.archiveBinary&&typeof data?.code==='number'&&data.code!==0&&typeof data.message==='string'){
+        if((options.archiveBinary||path.startsWith('/v2/archive/')&&data?.code===response.status&&response.status<500)&&typeof data?.code==='number'&&data.code!==0&&typeof data.message==='string'){
           throw new ArchiveServiceError(data.code,data.message);
         }
         if(response.ok)throw Error('service_unexpected_response');

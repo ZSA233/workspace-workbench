@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { ArchiveRequirements } from '../server/archive-requirements.ts';
-import { CommunicationsConnection } from '../server/communications-connection.ts';
+import { ArchiveServiceError, CommunicationsConnection } from '../server/communications-connection.ts';
+import { waitForStatus } from '../server/status-wait.ts';
 import { requirementContexts } from '../server/requirement-contexts.ts';
 import { ProjectResources } from '../server/project-resources.ts';
-import { RequirementUpdates } from '../server/requirement-updates.ts';
+import { rejectedStatusWrite, RequirementUpdates } from '../server/requirement-updates.ts';
 import { ArchiveTopics } from '../server/archive-topics.ts';
 import { TopicMaterials } from '../server/topic-materials.ts';
 import {
@@ -341,7 +342,7 @@ test('TAPD uses live transition version and required fields, rejects read-only, 
   project.loseNext = true;
   assert.equal((await run({ ...input, fields: { 处理说明: '已修复' } })).state, 'uncertain');
   const result = await run({ action: 'resources.receipt', requestId: input.requestId });
-  assert.equal(result.status, '已解决');
+  assert.equal(result.status, 'resolved');
   assert.equal(result.state, 'verified');
   assert.equal(project.transitions, 1);
 });
@@ -615,4 +616,196 @@ test('each approved channel has its own preview and confirmation even if a recei
   assert.equal(second.channelId, 'shared');
   assert.equal((await run({ action: 'resources.receipt', requestId: first.requestId })).channelId, 'feedback');
   assert.equal(project.notifications, 2);
+});
+
+test('continuations only await the original job on its own connection, including late failures', async () => {
+  const owner = {};
+  let calls = 0;
+  for (const fail of [true, false]) {
+    let finish!: () => void;
+    const work = async () => {
+      calls++;
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      if (fail) throw Error('issue_version_conflict');
+      return 'confirmed';
+    };
+    const token = (await waitForStatus(owner, work, 5)) as { statusWaitTicket: string };
+    assert.ok(token.statusWaitTicket);
+    await assert.rejects(waitForStatus({}, token.statusWaitTicket), /wait_expired/);
+    assert.deepEqual(await waitForStatus(owner, token.statusWaitTicket, 5), token);
+    finish();
+    if (fail) await assert.rejects(waitForStatus(owner, token.statusWaitTicket), /issue_version_conflict/);
+    else assert.equal(await waitForStatus(owner, token.statusWaitTicket), 'confirmed');
+    await assert.rejects(waitForStatus(owner, token.statusWaitTicket), /wait_expired/);
+  }
+  assert.equal(calls, 2);
+});
+
+test('only documented preflight rejections release status actions, including native code 409 in HTTP 200', async (t) => {
+  for (const [code, message, issue] of [
+    [400, 'invalid_capability_status', false],
+    [400, 'invalid_requirement_input', false],
+    [400, 'invalid_issue_transition', true],
+    [400, 'invalid_issue_required_fields', true],
+    [403, 'issue_write_not_authorized', true],
+    [403, 'capability_account_revoked', false],
+    [409, 'capability_revision_conflict', false],
+    [409, 'issue_version_conflict', true],
+  ] as const) {
+    assert.equal(rejectedStatusWrite(new ArchiveServiceError(code, message), issue), true);
+    assert.equal(rejectedStatusWrite(new ArchiveServiceError(503, message), issue), false);
+  }
+  for (const reason of [
+    'request_identity_conflict',
+    'capability_operation_conflict',
+    'capability_receipt_pending',
+    'unknown',
+  ])
+    assert.equal(rejectedStatusWrite(new ArchiveServiceError(409, reason)), false);
+  const { publish, archive, requirements, state } = await setup(t);
+  await publish(resource('conflicts'));
+  const { items } = await archive.list({ query: '', status: '' });
+  const refs = items.map((item) => ({ ...requirementRef(item), expectedDigest: item.contentDigest }));
+  const updates = new RequirementUpdates(archive);
+  state.requests.length = 0;
+  requirements.rejectNext = { code: 409, message: 'capability_revision_conflict' };
+  const failed = await updates.update(refs, '进行中', randomUUID());
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.items[0].submissionState, 'not_submitted');
+  assert.equal(failed.items[1].error, 'requirement_update_not_dispatched');
+  assert.equal(updates.pending().length, 0);
+  assert.equal(state.requests.filter((r) => r.method === 'PUT').length, 1);
+  requirements.rejectNext = { code: 409, message: 'capability_receipt_pending' };
+  const unknown = await updates.update(refs, '进行中', randomUUID());
+  assert.equal(unknown.state, 'uncertain');
+  await assert.rejects(updates.update(refs, '进行中', randomUUID()), /capability_receipt_pending/);
+  const recovered = await updates.reconcile(unknown.requestId);
+  assert.equal(recovered.state, 'uncertain');
+  assert.equal(state.requests.filter((r) => r.method === 'PUT').length, 2);
+  assert.equal(requirements.writes, 0);
+});
+
+test('status readback interruption keeps the exact receipt pending and later GET confirms without another PUT', async (t) => {
+  const { publish, archive, requirements, state } = await setup(t);
+  await publish(resource('readback'));
+  const row = (await archive.list({ query: '', status: '' })).items[0];
+  const ref = { ...requirementRef(row), expectedDigest: row.contentDigest };
+  const updates = new RequirementUpdates(archive);
+  const read = t.mock.method(archive, 'read', async () => {
+    throw Error('service_unavailable');
+  });
+  const receipt = await updates.update([ref], '进行中', randomUUID());
+  read.mock.restore();
+  assert.equal(receipt.state, 'uncertain');
+  assert.equal(receipt.items[0].error, 'requirement_status_readback_unavailable');
+  const prior = requirements.operations.get(receipt.items[0].operationId)!;
+  prior.recordId = 'not-the-target';
+  const again = new RequirementUpdates(archive);
+  assert.equal((await again.reconcile(receipt.requestId)).state, 'uncertain');
+  prior.recordId = row.id;
+  state.requests.length = 0;
+  const recovered = await again.reconcile(receipt.requestId);
+  assert.equal(recovered.items[0].observedStatus, '进行中');
+  assert.equal(recovered.state, 'verified');
+  assert.equal(requirements.writes, 1);
+  assert.ok(state.requests.every((r) => r.method === 'GET'));
+});
+
+test('TAPD rejects stale versions, verifies actual platform status, blocks unknown writes and recovers only the original', async (t) => {
+  const { run, state, project, root, conn } = await setup(t);
+  const issueId = state.issues[0].id;
+  const choices = () => run<Transition>({ action: 'issues.transitions', issueId });
+  const input = {
+    action: 'issues.transition' as const,
+    issueId,
+    requestId: randomUUID(),
+    version: (await choices()).version,
+    status: 'resolved',
+    fields: { 处理说明: 'test' },
+  };
+  project.transitionFailure = { code: 409, message: 'issue_version_conflict' };
+  const rejected = await run(input);
+  assert.equal(rejected.state, 'failed');
+  assert.equal(rejected.submissionState, 'not_submitted');
+  assert.equal(project.transitions, 0);
+  project.statusMismatch = true;
+  const mismatch = await run({ ...input, requestId: randomUUID() });
+  assert.equal(mismatch.state, 'uncertain');
+  assert.equal(mismatch.error, 'issue_transition_readback');
+  assert.equal(project.transitions, 1);
+  const repeated = await run({
+    ...input,
+    requestId: randomUUID(),
+    version: (await choices()).version,
+    fields: { 处理说明: 'second' },
+  });
+  assert.equal(repeated.requestId, mismatch.requestId);
+  project.statusMismatch = false;
+  const restart = new ProjectResources(new ArchiveRequirements(conn, root, 'local'), () => {});
+  const query = { action: 'resources.receipt' as const, requestId: mismatch.requestId };
+  const original = project.operations.get(mismatch.requestId) as Record<string, unknown>;
+  state.requests.length = 0;
+  for (const [key, value] of [
+    ['issueId', 'wrong'],
+    ['status', 'new'],
+    ['requestedStatus', 'new'],
+    ['sourceId', 'wrong'],
+  ]) {
+    project.operations.set(mismatch.requestId, { ...original, [key]: value });
+    assert.equal(((await restart.run(query)) as ResourceReceipt).state, 'uncertain');
+  }
+  project.operations.set(mismatch.requestId, original);
+  const result = (await restart.run(query)) as ResourceReceipt;
+  assert.equal(result.state, 'verified');
+  assert.equal(result.status, 'resolved');
+  assert.equal(project.transitions, 1);
+  assert.ok(state.requests.every((r) => r.method === 'GET'));
+});
+
+test('requirement text and file checkboxes never silently re-add an unchecked inline image', async (t) => {
+  const { publish, archive, state } = await setup(t);
+  await publish(resource('manual'));
+  const row = (await archive.list({ query: '', status: '' })).items[0];
+  const key = requirementKey(requirementRef(row));
+  const requests = state.requests.length;
+  const text = changeRequirementPart({}, row, 'body');
+  assert.deepEqual(text[key].selection.assets, []);
+  const image = row.assets.find((a) => a.offset !== undefined)!;
+  const file = row.assets.find((a) => a.offset === undefined)!;
+  const both = changeRequirementPart(text, row, file.id);
+  const onlyFile = changeRequirementPart(both, row, 'body');
+  assert.deepEqual(onlyFile[key].selection.assets, [file.id]);
+  assert.deepEqual(changeRequirementPart(onlyFile, row, 'body')[key].selection.assets, [file.id]);
+  assert.ok(selectedRequirement(row).selection.assets.includes(image.id));
+  assert.equal(state.requests.length, requests);
+});
+
+test('TAPD capability_receipt_pending remains uncertain across a restart and a changed request ID', async (t) => {
+  const { project, run, root, conn, state } = await setup(t);
+  const issueId = state.issues[0].id;
+  const choices = await run<Transition>({ action: 'issues.transitions', issueId });
+  const request = {
+    action: 'issues.transition' as const,
+    requestId: randomUUID(),
+    issueId,
+    version: choices.version,
+    status: choices.items[0].id,
+    fields: { 处理说明: '只提交一次' },
+  };
+  project.transitionFailure = { code: 503, message: 'capability_receipt_pending' };
+  const receipt = await run(request);
+  assert.equal(receipt.state, 'uncertain');
+  assert.match(receipt.error!, /capability_receipt_pending/);
+  assert.equal(receipt.submissionState, undefined);
+  const restart = new ProjectResources(new ArchiveRequirements(conn, root, 'local'), () => {});
+  const held = (await restart.run({ ...request, requestId: randomUUID() })) as ResourceReceipt;
+  assert.equal(held.requestId, request.requestId);
+  assert.equal(
+    ((await restart.run({ action: 'resources.receipt', requestId: held.requestId })) as ResourceReceipt).state,
+    'uncertain',
+  );
+  assert.equal(state.requests.filter((r) => r.method === 'POST' && r.url.endsWith('/transitions')).length, 1);
+  assert.equal(project.transitions, 0);
 });

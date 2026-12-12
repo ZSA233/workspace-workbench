@@ -1,4 +1,5 @@
 import {ProjectResources} from './project-resources.ts';
+import { waitForStatus } from './status-wait.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync } from './io/fs.ts';
 import { homedir } from 'node:os';
@@ -104,7 +105,7 @@ export class WorkbenchExtensions {
       const captured=owned;void owned.ready.catch(()=>{if(this.archives.get(key)===captured)this.archives.delete(key);connection.close();});}
     await owned.ready;return owned.connection;
   }
-  async topics(projectConfig:string,id:string,revision:number,request:TopicAction,context?:AgentContext):Promise<unknown>{
+  async topics(projectConfig:string,id:string,revision:number,request:TopicAction,context?:AgentContext,allowStatusWait=false):Promise<unknown>{
     this.registry.get(id);const route=resolveProject({projectConfig}),settings=this.connectionSettings(route,id);
     if(settings.revision!==revision)throw Error('project_connection_changed');
     if(request.action!=='directory'&&!this.settings(route).enabled[id])throw Error('extension_disabled');
@@ -117,6 +118,7 @@ export class WorkbenchExtensions {
     const materials=new TopicMaterials(route.stateRoot,scope,requirements);
     const currentRequirements=()=>{if(this.closed||this.connectionSettings(route,id).revision!==revision||!this.settings(route).enabled[id])throw Error('project_connection_changed');};
     const updates=new RequirementUpdates(requirements,currentRequirements);
+    const statusRequest = (work: () => Promise<unknown>) => allowStatusWait ? waitForStatus(connection, work) : work();
     const targets=()=>topicTargets(route,context);
     switch(request.action){
       case 'directory':return archive.directory(request.libraryId);
@@ -128,9 +130,12 @@ export class WorkbenchExtensions {
       case 'group.context':return archive.groupContext(request.group,request.messageId);
       case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view,request.materialId);
       case 'requirements.accounts':case 'requirements.discover':case 'requirements.provision':case 'requirements.publish':
-      case 'requirements.save':case 'requirements.previewNotice':case 'requirements.notify':
-      case 'issues.transitions':case 'issues.transition':case 'resources.pending':case 'resources.receipt':
+      case 'requirements.previewNotice':case 'requirements.notify':
+      case 'resources.pending':
         return new ProjectResources(requirements,currentRequirements).run(request);
+      case 'issues.transitions':case 'issues.transition':case 'resources.receipt':case 'requirements.save':
+        return statusRequest(() => new ProjectResources(requirements,currentRequirements).run(request));
+      case 'resources.wait':return waitForStatus(connection,request.ticket);
       case 'requirements.operations':return updates.pending();
       case 'requirements.sources':return requirements.sources();
       case 'requirements.bind':if(updates.pending().length)throw Error('capability_receipt_pending');return requirements.bind(request.source,request.revision);
@@ -147,8 +152,8 @@ export class WorkbenchExtensions {
         currentRequirements();
         return history;
       }
-      case 'requirements.update':return updates.update(request.records,request.status,request.requestId);
-      case 'requirements.operation':return updates.reconcile(request.requestId);
+      case 'requirements.update':return statusRequest(() => updates.update(request.records,request.status,request.requestId));
+      case 'requirements.operation':return statusRequest(() => updates.reconcile(request.requestId));
       case 'issues.status':return issues.status();
       case 'issues.list':return issues.list(request);
       case 'issues.read':return issues.read(request.issueId,request.version);

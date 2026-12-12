@@ -6,6 +6,7 @@ import { MAX_REGISTERED_BYTES, artifactByteLimit } from '../shared/artifact-limi
 import {topicVideoPreview} from './topic-video.ts';
 import {MAX_INLINE_VIDEO_BYTES} from '../shared/topic-video.ts';
 import { TopicMaterialSnapshots } from './topic-material-snapshots.ts';
+import { requirementPreview as filePreview } from './requirement-preview.ts';
 import {enrichMessageContent,quoteAssets} from './archive-message-content.ts';
 import {deriveMessageContent} from '../shared/extensions/project-communications/message-parts.ts';
 
@@ -263,6 +264,7 @@ export class ArchiveTopics {
       return topicVideoPreview(data.bytes,this.connection.signal);
     }
     if(data.mimeType.startsWith('video/')&&data.bytes.length>MAX_INLINE_VIDEO_BYTES)throw Error('topic_video_inline_unavailable');
+    if(part==='original' && !assetIsImage(asset) && !assetIsVideo(asset)) return filePreview(data);
     return { mimeType: data.mimeType, base64: data.bytes.toString('base64') };
   }
   private originalPath(id: string) {return '/v2/archive/' + this.path('assets/' + segment(id));}

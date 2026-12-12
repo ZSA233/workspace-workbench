@@ -82,8 +82,14 @@ export function RequirementStatusDialog({
         setFinished(done);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setResult((current) => current || { requestId, status, state: 'uncertain', items: [] });
+      const message = e instanceof Error ? e.message : String(e);
+      const refused =
+        !result &&
+        /\b(invalid_capability_status|duplicate_requirement_selection|requirement_source_changed|resource_status_busy)\b/.test(
+          message,
+        );
+      setError((refused ? '未提交 · ' : '') + topicError(message));
+      setResult((current) => current || { requestId, status, state: refused ? 'failed' : 'uncertain', items: [] });
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -104,16 +110,18 @@ export function RequirementStatusDialog({
           <Button onPress={onClose} disabled={busy}>
             关闭
           </Button>
-          <Button
-            id="requirements-status-confirm"
-            variant="primary"
-            disabled={busy || !status || result?.state === 'verified' || result?.state === 'failed'}
-            onPress={() => {
-              void submit();
-            }}
-          >
-            {busy ? '核对中' : result ? '核对原回执' : '确认写入原表'}
-          </Button>
+          {result?.state !== 'verified' && result?.state !== 'failed' ? (
+            <Button
+              id="requirements-status-confirm"
+              variant="primary"
+              disabled={busy || !status}
+              onPress={() => {
+                void submit();
+              }}
+            >
+              {busy ? '核对中' : result ? '核对原回执' : '确认写入原表'}
+            </Button>
+          ) : null}
         </>
       }
     >
@@ -124,6 +132,7 @@ export function RequirementStatusDialog({
             共 {batches} 批，每批最多 {rowsPerRequest} 条。遇到失败或待核对时停止后续批次。
           </Label>
         ) : null}
+        {busy ? <Label muted>{result ? '正在核对原回执…' : '正在写入并读回原表状态，请勿重复提交。'}</Label> : null}
         {busy && batches > 1 ? (
           <Label>
             已确认 {finished.length} / {records.length} 条
@@ -162,11 +171,17 @@ export function RequirementStatusDialog({
             ) : null}
             {remaining > 0 && result.items.length > 0 ? <Label muted>后续 {remaining} 条未提交</Label> : null}
             {outcomes.map((item) => (
-              <Label key={requirementKey(item.ref)} muted>
-                {item.ref.recordId} ·{' '}
+              <Label
+                key={requirementKey(item.ref)}
+                muted={item.state === 'verified'}
+                warning={item.state !== 'verified'}
+              >
+                #{item.ref.recordId} ·{' '}
                 {item.state === 'verified'
-                  ? '已确认'
-                  : item.error === 'requirement_update_not_dispatched'
+                  ? item.observedStatus
+                    ? '已读回 · ' + item.observedStatus
+                    : '已确认'
+                  : item.error === 'requirement_update_not_dispatched' || item.submissionState === 'not_submitted'
                     ? '未提交'
                     : item.state === 'failed'
                       ? '失败'
@@ -176,12 +191,12 @@ export function RequirementStatusDialog({
             ))}
           </>
         ) : null}
-        {error ? <Label warning>{topicError(error)}</Label> : null}
+        {error ? <Label warning>{error}</Label> : null}
         {!result ? (
           <View style={{ gap: 8 }}>
             {items.map((item) => (
               <Label muted key={requirementKey(requirementRef(item))}>
-                {item.source.name} · #{item.id} {requirementTitle(item)}
+                {item.source.name} · #{item.id} {requirementTitle(item)} · {item.effectiveStatus}
               </Label>
             ))}
           </View>

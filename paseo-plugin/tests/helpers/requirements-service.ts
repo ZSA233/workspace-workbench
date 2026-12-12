@@ -61,6 +61,7 @@ export function requirementsFixture() {
     directRecordId: '',
     inputs: [] as Record<string, unknown>[],
     lostWriteReply: false,
+    rejectNext: undefined as { code: number; message: string } | undefined,
     pageSize: 2,
   };
   return {
@@ -247,6 +248,14 @@ export function requirementsFixture() {
         return true;
       }
       if (req.method === 'PUT') {
+        if (state.rejectNext) {
+          const rejection = state.rejectNext;
+          state.rejectNext = undefined;
+          req.resume();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(rejection));
+          return true;
+        }
         let body = '';
         for await (const chunk of req) body += chunk;
         const input = JSON.parse(body);

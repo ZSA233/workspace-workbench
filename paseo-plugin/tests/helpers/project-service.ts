@@ -20,6 +20,9 @@ export function projectFixture(bindings: RequirementBinding[]) {
     loseNext: false,
     holdNext: false,
     writable: true,
+    transitionFailure: undefined as { code: number; message: string } | undefined,
+    queryFailure: false,
+    statusMismatch: false,
     operations,
     drafts: new Map<string, { text: string; channelId: string; sha256: string }>(),
   };
@@ -55,7 +58,9 @@ export function projectFixture(bindings: RequirementBinding[]) {
       const { operation } = await readJson(req);
       send({
         ...target,
-        ...(operation === 'tables.list' ? { tables: [{ tableId: 'requirements', name: '需求清单' }] } : { fields: columns }),
+        ...(operation === 'tables.list'
+          ? { tables: [{ tableId: 'requirements', name: '需求清单' }] }
+          : { fields: columns }),
       });
       return true;
     }
@@ -64,16 +69,26 @@ export function projectFixture(bindings: RequirementBinding[]) {
       const issue = issues.find((i) => i.id === transition[1])!;
       const version = 'platform-' + issue.version;
       if (req.method === 'GET') {
+        if (state.queryFailure) {
+          send('issue_transition_timeout', 503);
+          return true;
+        }
         send({
           writable: state.writable,
           version,
-          status: issue.status,
+          status: issue.status === '已解决' && !state.statusMismatch ? 'resolved' : 'new',
           sourceUrl: issue.sourceUrl,
           items: state.writable ? [{ id: 'resolved', name: '已解决', requiredFields: ['处理说明'] }] : [],
         });
         return true;
       }
       const input = await readJson(req);
+      if (state.transitionFailure) {
+        const { message, code } = state.transitionFailure;
+        state.transitionFailure = undefined;
+        send(message, code);
+        return true;
+      }
       if (!state.writable || input.version !== version || !input.fields?.处理说明) {
         send('status_conflict', 400);
         return true;
@@ -81,7 +96,15 @@ export function projectFixture(bindings: RequirementBinding[]) {
       state.transitions++;
       issue.status = '已解决';
       issue.version = 'revision-' + (1 + state.transitions);
-      return complete(input.requestId, { requestId: input.requestId, state: 'verified', status: issue.status });
+      return complete(input.requestId, {
+        requestId: input.requestId,
+        issueId: issue.id,
+        requestedStatus: input.status,
+        libraryId: 'default',
+        sourceId: 'tapd:issues',
+        state: 'verified',
+        status: 'resolved',
+      });
     }
     if (!path.startsWith('project-resources')) return false;
     if (req.method === 'GET') {
@@ -111,7 +134,8 @@ export function projectFixture(bindings: RequirementBinding[]) {
       return complete(requestId, row);
     }
     if (path.endsWith('notifications/preview')) {
-      const text = input.text || input.records.map((r: { recordId: string }) => '#' + r.recordId + ' 进度已更新').join('\n');
+      const text =
+        input.text || input.records.map((r: { recordId: string }) => '#' + r.recordId + ' 进度已更新').join('\n');
       const sha256 = createHash('sha256').update(text).digest('hex');
       const previewId = 'preview-' + state.drafts.size;
       const preview = { previewId, text, sha256, channelId: input.channelId, expiresAt: Date.now() + 60000 };

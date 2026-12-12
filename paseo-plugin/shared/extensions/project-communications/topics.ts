@@ -75,6 +75,7 @@ export const topicActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('asset'), topicId: id, messageId: id, assetId: id, materialId:id.optional(), contextOf: id.optional(), part: z.enum(['original','video-preview','thumbnail']).optional(), view: z.literal('thumbnail').optional() }),
   z.object({ action: z.literal('group.configure'), sourceId: id, channelId: id, revision: z.number().int().nonnegative(), collect: z.boolean().optional(), allowedTools: z.array(id).max(256), requestId: id }),
   issueStatusAction, issueListAction, issueReadAction, issueAssetAction, ...requirementActions,
+  z.object({ action: z.literal('resources.wait'), ticket: z.string().uuid() }),
   z.object({ action: z.literal('targets') }),
   z.object({ action: z.literal('models') }),
   z.object({ action: z.literal('preferences'), value: topicSessionPreferencesSchema.optional() }),
@@ -87,7 +88,7 @@ export const topicActionSchema = z.discriminatedUnion('action', [
 export type TopicAction = z.infer<typeof topicActionSchema>;
 export const archiveTopicsRpc = defineRpc({
   name: 'workspace.workbench.archive-topics',
-  input: z.object({ projectConfig: z.string().min(1), extensionId: z.literal('project-communications'), connectionRevision: z.number().int().positive(), request: topicActionSchema }),
+  input: z.object({ projectConfig: z.string().min(1), extensionId: z.literal('project-communications'), connectionRevision: z.number().int().positive(), request: topicActionSchema, allowStatusWait: z.boolean().optional() }),
   output: z.unknown(),
 });
 export const archiveTopicsDeliveryRpc = defineRpc({ name: 'workspace.workbench.archive-topics-delivery', input: archiveTopicsRpc.input, output: archiveTopicsRpc.output });

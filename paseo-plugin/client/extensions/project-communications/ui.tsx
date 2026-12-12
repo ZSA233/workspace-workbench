@@ -19,8 +19,11 @@ export function useChildDialog(open: boolean) {
 export function CommunicationsTheme({ theme, children }: { theme: Theme; children: ReactNode }) {
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
+export function useCommunicationsTheme() {
+  return useContext(ThemeContext)!;
+}
 export function useColors() {
-  const theme = useContext(ThemeContext)!;
+  const theme = useCommunicationsTheme();
   return { ...theme.colors, surface1: theme.colors.surface0, accent: observerAccent(theme), accentForeground: (surfaceLuminance(theme.colors.surface0) ?? 1) < 0.35 ? theme.colors.surface0 : '#ffffff' };
 }
 export function tint(color: string, opacity = '16') { return /^#[\da-f]{6}$/i.test(color) ? color + opacity : color; }

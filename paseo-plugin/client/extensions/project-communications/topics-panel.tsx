@@ -160,8 +160,20 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
     setSelection({ basket: {}, issues: {}, requirements: {}, aliases: [], registry: [] });
     setPreview(undefined); setError('');
   };
-  const select = async (topic: ArchiveTopic) => {
-    if (basket[topic.id]) { edit(current => selectTopic(current, current[topic.id].topic)); return; }
+  // A row shortcut opens the existing human confirmation dialog. It never
+  // dispatches, changes platform state or expands an existing partial pick.
+  const reviewSelection = () => {
+    if (lockedRef.current) return;
+    setPreview(undefined);
+    setError('');
+    openDelivery();
+  };
+  const select = async (topic: ArchiveTopic, review = false) => {
+    if (basket[topic.id]) {
+      if (review) reviewSelection();
+      else edit(current => selectTopic(current, current[topic.id].topic));
+      return;
+    }
     setLoading(current => new Set(current).add(topic.id));
     try {
       const detail = await cache.fetchQuery({
@@ -172,7 +184,9 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
           return cached?.inputRevision === topic.inputRevision && cached.revision === topic.revision ? 15000 : 0;
         },
       });
-      edit(current => selectTopic(current, detail));
+      if (review && !detail.messages.length) throw Error('暂无可发送的原话，请展开后选择材料。');
+      edit(current => current[topic.id] ? current : selectTopic(current, detail));
+      if (review) reviewSelection();
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setLoading(current => { const next = new Set(current); next.delete(topic.id); return next; }); }
   };
@@ -223,9 +237,9 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   const scoped=(key:TopicSource)=>({client:source===key?client:{...client,active:false},onError:source===key?onSourceError:inactive});
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
     <SourceTabs {...{source,chatLabel}} onChange={value=>{setVisited(old=>new Set([...old,value]));setSource(value);client.clearError();}} />
-    {visited.has('requirements')?<View style={activePanel('requirements')}><RequirementsPanel {...scoped('requirements')} {...{locked,onOpenSession}}
+    {visited.has('requirements')?<View style={activePanel('requirements')}><RequirementsPanel {...scoped('requirements')} {...{locked,onOpenSession}} onSend={reviewSelection}
       onContext={setContext} onSettings={()=>onSettings('连接')} basket={selection.requirements} edit={editRequirements}/></View>:null}
-    {visited.has('tapd')?<View style={activePanel('tapd')}><TapdIssuesPanel {...scoped('tapd')} locked={locked}
+    {visited.has('tapd')?<View style={activePanel('tapd')}><TapdIssuesPanel {...scoped('tapd')} locked={locked} onSend={reviewSelection}
       onSettings={()=>onSettings('连接')} basket={issues} edit={editIssues}/></View>:null}
     {visited.has('group')?<View style={activePanel('group')}><GroupChatPanel {...scoped('group')} {...{basket,edit,locked}}
       group={chatGroup} onSettings={onSettings} onGroup={setChatGroup} groups={watched.map(value=>({...value,name:groupName(value)}))}/></View>:null}
@@ -260,6 +274,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
         selected={basket[topic.id]} expanded={expanded.has(topic.id)} loading={loading.has(topic.id)}
         onExpand={() => setExpanded(current => { const next = new Set(current); if (next.has(topic.id)) next.delete(topic.id); else next.add(topic.id); return next; })}
         onSelect={() => ignoreFailure(select(topic))}
+        onSend={() => ignoreFailure(select(topic, true))}
         onMessage={(detail, message, anchor,part) => edit(current => changeMessage(current, detail, message, anchor,part))}
         onAsset={(detail, message, asset, anchor) => edit(current => changeAsset(current, detail, message, asset, anchor))}
         onAnalysis={detail => edit(current => {

@@ -10,7 +10,38 @@ import {
 } from '../shared/extensions/project-communications/requirements.ts';
 import { checkRows, type ArchiveRequirements } from './archive-requirements.ts';
 import { requirementHash as hash } from './requirement-copies.ts';
-type Receipt = { id: string; bindingId: string; libraryId: string; state: string; error?: string };
+import { ArchiveServiceError } from './communications-connection.ts';
+type Receipt = {
+  id: string;
+  bindingId: string;
+  libraryId: string;
+  state: string;
+  error?: string;
+  operation?: string;
+  recordId?: string;
+  requestId?: string;
+  submissionState?: string;
+};
+
+// Only the documented pre-dispatch responses release the intent. A 409
+// alone can mean an existing, potentially successful operation.
+export function rejectedStatusWrite(error: unknown, issue = false) {
+  if (!(error instanceof ArchiveServiceError)) return false;
+  const { code, message } = error;
+  if (issue)
+    return (
+      (code === 400 && ['invalid_issue_transition', 'invalid_issue_required_fields'].includes(message)) ||
+      (code === 403 && message === 'issue_write_not_authorized') ||
+      (code === 409 && message === 'issue_version_conflict')
+    );
+  return (
+    (code === 400 && /^invalid_(requirement|capability)_[a-z_]+$/.test(message)) ||
+    (code === 403 && message === 'capability_account_revoked') ||
+    (code === 409 && message === 'capability_revision_conflict') ||
+    ([400, 401, 403, 404].includes(code) &&
+      /^(capability_(mapping_unavailable|binding_missing|binding_disabled)|unauthorized|forbidden)$/.test(message))
+  );
+}
 const activeUpdates = new Set<string>();
 /** Intent before dispatch. Recovery reads the original operation, never PUTs again. */
 export class RequirementUpdates {
@@ -46,20 +77,27 @@ export class RequirementUpdates {
     this.write(value);
     return value;
   }
+  private checkReceipt(item: RequirementUpdate['items'][number], receipt: Receipt) {
+    if (
+      receipt.id !== item.operationId ||
+      receipt.bindingId !== item.ref.bindingId ||
+      (receipt.recordId && receipt.recordId !== item.ref.recordId) ||
+      (receipt.operation && receipt.operation !== 'requirements.update') ||
+      (receipt.requestId && hash(JSON.stringify([item.ref.bindingId, receipt.requestId])) !== item.operationId) ||
+      receipt.libraryId !== this.archive.libraryId
+    )
+      throw Error('requirement_operation_invalid');
+  }
   private async observe(
     item: RequirementUpdate['items'][number],
     status: string,
     receipt: Receipt,
     catalog?: RequirementSources,
   ) {
-    if (
-      receipt.id !== item.operationId ||
-      receipt.bindingId !== item.ref.bindingId ||
-      receipt.libraryId !== this.archive.libraryId
-    )
-      throw Error('requirement_operation_invalid');
+    this.checkReceipt(item, receipt);
     item.state = receipt.state === 'failed' ? 'failed' : 'uncertain';
     item.error = receipt.error;
+    if (item.state === 'failed' && receipt.submissionState === 'not_submitted') item.submissionState = 'not_submitted';
     if (receipt.state === 'verified') {
       try {
         const record = await this.archive.read(item.ref, false, catalog);
@@ -71,8 +109,10 @@ export class RequirementUpdates {
           item.state = 'failed';
           item.error = 'requirement_status_changed';
         }
-      } catch {
-        item.state = 'failed';
+      } catch (error) {
+        // A retired mapping can no longer read this row. A temporary
+        // failure on the current mapping must keep the original receipt.
+        item.state = error instanceof Error && error.message === 'requirement_source_changed' ? 'failed' : 'uncertain';
         item.error = 'requirement_status_readback_unavailable';
       }
     }
@@ -143,22 +183,19 @@ export class RequirementUpdates {
               status,
               expectedDigest,
             },
+            { timeoutMs: 115_000 },
           );
           await this.observe(item, status, receipt, catalog);
         } catch (e) {
           item.error = e instanceof Error ? e.message : String(e);
-          if (
-            item.state === 'pending' ||
-            (!receipt &&
-              /^(capability_(account_revoked|revision_conflict|mapping_unavailable|binding_missing|binding_disabled|receipt_pending)|invalid_capability_[a-z_]+|unauthorized|forbidden|service_http_40[13])$/.test(
-                item.error,
-              ))
-          )
+          if (item.state === 'pending' || (!receipt && rejectedStatusWrite(e))) {
             item.state = 'failed';
+            item.submissionState = 'not_submitted';
+          }
           // A dispatched write is unknown until its service receipt is read.
         }
         this.write(value);
-        if (item.state === 'uncertain') break; // the remote target may be locked
+        if (item.state !== 'verified') break;
       }
       for (const item of value.items)
         if (item.state === 'pending') {
@@ -201,12 +238,16 @@ export class RequirementUpdates {
         let receipt = await this.archive.connection.archive<Receipt>(
           this.archive.path('capability-operations/' + item.operationId),
         );
-        if (receipt.state === 'uncertain')
+        if (receipt.state === 'uncertain') {
+          this.checkReceipt(item, receipt);
+          this.current();
           receipt = await this.archive.connection.archive<Receipt>(
             this.archive.path(`capability-operations/${item.operationId}/reconcile`),
             'POST',
             {},
+            { timeoutMs: 55_000 },
           );
+        }
         await this.observe(item, value.status, receipt);
       } catch (e) {
         item.error = e instanceof Error ? e.message : String(e);

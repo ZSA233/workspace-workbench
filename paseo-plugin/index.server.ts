@@ -146,7 +146,7 @@ export default function contribute(server: PluginServerContext) {
   measured.handle(communicationsConnectionRpc,input=>extensions.connection(input.projectConfig,input.extensionId,input.action,input));
   measured.handle(extensionsRpc, input => input.action === 'status' ? extensions.state(input.projectConfig,input.extensionId) : extensions.setEnabled(input.projectConfig,input.extensionId,input.action==='enable'));
   measured.handle(communicationsRpc, input => extensions.request(input.projectConfig,input.extensionId,input.request));
-  measured.handle(archiveTopicsRpc,input=>extensions.topics(input.projectConfig,input.extensionId,input.connectionRevision,input.request));
+  measured.handle(archiveTopicsRpc,input=>extensions.topics(input.projectConfig,input.extensionId,input.connectionRevision,input.request,undefined,input.allowStatusWait));
   measured.handle(outboundRpc,async input=>{
     try{return {ok:true,result:await extensions.outbound(input.projectConfig,input.connectionRevision,input.request,(entry,offset)=>readNativeOutboundFile(host,entry,offset))};}
     catch(error){return {ok:false,error:error instanceof Error?error.message:String(error)};}

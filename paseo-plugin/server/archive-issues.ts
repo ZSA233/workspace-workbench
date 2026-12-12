@@ -8,6 +8,7 @@ import {
 import type { CommunicationsConnection } from './communications-connection.ts';
 import { topicVideoPreview } from './topic-video.ts';
 import { MAX_INLINE_VIDEO_BYTES } from '../shared/topic-video.ts';
+import { requirementPreview as filePreview } from './requirement-preview.ts';
 
 // Communication-Service registers one TAPD issue source in its owning library.
 const sourceId = 'tapd:issues';
@@ -113,6 +114,7 @@ export class ArchiveIssues {
     if (part === 'video-preview' && !item.mimeType?.startsWith('video/')) throw Error('topic_video_not_video');
     const data = await this.original(issue, item);
     if (part !== 'video-preview' && data.mimeType.startsWith('video/') && data.bytes.length > MAX_INLINE_VIDEO_BYTES) throw Error('topic_video_inline_unavailable');
+    if (part === 'original' && item.kind !== 'image' && !/^(image|video)(\/|$)/.test(item.mimeType || '')) return filePreview(data);
     return part === 'video-preview' ? topicVideoPreview(data.bytes, this.connection.signal) : { mimeType: data.mimeType, base64: data.bytes.toString('base64') };
   }
 }

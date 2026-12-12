@@ -57,7 +57,7 @@ export function RequirementFile({
   data,
   message,
 }: {
-  source: RequirementSource;
+  source?: RequirementSource;
   name: string;
   data?: RequirementOriginal;
   message?: string;
@@ -80,7 +80,8 @@ export function RequirementFile({
       await writer.close();
     } catch (e) {
       await writer?.abort().catch(() => {});
-      if ((e as Error).name !== 'AbortError') setError('无法保存，请从钉钉原表获取附件。');
+      if ((e as Error).name !== 'AbortError')
+        setError(source ? '无法保存，请从钉钉原表获取附件。' : '无法保存，请从原消息或原站获取附件。');
     } finally {
       setBusy(false);
     }
@@ -106,7 +107,10 @@ export function RequirementFile({
         web.Blob ? (
         <Pdf data={data} />
       ) : (
-        <Label>{message || '此附件无法直接预览，可在钉钉原表查看。'}</Label>
+        <Label>
+          {message ||
+            (source ? '此附件无法直接预览，可在钉钉原表查看。' : '此附件无法直接预览，可选择原件发送到会话。')}
+        </Label>
       )}
       <Row>
         {data && (canSave() || browserSave) ? (
@@ -114,12 +118,14 @@ export function RequirementFile({
             保存原件
           </Button>
         ) : null}
-        <Button
-          icon="ArrowUpRight"
-          onPress={() => void openExternalUrl(requirementUrl(source)).catch(() => setError('无法打开钉钉原表'))}
-        >
-          打开钉钉原表
-        </Button>
+        {source ? (
+          <Button
+            icon="ArrowUpRight"
+            onPress={() => void openExternalUrl(requirementUrl(source)).catch(() => setError('无法打开钉钉原表'))}
+          >
+            打开钉钉原表
+          </Button>
+        ) : null}
       </Row>
       {error ? <Label warning>{error}</Label> : null}
     </View>

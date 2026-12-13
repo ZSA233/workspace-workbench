@@ -1,4 +1,5 @@
 import {useRefreshOnForeground} from './foreground-refresh';
+import {previewKind,previewPanels,previewBytes} from '../shared/preview-registry';
 import {isHtmlPath} from '../shared/html-preview';
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { View, Text, Pressable, Platform, useWindowDimensions } from 'react-native';
@@ -22,7 +23,7 @@ import { FilePathActions } from './files-path-actions';
 
 const noSubscription = () => () => {};
 const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, refreshNonce = 0, onOpenDocument, onSendFiles, onPrepareNativeFile, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativeHtml }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; refreshNonce?:number; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; onPrepareNativeFile?:(target:NativeFileTarget)=>Promise<OutboundEntry>; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativeHtml?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
+export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, refreshNonce = 0, onOpenDocument, onSendFiles, onPrepareNativeFile, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativePreview }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; refreshNonce?:number; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; onPrepareNativeFile?:(target:NativeFileTarget)=>Promise<OutboundEntry>; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativePreview?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
   const { fontScale, height } = useWindowDimensions();
   const dense = Platform.OS === 'web' && !(globalThis as any).matchMedia?.('(pointer: coarse)').matches;
@@ -32,6 +33,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   useLayoutEffect(() => tree.setBaseDirectory(workspace.fileRoot), [tree, workspace.fileRoot]);
   const revision = useSyncExternalStore(foreground ? tree.subscribe : noSubscription, tree.snapshot);
   const filter = tree.filter;
+  const [formats,setFormats]=useState(false);
   const [menu, setMenu] = useState<string | null>(null), [dialog, setDialog] = useState<'mkdir' | 'rename' | 'delete' | null>(null), [name, setName] = useState(''), [error, setError] = useState(''), [drop, setDrop] = useState<string | null>(null), [preview, setPreview] = useState<{ name: string; text: string; size: number } | null>(null);
   const [dialogEntries, setDialogEntries] = useState<FileEntry[]>([]), [dialogPath, setDialogPath] = useState('');
   const [nativeSending,setNativeSending]=useState(false);
@@ -296,7 +298,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     {nativeFile ? <View testID="files-native-selection" accessibilityLabel={zh ? `会话打开的文件：${nativeName}` : `File opened in chat: ${nativeName}`} style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 8, paddingVertical: 7, paddingHorizontal: 8, borderLeftWidth: 2, borderLeftColor: c.accent || '#78a9ff', borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18', backgroundColor: c.surface2 || '#ffffff14' }}>
       <GeometricIcon name="FileText" size={16} color={c.accent || '#78a9ff'} />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ fontSize: 12, color: c.foreground, fontWeight: '600' }}>{nativeName}</Text><Text numberOfLines={1} ellipsizeMode="middle" selectable style={{ fontSize: 10, color: c.foregroundMuted }}>{nativeFile.path}</Text></View>
-      {onOpenNativeHtml&&isHtmlPath(nativeFile.path)?button(zh?'打开页面':'Open page',onOpenNativeHtml):null}
+      {onOpenNativePreview&&previewKind(nativeFile.path)!=='source'?button(isHtmlPath(nativeFile.path)?(zh?'打开页面':'Open page'):(zh?'预览':'Preview'),onOpenNativePreview):null}
       {button('×', () => { selectionGeneration.current++; tree.nativeSelection = false; onDismissNativeFile?.(); tree.selected.clear(); tree.save(); tree.emit('view'); }, false, true, zh ? '取消会话文件选择' : 'Clear chat file selection')}
     </View> : null}
     {tree.root || tree.canGoBack ? <View testID="files-navigation" style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 3, borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18' }}>
@@ -323,6 +325,19 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
       <FilePathActions key={JSON.stringify(menuPaths)} paths={menuPaths} theme={theme} zh={zh} />
       {decorationsEnabled && selected.length <= 1 && menu !== null ? (() => { const path = selected[0]?.path ?? menu, record = tree.decorations.entries.get(path); return <Text selectable style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 16, paddingHorizontal: 9, paddingBottom: 9 }}>{fileGitDescription(record?.entry, zh, record?.freshness !== 'fresh')}</Text>; })() : null}
       {menuItems}
+      {button(zh?'可预览的文件格式':'Preview formats',()=>setFormats(value=>!value))}
+      {formats?<View testID="preview-formats" style={{gap:10,padding:10,backgroundColor:c.surface1}}>
+        {previewPanels.map(panel=>{
+          const limit=panel.kind==='markdown'?previewBytes.sourceText:previewBytes[panel.kind];
+          return <View key={panel.id} style={{gap:3}}>
+            <Text style={{color:c.foreground,fontSize:12,fontWeight:'600'}}>{panel.title} · {limit/1024/1024} MiB</Text>
+            <Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{panel.extensions.join(' · ')}</Text>
+          </View>;
+        })}
+        <Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{zh?
+          `HTML 单个资源 ${previewBytes.resource/1024/1024} MiB，展开后 ${previewBytes.snapshot/1024/1024} MiB。Markdown 单图 ${previewBytes.inlineImage/1024/1024} MiB。支持流式播放的 MP4 可达 ${previewBytes.mp4Stream/1024**3} GiB。图片和视频取决于浏览器解码能力。文本和代码可分页查看。`:
+          `HTML resources up to ${previewBytes.resource/1024/1024} MiB each, expanded page ${previewBytes.snapshot/1024/1024} MiB. Markdown images up to ${previewBytes.inlineImage/1024/1024} MiB each. Streamable MP4 up to ${previewBytes.mp4Stream/1024**3} GiB. Media requires browser codec support. Text and code use paged source.`}</Text>
+      </View>:null}
     </Modal.Content></Modal>
     <Modal open={dialog !== null} title={dialog === 'delete' ? zh ? '确认永久删除' : 'Confirm permanent deletion' : dialog === 'rename' ? zh ? '重命名' : 'Rename' : zh ? '新建文件夹' : 'New folder'} onOpenChange={open => { if (!open) setDialog(null); }}><Modal.Content contentContainerStyle={{ padding: 14, gap: 10 }}>
       <Text style={{ color: c.foreground, fontSize: 12 }}>{workspace.displayName || workspace.id}:/{dialogPath}</Text>

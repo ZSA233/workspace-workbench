@@ -78,6 +78,6 @@ function NativePanelLoadFailure({ name, error }: { name: string; error: string }
   return <View style={{ flex: 1, padding: 12, gap: 6,backgroundColor:colors.surface0 }}><Text style={{color:colors.foreground}}>{copy.openFailed}</Text><Text selectable style={{color:colors.foregroundMuted}}>{`${name} · ${CLIENT_GENERATION}`}</Text><Text selectable style={{color:colors.foreground}}>{error.slice(0, 1200)}</Text></View>;
 }
 
-export function NativeHtmlPanel(props:PanelProps){return <DeferredPanel name="NativeHtmlPanel" loader={loadNativeHtmlPanel} exportName="NativeHtmlPanel" props={props}/>;}
-const loadNativeHtmlPanel=()=>import('./native-html-panel');
-export function HtmlFilePanel(props:object){return <DeferredPanel name="HtmlFilePanel" loader={loadNativeHtmlPanel} exportName="HtmlFilePanel" props={props}/>;}
+export function NativePreviewPanel(props:PanelProps){return <DeferredPanel name="NativePreviewPanel" loader={loadNativePreviewPanel} exportName="NativePreviewPanel" props={props}/>;}
+const loadNativePreviewPanel=()=>import('./native-preview-panel');
+export function PreviewFilePanel(props:object){return <DeferredPanel name="PreviewFilePanel" loader={loadNativePreviewPanel} exportName="PreviewFilePanel" props={props}/>;}

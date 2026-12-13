@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+import {imageTypes,videoTypes} from '../../shared/preview-registry.ts';
 import { parse, serialize, defaultTreeAdapter as tree, type DefaultTreeAdapterMap } from 'parse5';
 import postcss from 'postcss';
 import values from 'postcss-value-parser';
@@ -10,7 +12,7 @@ type Node=DefaultTreeAdapterMap['node'];
 type Element=DefaultTreeAdapterMap['element'];
 export type HtmlFiles={key:string;read(path:string,limit:number):Promise<{bytes:Buffer;version:string}>;stat(path:string):Promise<string>};
 export const HTML_POLICY="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
-const mime:Record<string,string>={css:'text/css',js:'text/javascript',cjs:'text/javascript',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',svg:'image/svg+xml',ico:'image/x-icon',bmp:'image/bmp',woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',otf:'font/otf'};
+const mime=new Map(Object.entries({css:'text/css',js:'text/javascript',cjs:'text/javascript',...imageTypes,...videoTypes,woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',otf:'font/otf'}));
 const dataUrl=(data:Buffer,type:string)=>`data:${type};base64,${data.toString('base64')}`;
 export function htmlText(bytes:Buffer):string {
   const name=bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8';
@@ -33,6 +35,23 @@ function localPath(base:string,url:string):{path:string;fragment:string}|null {
   if(!parts.length)throw Error('empty path');
   return {path:parts.join('/'),fragment:url.includes('#')?'#'+url.split('#').slice(1).join('#'):''};
 }
+/** parse5 builds attribute values character by character. Keep large Base64
+ * payloads out of the tokenizer. Only the alphabet of a Base64 payload is
+ * restored, so this cannot introduce markup or change quoting. */
+function compactInlineMedia(source:string){
+  const id=randomUUID().replaceAll('-',''),payloads:string[]=[];
+  const compact=source.replace(/(data:(?:image|video)\/[a-z0-9.+-]+;base64,)([a-z0-9+/]+=*)/gi,
+    (all,prefix,data)=>{
+      if(data.length<65536)return all;
+      payloads.push(data);
+      return prefix+id+payloads.length+'Z';
+    });
+  return {compact,restore(output:string){
+    if(!payloads.length)return output;
+    return output.replace(new RegExp(id+'(\\d+)Z','g'),(all,index)=>payloads[Number(index)-1]??all);
+  }};
+}
+
 /** Pure packaging engine; both source adapters authorize every file independently. */
 export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const versions=new Map<string,string|null>(),warnings=new Set<string>(),cache=new Map<string,string>();let inputBytes=0,outputBytes=0;
@@ -58,7 +77,7 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
       const value=await read(name,HTML_RESOURCE_BYTES);
       let bytes=value.bytes;
       if(kind==='css')bytes=Buffer.from(await css(htmlText(bytes),name,[...chain,key]));
-      const type=kind==='css'?'text/css;charset=utf-8':kind==='script'?'text/javascript;charset=utf-8':mime[posix.extname(name).slice(1).toLowerCase()];
+      const type=kind==='css'?'text/css;charset=utf-8':kind==='script'?'text/javascript;charset=utf-8':mime.get(posix.extname(name).slice(1).toLowerCase());
       if(!type){warn(`Unsupported resource: ${name}`);return '';}
       if(kind==='script')bytes=Buffer.from(htmlText(bytes));
       const encoded=dataUrl(bytes,type);budget(encoded.length);cache.set(key,encoded);return encoded+target.fragment;
@@ -84,7 +103,7 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
     for(const task of tasks){check();await task();}
     const result=root.toString();checkHtmlSize('css',Buffer.byteLength(result),HTML_SNAPSHOT_BYTES);return result;
   }
-  const main=await read(path,HTML_SOURCE_BYTES),document=parse(htmlText(main.bytes));
+  const main=await read(path,HTML_SOURCE_BYTES),inline=compactInlineMedia(htmlText(main.bytes)),document=parse(inline.compact);
   async function visit(node:Node){check();if(tree.isElementNode(node)){
     const tag=node.tagName;
     if(tag==='base'||tag==='iframe'||tag==='frame'||tag==='object'||tag==='embed'||tag==='portal'||tag==='meta'&&['refresh','content-security-policy'].includes((get(node,'http-equiv')||'').toLowerCase())){warn(`Omitted element: ${tag}`);tree.detachNode(node);return;}
@@ -120,9 +139,33 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   // srcdoc inherits its parent's base URL. Keep fragment clicks inside this
   // document instead of loading the host app into the frame (Pocket compatibility).
   const anchors=tree.createElement('script','http://www.w3.org/1999/xhtml' as any,[]);
+  // Some mobile Chromium hosts subtract the iframe offset a second time
+  // when synthesizing a click. Correct only a stationary touch on a button
+  // when the browser dispatches that click elsewhere. Never inspect the host.
+  tree.insertText(anchors,`(()=>{
+    let tap;
+    document.addEventListener('pointerdown',e=>{
+      const button=e.target.closest?.('button');
+      tap=e.isTrusted&&e.pointerType==='touch'&&e.isPrimary&&button
+        ?{button,x:e.clientX,y:e.clientY,id:e.pointerId}:null;
+    },true);
+    document.addEventListener('pointercancel',()=>{tap=null},true);
+    document.addEventListener('pointerup',e=>{
+      if(!tap||tap.id!==e.pointerId||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>8){tap=null;return}
+      tap.time=e.timeStamp;
+    },true);
+    document.addEventListener('click',e=>{
+      if(!e.isTrusted||!tap)return;
+      const t=tap;tap=null;
+      if(!t.time||e.timeStamp-t.time>500||e.detail!==1||t.button.contains(e.target)||
+         Math.hypot(e.clientX-t.x,e.clientY-t.y)<24||
+         !t.button.contains(document.elementFromPoint(t.x,t.y)))return;
+      e.preventDefault();e.stopImmediatePropagation();t.button.click();
+    },true);
+  })();`);
   tree.insertText(anchors,`if(location.href==='about:srcdoc')document.addEventListener('click',function(event){var node=event.target.closest&&event.target.closest('a[href^="#"]');if(!node)return;event.preventDefault();var id=node.getAttribute('href').slice(1);try{id=decodeURIComponent(id)}catch{}var target=document.getElementById(id);if(target)target.scrollIntoView();else if(!id)window.scrollTo(0,0);});`);
   tree.appendChild(head,anchors);
-  const output=serialize(document);
+  const output=inline.restore(serialize(document));
   checkHtmlSize('snapshot',Buffer.byteLength(output),HTML_SNAPSHOT_BYTES);
   const bytes=Buffer.from(output);
   check();return {bytes,versions,warnings:[...warnings],version:main.version};

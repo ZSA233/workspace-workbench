@@ -32,7 +32,7 @@ function pluginRootFromPaseoConfig(): string | null {
   return null;
 }
 
-function pluginRoot(): string | null {
+export function pluginRoot(): string | null {
   const candidates = [
     process.env.WORKSPACE_WORKBENCH_PLUGIN_ROOT?.trim() || null,
     pluginRootFromPaseoConfig(),

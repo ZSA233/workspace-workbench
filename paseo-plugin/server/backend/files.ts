@@ -4,7 +4,7 @@ import { watch, type FSWatcher } from '../io/fs.ts';
 import { opendir, lstat, mkdir } from '../io/fs-promises.ts';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fileRequest, type DirectoryPage, type FileEntry } from '../../shared/files.ts';
+import { isDocumentRequest, fileRequest, type DirectoryPage, type FileEntry } from '../../shared/files.ts';
 import { FileRoots, fileVersion, fileStat } from './file-roots.ts';
 import { FileTasks } from './file-tasks.ts';
 import { terminal } from './file-journal.ts';
@@ -129,12 +129,7 @@ export class WorkspaceFiles {
     if (input.action === 'tasks') return this.tasks.list(input.before, input.limit, input.activeOnly);
     if (input.action === 'mutate') { const result = await this.workspaces.mutations.run(() => this.tasks.operation(input)); return 'noop' in result ? result : this.tasks.settled(input.id); }
     const context = await this.roots.context(input.workspaceId, input.instance, input.action === 'mkdir');
-    if(input.action==='document')return this.documents.page(context,input.path,input.offset,input.version);
-    if(input.action==='document-stat')return this.documents.stat(context,input.path,input.version);
-    if(input.action==='document-syntax')return this.documents.highlight(context,input.path,input.version,input.lineStart,input.count,input.markdown,signal,input.requestId);
-    if(input.action==='document-cancel')return this.documents.cancel(context,input.requestId);
-    if(input.action==='document-asset')return this.documents.asset(context,input.path,input.offset,input.version);
-    if(input.action==='document-media')return this.documents.media(context,input.path,input.offset,input.version);
+    if(isDocumentRequest(input))return this.documents.request(context,input,signal);
     if (input.action === 'decorations') return this.decorations.query(context, input.paths, input.force);
     if (input.action === 'versions') {
       const versions: Record<string, string> = Object.create(null), orders:Record<string,string>=Object.create(null);

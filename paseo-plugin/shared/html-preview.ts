@@ -1,15 +1,14 @@
+import {previewKind,previewBytes} from './preview-registry.ts';
 /** Runtime-neutral HTML snapshot contract. Never passed to the previewed document. */
 export const HTML_PREVIEW_PROTOCOL = 1;
-export const HTML_SOURCE_BYTES = 32 * 1024 * 1024;
-// The native source tab renders one Text node. Keep it separate from the chunked page preview.
-export const HTML_INLINE_TEXT_BYTES = 2 * 1024 * 1024;
-export const HTML_RESOURCE_BYTES = 4 * 1024 * 1024;
-export const HTML_SNAPSHOT_BYTES = 32 * 1024 * 1024;
-export const HTML_CACHE_BYTES = 64 * 1024 * 1024;
-export const HTML_CHUNK_BYTES = 256 * 1024;
+export const HTML_SOURCE_BYTES = previewBytes.html;
+export const HTML_RESOURCE_BYTES = previewBytes.resource;
+export const HTML_SNAPSHOT_BYTES = previewBytes.snapshot;
+export const HTML_CACHE_BYTES = previewBytes.htmlCache;
+export const HTML_CHUNK_BYTES = previewBytes.chunk;
 export const HTML_MAX_RESOURCES = 128;
 export const HTML_MAX_DEPTH = 8;
-export const isHtmlPath = (path: string) => /\.html?$/i.test(path);
+export const isHtmlPath = (path:string) => previewKind(path)==='html';
 export type HtmlOperation =
   | { action: 'create'; requestId: string; version?: string }
   | { action: 'read'; snapshotId: string; offset: number }
@@ -27,7 +26,6 @@ const sizeLabels = {
   input: ['HTML and linked resources', 'HTML 与关联资源合计'],
   snapshot: ['Expanded HTML preview', '展开后的 HTML 预览'],
   css: ['Expanded stylesheet', '展开后的样式表'],
-  text: ['Source text', '源码直接显示'],
 } as const;
 
 export type HtmlSizeKind = keyof typeof sizeLabels;

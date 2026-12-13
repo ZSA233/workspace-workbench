@@ -1,3 +1,5 @@
+import {previewBytes} from '../shared/preview-registry';
+import {mediaSink,mediaURI,revokeMediaURI,decodeMedia,type MediaSink} from './document-media-platform';
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {View,Text,Image} from 'react-native';
 import {ExternalLink} from '@getpaseo/plugin/client/ui';
@@ -10,13 +12,29 @@ type Props={nodes:MarkdownNode[];path:string;theme:any;fontSize:number;open(path
 function LocalImage({href,alt,props}:{href:string;alt:string;props:Props}){
   const target=documentLink(props.path,href),[uri,setUri]=useState(''),[error,setError]=useState('');
   useEffect(()=>{let live=true;setUri('');setError('');if(!target){setError('Image URL is not a Workspace image');return;}
-    void(async()=>{let offset=0,version:string|undefined,mime='',base64='';
-      // Each chunk is a multiple of three bytes except the last; decode first to preserve boundaries.
-      const chunks:Uint8Array[]=[];let length=0;
-      const {decode,encode}=await import('./files-platform');
-      while(live){const value=await props.asset(target.path,offset,version);if(!live)return;version=value.version;mime=value.mime;const bytes=decode(value.data);chunks.push(bytes);length+=bytes.length;if(length>4*1024*1024)throw Error('Image preview budget exceeded');if(value.eof)break;if(value.nextOffset<=offset)throw Error('Image read made no progress');offset=value.nextOffset;}
-      if(!live)return;const data=new Uint8Array(length);let index=0;for(const chunk of chunks){data.set(chunk,index);index+=chunk.length;}base64=encode(data);setUri(`data:${mime};base64,${base64}`);
-    })().catch(reason=>{if(live)setError(String(reason.message||reason));});return()=>{live=false;};
+    let sink:MediaSink|undefined,url='';
+    void(async()=>{
+      let offset=0,version:string|undefined,mime='',size=0;
+      while(live){
+        const value=await props.asset(target.path,offset,version);
+        if(!live)return;
+        if(!sink){
+          size=value.size;version=value.version;mime=value.mime;
+          if(!Number.isSafeInteger(size)||size<=0||size>previewBytes.inlineImage||!mime.startsWith('image/'))throw Error('Invalid inline image');
+          sink=await mediaSink(size,mime);
+          if(!live){await sink.dispose();return;}
+        }
+        const bytes=decodeMedia(value.data),end=offset+bytes.length;
+        if(!bytes.length||end>size||value.size!==size||value.mime!==mime||value.version!==version||
+           value.offset!==offset||value.nextOffset!==end||value.eof!==(end===size))throw Error('Image changed. Refresh to retry.');
+        await sink.write(bytes);offset=end;
+        if(!live||value.eof)break;
+      }
+      if(!live||!sink)return;
+      const data=await sink.finish();
+      if(live){url=mediaURI(data);setUri(url);}
+    })().catch(reason=>{void sink?.dispose();if(live)setError(String(reason.message||reason));});
+    return()=>{live=false;if(url)revokeMediaURI(url);void sink?.dispose();};
   },[props.path,href,props.asset]);
   return uri?<Image accessibilityLabel={alt} source={{uri}} style={{width:'100%',height:240,resizeMode:'contain',marginVertical:8}}/>:<Text style={{color:props.theme.colors.foregroundMuted,fontSize:12}}>{alt} · {error||'Loading image…'}</Text>;
 }

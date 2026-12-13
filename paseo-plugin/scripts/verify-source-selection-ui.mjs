@@ -13,6 +13,9 @@ export const sourceSelectionFixture=[
 export async function verifySourceSelectionUi({page,doc,open,menuAction,output,check,report,name='source-selection.cs'}){
   const lines=sourceSelectionFixture,viewport=page.viewportSize();
   await open(name);await doc.getByTestId('document-source-lines').waitFor();
+  // Wait for syntax highlighting to replace the initial plain text before selecting a DOM range.
+  await doc.getByTestId('document-code-text').first().locator('span').first().waitFor({timeout:5000});
+  await page.evaluate(()=>document.activeElement?.blur());
   const geometry=()=>doc.getByTestId('document-code-line').evaluateAll(rows=>rows.slice(0,9).map(row=>{
     const gutter=row.children[0],body=row.children[1],g=gutter.getBoundingClientRect(),b=body.getBoundingClientRect();
     return{width:g.width,codeOffset:b.x-g.x,label:gutter.getAttribute('data-document-line-number'),generated:getComputedStyle(gutter,'::before').content,text:gutter.textContent};

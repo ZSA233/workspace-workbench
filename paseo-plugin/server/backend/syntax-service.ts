@@ -7,6 +7,8 @@ type Consumer={resolve:(value:Result)=>void;signal?:AbortSignal;abort:()=>void};
 type Job={id:number;key:string;text:string;language:string;renderMarkdown:boolean;consumers:Set<Consumer>;owner:string;epoch:object};
 /** One lazy, bounded parser per backend; a stuck grammar cannot block RPC/Git. */
 export class SyntaxService {
+  private readonly entry?:string;
+  constructor(entry?:string){this.entry=entry;}
   private worker?:Worker;private queue:Job[]=[];private active?:Job;private sequence=0;private closed=false;
   private timeout?:ReturnType<typeof setTimeout>;private idle?:ReturnType<typeof setTimeout>;
   private flights=new Map<string,Job>();
@@ -59,7 +61,7 @@ export class SyntaxService {
     clearTimeout(this.idle);const job=this.active=this.queue.shift()!;
     try{
       if(!this.worker){
-        const worker=this.worker=new Worker(new URL('./syntax-worker.ts',import.meta.url),{execArgv:['--experimental-strip-types','--disable-warning=ExperimentalWarning'],resourceLimits:{maxOldGenerationSizeMb:128,stackSizeMb:4}});
+        const worker=this.worker=new Worker(this.entry??new URL('./syntax-worker.ts',import.meta.url),{execArgv:['--experimental-strip-types','--disable-warning=ExperimentalWarning'],resourceLimits:{maxOldGenerationSizeMb:128,stackSizeMb:4}});
         worker.on('message',message=>{if(this.worker!==worker||this.active?.id!==message.id)return;const active=this.active!;this.finish(message.error?this.plain(active,message.reason==='syntax_budget'?'syntax_budget':'parser_error'):{...message.result,...(message.markdown?{markdown:message.markdown}:{})});});
         worker.on('error',error=>{if(this.worker===worker)this.reset((error as NodeJS.ErrnoException).code==='ERR_WORKER_OUT_OF_MEMORY'?'syntax_budget':'parser_error');});
         worker.on('exit',()=>{if(this.worker===worker)this.reset('parser_error');});

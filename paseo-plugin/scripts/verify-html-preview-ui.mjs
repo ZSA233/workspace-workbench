@@ -89,7 +89,9 @@ try{
  const unobscured=()=>handle.evaluate(el=>{const b=el.getBoundingClientRect(),top=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return el===top||el.contains(top);});
  if(!await unobscured()){const close=page.getByRole('button',{name:/Close.*(?:Explorer|sidebar)/i});if(await close.count())await close.first().tap();else await page.touchscreen.tap(10,400);}
  await page.waitForFunction(el=>{const b=el.getBoundingClientRect(),top=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return el===top||el.contains(top);},handle);
- await frame().getByRole('button',{name:'Try interaction'}).tap();await frame().getByText('Interaction passed',{exact:true}).waitFor();
+ const action=frame().getByRole('button',{name:'Try interaction'});
+ await action.tap();
+ await frame().getByText('Interaction passed',{exact:true}).waitFor();
  for(const width of [320,360,480]){await page.setViewportSize({width,height:800});const b=await iframe.boundingBox();assert.ok(b.width>100&&b.width<=width);const header=page.getByTestId('document-header');for(const name of ['Back to files','Download','More file actions']){const action=await header.getByRole('button',{name,exact:true}).boundingBox();assert.ok(action.x>=0&&action.x+action.width<=width+.5);}}
  await page.setViewportSize({width:360,height:800});await page.getByTestId('workbench-document-panel').screenshot({path:join(out,'mobile-touch-html.png')});report.screenshots.push('mobile-touch-html.png');check('Mobile touch emulation: one tap opens HTML, in-page interaction works, and 320/360/480px controls stay in bounds');
  report.mobile={kind:'Chromium touch emulation, not physical Pocket/Android verification',viewport:page.viewportSize(),url:page.url(),title:await page.title()};

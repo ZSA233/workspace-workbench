@@ -1,3 +1,5 @@
+import type {DocumentRequest} from '../../shared/files.ts';
+import {previewBytes} from '../../shared/preview-registry.ts';
 import type { FileHandle } from '../io/fs-promises.ts';
 import { SYNTAX_PROTOCOL, SYNTAX_SOURCE_BYTES, languageForPath } from '../../shared/code-syntax.ts';
 import type { DocumentPage, DocumentSyntax } from '../../shared/document.ts';
@@ -16,22 +18,23 @@ function decode(data:Buffer,name:string,eof:boolean){
   if(!eof&&length){const tail=name==='utf-16le'?data.readUInt16LE(length-2):name==='utf-16be'?data.readUInt16BE(length-2):data[length-1];if(tail===13)length-=name.startsWith('utf-16')?2:1;}
   return {text:new TextDecoder(name,{ignoreBOM:true}).decode(data.subarray(0,length)),length};
 }
-export class Documents {
+export abstract class DocumentReads<C extends Pick<FileRoot,'workspace'|'instance'>> {
   private reads=new Map<string,AbortController>();private cancelled=new Set<string>();
-  readonly roots:FileRoots;readonly syntax:SyntaxService;
-  constructor(roots:FileRoots,syntax:SyntaxService){this.roots=roots;this.syntax=syntax;}
-  cancel(context:FileRoot,requestId:string){const key=context.instance+':'+requestId;this.cancelled.add(key);if(this.cancelled.size>256)this.cancelled.delete(this.cancelled.values().next().value!);this.reads.get(key)?.abort();return {cancelled:true};}
-  private async opened<T>(context:FileRoot,path:string,version:string|undefined,read:(handle:FileHandle,size:number,version:string)=>Promise<T>):Promise<T>{
-    const handle=await this.roots.read(context,path,{inspect:true});
-    try{const before=await handle.stat(),identity=fileVersion(before);if(version&&version!==identity)throw new WorkbenchError('file_source_changed','File changed; refresh to read the new version');
-      const result=await read(handle,before.size,identity);
-      if(fileVersion(await handle.stat())!==identity)throw new WorkbenchError('file_source_changed','File changed while reading');
-      const current=await this.roots.context(context.workspace.id,context.instance);const actual=await this.roots.read(current,path,{inspect:true});try{if(fileVersion(await actual.stat())!==identity)throw new WorkbenchError('file_source_changed','File changed while reading');}finally{await actual.close();}
-      return result;
-    }finally{await handle.close();}
+  readonly syntax:SyntaxService;
+  constructor(syntax:SyntaxService){this.syntax=syntax;}
+  cancel(context:C,requestId:string){const key=context.instance+':'+requestId;this.cancelled.add(key);if(this.cancelled.size>256)this.cancelled.delete(this.cancelled.values().next().value!);this.reads.get(key)?.abort();return {cancelled:true};}
+  protected abstract opened<T>(context:C,path:string,version:string|undefined,read:(handle:FileHandle,size:number,version:string)=>Promise<T>):Promise<T>;
+  protected abstract metadata(context:C,path:string):boolean;
+  request(context:C,input:DocumentRequest,signal?:AbortSignal){
+    if(input.action==='document')return this.page(context,input.path,input.offset,input.version);
+    if(input.action==='document-stat')return this.stat(context,input.path,input.version);
+    if(input.action==='document-syntax')return this.highlight(context,input.path,input.version,input.lineStart,input.count,input.markdown,signal,input.requestId);
+    if(input.action==='document-cancel')return this.cancel(context,input.requestId);
+    if(input.action==='document-asset')return this.asset(context,input.path,input.offset,input.version);
+    return this.media(context,input.path,input.offset,input.version,input.stream);
   }
-  stat(context:FileRoot,path:string,version?:string){return this.opened(context,path,version,async(_handle,size,identity)=>({version:identity,size}));}
-  page(context:FileRoot,path:string,offset:number,version?:string):Promise<DocumentPage>{
+  stat(context:C,path:string,version?:string){return this.opened(context,path,version,async(_handle,size,identity)=>({version:identity,size}));}
+  page(context:C,path:string,offset:number,version?:string):Promise<DocumentPage>{
     return this.opened(context,path,version,async(handle,size,identity)=>{
       if(offset>size)throw new WorkbenchError('file_offset_invalid','Offset is past the end of the file');
       const prefix=await bytes(handle,0,Math.min(size,4096)),format=encoding(prefix);
@@ -44,10 +47,10 @@ export class Documents {
       const step=format.name.startsWith('utf-16')?2:1;
       for(let i=0;i+step<=data.length;i+=step){const unit=step===1?data[i]:format.name==='utf-16le'?data.readUInt16LE(i):data.readUInt16BE(i);if((unit===13||unit===10&&previous!==13)&&++lines===4000){end=i+step;if(unit===13&&i+2*step<=data.length){const next=step===1?data[i+step]:format.name==='utf-16le'?data.readUInt16LE(i+step):data.readUInt16BE(i+step);if(next===10)end+=step;}break;}previous=unit;}
       const part=decode(data.subarray(0,end),format.name,start+end>=size);
-      return {protocol:SYNTAX_PROTOCOL,workspaceId:context.workspace.id,instance:context.instance,path,version:identity,size,offset,nextOffset:binary?size:start+part.length,text:part.text,encoding:format.name,binary,eof:binary||start+part.length>=size,...(media?{media}:{}),...(this.roots.metadata(context,path)?{readOnly:true}:{})};
+      return {protocol:SYNTAX_PROTOCOL,workspaceId:context.workspace.id,instance:context.instance,path,version:identity,size,offset,nextOffset:binary?size:start+part.length,text:part.text,encoding:format.name,binary,eof:binary||start+part.length>=size,...(media?{media}:{}),...(this.metadata(context,path)?{readOnly:true}:{})};
     });
   }
-  async highlight(context:FileRoot,path:string,version:string,lineStart:number,count:number,markdown:boolean,signal?:AbortSignal,requestId?:string):Promise<DocumentSyntax>{
+  async highlight(context:C,path:string,version:string,lineStart:number,count:number,markdown:boolean,signal?:AbortSignal,requestId?:string):Promise<DocumentSyntax>{
     const key=context.instance+':'+requestId,controller=new AbortController();
     if(requestId&&this.cancelled.has(key))throw new WorkbenchError('observer_cancelled','Document read cancelled');
     if(requestId)this.reads.set(key,controller);
@@ -63,14 +66,13 @@ export class Documents {
       const data=await bytes(handle,0,size),format=encoding(data);
       if(format.name==='utf-8'&&data.includes(0))return {version:identity,state:'plain',reason:'binary',language,lines:{}};
       const source=decode(data,format.name,true).text;
-      await this.roots.context(context.workspace.id,context.instance);
       const result=await this.syntax.parse(context.workspace.id,cacheIdentity,source,language,renderMarkdown,controller.signal);
       return {version:identity,state:result.state,reason:result.reason,language,lines:Object.fromEntries(result.lines.slice(lineStart-1,lineStart-1+count).map((line,index)=>[String(lineStart+index),line])),...(result.markdown?{markdown:result.markdown}:{})};
     });}finally{signal?.removeEventListener('abort',abort);if(this.reads.get(key)===controller)this.reads.delete(key);}
   }
-  asset(context:FileRoot,path:string,offset:number,version?:string){
+  asset(context:C,path:string,offset:number,version?:string){
     return this.opened(context,path,version,async(handle,size,identity)=>{
-      if(size>4*1024*1024)throw new WorkbenchError('image_preview_limit','Image exceeds the 4 MiB inline preview budget; use Download');
+      if(size>previewBytes.inlineImage)throw new WorkbenchError('image_preview_limit',`Image exceeds the ${previewBytes.inlineImage/1024/1024} MiB inline preview budget; use Download`);
       if(offset>size)throw new WorkbenchError('file_offset_invalid','Invalid image offset');
       const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path),mime=media?.kind==='image'?media.mime:undefined;
       if(!mime)throw new WorkbenchError('image_preview_unsupported','File is not a supported image');
@@ -78,15 +80,30 @@ export class Documents {
       return {version:identity,mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};
     });
   }
-  media(context:FileRoot,path:string,offset:number,version:string){
+  media(context:C,path:string,offset:number,version:string,stream=false){
     return this.opened(context,path,version,async(handle,size,identity)=>{
       const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path);
       if(!media)throw new WorkbenchError('media_preview_unsupported','This file has no supported image or video signature');
-      const limit=media.kind==='image'?DOCUMENT_IMAGE_BYTES:DOCUMENT_VIDEO_BYTES;
+      const limit=stream&&media.mime==='video/mp4'?previewBytes.mp4Stream:media.kind==='image'?DOCUMENT_IMAGE_BYTES:DOCUMENT_VIDEO_BYTES;
       if(size>limit)throw new WorkbenchError('media_preview_limit',`${media.kind==='image'?'Image':'Video'} exceeds the ${limit/1024/1024} MiB preview budget; use Download`);
       if(offset>size)throw new WorkbenchError('file_offset_invalid','Offset is past the end of the file');
       const data=await bytes(handle,offset,Math.min(DOCUMENT_MEDIA_CHUNK_BYTES,size-offset));
       return {version:identity,mime:media.mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};
     });
+  }
+}
+
+export class Documents extends DocumentReads<FileRoot> {
+  readonly roots:FileRoots;
+  constructor(roots:FileRoots,syntax:SyntaxService){super(syntax);this.roots=roots;}
+  protected metadata(context:FileRoot,path:string){return this.roots.metadata(context,path);}
+  protected async opened<T>(context:FileRoot,path:string,version:string|undefined,read:(handle:FileHandle,size:number,version:string)=>Promise<T>):Promise<T>{
+    const handle=await this.roots.read(context,path,{inspect:true});
+    try{const before=await handle.stat(),identity=fileVersion(before);if(version&&version!==identity)throw new WorkbenchError('file_source_changed','File changed; refresh to read the new version');
+      const result=await read(handle,before.size,identity);
+      if(fileVersion(await handle.stat())!==identity)throw new WorkbenchError('file_source_changed','File changed while reading');
+      const current=await this.roots.context(context.workspace.id,context.instance);const actual=await this.roots.read(current,path,{inspect:true});try{if(fileVersion(await actual.stat())!==identity)throw new WorkbenchError('file_source_changed','File changed while reading');}finally{await actual.close();}
+      return result;
+    }finally{await handle.close();}
   }
 }

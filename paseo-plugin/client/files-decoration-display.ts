@@ -1,3 +1,4 @@
+import {previewKind} from '../shared/preview-registry.ts';
 import type { FileDecoration, GitMark } from '../shared/file-decorations.ts';
 import { observerAccent, surfaceLuminance, type ObserverTheme } from './theme.ts';
 
@@ -41,10 +42,14 @@ export function fileTreeIcon(name: string, kind: string, expanded = false): stri
   if (kind === 'directory') return expanded ? 'FolderOpen' : 'Folder';
   if (kind === 'link') return 'FileLink';
   const value = name.toLowerCase(), extension = value.split('.').at(-1) || '';
-  if (/^(png|jpe?g|gif|webp|svg|ico|avif|bmp|heic)$/.test(extension)) return 'FileImage';
+  const preview=previewKind(name);
+  if(preview==='image')return 'FileImage';
+  if(preview==='video')return 'FileVideo';
+  if(preview==='html')return 'FileCode';
+  if(preview==='markdown')return 'FileText';
   if (/^(zip|gz|tgz|tar|7z|rar|bz2|xz|zst)$/.test(extension)) return 'FileArchive';
   if (/^(json|jsonc|ya?ml|toml|ini|conf|config|xml|env|lock)$/.test(extension) || /^\.(gitignore|gitattributes|editorconfig|npmrc|env)/.test(value) || /^(dockerfile|makefile)$/.test(value)) return 'FileConfig';
-  if (/^(tsx?|jsx?|mjs|cjs|vue|svelte|py|rs|go|java|kt|swift|c|cpp|h|css|scss|html?|sh|sql|rb|php)$/.test(extension)) return 'FileCode';
-  if (/^(md|mdx|txt|rst|log|csv)$/.test(extension) || /^readme|^license/.test(value)) return 'FileText';
+  if (/^(tsx?|jsx?|mjs|cjs|vue|svelte|py|rs|go|java|kt|swift|c|cpp|h|css|scss|sh|sql|rb|php)$/.test(extension)) return 'FileCode';
+  if (/^(txt|rst|log|csv)$/.test(extension) || /^readme|^license/.test(value)) return 'FileText';
   return 'File';
 }

@@ -43,6 +43,7 @@ export const iconShapes:Record<string,IconPart[]>={
  FileText:[...folded,line(8,12,16,12),line(8,16,15,16)],
  FileCode:[...folded,...path(10,11,7,14,10,17),...path(14,11,17,14,14,17)],
  FileConfig:[...folded,line(8,12,16,12),line(8,17,16,17),line(10,10,10,14),line(14,15,14,19)],
+ FileVideo:[...folded,...path(10,10,16,14,10,18,10,10)],
  FileImage:[...folded,circle(9,10,1.2),...path(6,19,10,14,13,17,16,13,18,16)],
  FileArchive:[...folded,...[5,8,11,14].map(y=>box(10,y,2,2,0,true)),box(9,17,4,3,0.5)],
  FileLink:[...folded,...path(9,17,16,10,12,10),...path(16,10,16,14)],

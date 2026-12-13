@@ -1,6 +1,7 @@
+import {previewPanels,previewBytes} from './preview-registry.ts';
 /** Runtime-neutral syntax contract. Offsets are UTF-16 positions within a source line. */
 export const SYNTAX_PROTOCOL = 1;
-export const SYNTAX_SOURCE_BYTES = 2 * 1024 * 1024;
+export const SYNTAX_SOURCE_BYTES = previewBytes.sourceText;
 export type SyntaxKind = 'plain' | 'comment' | 'keyword' | 'string' | 'number' | 'boolean' | 'function' | 'type' | 'property' | 'tag' | 'attribute' | 'regex' | 'operator' | 'punctuation' | 'builtin' | 'constant';
 export type SyntaxSpan = { start: number; end: number; kind: SyntaxKind };
 export type SyntaxLine = { code: string; spans: SyntaxSpan[] };
@@ -10,7 +11,9 @@ const extensions: Record<string, string> = {
   go:'go',js:'javascript',mjs:'javascript',cjs:'javascript',jsx:'jsx',ts:'typescript',mts:'typescript',cts:'typescript',tsx:'tsx',
   py:'python',pyw:'python',java:'java',kt:'kotlin',kts:'kotlin',swift:'swift',c:'c',h:'c',cc:'cpp',cpp:'cpp',cxx:'cpp',hpp:'cpp',hh:'cpp',cs:'csharp',rs:'rust',
   sh:'bash',bash:'bash',zsh:'bash',sql:'sql',json:'json',jsonc:'json5',json5:'json5',yml:'yaml',yaml:'yaml',toml:'toml',ini:'ini',cfg:'ini',conf:'ini',properties:'properties',env:'bash',
-  html:'markup',htm:'markup',xml:'markup',svg:'markup',css:'css',scss:'scss',less:'less',md:'markdown',markdown:'markdown',mdx:'markdown',mk:'makefile',dockerfile:'docker',
+  ...Object.fromEntries(previewPanels.flatMap(panel=>
+    'language' in panel ? panel.extensions.map(ext=>[ext,panel.language]) : [])),
+  xml:'markup',svg:'markup',css:'css',scss:'scss',less:'less',mk:'makefile',dockerfile:'docker',
 };
 const filenames: Record<string,string> = {dockerfile:'docker',containerfile:'docker',makefile:'makefile',gnumakefile:'makefile',gitconfig:'ini','.gitconfig':'ini','.npmrc':'ini','.yarnrc':'ini','.editorconfig':'ini','.bashrc':'bash','.zshrc':'bash','.profile':'bash','.env':'bash'};
 export const syntaxLanguages = [...new Set(Object.values(extensions))];

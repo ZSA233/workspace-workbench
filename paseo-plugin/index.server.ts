@@ -40,7 +40,9 @@ import { workspaceAddRepositories,workspaceCreate,workspaceOperationStatus } fro
 
 import { registerAgentIntegration } from "./server/agent-integration";
 
-import { closeBackends } from "./server/backend-manager";
+import {nativeDocumentRpc} from './shared/native-document';
+import {nativeDocuments} from './server/native-document';
+import { pluginRoot, closeBackends } from "./server/backend-manager";
 import { handleClientDiagnostic } from "./server/client-diagnostics";
 import { handleDiagnostics,handleMcpStatus } from "./server/diagnostics";
 import { defaultMcpGatewayEntry,McpGatewayManager,setMcpGateway } from "./server/mcp-gateway";
@@ -71,6 +73,7 @@ export default function contribute(server: PluginServerContext) {
   }
   const workspaceSkills=new WorkspaceSkills(extensions);
   const host = new HostConnection();
+  const documents=nativeDocuments(host,pluginRoot());
   const htmlPreviews=createHtmlPreviewHandler(host);
   const organizer = new OrganizerService({ api: () => host.api(),legacyBranches:async()=>{if(!displaySettings?.read)return{};const state=await displaySettings.read();if(state.status!=='ready')throw Error('organizer_production_settings_unavailable');return state.values.productionBranches;} });
 
@@ -117,6 +120,10 @@ export default function contribute(server: PluginServerContext) {
   };
   withHost.handle(changeNotesRpc,(input,context)=>withProject(input,()=>handleChangeNotes(input,context)));
   measured.handle(nativeFileRpc, input => handleNativeFile(host, input));
+  measured.handle(nativeDocumentRpc,async input=>{
+    try{return {ok:true,result:await documents.handle(input)};}
+    catch(error){return {ok:false,error:{code:String((error as any)?.code||'document_read_failed'),message:error instanceof Error?error.message:String(error)}};}
+  });
   measured.handle(htmlPreviewRpc,async input=>{
     try{
       if(input.source.kind==='native')return {ok:true,result:await htmlPreviews.native(input.source,input.operation)};
@@ -251,5 +258,5 @@ export default function contribute(server: PluginServerContext) {
     return { ...response, result: { ...response.result, hostTransport: host.status() } };
   });
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { workspaceSkills.close(); htmlPreviews.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
+  return async () => { workspaceSkills.close(); htmlPreviews.close(); await documents.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
 }

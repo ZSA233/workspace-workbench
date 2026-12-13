@@ -19,6 +19,14 @@ function room(size:number){
   while(idle.length&&(bytes+size>DOCUMENT_MEDIA_CACHE_BYTES||entries.size>=6))retire(idle.shift()!);
   if(bytes+size>DOCUMENT_MEDIA_CACHE_BYTES||entries.size>=6)throw Object.assign(Error('Close another media preview before opening this file'),{code:'media_cache_busy'});
 }
+export async function mediaChunk(t:Target,call:Call,offset:number,stream=false){
+  const value=await call({action:'document-media',workspaceId:t.workspaceId,instance:t.instance,path:t.path,version:t.version,offset,stream});
+  const data=decodeMedia(value.data),end=Math.min(offset+DOCUMENT_MEDIA_CHUNK_BYTES,t.size);
+  if(value.version!==t.version||value.mime!==t.media.mime||value.size!==t.size||value.offset!==offset||
+     value.nextOffset!==end||value.eof!==(end===t.size)||data.length!==end-offset)
+    throw Object.assign(Error('Media response does not match the selected file version'),{code:'media_response_invalid'});
+  return data;
+}
 async function read(entry:Entry,call:Call){
   const t=entry.target,check=()=>{if(entry.controller.signal.aborted)throw cancelled();};
   const sink=await mediaSink(t.size,t.media.mime);entry.sink=sink;
@@ -27,10 +35,7 @@ async function read(entry:Entry,call:Call){
     for(let offset=0;offset<t.size;offset+=2*DOCUMENT_MEDIA_CHUNK_BYTES){
       check();const offsets=[offset,offset+DOCUMENT_MEDIA_CHUNK_BYTES].filter(n=>n<t.size);
       const parts=await Promise.all(offsets.map(async n=>{
-        check();const value=await call({action:'document-media',workspaceId:t.workspaceId,instance:t.instance,path:t.path,version:t.version,offset:n});check();
-        const data=decodeMedia(value.data),end=Math.min(n+DOCUMENT_MEDIA_CHUNK_BYTES,t.size);
-        if(value.version!==t.version||value.mime!==t.media.mime||value.size!==t.size||value.offset!==n||value.nextOffset!==end||value.eof!==(end===t.size)||data.length!==end-n)throw Object.assign(Error('Media response does not match the selected file version'),{code:'media_response_invalid'});
-        return data;
+        check();const data=await mediaChunk(t,call,n);check();return data;
       }));
       for(const part of parts){check();await sink.write(part);check();entry.offset+=part.length;for(const progress of entry.clients.values())progress(entry.offset);}
     }

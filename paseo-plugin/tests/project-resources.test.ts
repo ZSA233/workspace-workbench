@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { tableSettingsUrl } from '../shared/group-settings.ts';
 import { ArchiveRequirements } from '../server/archive-requirements.ts';
 import { ArchiveServiceError, CommunicationsConnection } from '../server/communications-connection.ts';
 import { waitForStatus } from '../server/status-wait.ts';
@@ -18,7 +19,11 @@ import {
   sendableRequirements,
   toggleRequirementRows,
 } from '../client/requirement-selection.ts';
-import { requirementKey, requirementRef } from '../shared/extensions/project-communications/requirements.ts';
+import {
+  requirementBindingSchema,
+  requirementKey,
+  requirementRef,
+} from '../shared/extensions/project-communications/requirements.ts';
 import { topicActionSchema } from '../shared/extensions/project-communications/topics.ts';
 import {
   commonNoticeGroups,
@@ -28,6 +33,8 @@ import {
   templateFields,
   type ProjectAction,
   type ResourcePublication,
+  type ResourceGrant,
+  type TableAccessSummary,
   type ResourceReceipt,
   type ResourceDiscovery,
   type NoticePreview,
@@ -47,13 +54,16 @@ function resource(id: string): ResourcePublication {
     enabled: true,
     fieldMap: { description: 'description', status: 'status', attachments: 'attachments', notes: 'notes' },
     statuses: defaultStatuses,
-    groupGrants: [
-      { channelId: 'feedback', operations: ['read', 'notify'] },
-      { channelId: 'shared', operations: ['read'] },
-    ],
+    preserveAccess: true,
     instructions: defaultInstructions,
     skillVersion: '1.0.0',
   };
+}
+function grants(): ResourceGrant[] {
+  return [
+    { channelId: 'feedback', operations: ['read', 'notify'] },
+    { channelId: 'shared', operations: ['read'] },
+  ];
 }
 async function setup(t: import('node:test').TestContext) {
   const fixture = await startArchiveFixture();
@@ -81,6 +91,206 @@ async function setup(t: import('node:test').TestContext) {
   return { ...fixture, root, conn, archive, resources, run, publish };
 }
 
+test('table permissions link keeps the gateway prefix and never forwards credentials or arbitrary queries', () => {
+  const config = {
+    endpoint: 'http://127.0.0.1:6000',
+    projectId: 'sample',
+    libraryId: 'A&B /1',
+    publicUrl: 'https://site.example/prefix/communications',
+  };
+  const link = tableSettingsUrl(config, 'wb_abc')!;
+  assert.equal(link, 'https://site.example/prefix/communications/?settings=robot&library=A%26B+%2F1&bindingId=wb_abc');
+  for (const publicUrl of [
+    undefined,
+    'https://user:secret@site.example/',
+    'https://site.example/base?auth=x',
+    'https://site.example/base#auth',
+    'http://site.example/',
+  ]) {
+    assert.equal(tableSettingsUrl({ ...config, publicUrl }, 'wb_abc'), undefined);
+  }
+  assert.equal(tableSettingsUrl(config, 'wb_abc&auth=val'), undefined);
+});
+
+test('a fresh capability check blocks a destructive empty list on unsupported endpoints, including after downgrade', async (t) => {
+  const { archive, run, publish, requirements, state, project } = await setup(t);
+  const source = await publish(resource('roll'));
+  const live = requirements.bindings.at(-1)!;
+  live.groupGrants = grants();
+  const edit = {
+    action: 'requirements.publish' as const,
+    resource: { ...resource(source.id), revision: source.revision },
+    requestId: randomUUID(),
+  };
+  assert.equal((await archive.sources()).accessPolicyVersion, 1);
+  state.requests.length = 0;
+  for (const version of [undefined, 0, 2]) {
+    requirements.accessPolicyVersion = version;
+    assert.equal((await archive.source()).fingerprint, source.fingerprint);
+    await assert.rejects(run(edit), /project_access_upgrade_required/);
+    await assert.rejects(
+      run({ action: 'requirements.provision', ...account, name: 'x', tableName: 't', requestId: randomUUID() }),
+      /project_access_upgrade_required/,
+    );
+  }
+  assert.deepEqual(live.groupGrants, grants());
+  assert.equal(state.requests.filter((r) => r.method === 'POST').length, 0);
+  assert.equal(project.provisions, 0);
+  requirements.accessPolicyVersion = 1;
+  project.rejectPublication = true;
+  const conflict = await run(edit);
+  assert.equal(conflict.state, 'failed');
+  assert.equal(conflict.submissionState, 'not_submitted');
+  assert.equal(conflict.error, 'project_access_conflict');
+  assert.equal((await run(edit)).state, 'failed');
+  assert.equal(project.publications.length, 2);
+});
+
+test('publish only changes business configuration, preserves concurrent grants and recovers by original publication GET', async (t) => {
+  const { archive, run, project, requirements, root, conn, state } = await setup(t);
+  const attempt = {
+    ...resource('shared'),
+    groupGrants: grants(),
+    directGrants: [{ userId: 'unsolicited' }],
+    accessRevision: 42,
+  };
+  const receipt = await run({ action: 'requirements.publish', resource: attempt, requestId: randomUUID() });
+  assert.equal(receipt.state, 'verified');
+  const source = await archive.source();
+  const item = requirements.bindings.at(-1)!;
+  assert.deepEqual([item.groupGrants, item.directGrants], [[], []]);
+  const ref = { bindingId: item.id, fingerprint: source.fingerprint };
+  const access = { action: 'requirements.access' as const, ...ref };
+  const empty = await run<TableAccessSummary>(access);
+  assert.deepEqual([empty.groups, empty.direct], [[], []]);
+  item.groupGrants = grants();
+  item.accessRevision = 1;
+  item.directGrants = [{ userId: 'user', botId: 'robot', operations: ['read'] }];
+  const summary = await run<TableAccessSummary>(access);
+  assert.equal(summary.accessRevision, 1);
+  assert.equal(summary.groups.length, 2);
+  assert.equal(summary.direct[0].label, '小林');
+  assert.equal('directGrants' in (await archive.source()), false);
+  const update = {
+    action: 'requirements.publish' as const,
+    resource: { ...attempt, revision: source.revision, name: 'changed' },
+    requestId: randomUUID(),
+  };
+  project.loseNext = true;
+  assert.equal((await run(update)).state, 'uncertain');
+  for (const request of project.publications) {
+    assert.equal(request.preserveAccess, true);
+    assert.deepEqual(request.groupGrants, []);
+    assert.equal('directGrants' in request || 'accessRevision' in request, false);
+  }
+  const now = requirements.bindings.at(-1)!;
+  assert.equal(now.revision, 2);
+  assert.deepEqual(now.groupGrants, grants());
+  assert.deepEqual(now.directGrants, item.directGrants);
+  now.groupGrants = grants().slice(1);
+  now.accessRevision = 2;
+  state.requests.length = 0;
+  const restarted = new ProjectResources(new ArchiveRequirements(conn, root, 'local'), () => {});
+  const recovered = (await restarted.run({
+    action: 'resources.receipt',
+    requestId: update.requestId,
+  })) as ResourceReceipt;
+  assert.equal(recovered.state, 'verified');
+  assert.equal(project.publications.length, 2);
+  assert.ok(state.requests.every((r) => r.method === 'GET'));
+  const next = await archive.source();
+  assert.equal(next.fingerprint, recovered.fingerprint);
+  assert.notEqual(next.fingerprint, source.fingerprint);
+  assert.equal(next.accessRevision, 2);
+  assert.deepEqual(next.groupGrants, now.groupGrants);
+  await assert.rejects(run(access), /requirement_source_changed/);
+});
+
+test('legacy table, frozen selections and history survive access changes, but not changed accounts or live revocation', async (t) => {
+  const { archive, requirements, conn, root, run, state, project } = await setup(t);
+  const live = requirements.bindings[0];
+  live.groupGrants = grants();
+  const before = requirementBindingSchema.parse(live);
+  const old = { ...before, fingerprint: createHash('sha256').update(JSON.stringify(before)).digest('hex') };
+  archive.remember(old, 0);
+  const { materialId: ignored, ...body } = (await archive.list({ query: '', status: '' })).items[0];
+  const legacy = archive.copies.identify({ ...body, source: old });
+  const selection = selectedRequirement(legacy).selection;
+  const ref = requirementRef(legacy);
+  const restart = new ArchiveRequirements(conn, root, 'local');
+  live.groupGrants = grants().reverse();
+  live.accessRevision = 6;
+  assert.equal((await restart.source()).fingerprint, ref.fingerprint);
+  // Switch away and come back after the CS-only policy changed.
+  const other = { ...live, id: 'second', tableId: 'second' };
+  requirements.bindings.push(other);
+  const otherSource = (await restart.sources()).items.find((s) => s.id === other.id)!;
+  await restart.bind(otherSource, 1);
+  await restart.bind((await restart.sources()).items.find((s) => s.id === ref.bindingId)!, 2);
+  assert.equal((await restart.source()).fingerprint, ref.fingerprint);
+  assert.equal((await restart.withContexts(ref, selection.materialId)).tableMaterialId, legacy.materialId);
+  assert.equal((await restart.capture(selection)).materialId, legacy.materialId);
+  const current = await restart.read(ref);
+  assert.equal(current.source.groupGrants, undefined);
+  assert.equal(current.source.accessRevision, undefined);
+  const preview = await run<NoticePreview>({
+    action: 'requirements.previewNotice',
+    records: [ref],
+    channelId: 'feedback',
+  });
+  const notice = { action: 'requirements.notify' as const, preview, requestId: randomUUID() };
+  project.summaryOffline = true;
+  await assert.rejects(run(notice), /notice_check_failed/);
+  project.summaryOffline = false;
+  project.summaryOverrides = {
+    groups: [{ channelId: 'feedback', operations: ['read', 'notify'], active: false, reason: '机器人已变更' }],
+  };
+  await assert.rejects(run(notice), /notification_denied/);
+  project.summaryOverrides = {};
+  live.groupGrants = [];
+  live.accessRevision++;
+  assert.deepEqual(await run({ action: 'requirements.noticeGroups', records: [ref] }), []);
+  await assert.rejects(run(notice), /notification_denied/);
+  assert.equal(project.notifications, 0);
+  assert.equal(state.requests.filter((r) => r.url.endsWith('/notifications')).length, 0);
+  assert.equal((await restart.read(ref)).materialId, current.materialId);
+  assert.equal((await restart.source()).fingerprint, ref.fingerprint);
+  requirements.deny = true;
+  await assert.rejects(restart.assertMany([selection]), /capability_account_revoked/);
+  await assert.rejects(restart.capture(selection), /capability_account_revoked/);
+  requirements.deny = false;
+  live.sourceAccountId = 'another';
+  await assert.rejects(restart.capture(selection), /source_changed/);
+});
+
+test('summary requires a current binding, version and live account; no secrets or stale targets', async (t) => {
+  const { project, publish, requirements, run, archive } = await setup(t);
+  const current = await publish(resource('s'));
+  const item = requirements.bindings.at(-1)!;
+  item.accessRevision = 8;
+  item.groupGrants = grants();
+  const ref = { bindingId: current.id, fingerprint: current.fingerprint };
+  const access = { action: 'requirements.access' as const, ...ref };
+  for (const overrides of [{ bindingId: 'else' }, { bindingRevision: 99 }, { accessRevision: 7 }, { enabled: false }]) {
+    project.summaryOverrides = overrides;
+    await assert.rejects(run(access), /project_access_changed/);
+  }
+  project.summaryOverrides = {
+    secret: 'test-only',
+    groups: [
+      { channelId: 'a', operations: ['read'], memberIds: null, active: false, reason: '暂不可用', token: 'hidden' },
+    ],
+  };
+  const summary = await run<TableAccessSummary>(access);
+  assert.equal(summary.groups[0].reason, '暂不可用');
+  assert.equal('secret' in summary || 'token' in summary.groups[0], false);
+  project.summaryOffline = true;
+  await assert.rejects(run(access), /service_unavailable/);
+  item.enabled = false;
+  await assert.rejects(run(access), /source_changed/);
+  assert.equal((await archive.sources()).selected, undefined);
+});
+
 test('smart matching retains custom columns, leaves ambiguity open, does not require a title', () => {
   const fields = templateFields.map((field) => ({ ...field, id: field.key }));
   assert.equal(Object.keys(matchFields(fields).mapping).length, 9);
@@ -92,7 +302,13 @@ test('smart matching retains custom columns, leaves ambiguity open, does not req
   ]);
   assert.deepEqual(matched, { mapping: { status: 'c' }, ambiguous: ['description'] });
   assert.equal(matchFields(fields, { description: 'notes' }).mapping.description, 'notes');
-  assert.deepEqual(commonNoticeGroups([resource('a'), { ...resource('b'), sourceAccountId: 'b' }]), []);
+  assert.deepEqual(
+    commonNoticeGroups([
+      { ...account, groupGrants: grants() },
+      { ...account, sourceAccountId: 'b', groupGrants: grants() },
+    ]),
+    [],
+  );
 });
 
 test('local row selection covers all loaded rows, keeps hidden picks and never needs a file or a body', async (t) => {
@@ -296,6 +512,7 @@ test('create without title, edit with digest, bulk status-only and independent g
   assert.equal((await run(edit)).state, 'verified');
   await assert.rejects(run({ ...edit, requestId: randomUUID() }), /edit_conflict/);
   const second = await publish(resource('other'));
+  for (const binding of requirements.bindings.slice(1)) binding.groupGrants = grants();
   const records = [requirementRef(record), { bindingId: second.id, fingerprint: second.fingerprint, recordId: 'two' }];
   assert.equal((await new RequirementUpdates(archive).update(records, '待上线', randomUUID())).state, 'verified');
   assert.deepEqual(Object.keys(requirements.inputs[2]).sort(), [
@@ -325,7 +542,7 @@ test('create without title, edit with digest, bulk status-only and independent g
   assert.equal(project.notifications, 1);
   assert.equal(state.requests.filter((r) => r.url.endsWith('/notifications') && r.method === 'POST').length, 1);
   requirements.bindings.at(-1)!.groupGrants = [];
-  await assert.rejects(run({ ...send, requestId: randomUUID() }), /source_changed/);
+  await assert.rejects(run({ ...send, requestId: randomUUID() }), /notification_denied/);
 });
 test('TAPD uses live transition version and required fields, rejects read-only, recovers a lost reply by GET', async (t) => {
   const { run, project, state } = await setup(t);
@@ -597,15 +814,15 @@ test('summary limits apply to UTF-8 bytes and to the number of records, independ
 });
 
 test('each approved channel has its own preview and confirmation even if a receipt is delayed', async (t) => {
-  const { run, publish, project } = await setup(t);
+  const { run, publish, project, requirements } = await setup(t);
   const table = resource('both');
-  table.groupGrants[1].operations.push('notify');
   const source = await publish(table);
+  const authorized = grants();
+  authorized[1].operations.push('notify');
+  requirements.bindings.at(-1)!.groupGrants = authorized;
   const records = [{ bindingId: source.id, fingerprint: source.fingerprint, recordId: 'one' }];
   const previews = await Promise.all(
-    table.groupGrants.map(({ channelId }) =>
-      run<NoticePreview>({ action: 'requirements.previewNotice', records, channelId }),
-    ),
+    authorized.map(({ channelId }) => run<NoticePreview>({ action: 'requirements.previewNotice', records, channelId })),
   );
   assert.equal(project.notifications, 0);
   project.loseNext = true;

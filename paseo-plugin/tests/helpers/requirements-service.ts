@@ -1,4 +1,4 @@
-import { readJson } from './project-service.ts';
+import { readJson, type FixtureBinding } from './project-service.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { RequirementBinding } from '../../shared/extensions/project-communications/requirements.ts';
@@ -47,7 +47,8 @@ export function requirementsFixture() {
     materials: [{ resourceId: 'attachment', fieldId: 'files', name: '独立附件.png', state: 'ready', mimeType: 'image/png' }],
   });
   const state = {
-    bindings: [binding] as RequirementBinding[],
+    bindings: [binding] as FixtureBinding[],
+    accessPolicyVersion: 1 as number|undefined,
     records: [makeRow('one', '', ''), makeRow('two', '下载提示', '进行中'), makeRow('three', '已上线修改', '已上线')],
     originals: new Map([
       ['inline', fixturePng(40, 90, 200)],
@@ -83,6 +84,7 @@ export function requirementsFixture() {
       }
       if (path === 'capability-bindings') {
         send({
+          accessPolicyVersion: state.accessPolicyVersion,
           items: [...state.bindings, { ...binding, id: 'foreign', libraryId: 'another', credentialRef: 'never expose' }],
         });
         return true;

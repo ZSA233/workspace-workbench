@@ -5,6 +5,7 @@ import { openExternalUrl } from '@getpaseo/plugin/client';
 import { ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
 import {
+  requirementRef,
   requirementTitle,
   type RequirementSource,
   type RequirementDetail,
@@ -14,7 +15,6 @@ import {
   newRequestId,
   noticeTooLong,
   defaultPriorities,
-  commonNoticeGroups,
   type NoticePreview,
   type ResourceReceipt,
   type Transition,
@@ -80,7 +80,11 @@ export function RequirementEditor({
           <Button onPress={close} disabled={state.busy}>
             取消
           </Button>
-          <Button variant="primary" disabled={state.busy || (!pending && !description.trim())} onPress={() => void save()}>
+          <Button
+            variant="primary"
+            disabled={state.busy || (!pending && !description.trim())}
+            onPress={() => void save()}
+          >
             {pending ? '核对原回执' : record ? '保存到原表' : '确认新增'}
           </Button>
         </>
@@ -140,15 +144,28 @@ export function NoticeDialog({
 }) {
   const cache = useQueryClient();
   const [frozen] = useState(() => selected);
-  const groups = commonNoticeGroups(
-    frozen.map(({ requirement: { source } }) => ({ ...source, groupGrants: source.groupGrants || [] })),
-  );
+  const records = frozen.map((item) => requirementRef(item.requirement));
+  const targets = useQuery({
+    queryKey: [
+      'requirements-notice-groups',
+      client.scopeKey,
+      records.map((r) => [r.bindingId, r.fingerprint, r.recordId]),
+    ],
+    enabled: client.active,
+    queryFn: () => client.call<string[]>({ action: 'requirements.noticeGroups', records }),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnMount: 'always',
+    gcTime: 0,
+  });
+  const groups = targets.error || targets.isFetching ? [] : targets.data || [];
   const [rows, setRows] = useState<NoticeRow[]>([]),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState(false);
   const name = (channelId: string) =>
-    client.directory?.channels.find((g) => g.channelId === channelId && g.sourceId === frozen[0]?.requirement.source.sourceId)
-      ?.name || channelId;
+    client.directory?.channels.find(
+      (g) => g.channelId === channelId && g.sourceId === frozen[0]?.requirement.source.sourceId,
+    )?.name || channelId;
   const submitting = useRef(false);
   const locked = rows.some((r) => r.requestId);
   const mapRows = async (kind: 'preview' | 'send' | 'check') => {
@@ -165,7 +182,7 @@ export function NoticeDialog({
             const preview = await client.call<NoticePreview>({
               action: 'requirements.previewNotice',
               channelId: row.channelId,
-              records: frozen.map((item) => item.selection),
+              records,
               ...(row.text.trim() ? { text: row.text.trim() } : {}),
             });
             next[index] = { channelId: row.channelId, preview, text: preview.text };
@@ -183,14 +200,18 @@ export function NoticeDialog({
             });
             next[index] = { ...row, requestId: result.requestId, result };
           } else if (row.requestId && (!row.result || isPending(row.result))) {
-            const result = await client.call<ResourceReceipt>({ action: 'resources.receipt', requestId: row.requestId });
+            const result = await client.call<ResourceReceipt>({
+              action: 'resources.receipt',
+              requestId: row.requestId,
+            });
             next[index] = { ...row, result, error: undefined };
           }
         } catch (error) {
           // These checks run in the plugin before the journal claim. A
           // transport failure after dispatch must retain the original ID.
           const rejected =
-            kind === 'send' && /requirement_(source_changed|notification_denied|preview_changed)/.test(String(error));
+            kind === 'send' &&
+            /requirement_(source_changed|notification_denied|preview_changed|notice_check_failed)/.test(String(error));
           next[index] = {
             ...next[index],
             error: problem(error),
@@ -207,7 +228,9 @@ export function NoticeDialog({
   };
   const ready =
     rows.length > 0 &&
-    rows.every((row) => row.preview && row.text === row.preview.text && !row.error && row.preview.expiresAt > Date.now());
+    rows.every(
+      (row) => row.preview && row.text === row.preview.text && !row.error && row.preview.expiresAt > Date.now(),
+    );
   const needsCheck = rows.some((r) => r.requestId && (!r.result || isPending(r.result)));
   return (
     <Dialog
@@ -233,7 +256,10 @@ export function NoticeDialog({
             <Button
               variant="primary"
               disabled={
-                busy || !rows.length || rows.some((r) => r.edited && (!r.text.trim() || noticeTooLong(r.text.trim())))
+                busy ||
+                !rows.length ||
+                rows.some((r) => !groups.includes(r.channelId)) ||
+                rows.some((r) => r.edited && (!r.text.trim() || noticeTooLong(r.text.trim())))
               }
               onPress={() => {
                 if (!ready) void mapRows('preview');
@@ -256,7 +282,13 @@ export function NoticeDialog({
           ))}
         </Section>
         <Label muted>只向共同授权的群发送本次进度汇总。修改文字后需重新生成预览。</Label>
-        {!groups.length ? <Label warning>所选需求没有同时获准查看及通知的群，请检查账号和群授权。</Label> : null}
+        {targets.isFetching ? (
+          <Label muted>正在核对群授权…</Label>
+        ) : targets.error ? (
+          <Button onPress={() => void targets.refetch()}>读取授权失败，点击重试</Button>
+        ) : !groups.length ? (
+          <Label warning>所选需求没有同时获准查看及通知的群，请检查账号和群授权。</Label>
+        ) : null}
         {groups.map((channelId) => {
           const row = rows.find((v) => v.channelId === channelId);
           return (

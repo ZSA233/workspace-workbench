@@ -1,13 +1,21 @@
 import { archivePublicUrl, type ServiceConnection } from './extensions.ts';
 import type { ArchiveGroup, WatchedGroup } from './extensions/project-communications/topics.ts';
 
-export function groupSettingsUrl(connection: ServiceConnection | undefined, group: WatchedGroup) {
+function robotSettingsUrl(connection: ServiceConnection | undefined, target: Record<string,string>) {
   const url = archivePublicUrl(connection?.publicUrl || connection?.endpoint);
   if (!url || url.search || url.hash) return;
   if (!url.pathname.endsWith('/')) url.pathname += '/';
-  url.search = new URLSearchParams({ library: connection?.libraryId || 'default', settings: 'robot',
-    sourceId: group.sourceId, channelId: group.channelId }).toString();
+  url.search = new URLSearchParams({ settings: 'robot', library: connection?.libraryId || 'default', ...target }).toString();
   return url.href;
+}
+
+export function groupSettingsUrl(connection: ServiceConnection | undefined, group: WatchedGroup) {
+  return robotSettingsUrl(connection, { sourceId: group.sourceId, channelId: group.channelId });
+}
+
+export function tableSettingsUrl(connection: ServiceConnection | undefined, bindingId: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(bindingId)) return;
+  return robotSettingsUrl(connection, { bindingId });
 }
 
 export function groupPolicyLabel(group?: ArchiveGroup) {

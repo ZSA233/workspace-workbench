@@ -27,6 +27,31 @@ export const groupGrant = z.object({
     .max(4),
   memberIds: z.array(text).max(128).optional(),
 });
+// Only CS edits grants. Keep display fields out of publications and material copies.
+const accessEntry = z.object({
+  label: z.string().nullish().catch(undefined),
+  reason: z.string().nullish().catch(undefined),
+  active: z.boolean().default(false),
+  operations: z
+    .array(text)
+    .nullish()
+    .transform((v) => v || []),
+});
+export const tableAccessSummary = z.object({
+  bindingId: key,
+  bindingRevision: z.number().int().positive(),
+  accessRevision: z.number().int().nonnegative().default(0),
+  enabled: z.boolean(),
+  groups: z
+    .array(accessEntry.extend({ channelId: text, memberIds: z.array(text).nullish() }))
+    .nullable()
+    .transform((v) => v || []),
+  direct: z
+    .array(accessEntry.extend({ userId: text, botId: text }))
+    .nullable()
+    .transform((v) => v || []),
+});
+export type TableAccessSummary = z.infer<typeof tableAccessSummary>;
 export const resourcePublication = identity.extend({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,48}$/),
   name: z.string().trim().min(1).max(120),
@@ -34,7 +59,7 @@ export const resourcePublication = identity.extend({
   tableId: key,
   fieldMap: resourceFieldMap,
   statuses: z.array(short).min(1).max(32),
-  groupGrants: z.array(groupGrant).max(256),
+  preserveAccess: z.literal(true),
   instructions: z.string().trim().min(1).max(4000),
   skillVersion: z.string().trim().min(1).max(100),
   enabled: z.boolean(),
@@ -65,7 +90,13 @@ const notice = z.object({
   text: noticeText,
   expiresAt: z.number().positive(),
 });
+const noticeRecords = z
+  .array(reference.extend({ recordId: key }))
+  .min(1)
+  .max(maxNoticeRecords);
 export const resourceActions = [
+  reference.extend({ action: z.literal('requirements.access') }),
+  z.object({ action: z.literal('requirements.noticeGroups'), records: noticeRecords }),
   z.object({ action: z.literal('requirements.accounts') }),
   identity.extend({ action: z.literal('requirements.discover'), url: z.string().max(4096), tableId: key.optional() }),
   identity.extend({ action: z.literal('requirements.provision'), name: short, tableName: short, requestId }),
@@ -79,10 +110,7 @@ export const resourceActions = [
   }),
   z.object({
     action: z.literal('requirements.previewNotice'),
-    records: z
-      .array(reference.extend({ recordId: key }))
-      .min(1)
-      .max(maxNoticeRecords),
+    records: noticeRecords,
     channelId: text,
     text: noticeText.optional(),
   }),
@@ -135,6 +163,7 @@ export type ResourceReceipt = {
   deliveryState?: string;
   channelId?: string;
   bindingId?: string;
+  fingerprint?: string;
   targetId?: string;
   tableId?: string;
   url?: string;
@@ -257,12 +286,17 @@ export function matchFields(fields: ResourceColumn[], prior: Partial<Record<Fiel
   }
   return { mapping, ambiguous };
 }
-export function commonNoticeGroups(sources: Pick<ResourcePublication, 'sourceId' | 'sourceAccountId' | 'groupGrants'>[]) {
+export function commonNoticeGroups(
+  sources: (Pick<ResourcePublication, 'sourceId' | 'sourceAccountId'> & { groupGrants: ResourceGrant[] })[],
+) {
   const [first] = sources;
-  if (!first || sources.some((s) => s.sourceId !== first.sourceId || s.sourceAccountId !== first.sourceAccountId)) return [];
+  if (!first || sources.some((s) => s.sourceId !== first.sourceId || s.sourceAccountId !== first.sourceAccountId))
+    return [];
   return [...new Set(first.groupGrants.map((g) => g.channelId))].filter((channel) =>
     sources.every((s) =>
-      s.groupGrants.some((g) => g.channelId === channel && g.operations.includes('read') && g.operations.includes('notify')),
+      s.groupGrants.some(
+        (g) => g.channelId === channel && g.operations.includes('read') && g.operations.includes('notify'),
+      ),
     ),
   );
 }

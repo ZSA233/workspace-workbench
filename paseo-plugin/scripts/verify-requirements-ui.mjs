@@ -118,6 +118,7 @@ try {
     revision: 1,
     connection: {
       endpoint: fixture.url,
+      publicUrl: 'https://access.example.test/gateway/cs',
       projectId: 'legacy-unused',
       libraryId: 'default',
       watchedGroups: [{ sourceId: 'dingtalk:fixture', channelId: 'feedback' }],
@@ -558,11 +559,109 @@ try {
   await page.getByTestId('requirement-settings-save').click();
   await settings.getByText('已识别 9 列').waitFor();
   assert.equal(fixture.project.provisions, 1);
-  await byButton(settings, '群内使用').click();
-  await settings.getByRole('checkbox', { name: '接收汇总' }).click();
-  await settings.getByRole('checkbox', { name: '登记', exact: true }).click();
-  await shot('grants');
+  await byButton(settings, '业务规则').click();
+  await settings.getByLabel('Skill 版本').waitFor();
+  await shot('business-rules');
+  await byButton(settings, '表格权限').click();
+  await settings.getByText(/新绑定默认/).waitFor();
+  assert.equal(await settings.getByRole('checkbox').count(), 0);
+  await byButton(settings, '资源绑定').click();
   await page.getByTestId('requirement-settings-save').click();
+  await settings.getByText('尚未授权群聊').waitFor();
+  await settings.getByText('尚未授权单聊成员').waitFor();
+  const binding = fixture.requirements.bindings.at(-1);
+  assert.deepEqual(binding.groupGrants, []);
+  assert.deepEqual(binding.directGrants, []);
+  assert.equal(fixture.project.publications.length, 1);
+  const body = fixture.project.publications[0];
+  assert.equal(body.preserveAccess, true);
+  assert.deepEqual(body.groupGrants, []);
+  assert.equal('directGrants' in body, false);
+  await shot('access-empty');
+  let requestedUrl;
+  await page.context().route('https://access.example.test/**', (route) => {
+    const headers = route.request().headers();
+    assert.ok(!headers.authorization && !headers.cookie);
+    requestedUrl = route.request().url();
+    return route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' });
+  });
+  const site = page.context().waitForEvent('page');
+  await page.getByTestId('requirement-access-open').click();
+  const external = await site;
+  await external.waitForURL(
+    'https://access.example.test/gateway/cs/?settings=robot&library=default&bindingId=' + binding.id,
+  );
+  assert.equal(requestedUrl, external.url());
+  await external.close();
+  await page.bringToFront();
+  // Only the synthetic CS administrator changes grants. The WB form stays read-only.
+  binding.groupGrants = [
+    { channelId: 'feedback', operations: ['read', 'create', 'append', 'notify'], memberIds: ['owner'] },
+  ];
+  binding.directGrants = [{ userId: 'person-123456', botId: 'bot-112233', operations: ['read', 'create', 'append'] }];
+  binding.accessRevision = 2;
+  const refreshAccess = () => byButton(settings, '刷新权限').click();
+  await refreshAccess();
+  await settings.getByText('产品反馈群', { exact: true }).waitFor();
+  await settings.getByText('小林', { exact: true }).waitFor();
+  await settings.getByText(/可手动通知/).waitFor();
+  for (const width of [320, 360, 390, 480, 1024, 1440]) {
+    await resize(width);
+    await fit(settings);
+    await shot('access-' + width);
+  }
+  await byButton(settings, '完成').click();
+  await settings.waitFor({ state: 'hidden' });
+  await page.getByTestId('requirements-source').getByText('移动端需求').waitFor();
+  await page.getByTestId('requirements-settings').click();
+  await settings.getByText(/协作空间/).waitFor();
+  const tab = byButton(settings, '表格权限');
+  await tab.focus();
+  await page.keyboard.press('Enter');
+  await settings.getByText('产品反馈群', { exact: true }).waitFor();
+  fixture.project.summaryOffline = true;
+  await refreshAccess();
+  await settings.getByText(/权限读取失败/).waitFor();
+  assert.equal(await settings.getByText('小林', { exact: true }).count(), 0);
+  await shot('access-offline');
+  fixture.project.summaryOffline = false;
+  fixture.project.summaryOverrides = {
+    direct: binding.directGrants.map((g) => ({ ...g, active: false, reason: '机器人已变更' })),
+  };
+  await refreshAccess();
+  await settings.getByText('机器人已变更').waitFor();
+  await shot('access-inactive');
+  fixture.project.summaryOverrides = {
+    direct: ['123456', '654321'].map((suffix) => ({
+      label: '小林',
+      userId: 'member-' + suffix,
+      botId: 'robot-112233',
+      operations: ['read'],
+      active: true,
+    })),
+  };
+  await refreshAccess();
+  await settings.getByText('单聊 · 2', { exact: true }).waitFor();
+  await settings.getByText(/123456 \/ 112233/).waitFor();
+  await settings.getByText(/654321 \/ 112233/).waitFor();
+  assert.equal(await settings.getByRole('checkbox').count(), 0);
+  await shot('access-same-label');
+  fixture.project.summaryOverrides = {};
+  await byButton(settings, '取消').click();
+  assert.equal(fixture.project.publications.length, 1);
+  fixture.requirements.accessPolicyVersion = undefined;
+  await page.getByTestId('requirements-refresh').click();
+  await page.getByTestId('requirements-settings').click();
+  await settings.getByText(/不支持独立授权/).waitFor();
+  assert.equal(await page.getByTestId('requirement-settings-save').isDisabled(), true);
+  await shot('access-legacy');
+  await byButton(settings, '取消').click();
+  fixture.requirements.accessPolicyVersion = 1;
+  await page.getByTestId('requirements-refresh').click();
+  check(
+    'preserving publication, empty access, prefix-safe login without credentials, read-only groups and direct entries, offline refresh, re-entry and keyboard at six widths',
+  );
+  await resize(390);
   await settings.waitFor({ state: 'hidden' });
   await page.getByTestId('requirements-source').getByText('移动端需求').waitFor();
   assert.equal(fixture.requirements.bindings.length, 2);
@@ -584,7 +683,7 @@ try {
   await byButton(newDetail, '返回列表').click();
   assert.equal(fixture.project.notifications, 0);
   check(
-    'provisioned template and explicit grants, no change to group following, real form creation and digest-protected edit in fixture',
+    'provisioned template and separate access, no change to group following, real form creation and digest-protected edit in fixture',
   );
   await page.getByTestId('requirement-select-row3').click();
   await basket.getByLabel('需求 1', { exact: true }).waitFor();

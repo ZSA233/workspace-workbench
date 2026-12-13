@@ -493,6 +493,7 @@ export function RequirementsPanel({
       {settings ? (
         <RequirementSettings
           client={client}
+          supportsAccess={sources.data?.accessPolicyVersion === 1}
           source={settings === 'new' ? undefined : settings}
           onClose={() => setSettings(undefined)}
           onSaved={() => {

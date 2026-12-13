@@ -10,13 +10,21 @@ export async function readJson(req: IncomingMessage) {
   return JSON.parse(value);
 }
 
-export function projectFixture(bindings: RequirementBinding[]) {
+export type FixtureBinding = RequirementBinding & {
+  accessRevision?: number;
+  directGrants?: { userId: string; botId: string; operations: string[] }[];
+};
+export function projectFixture(bindings: FixtureBinding[]) {
   const operations = new Map<string, unknown>();
   const state = {
     enabled: false,
     notifications: 0,
     transitions: 0,
     provisions: 0,
+    publications: [] as Record<string, unknown>[],
+    rejectPublication: false,
+    summaryOffline: false,
+    summaryOverrides: {} as Record<string, unknown>,
     loseNext: false,
     holdNext: false,
     writable: true,
@@ -108,6 +116,21 @@ export function projectFixture(bindings: RequirementBinding[]) {
     }
     if (!path.startsWith('project-resources')) return false;
     if (req.method === 'GET') {
+      if (path.endsWith('/access-summary')) {
+        const binding = bindings.find((b) => b.id === path.split('/')[1]);
+        if (!binding || state.summaryOffline) send('service_unavailable', 503);
+        else
+          send({
+            bindingId: binding.id,
+            bindingRevision: binding.revision,
+            accessRevision: binding.accessRevision || 0,
+            enabled: binding.enabled,
+            groups: (binding.groupGrants || []).map((g) => ({ ...g, active: true, label: '产品反馈群' })),
+            direct: (binding.directGrants || []).map((g) => ({ ...g, active: true, label: '小林' })),
+            ...state.summaryOverrides,
+          });
+        return true;
+      }
       const op = operations.get(path.split('/').at(-1)!);
       if (op) send(op);
       else send('operation_missing', 404);
@@ -128,8 +151,27 @@ export function projectFixture(bindings: RequirementBinding[]) {
       });
     }
     if (path === 'project-resources') {
-      const row = { ...input, libraryId: 'default', kind: 'table', revision: input.revision + 1 };
-      const index = bindings.findIndex((b) => b.id === row.id);
+      state.publications.push(input);
+      const index = bindings.findIndex((b) => b.id === input.id);
+      const existing = bindings[index];
+      if (
+        state.rejectPublication ||
+        input.preserveAccess !== true ||
+        input.groupGrants?.length !== 0 ||
+        'directGrants' in input
+      ) {
+        send('project_access_conflict', 409);
+        return true;
+      }
+      const row = {
+        ...input,
+        libraryId: 'default',
+        kind: 'table',
+        revision: input.revision + 1,
+        groupGrants: existing?.groupGrants || [],
+        directGrants: existing?.directGrants || [],
+        accessRevision: existing?.accessRevision || 0,
+      };
       bindings.splice(index < 0 ? bindings.length : index, 1, row);
       return complete(requestId, row);
     }

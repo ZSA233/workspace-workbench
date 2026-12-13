@@ -23,9 +23,13 @@ export const requirementBindingSchema = z.object({
   statuses: z.array(z.string().min(1).max(100)).min(1).max(32),
 });
 export type RequirementBinding = z.infer<typeof requirementBindingSchema>;
-export const requirementSourceSchema = requirementBindingSchema.extend({ fingerprint: digest });
+export const requirementSourceSchema = requirementBindingSchema.extend({
+  fingerprint: digest,
+  accessRevision: z.number().int().nonnegative().optional(),
+});
 export type RequirementSource = z.infer<typeof requirementSourceSchema>;
 export type RequirementSources = {
+  accessPolicyVersion?: 1;
   state: 'ready' | 'unconfigured' | 'unavailable';
   items: RequirementSource[];
   selected?: RequirementSource;

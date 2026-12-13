@@ -4,16 +4,19 @@ import { z } from 'zod';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from './io/fs.ts';
 import { digest } from './session-state.ts';
 import { requirementHash as hash } from './requirement-copies.ts';
-import type { ArchiveRequirements } from './archive-requirements.ts';
+import { checkRows, type ArchiveRequirements } from './archive-requirements.ts';
 import { ArchiveServiceError } from './communications-connection.ts';
 import { rejectedStatusWrite } from './requirement-updates.ts';
 import {
   requirementBindingSchema,
   type RequirementRef,
+  type RequirementSource,
 } from '../shared/extensions/project-communications/requirements.ts';
 import { tapdSourceUrl } from '../shared/extensions/project-communications/issues.ts';
 import {
   commonNoticeGroups,
+  tableAccessSummary,
+  resourcePublication,
   noticeSchema,
   templateFields,
   resourceFieldMap,
@@ -40,7 +43,9 @@ const accountSchema = z.object({
 });
 const options = z.array(z.union([id, z.object({ name: id }).transform((row) => row.name)])).max(256);
 const columns = z
-  .array(z.object({ id: key.optional(), fieldId: key.optional(), name: id, type: z.string(), options: options.nullish() }))
+  .array(
+    z.object({ id: key.optional(), fieldId: key.optional(), name: id, type: z.string(), options: options.nullish() }),
+  )
   .max(512)
   .transform((list) =>
     list.map(
@@ -125,7 +130,8 @@ export class ProjectResources {
     const file = this.path(requestId);
     if (!existsSync(file)) return;
     const entry = JSON.parse(readFileSync(file, 'utf8')) as Journal;
-    if (entry.result.requestId !== requestId || entry.input.requestId !== requestId) throw Error('request_identity_conflict');
+    if (entry.result.requestId !== requestId || entry.input.requestId !== requestId)
+      throw Error('request_identity_conflict');
     return entry;
   }
   private persist(path: string, value: unknown, first = false) {
@@ -222,21 +228,62 @@ export class ProjectResources {
       items: (value.items || []).map((item) => ({ ...item, requiredFields: item.requiredFields || [] })),
     };
   }
-  private async noticeRecords(refs: RequirementRef[], channel: string) {
-    const items = await this.archive.sources();
-    const sources = refs.map((ref) => {
-      const source = items.items.find(
-        (item) => item.id === ref.bindingId && item.fingerprint === ref.fingerprint && items.linked?.includes(item.id),
-      );
-      if (!source) throw Error('requirement_source_changed');
-      return { ...source, groupGrants: source.groupGrants || [] };
+  private async supportedCatalog() {
+    // An older CS treats an empty group list as a revocation. Check this
+    // connection again at the write boundary, even if the UI saw support.
+    const catalog = await this.archive.sources(true);
+    this.current();
+    if (catalog.accessPolicyVersion !== 1) throw Error('project_access_upgrade_required');
+    return catalog;
+  }
+  private async summary(source: RequirementSource) {
+    const raw = await this.request('project-resources/' + segment(source.id) + '/access-summary');
+    const parsed = tableAccessSummary.safeParse(raw);
+    if (
+      !parsed.success ||
+      parsed.data.bindingId !== source.id ||
+      parsed.data.bindingRevision !== source.revision ||
+      parsed.data.accessRevision !== source.accessRevision ||
+      parsed.data.enabled !== source.enabled
+    )
+      throw Error('project_access_changed');
+    return parsed.data;
+  }
+  private async noticeTargets(refs: RequirementRef[]) {
+    const catalog = await this.archive.sources(true);
+    const sources = await Promise.all(refs.map((ref) => this.archive.source(ref, catalog)));
+    const byId = new Map(sources.map((item) => [item.id, item]));
+    const active = await checkRows([...byId.values()], async (source) => {
+      let groupGrants = source.groupGrants || [];
+      if (catalog.accessPolicyVersion === 1) {
+        const { groups } = await this.summary(source);
+        groupGrants = groupGrants.filter((g) =>
+          groups.some(
+            (a) =>
+              a.channelId === g.channelId &&
+              a.active &&
+              a.operations.includes('read') &&
+              a.operations.includes('notify'),
+          ),
+        );
+      }
+      return { ...source, groupGrants };
     });
-    if (!commonNoticeGroups(sources).includes(channel)) throw Error('requirement_notification_denied');
-    return refs.map((ref, i) => ({ bindingId: ref.bindingId, recordId: ref.recordId, bindingRevision: sources[i].revision }));
+    return { groups: commonNoticeGroups(active), sources };
+  }
+  private async noticeRecords(refs: RequirementRef[], channel: string) {
+    const { groups, sources } = await this.noticeTargets(refs);
+    if (!groups.includes(channel)) throw Error('requirement_notification_denied');
+    return refs.map((ref, i) => ({
+      bindingId: ref.bindingId,
+      recordId: ref.recordId,
+      bindingRevision: sources[i].revision,
+    }));
   }
   private async preview(input: Extract<ProjectAction, { action: 'requirements.previewNotice' }>) {
     const records = await this.noticeRecords(input.records, input.channelId);
-    if (new Set(records.map((row) => digest(row))).size !== records.length) throw Error('duplicate_requirement_selection');
+    if (new Set(records.map((row) => digest(row))).size !== records.length)
+      throw Error('duplicate_requirement_selection');
     const preview = noticeSchema.parse(
       await this.request('project-resources/notifications/preview', 'POST', {
         channelId: input.channelId,
@@ -244,8 +291,12 @@ export class ProjectResources {
         text: input.text,
       }),
     );
-    if (preview.channelId !== input.channelId || preview.expiresAt <= Date.now()) throw Error('requirement_preview_changed');
-    this.persist(join(this.root, 'previews', digest(preview.previewId)), { digest: digest(preview), records: input.records });
+    if (preview.channelId !== input.channelId || preview.expiresAt <= Date.now())
+      throw Error('requirement_preview_changed');
+    this.persist(join(this.root, 'previews', digest(preview.previewId)), {
+      digest: digest(preview),
+      records: input.records,
+    });
     return preview;
   }
   private async prepare(input: Write) {
@@ -255,6 +306,7 @@ export class ProjectResources {
     switch (input.action) {
       case 'requirements.provision': {
         await this.account(input);
+        await this.supportedCatalog();
         const { action, ...body } = input;
         return {
           path: path + 'provision',
@@ -264,9 +316,9 @@ export class ProjectResources {
         };
       }
       case 'requirements.publish': {
-        const item = input.resource;
+        const item = resourcePublication.parse(input.resource);
         await this.account(item);
-        const existing = (await this.archive.sources()).items.find((other) => other.id === item.id);
+        const existing = (await this.supportedCatalog()).items.find((other) => other.id === item.id);
         if (
           (existing?.revision || 0) !== item.revision ||
           (existing &&
@@ -278,23 +330,19 @@ export class ProjectResources {
         )
           throw Error('requirement_source_changed');
         const mapped = Object.values(item.fieldMap).filter(Boolean);
-        if (
-          mapped.length !== new Set(mapped).size ||
-          new Set(item.statuses).size !== item.statuses.length ||
-          new Set(item.groupGrants.map((g) => g.channelId)).size !== item.groupGrants.length ||
-          item.groupGrants.some((g) => g.operations.includes('notify') && !g.operations.includes('read'))
-        )
+        if (mapped.length !== new Set(mapped).size || new Set(item.statuses).size !== item.statuses.length)
           throw Error('capability_mapping_unavailable');
         return {
           path: 'project-resources',
-          body: { ...item, projectKey: this.archive.projectKey, requestId },
+          body: { ...item, preserveAccess: true, groupGrants: [], projectKey: this.archive.projectKey, requestId },
           label: '保存配置 · ' + item.name,
           lookup: path + 'publications/' + requestId,
         };
       }
       case 'requirements.save': {
         const source = await this.archive.source(input);
-        if (input.fields.status && !source.statuses.includes(input.fields.status)) throw Error('invalid_capability_status');
+        if (input.fields.status && !source.statuses.includes(input.fields.status))
+          throw Error('invalid_capability_status');
         if (input.recordId) {
           const original = await this.archive.read({ ...input, recordId: input.recordId });
           if (original.contentDigest !== input.expectedDigest) throw Error('requirement_edit_conflict');
@@ -331,8 +379,17 @@ export class ProjectResources {
       case 'requirements.notify': {
         const { preview } = input;
         const saved = JSON.parse(readFileSync(join(this.root, 'previews', digest(preview.previewId)), 'utf8'));
-        if (digest(preview) !== saved.digest || preview.expiresAt <= Date.now()) throw Error('requirement_preview_changed');
-        const records = await this.noticeRecords(saved.records, preview.channelId);
+        if (digest(preview) !== saved.digest || preview.expiresAt <= Date.now())
+          throw Error('requirement_preview_changed');
+        const records = await this.noticeRecords(saved.records, preview.channelId).catch((error) => {
+          if (
+            error instanceof Error &&
+            ['requirement_notification_denied', 'requirement_source_changed'].includes(error.message)
+          )
+            throw error;
+          // This is still before the journal claim and the notification POST.
+          throw Error('requirement_notice_check_failed');
+        });
         return {
           path: path + 'notifications',
           body: { previewId: preview.previewId, sha256: preview.sha256, requestId },
@@ -363,6 +420,7 @@ export class ProjectResources {
       this.current();
       this.archive.remember(live, this.archive.choice().revision);
       result.bindingId = binding.id;
+      result.fingerprint = live.fingerprint;
       result.state = 'verified';
     } else if (input.action === 'requirements.save') {
       const raw = savedRecord.parse(value);
@@ -452,7 +510,11 @@ export class ProjectResources {
           !received &&
           (row.input.action === 'issues.transition' || row.input.action === 'requirements.save'
             ? rejectedStatusWrite(error, row.input.action === 'issues.transition')
-            : error instanceof ArchiveServiceError && [400, 401, 403, 404, 422].includes(error.code));
+            : error instanceof ArchiveServiceError &&
+              ([400, 401, 403, 404, 422].includes(error.code) ||
+                (row.input.action === 'requirements.publish' &&
+                  error.code === 409 &&
+                  error.message === 'project_access_conflict')));
         row.result.state = rejected ? 'failed' : 'uncertain';
         if (rejected) row.result.submissionState = 'not_submitted';
         row.result.error =
@@ -470,6 +532,10 @@ export class ProjectResources {
   }
   async run(input: ProjectAction): Promise<unknown> {
     switch (input.action) {
+      case 'requirements.access':
+        return this.summary(await this.archive.source(input, await this.supportedCatalog()));
+      case 'requirements.noticeGroups':
+        return (await this.noticeTargets(input.records)).groups;
       case 'requirements.accounts':
         return this.accounts();
       case 'requirements.discover':

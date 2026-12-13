@@ -135,6 +135,9 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
 }
 export function topicError(error: string) {
   const messages: Record<string, string> = {
+    project_access_conflict:'表格权限已更新，请刷新权限后再保存业务配置。',
+    project_access_changed:'权限或表格版本已变化，请刷新后核对。',
+    project_access_upgrade_required:'请先升级 Communications 再保存表格配置，已有授权将保留。',
     issue_write_not_authorized:'没有修改缺陷的权限，请在 TAPD 原站查看。',
     issue_version_conflict:'缺陷状态已变化，请重新查询流转后确认。',
     issue_transition_rejected:'TAPD 拒绝了这次流转，请检查权限和必填项。',
@@ -157,6 +160,7 @@ export function topicError(error: string) {
     requirement_table_unavailable:'无法读取多维表，请检查链接与账号权限。',
     requirement_link_invalid:'请粘贴钉钉多维表的完整链接。',
     requirement_notification_denied:'当前群未获所选全部资源的查看及通知授权。',
+    requirement_notice_check_failed:'发送前未能核对授权，未发送。请重新预览。',
     requirement_preview_changed:'汇总已变化或过期，请重新生成预览。',
     requirement_edit_conflict:'需求内容已更新，请重新打开后再编辑。',
     issue_transition_changed:'缺陷状态或权限已变化，请刷新后核对。',

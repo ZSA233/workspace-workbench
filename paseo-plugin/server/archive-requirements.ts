@@ -44,6 +44,7 @@ export async function checkRows<T, V>(rows: T[], read: (row: T) => Promise<V>) {
   for (let i = 0; i < rows.length; i += 4) results.push(...(await Promise.all(rows.slice(i, i + 4).map(read))));
   return results;
 }
+type BindingCatalog = { items: unknown[]; accessPolicyVersion?: unknown };
 type SourceChoice = {
   revision: number;
   source?: RequirementSource;
@@ -113,12 +114,13 @@ export class ArchiveRequirements {
       throw e;
     }
   }
-  async sources(): Promise<RequirementSources> {
+  async sources(fresh = false): Promise<RequirementSources> {
     const choice = this.choice();
-    let response: { items: unknown[] };
+    let response: BindingCatalog;
     try {
       const path = this.path('capability-bindings');
-      response = await concurrentRead(this.connection, path, () => this.connection.archive<{ items: unknown[] }>(path));
+      const load = () => this.connection.archive<BindingCatalog>(path);
+      response = await (fresh ? load() : concurrentRead(this.connection, path, load));
     } catch (e) {
       if (/archive_route_missing|route_missing|service_http_404/.test(String(e)))
         return { state: 'unavailable', items: [], revision: choice.revision };
@@ -126,13 +128,37 @@ export class ArchiveRequirements {
     }
     if (!Array.isArray(response.items) || response.items.length > 256) throw Error('requirement_sources_invalid');
     const items: RequirementSource[] = [];
+    const saved = new Map((choice.linked || []).map((item) => [item.id, item]));
+    if (choice.source) saved.set(choice.source.id, choice.source);
     for (const value of response.items) {
       const result = requirementBindingSchema.safeParse(value);
       if (!result.success || result.data.libraryId !== this.libraryId) continue;
       const b = result.data;
       if (b.projectKey && b.projectKey !== this.projectKey) continue;
-      // Explicit fields only: credentials/unknown binding metadata never reach UI.
-      items.push({ ...b, fingerprint: hash(JSON.stringify(b)) });
+      // Business identity excludes CS policy. Retain a pre-0.41 fingerprint
+      // only when its persisted projection is intact and the business fields
+      // still match. This keeps old refs, original IDs and history addressable.
+      const { groupGrants: _, ...business } = b;
+      let fingerprint = hash(JSON.stringify(business));
+      const old = saved.get(b.id);
+      if (old && old.fingerprint !== fingerprint) {
+        const previous = requirementBindingSchema.safeParse(old);
+        if (previous.success && hash(JSON.stringify(previous.data)) === old.fingerprint) {
+          const { groupGrants: _oldGrants, ...priorBusiness } = previous.data;
+          if (hash(JSON.stringify(priorBusiness)) === fingerprint) fingerprint = old.fingerprint;
+        }
+      }
+      const revision = (value as { accessRevision?: unknown }).accessRevision ?? 0;
+      items.push({
+        ...b,
+        fingerprint,
+        ...(response.accessPolicyVersion === 1 &&
+        typeof revision === 'number' &&
+        Number.isSafeInteger(revision) &&
+        revision >= 0
+          ? { accessRevision: revision }
+          : {}),
+      });
     }
     const selected = items.find(
       (item) => item.id === choice.source?.id && item.fingerprint === choice.source.fingerprint && item.enabled,
@@ -146,7 +172,14 @@ export class ArchiveRequirements {
             choice.linked?.some((old) => old.fingerprint === b.fingerprint)),
       )
       .map((b) => b.id);
-    return { state: selected ? 'ready' : 'unconfigured', items, selected, revision: choice.revision, linked };
+    return {
+      state: selected ? 'ready' : 'unconfigured',
+      items,
+      selected,
+      revision: choice.revision,
+      linked,
+      ...(response.accessPolicyVersion === 1 ? { accessPolicyVersion: 1 } : {}),
+    };
   }
   async bind(source: RequirementSource, revision: number) {
     const sources = await this.sources();
@@ -177,12 +210,19 @@ export class ArchiveRequirements {
       ...(choice.previous || []),
       ...before.filter((item) => item.id === found.id && item.fingerprint !== found.fingerprint),
     ];
-    const linked = [...before.filter((item) => item.id !== found.id), found];
+    // Re-selecting an old table must keep the exact projection that originally
+    // produced its fingerprint. Only sources() supplies current permissions.
+    const snapshot = before.find((item) => item.id === found.id && item.fingerprint === found.fingerprint) ?? found;
+    const linked = [...before.filter((item) => item.id !== found.id), snapshot];
     mkdirSync(join(this.root, 'extensions'), { recursive: true, mode: 0o700 });
     const temporary = this.file() + '.' + randomUUID();
-    writeFileSync(temporary, JSON.stringify({ ...choice, revision: revision + 1, source: found, linked, previous }), {
-      mode: 0o600,
-    });
+    writeFileSync(
+      temporary,
+      JSON.stringify({ ...choice, revision: revision + 1, source: snapshot, linked, previous }),
+      {
+        mode: 0o600,
+      },
+    );
     renameSync(temporary, this.file());
   }
   aliases(source: RequirementSource) {
@@ -202,7 +242,15 @@ export class ArchiveRequirements {
       throw Error('requirement_source_changed');
     return selected;
   }
-  private project(raw: RawRequirement, source: RequirementSource, persist = true, context?: RequirementContexts) {
+  private project(
+    raw: RawRequirement,
+    live: RequirementSource,
+    persist = true,
+    context?: RequirementContexts,
+    recoverId?: string,
+  ) {
+    // Never freeze today's authorization in a new material snapshot.
+    const { groupGrants: _, accessRevision: _revision, ...source } = live;
     if (!raw.id && raw.recordId) raw = { ...raw, id: raw.recordId };
     if (!raw.id || (raw.recordId && raw.recordId !== raw.id)) throw Error('requirement_record_invalid');
     // Older helpers may return plain text. Structured descriptions require the
@@ -249,6 +297,22 @@ export class ArchiveRequirements {
       ...requirementAssets(table, context),
     });
     const { materialId, ...body } = value;
+    if (recoverId && this.copies.identify(body).materialId !== recoverId) {
+      // Old list offers hashed the entire source, including its group grants.
+      // Reconstruct only the exact old snapshot, never permissions from it.
+      const choice = this.choice();
+      const saved = [choice.source, ...(choice.linked || [])].find(
+        (s) => s?.id === source.id && s.fingerprint === source.fingerprint,
+      );
+      if (saved?.groupGrants) {
+        const legacy = {
+          ...body,
+          source: requirementDetailSchema.shape.source.parse({ ...source, groupGrants: saved.groupGrants }),
+        };
+        if (this.copies.identify(legacy).materialId === recoverId) return this.copies.capture(legacy);
+      }
+      throw Error('requirement_snapshot_expired');
+    }
     return persist ? this.copies.capture(body) : this.copies.offer(body);
   }
   async list(input: {
@@ -299,7 +363,8 @@ export class ArchiveRequirements {
       table = this.copies.read(tableMaterialId);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      table = await this.read(ref);
+      const live = await this.record(ref);
+      table = this.project(live.raw, live.source, true, undefined, tableMaterialId);
     }
     if (
       table.id !== ref.recordId ||
@@ -378,8 +443,7 @@ export class ArchiveRequirements {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
         // A list projection may have been evicted or the host restarted.
         // Reconstruct it only if it is byte-for-byte the selected version.
-        if (this.project(raw, source, false).materialId !== selection.materialId)
-          throw Error('requirement_snapshot_expired');
+        this.project(raw, source, true, undefined, selection.materialId);
         saved = this.saved(selection);
       }
       const assets = saved.assets.filter((a) => a.contextId && selection.assets.includes(a.id));

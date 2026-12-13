@@ -129,6 +129,7 @@ export class WorkbenchExtensions {
       case 'group.messages':return archive.groupMessages(request.group,request.query,request.cursor);
       case 'group.context':return archive.groupContext(request.group,request.messageId);
       case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view,request.materialId);
+      case 'requirements.access':case 'requirements.noticeGroups':
       case 'requirements.accounts':case 'requirements.discover':case 'requirements.provision':case 'requirements.publish':
       case 'requirements.previewNotice':case 'requirements.notify':
       case 'resources.pending':

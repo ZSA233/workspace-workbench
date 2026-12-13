@@ -6,7 +6,7 @@ declare module 'pdfjs-dist/build/pdf.worker.min.mjs' {
 // Browser-only subset. The package root declarations include a Node canvas implementation.
 declare module 'pdfjs-dist/build/pdf.min.mjs' {
   export type RenderTask={promise:Promise<void>;cancel():void};
-  type Viewport={width:number;height:number;rotation:number;userUnit:number};
+  type Viewport={width:number;height:number;rotation:number;userUnit:number;convertToViewportPoint(x:number,y:number):number[]};
   export class TextLayer {
     constructor(options:{container:unknown;viewport:Viewport;textContentSource:unknown});
     render():Promise<void>;
@@ -18,7 +18,14 @@ declare module 'pdfjs-dist/build/pdf.min.mjs' {
     streamTextContent():unknown;
     cleanup():void;
   };
-  export type PDFDocumentProxy={numPages:number;getPage(number:number):Promise<PDFPageProxy>};
+  export type OutlineItem={title:string;dest:string|any[]|null;items:OutlineItem[]};
+  export type PDFDocumentProxy={
+    numPages:number;
+    getPage(number:number):Promise<PDFPageProxy>;
+    getOutline():Promise<OutlineItem[]|null>;
+    getDestination(name:string):Promise<any[]|null>;
+    getPageIndex(ref:unknown):Promise<number>;
+  };
   export type PDFDocumentLoadingTask={
     promise:Promise<PDFDocumentProxy>;destroy():Promise<void>;
     onPassword:(update:(password:string)=>void,reason:number)=>void;

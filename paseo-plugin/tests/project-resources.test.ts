@@ -210,7 +210,9 @@ test('legacy table, frozen selections and history survive access changes, but no
   const { archive, requirements, conn, root, run, state, project } = await setup(t);
   const live = requirements.bindings[0];
   live.groupGrants = grants();
+  live.fieldMap.context = 'old_origin';
   const before = requirementBindingSchema.parse(live);
+  assert.equal(before.fieldMap.context, 'old_origin');
   const old = { ...before, fingerprint: createHash('sha256').update(JSON.stringify(before)).digest('hex') };
   archive.remember(old, 0);
   const { materialId: ignored, ...body } = (await archive.list({ query: '', status: '' })).items[0];
@@ -293,14 +295,24 @@ test('summary requires a current binding, version and live account; no secrets o
 
 test('smart matching retains custom columns, leaves ambiguity open, does not require a title', () => {
   const fields = templateFields.map((field) => ({ ...field, id: field.key }));
-  assert.equal(Object.keys(matchFields(fields).mapping).length, 9);
+  assert.deepEqual(Object.keys(matchFields(fields).mapping).sort(), [
+    'attachments',
+    'createdAt',
+    'description',
+    'notes',
+    'priority',
+    'reporter',
+    'status',
+    'title',
+  ]);
   const matched = matchFields([
     { name: '问题描述', type: 'richText', id: 'a' },
     { name: '正文', type: 'text', id: 'b' },
     { name: '状态', id: 'c', type: 'singleSelect' },
     { name: '附件', type: 'text', id: 'd' },
   ]);
-  assert.deepEqual(matched, { mapping: { status: 'c' }, ambiguous: ['description'] });
+  assert.deepEqual(matched.mapping, { status: 'c' });
+  assert.deepEqual(matched.ambiguous, ['description']);
   assert.equal(matchFields(fields, { description: 'notes' }).mapping.description, 'notes');
   assert.deepEqual(
     commonNoticeGroups([
@@ -308,6 +320,100 @@ test('smart matching retains custom columns, leaves ambiguity open, does not req
       { ...account, sourceAccountId: 'b', groupGrants: grants() },
     ]),
     [],
+  );
+});
+
+test('legacy source columns cannot be recommended or offered as business fields', () => {
+  const fields = [
+    { id: 'retired', name: '需求说明', type: 'richText' },
+    { id: 'old', name: '来源上下文', type: 'attachment' },
+    { id: 'original', name: '原话', type: 'text' },
+    { id: 'state', name: '状态', type: 'singleSelect' },
+  ];
+  const result = matchFields(fields, { context: 'retired' });
+  assert.deepEqual(result.mapping, { status: 'state' });
+  assert.deepEqual(
+    result.fields.map((f) => f.id),
+    ['original', 'state'],
+  );
+  assert.deepEqual(matchFields(fields.slice(1)).mapping, { status: 'state' });
+});
+
+test('retired column is optional on the platform, retained only on the original binding and never written to rows', async (t) => {
+  const { archive, requirements, project, run, state, conn, root } = await setup(t);
+  const base = resource('legacy');
+  const binding = {
+    ...base,
+    kind: 'table' as const,
+    projectKey: archive.projectKey,
+    libraryId: 'default',
+    revision: 1,
+    fieldMap: { ...base.fieldMap, context: 'retired' },
+  };
+  requirements.bindings.push(binding);
+  const source = (await archive.sources()).items.find((s) => s.id === base.id)!;
+  await archive.bind(source, 0); // the mapped legacy column is read-only
+  const row = (await archive.list({ query: '', status: '' })).items[0];
+  requirements.missingFields.add('retired');
+  await archive.bind(source, 1);
+  assert.equal((await archive.source()).fingerprint, source.fingerprint);
+  const linked = await archive.withContexts(requirementRef(row), row.materialId);
+  const message = linked.messages![0];
+  const chosen = { ...selectedRequirement(linked).selection, messages: [message.key] };
+  assert.equal((await archive.capture(chosen)).messages![0].key, message.key);
+  assert.ok(state.requests.some((r) => r.url.endsWith('/capability-bindings/legacy/records/one/contexts')));
+  const link = 'https://example.invalid/docs?context=manual';
+  const create = await run({
+    action: 'requirements.save',
+    bindingId: source.id,
+    fingerprint: source.fingerprint,
+    requestId: randomUUID(),
+    fields: { description: link, notes: link },
+  });
+  assert.equal(create.state, 'verified');
+  assert.deepEqual(Object.keys(requirements.inputs[0]).sort(), [
+    'bindingRevision',
+    'description',
+    'notes',
+    'requestId',
+  ]);
+  assert.equal(requirements.inputs[0].description, link);
+  await assert.rejects(
+    run({
+      action: 'requirements.publish',
+      requestId: randomUUID(),
+      resource: { ...base, revision: 1, fieldMap: { ...base.fieldMap, notes: 'retired' } },
+    }),
+    /capability_mapping_unavailable/,
+  );
+  const requestId = randomUUID();
+  project.loseNext = true;
+  assert.equal(
+    (
+      await run({
+        action: 'requirements.publish',
+        requestId,
+        resource: { ...base, name: '新名称', revision: 1 },
+      })
+    ).state,
+    'uncertain',
+  );
+  const restart = new ProjectResources(new ArchiveRequirements(conn, root, 'local'), () => {});
+  const recovered = (await restart.run({ action: 'resources.receipt', requestId })) as ResourceReceipt;
+  assert.equal(recovered.state, 'verified');
+  assert.equal(project.publications.length, 1);
+  assert.deepEqual(project.publications[0].fieldMap, binding.fieldMap);
+  assert.equal(archive.aliases(await archive.source())[0].fingerprint, source.fingerprint);
+  const next = { ...base, id: 'another', fieldMap: { ...base.fieldMap, context: 'retired' } };
+  assert.equal(
+    (await run({ action: 'requirements.publish', requestId: randomUUID(), resource: next })).state,
+    'verified',
+  );
+  assert.deepEqual(project.publications[1].fieldMap, base.fieldMap);
+  requirements.missingFields.add('description');
+  await assert.rejects(
+    archive.bind(await archive.source(), archive.choice().revision),
+    /capability_mapping_unavailable/,
   );
 });
 
@@ -472,7 +578,11 @@ test('provision, publication recovery and manual table settings keep old data an
     ((await restart.run({ ...provision, requestId: randomUUID() })) as ResourceReceipt).requestId,
     provision.requestId,
   );
-  assert.equal((await run({ action: 'resources.receipt', requestId: provision.requestId })).fields?.length, 9);
+  assert.equal((await run({ action: 'resources.receipt', requestId: provision.requestId })).fields?.length, 8);
+  assert.deepEqual(
+    project.provisionFields.map((f) => f.key),
+    ['title', 'description', 'status', 'priority', 'notes', 'attachments', 'reporter', 'createdAt'],
+  );
   assert.equal(project.provisions, 1);
   const input = { action: 'requirements.publish' as const, resource: resource('one'), requestId: randomUUID() };
   project.loseNext = true;

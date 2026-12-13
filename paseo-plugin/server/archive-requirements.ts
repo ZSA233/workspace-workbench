@@ -194,8 +194,8 @@ export class ArchiveRequirements {
     );
     if (
       !Array.isArray(description.fields) ||
-      Object.values(found.fieldMap).some(
-        (id) => !description.fields!.some((field) => (field.fieldId || field.id) === id),
+      Object.entries(found.fieldMap).some(
+        ([key, id]) => key !== 'context' && !description.fields!.some((field) => (field.fieldId || field.id) === id),
       )
     )
       throw Error('capability_mapping_unavailable');

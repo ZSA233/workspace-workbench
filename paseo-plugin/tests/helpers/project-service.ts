@@ -21,6 +21,7 @@ export function projectFixture(bindings: FixtureBinding[]) {
     notifications: 0,
     transitions: 0,
     provisions: 0,
+    provisionFields: [] as { key: string; name: string }[],
     publications: [] as Record<string, unknown>[],
     rejectPublication: false,
     summaryOffline: false,
@@ -140,6 +141,7 @@ export function projectFixture(bindings: FixtureBinding[]) {
     const { requestId } = input;
     if (path === 'project-resources/provision') {
       state.provisions++;
+      state.provisionFields = input.fields;
       return complete(requestId, {
         requestId,
         state: 'verified',

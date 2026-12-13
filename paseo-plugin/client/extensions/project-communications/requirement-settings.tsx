@@ -11,7 +11,7 @@ import {
   fieldLabels,
   matchFields,
   newRequestId,
-  resourceFieldMap,
+  editableFieldMap,
   type ResourceColumn,
   type ResourceAccount,
   type ResourceDiscovery,
@@ -47,7 +47,9 @@ export function RequirementSettings({
   const [target, setTarget] = useState(source?.targetId || '');
   const [fields, setFields] = useState<ResourceColumn[]>([]),
     [tables, setTables] = useState<ResourceDiscovery['tables']>([]);
-  const [mapping, setMapping] = useState<Partial<Record<FieldKey, string>>>(source?.fieldMap || {});
+  const [mapping, setMapping] = useState<Partial<Record<FieldKey, string>>>(() =>
+    source ? editableFieldMap.parse(source.fieldMap) : {},
+  );
   const [statuses, setStatuses] = useState(source?.statuses || defaultStatuses);
   const [ambiguous, setAmbiguous] = useState<FieldKey[]>([]);
   const [instructions, setInstructions] = useState(source?.instructions || defaultInstructions);
@@ -84,9 +86,9 @@ export function RequirementSettings({
     setAmbiguous([]);
     setShowFields(false);
   };
-  const apply = (columns: ResourceColumn[], preferred: typeof mapping = {}) => {
-    const { mapping: found, ambiguous: uncertain } = matchFields(columns, preferred);
-    setFields(columns);
+  const apply = (columns: ResourceColumn[], preferred: Partial<RequirementSource['fieldMap']> = {}) => {
+    const { mapping: found, ambiguous: uncertain, fields: choices } = matchFields(columns, preferred);
+    setFields(choices);
     setMapping(found);
     setAmbiguous(uncertain);
     setStatuses(
@@ -157,7 +159,7 @@ export function RequirementSettings({
       return;
     }
     if (!accountRef) return;
-    const mapped = resourceFieldMap.safeParse(mapping);
+    const mapped = editableFieldMap.safeParse(mapping);
     if (!mapped.success || !table || !target) {
       setError('请先识别数据表并核对说明和状态字段');
       setPage('resource');

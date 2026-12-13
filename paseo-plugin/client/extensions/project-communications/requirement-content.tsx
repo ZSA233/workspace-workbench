@@ -262,7 +262,7 @@ export function RequirementContent({
         <Label warning>{record.messages?.length ? '部分登记原话暂时无法读取。' : '暂时无法读取登记时的原话。'}</Label>
       ) : null}
       {record.messages?.length ? (
-        <Section title="来源上下文">
+        <Section title="登记原话">
           {record.messages.map((m) => {
             const direct = m.origin === 'direct';
             const group = client.directory?.channels.find(

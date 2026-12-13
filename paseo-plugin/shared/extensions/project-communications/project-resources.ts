@@ -14,11 +14,13 @@ export const resourceFieldMap = z.object({
   priority: key.optional(),
   notes: key.optional(),
   attachments: key.optional(),
+  // Retained in the original position for old binding fingerprints and receipts.
   context: key.optional(),
   reporter: key.optional(),
   createdAt: key.optional(),
   number: key.optional(),
 });
+export const editableFieldMap = resourceFieldMap.omit({ context: true });
 export const groupGrant = z.object({
   channelId: text,
   operations: z
@@ -132,7 +134,7 @@ export type ResourcePublication = z.infer<typeof resourcePublication>;
 export type RequirementInput = z.infer<typeof requirementInput>;
 export type NoticePreview = z.infer<typeof notice>;
 export { notice as noticeSchema };
-export type FieldKey = keyof ResourcePublication['fieldMap'];
+export type FieldKey = keyof z.infer<typeof editableFieldMap>;
 export type ResourceAccount = z.infer<typeof identity> & { name: string };
 export type ResourceColumn = { id: string; name: string; type: string; options?: string[] };
 export type ResourceDiscovery = {
@@ -168,7 +170,7 @@ export type ResourceReceipt = {
   tableId?: string;
   url?: string;
   fields?: ResourceColumn[];
-  fieldMap?: Partial<Record<FieldKey, string>>;
+  fieldMap?: Partial<ResourcePublication['fieldMap']>;
 };
 export const defaultStatuses = ['待处理', '进行中', '待测试', '待上线', '已上线'];
 export const defaultPriorities = ['高', '普通', '低'];
@@ -179,7 +181,6 @@ export const fieldLabels: Record<FieldKey, string> = {
   priority: '优先级',
   notes: '补充',
   attachments: '附件',
-  context: '来源上下文',
   reporter: '提出人',
   createdAt: '登记时间',
   number: '编号',
@@ -227,7 +228,6 @@ const aliases: Record<FieldKey, string[]> = {
   status: ['处理进度', '当前状态', '需求状态', '进度', '处理状态', 'status'],
   priority: ['优先度', '紧急程度', '重要性', 'priority'],
   notes: ['备注', '备注信息', '补充说明', '补充内容', 'notes'],
-  context: ['原始讨论', '来源', '上下文', '来源消息', '原话', 'context'],
   attachments: ['附件资料', '文件', '图片', '截图', 'attachments'],
   reporter: ['发起人', '需求提出人', '登记人', '提交人', 'reporter'],
   createdAt: ['提交时间', '创建时间', '录入时间', 'createdat'],
@@ -238,7 +238,10 @@ const normalize = (s: string) =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[\s_\-*:：()（）]/g, '');
-export function matchFields(fields: ResourceColumn[], prior: Partial<Record<FieldKey, string>> = {}) {
+export function matchFields(columns: ResourceColumn[], prior: Partial<ResourcePublication['fieldMap']> = {}) {
+  // A legacy column may be renamed, read-only or gone. Never repurpose it
+  // through a name/type heuristic or offer it in the manual picker.
+  const fields = columns.filter((f) => f.id !== prior.context && normalize(f.name) !== '来源上下文');
   const mapping: Partial<Record<FieldKey, string>> = {},
     used = new Set<string>(),
     ambiguous: FieldKey[] = [];
@@ -284,7 +287,7 @@ export function matchFields(fields: ResourceColumn[], prior: Partial<Record<Fiel
     mapping[k] = ranked[0].id;
     used.add(ranked[0].id);
   }
-  return { mapping, ambiguous };
+  return { mapping, ambiguous, fields };
 }
 export function commonNoticeGroups(
   sources: (Pick<ResourcePublication, 'sourceId' | 'sourceAccountId'> & { groupGrants: ResourceGrant[] })[],

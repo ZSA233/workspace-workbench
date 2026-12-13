@@ -48,6 +48,7 @@ export function requirementsFixture() {
   });
   const state = {
     bindings: [binding] as FixtureBinding[],
+    missingFields: new Set<string>(),
     accessPolicyVersion: 1 as number|undefined,
     records: [makeRow('one', '', ''), makeRow('two', '下载提示', '进行中'), makeRow('three', '已上线修改', '已上线')],
     originals: new Map([
@@ -184,11 +185,14 @@ export function requirementsFixture() {
       }
       if (rest === 'fields') {
         send({
-          fields: Object.entries(source.fieldMap).map(([name, fieldId]) => ({
-            fieldId,
-            name,
-            type: name === 'description' ? 'richText' : name === 'status' ? 'singleSelect' : 'text',
-          })),
+          fields: Object.entries(source.fieldMap)
+            .filter(([, fieldId]) => !state.missingFields.has(fieldId))
+            .map(([name, fieldId]) => ({
+              fieldId,
+              name,
+              type: name === 'description' ? 'richText' : name === 'status' ? 'singleSelect' : 'text',
+              readOnly: name === 'context',
+            })),
         });
         return true;
       }

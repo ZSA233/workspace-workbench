@@ -225,6 +225,8 @@ try {
   assert.equal(await detail.getByText('来源上下文').count(), 0);
   await detail.getByTestId('requirement-originals').click();
   await byButton(detail, '查看 群聊截图.png').scrollIntoViewIfNeeded();
+  await detail.getByText('登记原话', { exact: true }).waitFor();
+  assert.equal(await detail.getByText('来源上下文').count(), 0);
   await detail.getByRole('img', { name: '群聊截图.png' }).waitFor();
   await byButton(detail, '查看 正文截图.png').click();
   const gallery = page.getByTestId('requirement-gallery');
@@ -555,9 +557,12 @@ try {
   const settings = page.getByTestId('requirement-settings');
   await settings.getByLabel('资源名称').fill('移动端需求');
   await byButton(settings, '默认模板新建').click();
+  assert.equal(await settings.getByText(/来源上下文/).count(), 0);
   await shot('provision');
   await page.getByTestId('requirement-settings-save').click();
-  await settings.getByText('已识别 9 列').waitFor();
+  await settings.getByText('已识别 8 列').waitFor();
+  assert.equal(await settings.getByTestId('mapping-context').count(), 0);
+  assert.equal(await settings.getByText(/来源上下文/).count(), 0);
   assert.equal(fixture.project.provisions, 1);
   await byButton(settings, '业务规则').click();
   await settings.getByLabel('Skill 版本').waitFor();

@@ -20,6 +20,7 @@ import {
   noticeSchema,
   templateFields,
   resourceFieldMap,
+  editableFieldMap,
   type ProjectAction,
   type ResourceAccount,
   type ResourceColumn,
@@ -329,12 +330,18 @@ export class ProjectResources {
               existing.sourceAccountId !== item.sourceAccountId))
         )
           throw Error('requirement_source_changed');
-        const mapped = Object.values(item.fieldMap).filter(Boolean);
+        // Only the exact existing binding can carry a historical context ID.
+        // Never accept a new or replacement ID from a client or a template.
+        const fieldMap = {
+          ...editableFieldMap.parse(item.fieldMap),
+          ...(existing?.fieldMap.context ? { context: existing.fieldMap.context } : {}),
+        };
+        const mapped = Object.values(fieldMap).filter(Boolean);
         if (mapped.length !== new Set(mapped).size || new Set(item.statuses).size !== item.statuses.length)
           throw Error('capability_mapping_unavailable');
         return {
           path: 'project-resources',
-          body: { ...item, preserveAccess: true, groupGrants: [], projectKey: this.archive.projectKey, requestId },
+          body: { ...item, fieldMap, preserveAccess: true, groupGrants: [], projectKey: this.archive.projectKey, requestId },
           label: '保存配置 · ' + item.name,
           lookup: path + 'publications/' + requestId,
         };

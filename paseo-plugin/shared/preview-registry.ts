@@ -4,7 +4,7 @@ const MiB = 1024 ** 2;
 export const previewBytes = {
   html: 128 * MiB, resource: 64 * MiB, snapshot: 256 * MiB, htmlCache: 512 * MiB,
   sourceText: 2 * MiB, inlineImage: 32 * MiB, markdownImages: 64 * MiB,
-  image: 128 * MiB, video: 512 * MiB, mediaCache: 640 * MiB,
+  pdf: 256 * MiB, image: 128 * MiB, video: 512 * MiB, mediaCache: 640 * MiB,
   streamThreshold: 16 * MiB, mp4Stream: 8192 * MiB,
   chunk: 256 * 1024,
 } as const;
@@ -22,6 +22,7 @@ export const videoTypes = {
 export const previewPanels = [
   {kind:'html', language:'markup', id:'html-page', title:'Workbench HTML', extensions:['html','htm']},
   {kind:'markdown', language:'markdown', id:'markdown-preview', title:'Workbench Markdown', extensions:['md','markdown','mdx']},
+  {kind:'pdf', id:'pdf-preview', title:'Workbench PDF', extensions:['pdf']},
   {kind:'image', id:'image-preview', title:'Workbench Image', extensions:Object.keys(imageTypes)},
   {kind:'video', id:'video-preview', title:'Workbench Video', extensions:Object.keys(videoTypes)},
 ] as const;

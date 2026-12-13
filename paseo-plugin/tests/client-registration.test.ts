@@ -221,10 +221,10 @@ test("web Explorer panels use the official host registration without accessing a
   cleanup(); assert.equal(f.registered.size, 0);
 });
 
- test('modern HTML file-panel registration is optional, generation-owned and removable',async()=>{
+ test('modern preview file-panel registration is optional, generation-owned and removable',async()=>{
    const modern=fixture({filePanels:true});const cleanup=modern.contribute();await tick();
    const panel=modern.registered.get('file-panel:html-page') as any;assert.ok(panel);assert.deepEqual(Array.from(panel.files.extensions),['html','htm']);
-   for(const [id,ext] of [['image-preview','webp'],['video-preview','mp4'],['markdown-preview','md']]){
+   for(const [id,ext] of [['pdf-preview','pdf'],['image-preview','webp'],['video-preview','mp4'],['markdown-preview','md']]){
      const filePanel=modern.registered.get('file-panel:'+id) as any;
      assert.ok(filePanel.files.extensions.includes(ext));assert.equal(filePanel.Component,panel.Component);
    }

@@ -40,6 +40,8 @@ import { workspaceAddRepositories,workspaceCreate,workspaceOperationStatus } fro
 
 import { registerAgentIntegration } from "./server/agent-integration";
 
+import {pdfAssetRpc} from './shared/pdf-assets';
+import {readPdfAsset} from './server/pdf-assets';
 import {nativeDocumentRpc} from './shared/native-document';
 import {nativeDocuments} from './server/native-document';
 import { pluginRoot, closeBackends } from "./server/backend-manager";
@@ -120,6 +122,7 @@ export default function contribute(server: PluginServerContext) {
   };
   withHost.handle(changeNotesRpc,(input,context)=>withProject(input,()=>handleChangeNotes(input,context)));
   measured.handle(nativeFileRpc, input => handleNativeFile(host, input));
+  measured.handle(pdfAssetRpc,input=>readPdfAsset(pluginRoot(),input));
   measured.handle(nativeDocumentRpc,async input=>{
     try{return {ok:true,result:await documents.handle(input)};}
     catch(error){return {ok:false,error:{code:String((error as any)?.code||'document_read_failed'),message:error instanceof Error?error.message:String(error)}};}

@@ -1,4 +1,5 @@
-import { DOCUMENT_MEDIA_CACHE_BYTES, DOCUMENT_MEDIA_CHUNK_BYTES, DOCUMENT_IMAGE_BYTES, DOCUMENT_VIDEO_BYTES, type DocumentMedia } from '../shared/document-media.ts';
+import {previewBytes} from '../shared/preview-registry.ts';
+import { DOCUMENT_MEDIA_CACHE_BYTES, DOCUMENT_MEDIA_CHUNK_BYTES, type DocumentMedia } from '../shared/document-media.ts';
 import type { DocumentAsset } from '../shared/document.ts';
 import { decodeMedia, mediaSink, mediaURI, revokeMediaURI, type MediaSink } from './document-media-platform.ts';
 
@@ -45,7 +46,7 @@ async function read(entry:Entry,call:Call){
 /** Versioned shared cache with per-view leases. Unmount cancels unneeded reads;
  * neither a late chunk nor an old Workspace instance can publish a new URI. */
 export function acquireDocumentMedia(target:Target,call:Call,progress:(offset:number)=>void){
-  const limit=target.media.kind==='image'?DOCUMENT_IMAGE_BYTES:DOCUMENT_VIDEO_BYTES;
+  const limit=previewBytes[target.media.kind];
   if(!Number.isSafeInteger(target.size)||target.size<=0||target.size>limit)throw Object.assign(Error(`Preview exceeds ${limit/1024/1024} MiB; use Download`),{code:'media_preview_limit'});
   const key=JSON.stringify([target.owner,target.workspaceId,target.instance,target.path,target.version,target.media.mime]);let entry=entries.get(key);
   if(!entry){

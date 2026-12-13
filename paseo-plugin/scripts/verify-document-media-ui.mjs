@@ -66,6 +66,19 @@ client=new DaemonClient({url:`ws://${new URL(ui.url).host}/ws`,clientId:'documen
 await client.connect();const native=await client.createWorkspace({source:{kind:'directory',path:ui.project},title:'文件预览验收',idempotencyKey:'media-preview-native'});assert.ok(native.workspace?.id);
 const setup={ui,native,folder};
 browser=await chromium.launch({headless:true,executablePath:executable});
+{
+ const fixture=await browser.newPage();
+ await fixture.setContent('<style>@page{size:A4;margin:0}body{margin:0;font-family:sans-serif}section{height:240mm;break-after:page;padding:20mm;color:#172e44}h1{font-size:40px}p{color:#165b79;font-size:23px}</style><section><p>01 / 02</p><h1>工作空间 · 项目概览</h1><p>Workspace overview</p></section><section style="background:#c4e8ef"><p>02 / 02</p><h1>交付清单</h1><p>Release checklist</p></section>');
+ const pdf=await fixture.pdf({printBackground:true,preferCSSPageSize:true});
+ writeFileSync(join(folder,'guide.pdf'),pdf);
+ // Legal whitespace before the xref table forces a non-contiguous read.
+ const xref=Number(pdf.toString('latin1').match(/startxref\s+(\d+)/)[1]);
+ assert.equal(pdf.subarray(xref,xref+4).toString(),'xref');
+ const padding=Buffer.alloc(6*1024**2,32);
+ writeFileSync(join(folder,'ranges.PDF'),Buffer.concat([pdf.subarray(0,xref),padding,Buffer.from(pdf.subarray(xref).toString('latin1').replace(/startxref\s+\d+/,'startxref\n'+(xref+padding.length)),'latin1')]));
+ writeFileSync(join(folder,'invalid.pdf'),'%PDF-1.7\ninvalid');
+ await fixture.close();
+}
 {const fixture=await browser.newPage();const encoded=await fixture.evaluate(()=>{const c=document.createElement('canvas');c.width=640;c.height=360;const ctx=c.getContext('2d');ctx.fillStyle='#1878bc';ctx.fillRect(0,0,640,360);return c.toDataURL('image/webp').split(',')[1];});writeFileSync(join(folder,'photo.webp'),Buffer.from(encoded,'base64'));await fixture.close();}
 
 
@@ -86,6 +99,36 @@ browser=await chromium.launch({headless:true,executablePath:executable});
  const open=async name=>{await page.getByRole('tab',{name:'Files',exact:true}).click();await file(name).waitFor({timeout:15000});await file(name).dblclick();await doc.waitFor({timeout:20000});await doc.getByRole('tab',{name,exact:true}).waitFor();};
  const menuAction=async label=>{await doc.getByRole('button',{name:'More file actions',exact:true}).click();await page.getByTestId('document-actions-menu').getByRole('button',{name:label,exact:true}).click();};
  const image=async name=>{await open(name);await page.getByTestId('document-image').waitFor({timeout:20000});await page.waitForFunction(()=>{const i=document.querySelector('[data-testid="document-image"]');return i&&i.naturalWidth===640&&i.naturalHeight===360;});assert.equal(await page.getByTestId('document-media-error').count(),0);};
+ const beforePdf=reads;
+ await open('ranges.PDF');
+ const pdfReady=doc.locator('[data-testid="pdf-page"][data-ready="true"]');
+ await pdfReady.waitFor({timeout:15000}).catch(async error=>{
+   report.pdfFailure={reads,canvas:await doc.getByTestId('pdf-page').evaluate(node=>[node.outerHTML,node.parentNode.clientWidth,node.parentNode.clientHeight]).catch(()=>null)};
+   throw error;
+ });
+ await doc.getByTestId('pdf-text').getByText('Workspace overview',{exact:true}).waitFor({timeout:5000});
+ assert.ok(reads-beforePdf<12,'PDF read all bytes before opening');
+ assert.equal(await doc.getByLabel('Page number').inputValue(),'1');
+ await doc.getByRole('button',{name:'Next page'}).click();
+ await pdfReady.and(doc.getByLabel('Page 2',{exact:true})).waitFor();
+ assert.equal(await doc.getByLabel('Page number').inputValue(),'2');
+ await doc.getByTestId('pdf-text').getByText('Release checklist',{exact:true}).waitFor({timeout:5000});
+ const normal=await pdfReady.boundingBox();
+ await doc.getByRole('button',{name:'Zoom in',exact:true}).click();
+ await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-page"]')?.getBoundingClientRect().width>w,normal.width+10);
+ await doc.getByRole('button',{name:'Fit width'}).click();
+ await doc.getByLabel('Page number').fill('1');await doc.getByLabel('Page number').press('Enter');
+ await pdfReady.and(doc.getByLabel('Page 1',{exact:true})).waitFor();
+ await doc.screenshot({path:join(out,'pdf-desktop.png')});report.screenshots.push('pdf-desktop.png');
+ await page.setViewportSize({width:360,height:800});
+ await page.waitForFunction(()=>document.querySelector('[data-testid="pdf-page"]')?.getBoundingClientRect().width<360);
+ await pdfReady.waitFor();
+ await doc.screenshot({path:join(out,'pdf-mobile.png')});report.screenshots.push('pdf-mobile.png');
+ await page.setViewportSize({width:1440,height:1000});
+ check('Large PDF opens with range reads, renders, changes pages, jumps and zooms on desktop and fits a narrow viewport');
+ await open('invalid.pdf');await doc.getByTestId('pdf-error').waitFor({timeout:10000});
+ assert.ok(await doc.getByRole('button',{name:'Download',exact:true}).isEnabled());
+ check('Broken PDF keeps retry and download available');
  let start=Date.now();await image('photo.png');report.timings.pngMs=Date.now()-start;await page.screenshot({path:out+'/desktop-image.png'});report.screenshots.push('desktop-image.png');check('PNG decodes with the compact reader');
  const compact=async()=>{const header=doc.getByTestId('document-header'),h=await header.boundingBox(),panel=await doc.boundingBox();assert.equal(h.height,40);assert.equal(h.y,panel.y);for(const label of ['Back to files','Download','More file actions']){const b=await header.getByRole('button',{name:label,exact:true}).boundingBox();assert.ok(b&&b.x>=panel.x&&b.x+b.width<=panel.x+panel.width+.5);}return{header:h,panel};};
  const initial=await compact(),mediaBox=await page.getByTestId('document-media-preview').boundingBox();assert.equal(mediaBox.y-initial.panel.y,40);assert.equal(await doc.getByTestId('files-path-actions').count(),0);assert.equal(await doc.getByTestId('document-search').count(),0);assert.equal(await doc.getByRole('button',{name:'Transfers',exact:true}).count(),0);report.headerHeight=40;check('Exactly one 40px header; content begins immediately below it, without idle metadata, paths, search or transfer bars');
@@ -141,7 +184,7 @@ await page.waitForFunction(async()=>{const root=await navigator.storage.getDirec
    window.__r(ids.opener).openWorkspaceFileFromExplorer({filePath:'预览资料/'+name,persistenceKey:key,openWorkspaceTabInFocusedPane:(workspaceKey,target,placement)=>layout.getState().openTab({workspaceKey,target,intent:'reveal',placement}),revealWorkspaceTab:()=>{}});
  },{ids:hostModules,name});
 
- for(const [name,title] of [['photo.webp','Image'],['clip.mp4','Video'],['guide.md','Markdown']]){
+ for(const [name,title] of [['photo.webp','Image'],['clip.mp4','Video'],['guide.md','Markdown'],['guide.pdf','PDF']]){
    await nativeOpen(name);
    const picker=page.getByText(new RegExp('^Workbench '+title)).filter({visible:true});
    const panel=page.getByTestId('native-html-panel').filter({visible:true,hasText:name});
@@ -157,6 +200,7 @@ await page.waitForFunction(async()=>{const root=await navigator.storage.getDirec
      await movie.evaluate(async v=>{v.muted=true;await v.play()});
      await page.waitForFunction(()=>document.querySelector('[data-testid="native-html-panel"] video')?.currentTime>.1);
    }
+   if(title==='PDF')await panel.locator('[data-testid="pdf-page"][data-ready="true"]').waitFor({timeout:15000});
    if(title==='Markdown')await panel.getByRole('link',{name:'查看 SVG'}).waitFor({timeout:10000});
    await panel.screenshot({path:join(out,'session-'+title+'.png')});report.screenshots.push('session-'+title+'.png');
    check('Paseo file picker renders '+name+' in the shared viewer');

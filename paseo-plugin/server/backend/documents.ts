@@ -6,7 +6,7 @@ import type { DocumentPage, DocumentSyntax } from '../../shared/document.ts';
 import { FileRoots, fileVersion, type FileRoot } from './file-roots.ts';
 import { WorkbenchError } from './storage.ts';
 import { SyntaxService } from './syntax-service.ts';
-import { documentMedia, DOCUMENT_IMAGE_BYTES, DOCUMENT_VIDEO_BYTES, DOCUMENT_MEDIA_CHUNK_BYTES } from '../../shared/document-media.ts';
+import { documentMedia, DOCUMENT_MEDIA_CHUNK_BYTES } from '../../shared/document-media.ts';
 const PAGE_BYTES=256*1024;
 async function bytes(handle:FileHandle,offset:number,length:number){const buffer=Buffer.alloc(Math.max(0,length));let count=0;while(count<buffer.length){const read=await handle.read(buffer,count,buffer.length-count,offset+count);if(!read.bytesRead)break;count+=read.bytesRead;}return buffer.subarray(0,count);}
 function encoding(data:Buffer){return data[0]===255&&data[1]===254?{name:'utf-16le',bom:2}:data[0]===254&&data[1]===255?{name:'utf-16be',bom:2}:data[0]===239&&data[1]===187&&data[2]===191?{name:'utf-8',bom:3}:{name:'utf-8',bom:0};}
@@ -83,9 +83,9 @@ export abstract class DocumentReads<C extends Pick<FileRoot,'workspace'|'instanc
   media(context:C,path:string,offset:number,version:string,stream=false){
     return this.opened(context,path,version,async(handle,size,identity)=>{
       const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path);
-      if(!media)throw new WorkbenchError('media_preview_unsupported','This file has no supported image or video signature');
-      const limit=stream&&media.mime==='video/mp4'?previewBytes.mp4Stream:media.kind==='image'?DOCUMENT_IMAGE_BYTES:DOCUMENT_VIDEO_BYTES;
-      if(size>limit)throw new WorkbenchError('media_preview_limit',`${media.kind==='image'?'Image':'Video'} exceeds the ${limit/1024/1024} MiB preview budget; use Download`);
+      if(!media)throw new WorkbenchError('media_preview_unsupported','This file has no supported preview signature');
+      const limit=stream&&media.mime==='video/mp4'?previewBytes.mp4Stream:previewBytes[media.kind];
+      if(size>limit)throw new WorkbenchError('media_preview_limit',`${media.kind==='pdf'?'PDF':media.kind==='image'?'Image':'Video'} exceeds the ${limit/1024/1024} MiB preview budget; use Download`);
       if(offset>size)throw new WorkbenchError('file_offset_invalid','Offset is past the end of the file');
       const data=await bytes(handle,offset,Math.min(DOCUMENT_MEDIA_CHUNK_BYTES,size-offset));
       return {version:identity,mime:media.mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};

@@ -147,3 +147,29 @@ test('first syntax viewport starts immediately and scroll requests coalesce to t
   for(let line=201;line<=1001;line+=100)void reader.highlight(line);
   resolve({version:'fixed',state:'ready',language:'go',lines:{}});await first;assert.deepEqual(starts,[1,1001]);reader.close();clearDocumentCache('coalesce');
 });
+
+test('PDF preview uses the signature, bound file version and PDF byte limit',async()=>{
+  const f=await fixture();
+  try{
+    const {previewBytes}=await import('../shared/preview-registry.ts');
+    const path='report.bin',file=join(f.root,path);
+    await writeFile(file,'%PDF-1.7\n');
+    await truncate(file,previewBytes.pdf);
+    const page=await f.call({action:'document',path});
+    assert.equal(page.binary,true);
+    assert.equal(page.text,'');
+    assert.deepEqual(page.media,{kind:'pdf',mime:'application/pdf'});
+    const request={action:'document-media',path,offset:previewBytes.pdf-11,version:page.version};
+    const chunk=await f.call(request);
+    assert.equal(chunk.mime,'application/pdf');
+    assert.equal(chunk.eof,true);
+    assert.equal(Buffer.from(chunk.data,'base64').length,11);
+    await assert.rejects(f.call({...request,action:'document-asset'}),{code:'image_preview_limit'});
+    await truncate(file,previewBytes.pdf+1);
+    await assert.rejects(f.call(request),{code:'file_source_changed'});
+    const changed=await f.call({action:'document',path});
+    await assert.rejects(f.call({...request,version:changed.version,stream:true}),{code:'media_preview_limit'});
+    await writeFile(join(f.root,'fake.pdf'),'This is plain text.');
+    assert.equal((await f.call({action:'document',path:'fake.pdf'})).media,undefined);
+  }finally{await f.close();}
+});

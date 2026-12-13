@@ -46,7 +46,7 @@ export function fileTreeIcon(name: string, kind: string, expanded = false): stri
   if(preview==='image')return 'FileImage';
   if(preview==='video')return 'FileVideo';
   if(preview==='html')return 'FileCode';
-  if(preview==='markdown')return 'FileText';
+  if(preview==='markdown'||preview==='pdf')return 'FileText';
   if (/^(zip|gz|tgz|tar|7z|rar|bz2|xz|zst)$/.test(extension)) return 'FileArchive';
   if (/^(json|jsonc|ya?ml|toml|ini|conf|config|xml|env|lock)$/.test(extension) || /^\.(gitignore|gitattributes|editorconfig|npmrc|env)/.test(value) || /^(dockerfile|makefile)$/.test(value)) return 'FileConfig';
   if (/^(tsx?|jsx?|mjs|cjs|vue|svelte|py|rs|go|java|kt|swift|c|cpp|h|css|scss|sh|sql|rb|php)$/.test(extension)) return 'FileCode';

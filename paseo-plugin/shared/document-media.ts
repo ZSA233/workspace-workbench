@@ -1,5 +1,5 @@
 import {previewBytes,imageTypes,videoTypes} from './preview-registry.ts';
-export type DocumentMedia = { kind: 'image' | 'video'; mime: string };
+export type DocumentMedia = { kind: 'image' | 'video' | 'pdf'; mime: string };
 export const DOCUMENT_MEDIA_CHUNK_BYTES = previewBytes.chunk;
 export const DOCUMENT_IMAGE_BYTES = previewBytes.image;
 export const DOCUMENT_VIDEO_BYTES = previewBytes.video;
@@ -9,6 +9,7 @@ export const DOCUMENT_MEDIA_CACHE_BYTES = previewBytes.mediaCache;
 export function documentMedia(prefix: Uint8Array, path: string): DocumentMedia | undefined {
   const p = prefix, ascii = (start:number,end:number) => String.fromCharCode(...p.subarray(start,end)), extension = path.split('.').at(-1)?.toLowerCase();
   const image = (mime:string):DocumentMedia => ({kind:'image',mime}), video = (mime:string):DocumentMedia => ({kind:'video',mime});
+  if (/^%PDF-\d\.\d/.test(ascii(0,8))) return {kind:'pdf',mime:'application/pdf'};
   if (p.length>=8 && [137,80,78,71,13,10,26,10].every((n,i)=>p[i]===n)) return image(imageTypes.png);
   if (p[0]===255 && p[1]===216 && p[2]===255) return image(imageTypes.jpeg);
   if (/^GIF8[79]a$/.test(ascii(0,6))) return image(imageTypes.gif);

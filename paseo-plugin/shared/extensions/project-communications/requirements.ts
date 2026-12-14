@@ -85,6 +85,7 @@ export const requirementDetailSchema = z.object({
   createdAt: z.string().optional(),
   contentDigest: digest.optional(),
   notes: z.string().optional(),
+  notesReadOnly: z.literal(true).optional(),
   reporter: z.string().optional(),
   number: z.string().optional(),
   messages: z.array(contextMessageSchema).optional(),

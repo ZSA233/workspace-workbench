@@ -319,3 +319,25 @@ test('reload exposes only a recent read-only summary of the current unfiltered f
     assert.equal((await reload.sourceOptions()).recent, undefined);
   } finally { await s.close(); }
 });
+
+test('rich notes are preserved across list, detail and selection without serializing unrecognized cells', async () => {
+  const s = await setup();
+  try {
+    const notes = '第一项\n\n第二项\nhttps://alidocs.dingtalk.com/i/nodes/example';
+    const row = s.requirements.records[0];
+    Object.assign(row, { notes: { markdown: notes } });
+    const [record] = await bind(s.archive);
+    assert.equal(record.notes, notes);
+    assert.equal(record.notesReadOnly, undefined);
+    const page = await s.archive.list({ query: '', status: '' });
+    assert.equal(page.items[0].notes, notes);
+    assert.ok(requirementMaterialText(selectedRequirement(record)).includes(notes));
+    Object.assign(row, { notes: { unknown: 'future' } });
+    const unsupported = await s.archive.read(requirementRef(record));
+    assert.equal(unsupported.notes, undefined);
+    assert.equal(unsupported.notesReadOnly, true);
+    Object.assign(row, { notes: '明文补充' });
+    assert.equal((await s.archive.read(requirementRef(record))).notes, '明文补充');
+    assert.equal(record.notes, notes);
+  } finally { await s.close(); }
+});

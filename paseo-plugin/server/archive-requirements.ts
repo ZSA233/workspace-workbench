@@ -78,7 +78,7 @@ type RawRequirement = {
     size?: number;
   }>;
   createdAt?: string;
-  notes?: string;
+  notes?: unknown;
   reporter?: string;
   number?: string;
   contentDigest?: string;
@@ -257,6 +257,14 @@ export class ArchiveRequirements {
     // Older helpers may return plain text. Structured descriptions require the
     // service projection; do not stringify a richText object as user content.
     const description = raw.descriptionText ?? (typeof raw.description === 'string' ? raw.description : '');
+    // Notes can be plain text or the table's rich-text cell. Keep the raw
+    // Markdown unchanged for copy/edit, including its newlines and links.
+    const cell = raw.notes;
+    const notes = typeof cell === 'string' ? cell
+      : cell && typeof cell === 'object' && 'markdown' in cell && typeof cell.markdown === 'string'
+        ? cell.markdown : undefined;
+    const notesReadOnly = cell != null && (notes === undefined ||
+      (typeof cell === 'object' && Object.keys(cell).some((key) => key !== 'markdown')));
     const rawFiles = Array.isArray(raw.attachments) ? raw.attachments : [];
     const hints = new Map(rawFiles.filter((a) => a?.resourceId).map((a) => [a.resourceId, a]));
     const table = [...(raw.inlineImages || []), ...(raw.materials || rawFiles)].map((asset, index) => {
@@ -292,7 +300,8 @@ export class ArchiveRequirements {
       updatedAt: raw.updatedAt || 0,
       ...(typeof raw.createdAt === 'string' ? { createdAt: raw.createdAt } : {}),
       ...(raw.contentDigest ? { contentDigest: raw.contentDigest } : {}),
-      ...(typeof raw.notes === 'string' ? { notes: raw.notes } : {}),
+      ...(notes !== undefined ? { notes } : {}),
+      ...(notesReadOnly ? { notesReadOnly: true } : {}),
       ...(typeof raw.reporter === 'string' ? { reporter: raw.reporter } : {}),
       ...(raw.number ? { number: String(raw.number) } : {}),
       ...requirementAssets(table, context),

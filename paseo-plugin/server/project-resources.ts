@@ -372,6 +372,7 @@ export class ProjectResources {
         if (input.recordId) {
           const original = await this.archive.read({ ...input, recordId: input.recordId });
           if (original.contentDigest !== input.expectedDigest) throw Error('requirement_edit_conflict');
+          if (original.notesReadOnly && input.fields.notes !== undefined) throw Error('requirement_notes_readonly');
         }
         const fields = Object.fromEntries(
           Object.entries(input.fields).filter(([k]) => Boolean(source.fieldMap[k as keyof typeof source.fieldMap])),

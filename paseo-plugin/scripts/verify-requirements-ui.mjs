@@ -19,6 +19,8 @@ const fixture = await startArchiveFixture();
 fixture.project.enabled = true;
 const slow = process.env.WORKBENCH_VERIFY_SLOW_REQUIREMENTS === '1';
 fixture.requirements.directRecordId = 'two';
+const richNotes = '补充一：增加导出字段。\n\n补充二：保留换行。';
+fixture.requirements.records[0].notes = { markdown: richNotes };
 for (const topic of fixture.state.topics) {
   topic.sourceAccountId = 'account-a';
   for (const message of topic.messages) message.sourceAccountId = 'account-a';
@@ -196,6 +198,9 @@ try {
   await page.keyboard.press('Enter');
   await inline.getByRole('checkbox', { name: '选择需求说明' }).waitFor();
   assert.equal(await detail.count(), 0);
+  await inline.getByText('需求补充', { exact:true }).waitFor();
+  await inline.getByText(/补充二：保留换行/).waitFor();
+  await shot('expanded-notes');
   await inline.getByRole('checkbox', { name: '选择需求说明' }).click();
   await inline.getByRole('checkbox', { name: '选择 正文截图.png', checked: false }).waitFor();
   await inline.getByRole('checkbox', { name: '选择 独立附件.png', checked: false }).click();
@@ -234,6 +239,8 @@ try {
     'inline body and media are independent; right click, keyboard and touch menus reach selection and manual status only',
   );
   await openDetail('one');
+  await detail.getByText('需求补充',{exact:true}).waitFor();
+  await detail.getByText(/补充一：增加导出字段/).waitFor();
   await detail.getByRole('img', { name: '正文截图.png', exact: true }).waitFor();
   await detail.getByRole('img', { name: '独立附件.png', exact: true }).waitFor();
   assert.equal(await detail.getByText('来源上下文').count(), 0);
@@ -725,16 +732,23 @@ try {
   const editor = page.getByTestId('requirement-editor');
   await editor.getByLabel('标题', { exact: true }).fill('移动端列表筛选');
   await editor.getByLabel('需求说明').fill('新增状态多选');
+  await editor.getByLabel('补充',{exact:true}).fill(richNotes);
   await shot('editor');
   await byButton(editor, '确认新增').click();
   await editor.waitFor({ state: 'hidden' });
+  fixture.requirements.records.find(r=>r.id==='row3').notes={markdown:richNotes};
+  await page.getByTestId('requirements-refresh').click();
   await openDetail('row3');
   const newDetail = page.getByTestId('requirement-detail-row3');
   await byButton(newDetail, '编辑').click();
+  assert.equal(await editor.getByLabel('补充',{exact:true}).inputValue(),richNotes);
   await editor.getByLabel('需求说明').fill('新增状态与时间多选');
   await byButton(editor, '保存到原表').click();
   await editor.waitFor({ state: 'hidden' });
   await newDetail.getByText('新增状态与时间多选', { exact: true }).waitFor();
+  assert.equal('notes' in fixture.requirements.inputs.at(-1),false);
+  await newDetail.getByText(/补充二：保留换行/).waitFor();
+  check('rich-text notes appear in inline and detail views and survive unrelated form edits');
   await byButton(newDetail, '返回列表').click();
   assert.equal(fixture.project.notifications, 0);
   check(

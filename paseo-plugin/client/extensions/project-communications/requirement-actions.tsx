@@ -62,7 +62,9 @@ export function RequirementEditor({
             fields: {
               description,
               ...(source.fieldMap.title ? { title } : {}),
-              ...(source.fieldMap.notes ? { notes } : {}),
+              ...(source.fieldMap.notes && !record?.notesReadOnly && (!record || notes !== (record.notes ?? ''))
+                ? { notes }
+                : {}),
               ...(priority ? { priority } : {}),
               ...(status ? { status } : {}),
             },
@@ -101,7 +103,9 @@ export function RequirementEditor({
         </Label>
         {source.fieldMap.title ? <Field label="标题" value={title} onChange={setTitle} /> : null}
         <Field label="需求说明" value={description} onChange={setDescription} multiline minHeight={124} />
-        {source.fieldMap.notes ? <Field label="补充" value={notes} onChange={setNotes} multiline /> : null}
+        {source.fieldMap.notes ? record?.notesReadOnly ? (
+          <Label warning>补充含暂不支持的富文本格式，请在原表编辑。保存其他字段时会保留原补充。</Label>
+        ) : <Field label="补充" value={notes} onChange={setNotes} multiline minHeight={88} /> : null}
         <Label muted>状态</Label>
         <Row>
           {source.statuses.map((value) => (

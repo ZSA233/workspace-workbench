@@ -234,10 +234,17 @@ export function RequirementContent({
           <DocumentText text={text.slice(offset).join('')} />
         </Text>
       ) : null}
-      {record.notes ? (
-        <Label>
-          <DocumentText text={record.notes} />
-        </Label>
+      {record.notes?.trim() || record.notesReadOnly ? (
+        <View testID={'requirement-notes-' + record.id}
+          style={{ gap: 7, marginTop: 4, borderLeftWidth: 3, borderColor: c.accent, padding: 12, borderRadius: 6, backgroundColor: c.surface2 }}>
+          <Label strong>需求补充</Label>
+          {record.notes?.trim() ? (
+            <Text selectable style={[topicTypography.body, { color: c.foreground }]}>
+              <DocumentText text={record.notes} />
+            </Text>
+          ) : null}
+          {record.notesReadOnly ? <Label warning>补充含暂不支持的格式，请核对原表。</Label> : null}
+        </View>
       ) : null}
     </View>
   );

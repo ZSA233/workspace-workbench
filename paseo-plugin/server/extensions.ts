@@ -145,7 +145,7 @@ export class WorkbenchExtensions {
         ? requirements.withContexts(request, request.tableMaterialId)
         : requirements.read(request,request.contexts));
       case 'requirements.capture':return requirements.capture(request);
-      case 'requirements.asset':return requirements.asset(request,request.assetId,request.part);
+      case 'requirements.asset':return statusRequest(() => requirements.asset(request,request.assetId,request.part));
       case 'requirements.history':{
         const source=await requirements.assertReadable(request);
         const history=materials.history(request,request.cursor,requirements.aliases(source));

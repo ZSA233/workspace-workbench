@@ -367,7 +367,7 @@ export function RequirementsPanel({
                   detailId={'requirement-inline-' + row.id}
                   recordLabel="需求"
                   title={requirementTitle(row)}
-                  metadata={['#' + row.id, origin || row.reporter || row.priority].filter(Boolean).join(' · ')}
+                  metadata={['#' + row.id, row.notes?.trim() || row.notesReadOnly ? '有补充' : '', origin || row.reporter || row.priority].filter(Boolean).join(' · ')}
                   updatedAt={row.updatedAt}
                   status={row.effectiveStatus}
                   selected={Boolean(basket[key])}

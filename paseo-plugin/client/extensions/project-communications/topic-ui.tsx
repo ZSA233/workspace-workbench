@@ -186,6 +186,7 @@ export function topicError(error: string) {
     artifact_integrity_failed: '附件与勾选时的版本不符，请核对后重新选择',
     requirement_material_unavailable: '需求原文未完整读取，请核对档案服务字段配置',
     requirement_update_not_dispatched: '未提交，请在本次结果核对后手动选择是否更新',
+    requirement_notes_readonly:'请在原表编辑这条需求的富文本补充。',
     requirement_status_changed: '原操作已确认，原表当前状态与本次不同，请核对原记录',
     capability_account_revoked: '钉钉账号授权不可用，请在档案服务核对授权',
     capability_mapping_unavailable: '请在需求设置中重新核对说明和状态字段',
@@ -291,7 +292,7 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
     queryKey: [issue ? 'archive-issue-image' : 'archive-image', client.scopeKey, ...source, asset.id],
     queryFn: () => read<RequirementOriginal | { mimeType: string; base64: string }>('original'),
     enabled: ready && (videoHint ? open && playable : imageHint || probe || open),
-    retry: false, staleTime: Infinity, gcTime: 60000, refetchOnWindowFocus: false,
+    retry: (count,err)=>!!requirement && count===0 && incompleteDingTalkResponse(err.message), staleTime: Infinity, gcTime: 60000, refetchOnWindowFocus: false,
   });
   const original = data.data && 'preview' in data.data ? data.data : undefined;
   const preview = original?.preview;
@@ -323,6 +324,9 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
         <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{state}</Text>
       </View> : null}
     </Pressable>
+    {!small && requirement && error && !data.isFetching && !frames.isFetching ? (
+      <Button variant="link" onPress={()=>{if(data.error)void data.refetch();if(frames.error)void frames.refetch()}}>重试读取附件</Button>
+    ) : null}
     {video && !small ? <Text numberOfLines={2} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{videoInfo}</Text> : null}
     <View style={{ position: 'absolute', top: small ? -8 : 0, right: small ? -8 : undefined, left: small ? undefined : 0, backgroundColor: tint(c.surface1, 'cc'), borderRadius: 4 }}>
       {removable ? <TopicIcon compact icon="X" label={'移除 ' + asset.name} onPress={onToggle} disabled={disabled} />

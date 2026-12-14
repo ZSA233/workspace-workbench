@@ -14,7 +14,7 @@ const schema = z.object({
 });
 export function recentRequirements(root: string, scope: string, source: RequirementSource) {
   const file = join(root, 'extensions', 'requirements-recent.json');
-  const key = requirementHash(JSON.stringify([scope, source]));
+  const key = requirementHash(JSON.stringify(['current-v2', scope, source]));
   return {
     read() {
       try {

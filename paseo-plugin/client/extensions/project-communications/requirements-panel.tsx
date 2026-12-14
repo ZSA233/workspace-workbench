@@ -7,6 +7,8 @@ import { FlatList } from '../../native-components';
 import { selectedRequirement, toggleRequirementRows, sendableRequirements } from '../../requirement-selection';
 import {
   requirementKey,
+  requirementViews,
+  type RequirementView,
   pendingRequirementWrite,
   requirementRef,
   requirementTitle,
@@ -28,8 +30,8 @@ import { RequirementSettings } from './requirement-settings';
 import { NoticeDialog, RequirementEditor } from './requirement-actions';
 
 type Edit = (change: (current: RequirementBasket) => RequirementBasket) => void;
-type Column = { query: string; status: string; record?: RequirementDetail; expanded?: string };
-const empty: Column = { query: '', status: '' };
+type Column = { view: RequirementView; query: string; status: string; record?: RequirementDetail; expanded?: string };
+const empty: Column = { view: '当前需求', query: '', status: '' };
 export function RequirementsPanel({
   client,
   basket,
@@ -55,7 +57,7 @@ export function RequirementsPanel({
     cache = useQueryClient();
   const [width, setWidth] = useState(0),
     [columns, setColumns] = useState<Record<string, Column>>({});
-  const [picker, setPicker] = useState<'source' | 'filter'>(),
+  const [picker, setPicker] = useState<'source' | 'filter' | 'view'>(),
     [settings, setSettings] = useState<RequirementSource | 'new'>();
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -91,11 +93,12 @@ export function RequirementsPanel({
   }, [column.query, scope]);
   const query = search.scope === scope ? search.query : column.query.trim();
   const list = useInfiniteQuery({
-    queryKey: ['requirements-list', client.scopeKey, scope, query, column.status],
+    queryKey: ['requirements-list', client.scopeKey, scope, query, column.status, column.view],
     staleTime: 15_000,
     queryFn: ({ pageParam }) =>
       client.call<RequirementPage>({
         action: 'requirements.list',
+        view: column.view,
         source: { bindingId: source!.id, fingerprint: scope },
         query,
         status: column.status,
@@ -113,8 +116,14 @@ export function RequirementsPanel({
     () => [...new Map((list.data?.pages.flatMap((page) => page.items) || []).map((row) => [row.id, row])).values()],
     [list.data],
   );
+  // Empty filtered pages may still have a cursor. Bound automatic reads
+  // and keep the explicit continuation available on large tables.
+  useEffect(() => {
+    if (active && !items.length && list.hasNextPage && !list.isFetching && !list.error && (list.data?.pages.length ?? 0) < 4)
+      void list.fetchNextPage();
+  }, [active, items.length, list.hasNextPage, list.isFetching, list.error, list.data, list.fetchNextPage]);
   const syncing = list.failureCount ? '钉钉读取失败，正在重试…' : '正在同步钉钉需求…';
-  const recent = active && source && !sources.error && !sources.isFetching && !list.data && !query && !column.query && !column.status
+  const recent = active && column.view === '当前需求' && source && !sources.error && !sources.isFetching && !list.data && !query && !column.query && !column.status
     ? sources.data?.recent : undefined;
   const selected = Object.values(basket);
   const visible = new Map(items.map((item) => [requirementKey(requirementRef(item)), item]));
@@ -216,6 +225,9 @@ export function RequirementsPanel({
                   onPress={() => setPicker('source')}
                 />
               </View>
+              <Button id="requirements-view" disabled={!source} icon="ChevronDown" onPress={() => setPicker('view')}>
+                {column.view}
+              </Button>
               <TopicIcon
                 id="requirements-refresh"
                 icon="RefreshCw"
@@ -342,7 +354,14 @@ export function RequirementsPanel({
                 ) : null}
                 {source && !list.isLoading && !list.error && !items.length ? (
                   <View style={{ padding: 20 }}>
-                    <Label muted>本页没有匹配需求</Label>
+                    <Label muted>
+                      {list.isFetchingNextPage ? '正在查找匹配需求…' : list.hasNextPage ? '本页没有匹配需求，可继续加载' : column.view + '中没有匹配需求'}
+                    </Label>
+                    {column.view !== '全部需求' && !list.hasNextPage ? (
+                      <Button variant="link" onPress={() => update({ view: '全部需求', status: '' })}>
+                        在全部需求中查找
+                      </Button>
+                    ) : null}
                   </View>
                 ) : null}
               </>
@@ -367,7 +386,10 @@ export function RequirementsPanel({
                   detailId={'requirement-inline-' + row.id}
                   recordLabel="需求"
                   title={requirementTitle(row)}
-                  metadata={['#' + row.id, row.notes?.trim() || row.notesReadOnly ? '有补充' : '', origin || row.reporter || row.priority].filter(Boolean).join(' · ')}
+                  metadata={['#' + row.id,
+                    row.archivedAt ? '已归档 ' + new Date(row.archivedAt).toLocaleDateString()
+                      : row.releasedAt ? '上线 ' + new Date(row.releasedAt).toLocaleDateString() : '',
+                    row.notes?.trim() || row.notesReadOnly ? '有补充' : '', origin || row.reporter || row.priority].filter(Boolean).join(' · ')}
                   updatedAt={row.updatedAt}
                   status={row.effectiveStatus}
                   selected={Boolean(basket[key])}
@@ -499,6 +521,18 @@ export function RequirementsPanel({
                 await client.call({ action: 'requirements.bind', source: item, revision: sources.data!.revision });
                 await sources.refetch();
               });
+          }}
+        />
+      ) : null}
+      {picker === 'view' && source ? (
+        <Picker
+          label="需求视图"
+          value={column.view}
+          items={requirementViews.map((id) => ({ id, name: id }))}
+          onClose={() => setPicker(undefined)}
+          onChoose={(id) => {
+            const view = requirementViews.find((item) => item === id);
+            if (view) update({ view, status: '', expanded: undefined, record: undefined });
           }}
         />
       ) : null}

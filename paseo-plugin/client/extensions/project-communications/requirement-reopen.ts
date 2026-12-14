@@ -23,5 +23,5 @@ export function implementationChanged(oldText: string, nextText: string) {
 }
 
 export function suggestedReopen(status: string, statuses: readonly string[], changed: boolean) {
-  return changed && (status === '待测试' || status === '待上线') && statuses.includes('待处理');
+  return changed && (status === '待测试' || status === '待上线' || status === '已上线') && statuses.includes('待处理');
 }

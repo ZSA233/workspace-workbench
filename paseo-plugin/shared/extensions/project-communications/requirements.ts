@@ -92,6 +92,8 @@ export const requirementDetailSchema = z.object({
   contextError: z.boolean().optional(),
   status: z.string(),
   effectiveStatus: z.string(),
+  releasedAt: z.number().int().positive().optional(),
+  archivedAt: z.number().int().positive().optional(),
   priority: z.string(),
   updatedAt: z.number().nonnegative(),
   assets: z.array(requirementAssetSchema),
@@ -99,6 +101,21 @@ export const requirementDetailSchema = z.object({
   tableMaterialId: digest.optional(),
 });
 export type RequirementDetail = z.infer<typeof requirementDetailSchema>;
+export const requirementViews = ['当前需求', '最近上线', '已归档', '全部需求'] as const;
+export type RequirementView = (typeof requirementViews)[number];
+export function inRequirementView(
+  row: Pick<RequirementDetail, 'effectiveStatus' | 'releasedAt' | 'archivedAt'>,
+  view: RequirementView,
+  now = Date.now(),
+) {
+  const released = row.effectiveStatus === '已上线';
+  switch (view) {
+    case '全部需求': return true;
+    case '最近上线': return released && !!row.releasedAt && row.releasedAt <= now && now - row.releasedAt < 30 * 86400000;
+    case '已归档': return released && !!row.archivedAt;
+    case '当前需求': return !released || !row.archivedAt;
+  }
+}
 export type RequirementPage = { items: RequirementDetail[]; next?: string };
 export const requirementRefSchema = z.object({ bindingId: id, fingerprint: digest, recordId: id });
 export type RequirementRef = z.infer<typeof requirementRefSchema>;
@@ -125,6 +142,7 @@ export const requirementActions = [
   }),
   z.object({
     action: z.literal('requirements.list'),
+    view: z.enum(requirementViews).optional(),
     source: requirementRefSchema.omit({ recordId: true }).optional(),
     query: z.string().max(500),
     status: z.string().max(100),

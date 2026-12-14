@@ -341,3 +341,30 @@ test('rich notes are preserved across list, detail and selection without seriali
     assert.equal(record.notes, notes);
   } finally { await s.close(); }
 });
+
+test('archive views share record IDs, preserve pagination and keep active snapshots separate', async () => {
+  const s = await setup();
+  try {
+    await bind(s.archive);
+    const row = s.requirements.records[2];
+    const now = Date.now();
+    Object.assign(row, { releasedAt: now - 4 * 86400000, archivedAt: now - 86400000 });
+    const page = (view: '当前需求' | '已归档' | '最近上线' | '全部需求') =>
+      s.archive.list({ query: '', status: '', cursor: '2', view });
+    assert.deepEqual((await page('当前需求')).items, []);
+    for (const view of ['已归档', '最近上线', '全部需求'] as const) {
+      const { items } = await page(view);
+      assert.equal(items[0].id, row.id);
+      assert.equal(items[0].archivedAt, now - 86400000);
+    }
+    Object.assign(row, { releasedAt: now - 31 * 86400000 });
+    assert.equal((await page('最近上线')).items.length, 0);
+    Object.assign(row, { effectiveStatus: '待处理', status: '待处理' });
+    assert.equal((await page('已归档')).items.length, 0);
+    assert.equal((await page('当前需求')).items[0].id, row.id);
+    await s.archive.list({ query: '', status: '', view: '已归档' });
+    assert.equal((await s.archive.sourceOptions()).recent?.items.length, 2);
+  } finally {
+    await s.close();
+  }
+});

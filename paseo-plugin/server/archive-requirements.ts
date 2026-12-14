@@ -10,6 +10,8 @@ import type { CommunicationsConnection } from './communications-connection.ts';
 import { RequirementCopies, requirementHash as hash } from './requirement-copies.ts';
 import {
   requirementBindingSchema,
+  inRequirementView,
+  type RequirementView,
   requirementDetailSchema,
   requirementAssetSelectable,
   requirementRef,
@@ -61,6 +63,8 @@ type RawRequirement = {
   descriptionState?: string;
   status?: string;
   effectiveStatus?: string;
+  releasedAt?: number;
+  archivedAt?: number;
   priority?: string;
   updatedAt?: number;
   inlineImages?: Array<{
@@ -296,6 +300,8 @@ export class ArchiveRequirements {
       descriptionState: raw.descriptionState || (typeof raw.description === 'string' ? 'ready' : 'unavailable'),
       status: raw.status || '',
       effectiveStatus: raw.effectiveStatus || raw.status || '待处理',
+      ...(raw.releasedAt ? { releasedAt: raw.releasedAt } : {}),
+      ...(raw.archivedAt ? { archivedAt: raw.archivedAt } : {}),
       priority: raw.priority || '',
       updatedAt: raw.updatedAt || 0,
       ...(typeof raw.createdAt === 'string' ? { createdAt: raw.createdAt } : {}),
@@ -331,6 +337,7 @@ export class ArchiveRequirements {
     return catalog;
   }
   async list(input: {
+    view?: RequirementView;
     query: string;
     status: string;
     cursor?: string;
@@ -350,8 +357,12 @@ export class ArchiveRequirements {
       (page.nextCursor === input.cursor && page.hasMore)
     )
       throw Error('capability_pagination_invalid');
-    const items = page.items.map((item) => this.project(item, source, false));
-    if (!input.query && !input.status && !input.cursor) recentRequirements(this.root, this.scope, source).save(items);
+    const now = Date.now();
+    const view = input.view ?? '当前需求';
+    const items = page.items.map((item) => this.project(item, source, false))
+      .filter((item) => inRequirementView(item, view, now));
+    if (view === '当前需求' && !input.query && !input.status && !input.cursor)
+      recentRequirements(this.root, this.scope, source).save(items);
     return {
       items,
       ...(page.hasMore ? { next: page.nextCursor } : {}),

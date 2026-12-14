@@ -371,6 +371,8 @@ try {
   const oldRow = fixture.requirements.records[2];
   const legacyFile = { ...oldRow.materials[0], mimeType: '' };
   Object.assign(oldRow, {
+    releasedAt: Date.now() - 5 * 86400000,
+    archivedAt: Date.now() - 2 * 86400000,
     context: 'https://internal.example.invalid/?context=' + 'a'.repeat(64) + '&library=default&resource=test',
     inlineImages: [],
     materials: [
@@ -380,12 +382,29 @@ try {
     ],
   });
   const fileReads = () => fixture.state.requests.filter(({ url }) => url.includes('/records/three/attachments/'));
+  const chooseView = async (name) => {
+    await page.getByTestId('requirements-view').click();
+    await page.getByRole('dialog', { name: '需求视图', exact: true }).getByRole('button', {name, exact:true}).click();
+  };
+  for (const name of ['已归档', '最近上线']) {
+    await chooseView(name);
+    await page.getByTestId('requirement-three').waitFor();
+    assert.equal(await one.count(), 0);
+  }
+  await shot('requirements-archived');
+  await chooseView('当前需求');
+  await one.waitFor();
+  await page.getByTestId('requirements-more').click();
+  await page.getByTestId('requirements-more').waitFor({state:'hidden'});
+  assert.equal(await page.getByTestId('requirement-three').count(), 0);
+  await chooseView('全部需求');
+  await one.waitFor();
+  check('archive and recent views find later pages, current hides history and all restores access');
   await page.getByTestId('requirements-filter').click();
   await page
     .getByRole('dialog', { name: '筛选原表状态', exact: true })
     .getByRole('button', { name: '已上线', exact: true })
     .click();
-  await page.getByTestId('requirements-more').click();
   await page.getByTestId('requirement-three').waitFor();
   assert.equal(fileReads().length, 0);
   await page.getByTestId('requirement-expand-three').click();

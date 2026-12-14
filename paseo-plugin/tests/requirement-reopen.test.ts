@@ -14,7 +14,7 @@ test('only new implementation details suggest reopening a pending test or releas
   const states = ['待处理', '进行中', '待测试', '待上线', '已上线'];
   assert.deepEqual(
     states.filter((status) => suggestedReopen(status, states, true)),
-    ['待测试', '待上线'],
+    ['待测试', '待上线', '已上线'],
   );
   assert.equal(suggestedReopen('待测试', ['新建'], true), false);
   assert.equal(suggestedReopen('待测试', states, false), false);

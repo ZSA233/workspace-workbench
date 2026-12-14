@@ -102,6 +102,7 @@ export const noticeOptionsSchema = z.object({
 export type NoticeOptions = z.infer<typeof noticeOptionsSchema>;
 const noticeCardInput = z.object({
   version: digest,
+  cardOnly: z.boolean().optional(),
   quoteId: text.optional(),
   mentionIds: z.array(text).max(50),
   link: z.boolean(),
@@ -110,7 +111,7 @@ export type NoticeCardInput = z.infer<typeof noticeCardInput>;
 const notice = z.object({
   card: z
     .object({
-      short: text,
+      short: z.string().max(512),
       body: z.string().max(32000),
       labels: z.array(text).max(50),
       link: z.boolean(),

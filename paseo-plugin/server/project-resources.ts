@@ -301,6 +301,8 @@ export class ProjectResources {
     );
     if (
       !!input.card !== !!preview.card ||
+      (input.card && Boolean(input.card.cardOnly) !== (preview.card?.short === '')) ||
+      (input.card?.cardOnly && (preview.card?.labels.length || preview.card?.quote || input.card.mentionIds.length)) ||
       (input.card && (preview.card?.quote?.id !== input.card.quoteId || preview.card?.link !== input.card.link))
     )
       throw Error('requirement_preview_changed');

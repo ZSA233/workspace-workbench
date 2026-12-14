@@ -201,11 +201,13 @@ export function projectFixture(bindings: FixtureBinding[]) {
       const previewId = 'preview-' + state.drafts.size;
       const card = input.card
         ? {
-            short: '需求 · 待测试',
+            short: input.card.cardOnly ? '' : '需求 · 待测试',
             body: text,
             link: input.card.link,
             quote: quotes.find((q) => q.id === input.card.quoteId),
-            labels: members.filter((m) => m.id !== 'extra' || input.card.mentionIds.includes(m.id)).map((m) => m.name),
+            labels: input.card.cardOnly
+              ? []
+              : members.filter((m) => m.id !== 'extra' || input.card.mentionIds.includes(m.id)).map((m) => m.name),
           }
         : undefined;
       const preview = { previewId, text, sha256, card, channelId: input.channelId, expiresAt: Date.now() + 60000 };

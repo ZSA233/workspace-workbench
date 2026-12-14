@@ -1,3 +1,4 @@
+import { implementationChanged, suggestedReopen } from './requirement-reopen';
 import { CardOptions, CardConfirmation } from './notice-card';
 import { noticeBody, noticeTemplate, previewNoticeDraft } from './notice-draft';
 import { useRef, useState } from 'react';
@@ -45,7 +46,14 @@ export function RequirementEditor({
     [description, setDescription] = useState(record?.description || '');
   const [notes, setNotes] = useState(record?.notes || ''),
     [priority, setPriority] = useState(record?.priority || '');
-  const [status, setStatus] = useState(record?.status || (!record ? source.statuses[0] : ''));
+  const [manualStatus, setStatus] = useState<string>();
+  const originalStatus = record?.status || (!record ? source.statuses[0] : '');
+  const changed =
+    !!record &&
+    (implementationChanged(record.description, description) ||
+      (Boolean(source.fieldMap.notes) && implementationChanged(record.notes || '', notes)));
+  const reopen = !!source.fieldMap.status && suggestedReopen(originalStatus, source.statuses, changed);
+  const status = manualStatus ?? (reopen ? '待处理' : originalStatus);
   const state = useResourceWrite(client);
   const pending = isPending(state.receipt);
   const save = async () => {
@@ -103,9 +111,25 @@ export function RequirementEditor({
         </Label>
         {source.fieldMap.title ? <Field label="标题" value={title} onChange={setTitle} /> : null}
         <Field label="需求说明" value={description} onChange={setDescription} multiline minHeight={124} />
-        {source.fieldMap.notes ? record?.notesReadOnly ? (
-          <Label warning>补充含暂不支持的富文本格式，请在原表编辑。保存其他字段时会保留原补充。</Label>
-        ) : <Field label="补充" value={notes} onChange={setNotes} multiline minHeight={88} /> : null}
+        {source.fieldMap.notes ? (
+          record?.notesReadOnly ? (
+            <Label warning>补充含暂不支持的富文本格式，请在原表编辑。保存其他字段时会保留原补充。</Label>
+          ) : (
+            <Field label="补充" value={notes} onChange={setNotes} multiline minHeight={88} />
+          )
+        ) : null}
+        {reopen ? (
+          <View testID="requirement-reopen" style={{ gap: 4 }}>
+            <Label strong>
+              有新补充 · {originalStatus} → {status}
+            </Label>
+            <Label muted>
+              检测到新增开发内容，建议退回待处理。可在下方改选，保存时一并更新原表和已有卡片，不另发群消息。
+            </Label>
+          </View>
+        ) : changed && originalStatus === '已上线' ? (
+          <Label warning>这条需求已上线。请确认是否手动重新开启，或另建需求。</Label>
+        ) : null}
         <Label muted>状态</Label>
         <Row>
           {source.statuses.map((value) => (
@@ -387,7 +411,7 @@ export function NoticeDialog({
                 <View style={{ gap: 8 }}>
                   <Check
                     label="发送订阅卡片"
-                    caption="发送订阅卡片和短回复"
+                    caption="发送交互式订阅卡片"
                     checked={cardMode}
                     onPress={() => {
                       setPlain(!plain);
@@ -515,7 +539,7 @@ export function NoticeDialog({
               value={note}
               onChange={(value) => {
                 setDrafted(false);
-                if (card && value === note + '@') {
+                if (card && !card.cardOnly && value === note + '@') {
                   setPicking(true);
                   return;
                 }

@@ -1,3 +1,4 @@
+import {verifyImageLightbox} from './verify-image-lightbox.mjs';
 /** Actual isolated Paseo UI + HTTP archive fixture; no model or normal deployment. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -259,6 +260,7 @@ try {
   await issueRow.getByRole('button', { name: '查看 复现截图.png', exact: true }).click();
   const issueImage = page.getByRole('dialog', { name: '复现截图.png', exact: true });
   await issueImage.getByRole('img', { name: '复现截图.png', exact: true }).waitFor();
+  await verifyImageLightbox(page,issueImage);
   await issueImage.getByRole('button', { name: '关闭', exact: true }).click();
   await shot('tapd-topics-desktop');
   await page.setViewportSize({ width: 390, height: 900 });
@@ -462,6 +464,9 @@ try {
   await page.getByTestId('topics-status').getByText('AI 助手暂不可用', { exact: true }).waitFor({ state: 'hidden' });
   check('background connection failure preserves selected materials, footer geometry and input focus');
   await settleTopicReads();
+  // The preceding narrow layout starts with its basket collapsed.
+  const expandBasket=page.getByTestId('topics-basket').getByRole('button',{name:'展开材料',exact:true});
+  if(await expandBasket.isVisible())await expandBasket.click();
   const selectedBefore = await page.getByTestId('topics-basket-items').innerText();
   fixture.state.topics[0].inputRevision++; fixture.state.topics[0].revision++;
   fixture.state.topics[0].messages.push({ ...fixture.state.topics[0].messages[0], id: 'late-original', text: 'late original must not be selected' });
@@ -641,6 +646,7 @@ try {
   await chatImages.getByRole('img').first().waitFor();
   await chatImages.getByRole('button',{name:'查看所选图片 1',exact:true}).click();
   await page.getByRole('dialog',{name:'图片',exact:true}).getByRole('img',{name:'所选原图',exact:true}).waitFor();
+  await verifyImageLightbox(page,page.getByRole('dialog',{name:'图片',exact:true}));
   await page.getByRole('dialog',{name:'图片',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
   await page.screenshot({path:join(output,'existing-conversation-with-original-image.png')});
   check('the receiving conversation visibly renders the original photo, with a full-size image viewer');

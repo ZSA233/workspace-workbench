@@ -1,5 +1,5 @@
 import {adjustedMedia,constrainMedia,fittedMedia,mediaFit,zoomMedia,type MediaGeometry,type MediaPoint,type MediaTransform} from './media-geometry.ts';
-type Options={geometry():MediaGeometry;get():MediaTransform;change(view:MediaTransform):void;video?:boolean;fullscreen?():boolean;tap?():void};
+type Options={geometry():MediaGeometry;get():MediaTransform;change(view:MediaTransform):void;video?:boolean;fullscreen?():boolean;tap?():void;backdrop?():void};
 type Contact=MediaPoint&{start:MediaPoint;kind:string;moved:boolean};
 /** Scoped DOM listeners: prevent only media gestures, never browser gestures outside this view. */
 export function connectMediaGestures(element:any,options:Options){
@@ -14,9 +14,19 @@ export function connectMediaGestures(element:any,options:Options){
   const release=(id:number)=>{try{if(element.hasPointerCapture?.(id))element.releasePointerCapture(id);}catch{}};
   const pair=()=>{const [a,b]=[...points.values()];return{point:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},distance:Math.hypot(a.x-b.x,a.y-b.y)};};
   const toggle=(p:MediaPoint)=>{const g=options.geometry(),v=options.get();options.change(adjustedMedia(v,g)?fittedMedia(g):zoomMedia(v,g,Math.max(1,mediaFit(g)*2),p));};
+  // Pointer capture retargets the final click to the surface. Hit-test the
+  // actual rendered image at both ends, and ignore drags and pinches.
+  const outside=(p:MediaPoint)=>{
+    const g=options.geometry(),v=options.get();
+    return Math.abs(p.x-g.width/2-v.x)>g.contentWidth*v.scale/2||
+      Math.abs(p.y-g.height/2-v.y)>g.contentHeight*v.scale/2;
+  };
+  let backgroundClick=false;
   const down=(e:any)=>{
     if(e.button!==undefined&&e.button!==0||ignored(e))return;
-    if(!points.size)swallow=false;const p=point(e);points.set(e.pointerId,{...p,start:p,kind:e.pointerType||'mouse',moved:false});
+    if(!points.size)swallow=false;const p=point(e);
+    backgroundClick=!!options.backdrop&&!points.size&&outside(p);
+    points.set(e.pointerId,{...p,start:p,kind:e.pointerType||'mouse',moved:false});
     if(!options.video||adjustedMedia(options.get(),options.geometry())||points.size>1){if(e.pointerType!=='touch')element.focus?.({preventScroll:true});capture(e.pointerId);prevent(e);}
     if(points.size>1){safari=undefined;for(const [id,p]of points){p.moved=true;capture(id);}}
   };
@@ -31,13 +41,14 @@ export function connectMediaGestures(element:any,options:Options){
   };
   const finish=(e:any,cancel=false)=>{
     const p=points.get(e.pointerId);if(!p)return;points.delete(e.pointerId);release(e.pointerId);
+    if(backgroundClick&&(cancel||p.moved||!outside(point(e))||Math.hypot(point(e).x-p.start.x,point(e).y-p.start.y)>4))backgroundClick=false;
     if(p.moved){swallow=true;lastTap=undefined;}
-    else if(!cancel&&!options.video&&p.kind==='touch'){
+    else if(!cancel&&!backgroundClick&&!options.video&&p.kind==='touch'){
       const now=Date.now();if(lastTap&&now-lastTap.at<300&&Math.hypot(p.x-lastTap.point.x,p.y-lastTap.point.y)<24){toggle(p);prevent(e);lastTap=undefined;skipDouble=now+600;swallow=true;}else lastTap={at:now,point:p};
     }
     for(const p of points.values()){p.start={x:p.x,y:p.y};p.moved=true;}
   };
-  const cancel=()=>{for(const id of [...points.keys()]){points.delete(id);release(id);}safari=undefined;lastTap=undefined;swallow=false;};
+  const cancel=()=>{for(const id of [...points.keys()]){points.delete(id);release(id);}safari=undefined;lastTap=undefined;swallow=false;backgroundClick=false;};
   listen('wheel',e=>{if(ignored(e))return;const g=options.geometry(),v=options.get(),factor=e.deltaMode===1?16:e.deltaMode===2?g.height:1;
     if(e.shiftKey&&!e.ctrlKey){if(!adjustedMedia(v,g))return;options.change(constrainMedia({...v,x:v.x-(e.deltaX||e.deltaY)*factor,automatic:false},g));prevent(e);return;}
     const delta=e.deltaY*factor;if(!Number.isFinite(delta)||delta===0)return;prevent(e);if(safari)return;
@@ -50,7 +61,11 @@ export function connectMediaGestures(element:any,options:Options){
     const touch=(e:any,t:any)=>({pointerId:t.identifier,pointerType:'touch',clientX:t.clientX,clientY:t.clientY,target:e.target,preventDefault:()=>e.preventDefault(),stopPropagation:()=>e.stopPropagation()});
     listen('touchstart',e=>{for(const t of e.changedTouches)down(touch(e,t));});listen('touchmove',e=>{for(const t of e.changedTouches)move(touch(e,t));});listen('touchend',e=>{for(const t of e.changedTouches)finish(touch(e,t));});listen('touchcancel',e=>{for(const t of e.changedTouches)finish(touch(e,t),true);});
   }
-  listen('click',e=>{if(ui(e))return;if(swallow&&e.detail!==0){swallow=false;prevent(e);e.stopImmediatePropagation?.();return;}if(options.video&&adjustedMedia(options.get(),options.geometry()))options.tap?.();},true);
+  listen('click',e=>{if(ui(e))return;if(swallow&&e.detail!==0){swallow=false;prevent(e);e.stopImmediatePropagation?.();return;}
+    if(backgroundClick&&options.backdrop&&e.detail!==0){
+      backgroundClick=false;prevent(e);options.backdrop();return;
+    }
+    if(options.video&&adjustedMedia(options.get(),options.geometry()))options.tap?.();},true);
   listen('dblclick',e=>{if(!options.video&&!ignored(e)){prevent(e);if(Date.now()>=skipDouble)toggle(point(e));}});
   listen('gesturestart',e=>{if(ignored(e))return;prevent(e);if(points.size<2)safari={scale:options.get().scale,point:Number.isFinite(e.clientX)?point(e):centre()};});
   listen('gesturechange',e=>{if(ui(e)||options.fullscreen?.())return;prevent(e);if(safari&&points.size<2&&Number.isFinite(e.scale)&&e.scale>0)options.change(zoomMedia(options.get(),options.geometry(),safari.scale*e.scale,safari.point));});

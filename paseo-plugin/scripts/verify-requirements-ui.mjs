@@ -1,3 +1,4 @@
+import {verifyImageLightbox} from './verify-image-lightbox.mjs';
 /** Actual isolated Paseo host with synthetic HTTP requirements. No DingTalk writes. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -230,13 +231,44 @@ try {
   await detail.getByRole('img', { name: '群聊截图.png' }).waitFor();
   await byButton(detail, '查看 正文截图.png').click();
   const gallery = page.getByTestId('requirement-gallery');
+  await verifyImageLightbox(page,gallery);
+  await shot('fullscreen-image');
   await byButton(gallery, '放大').click();
   await gallery.getByText('150%').waitFor();
   await byButton(gallery, '下一张').click();
   await gallery.getByText('独立附件.png').waitFor();
   await shot('gallery');
   await byButton(gallery, '上一张').click();
-  await byButton(gallery, '关闭').last().click();
+  await gallery.getByText('100%',{exact:true}).waitFor();
+  const surface=gallery.getByTestId('lightbox-surface');
+  await surface.click({position:{x:3,y:3}});
+  await gallery.waitFor({state:'hidden'});
+  assert.ok(await detail.isVisible());
+  await byButton(detail,'查看 正文截图.png').click();
+  await gallery.waitFor();await page.keyboard.press('Escape');
+  await gallery.waitFor({state:'hidden'});
+  assert.ok(await detail.isVisible());
+  await page.setViewportSize({width:390,height:844});
+  await byButton(detail,'查看 正文截图.png').tap();
+  await surface.locator('img').waitFor();
+  const touch=await page.context().newCDPSession(page);
+  try{
+    const pinch=(type,points)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([id,x,y])=>({id,x,y,radiusX:2,radiusY:2,force:1}))});
+    const start=Number(await surface.getAttribute('data-media-scale'));
+    const pageScale=await page.evaluate(()=>visualViewport.scale);
+    await pinch('touchStart',[[1,155,420],[2,235,420]]);
+    await pinch('touchMove',[[1,100,420],[2,290,420]]);
+    await pinch('touchEnd',[]);
+    await page.waitForFunction(s=>Number(document.querySelector('[data-testid=lightbox-surface]')?.dataset.mediaScale)>s*1.6,start);
+    assert.equal(await page.evaluate(()=>visualViewport.scale),pageScale);
+    await shot('gallery-pinch');
+    await byButton(gallery,'适应窗口').tap();
+    await surface.tap({position:{x:10,y:16}});
+    await gallery.waitFor({state:'hidden'});
+    assert.ok(await detail.isVisible());
+  }finally{await touch.detach();}
+  await page.setViewportSize({width:1440,height:1080});
+  check('Fullscreen image wheel zoom, drag, navigation, backdrop and Escape preserve the underlying detail');
   await byButton(detail, '查看 复现场景.mp4').scrollIntoViewIfNeeded();
   await detail.getByRole('img', { name: '复现场景.mp4' }).waitFor();
   await byButton(detail, '查看 复现场景.mp4').click();
@@ -249,6 +281,11 @@ try {
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
   assert.ok((await media.locator('img').count()) >= 3);
   await shot('context-video');
+  await media.getByRole('button',{name:/^查看画面 /}).first().click();
+  const frame=page.getByRole('dialog',{name:'视频画面',exact:true});
+  await frame.getByTestId('lightbox-surface').locator('img').waitFor();
+  await byButton(frame,'关闭').click();
+  assert.ok(await media.isVisible());
   await byButton(media, '关闭').last().click();
   check('context image, zoom, next, previous and video poster work without a topic');
   await page.getByTestId('requirement-select-one').click();

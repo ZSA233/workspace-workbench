@@ -4,10 +4,10 @@ import {adjustedMedia,constrainMedia,fittedMedia,zoomMedia,type MediaGeometry} f
 import {connectMediaGestures} from '../client/media-gestures.ts';
 const geometry:MediaGeometry={width:500,height:400,contentWidth:1000,contentHeight:800};
 const close=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
-function harness(video=false){
+function harness(video=false,backdrop?:()=>void){
  const listeners=new Map<string,{fn:(e:any)=>void;config:any}>(),captured=new Set<number>();let view=fittedMedia(geometry),changes=0,taps=0,full=false;
  const element={addEventListener:(name:string,fn:any,config:any)=>listeners.set(name,{fn,config}),removeEventListener:(name:string)=>listeners.delete(name),getBoundingClientRect:()=>({left:10,top:20}),setPointerCapture:(id:number)=>captured.add(id),hasPointerCapture:(id:number)=>captured.has(id),releasePointerCapture:(id:number)=>captured.delete(id),focus(){},contains:(target:any)=>target===element};
- const controls=connectMediaGestures(element,{video,geometry:()=>geometry,get:()=>view,change:next=>{view=next;changes++;},tap:()=>taps++,fullscreen:()=>full});
+ const controls=connectMediaGestures(element,{video,backdrop,geometry:()=>geometry,get:()=>view,change:next=>{view=next;changes++;},tap:()=>taps++,fullscreen:()=>full});
  const emit=(name:string,data:Record<string,any>={})=>{const event={clientX:260,clientY:220,button:0,pointerId:1,pointerType:'mouse',detail:1,deltaY:0,deltaMode:0,target:{closest:()=>null},prevented:false,preventDefault(){this.prevented=true;},stopPropagation(){},stopImmediatePropagation(){},...data};listeners.get(name)?.fn(event);return event;};
  return{element,controls,listeners,captured,emit,get:()=>view,count:()=>changes,taps:()=>taps,fullscreen:(value:boolean)=>full=value};
 }
@@ -63,4 +63,18 @@ test('an attempted pan while fitted does not disable fitting when the viewport l
 
 test('moving focus from a floating control into the picture keeps a drag active; leaving cancels it',()=>{
  const h=harness();h.emit('wheel',{deltaY:-400});h.emit('pointerdown');h.emit('focusout',{relatedTarget:h.element});const x=h.get().x;h.emit('pointermove',{clientX:290});assert.ok(h.get().x>x+20);h.emit('focusout',{relatedTarget:null});assert.equal(h.captured.size,0);const changes=h.count();h.emit('pointermove',{clientX:320});assert.equal(h.count(),changes);h.controls.dispose();
+});
+
+test('only an intentional background click dismisses the image overlay',()=>{
+ let closed=0;
+ const h=harness(false,()=>closed++),outside={clientX:12,clientY:22};
+ const click=(a:object,b:object=a)=>{h.emit('pointerdown',a);h.emit('pointerup',b);h.emit('click',b);};
+ click({});click({},outside);click(outside,{});
+ h.emit('pointerdown',outside);h.emit('pointermove',{clientX:100});h.emit('pointerup',outside);h.emit('click',outside);
+ h.emit('pointerdown',outside);h.emit('pointercancel',outside);h.emit('click',outside);
+ h.emit('pointerdown',outside);h.emit('pointerdown',{...outside,pointerId:2});h.emit('pointerup',{...outside,pointerId:2});h.emit('pointerup',outside);h.emit('click',outside);
+ assert.equal(closed,0);
+ click(outside);assert.equal(closed,1);
+ click({...outside,pointerType:'touch'});assert.equal(closed,2);
+ h.controls.dispose();
 });

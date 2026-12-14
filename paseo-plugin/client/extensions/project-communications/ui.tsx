@@ -128,8 +128,8 @@ export function Footer({ children }: { children: ReactNode }) {
 }
 
 /** Bounded plugin dialogs; settings can embed the shared form in their own tab. */
-export function Dialog({ open = true, title, onClose, children, footer, width = 800, height = 700, id, embedded = false,compact=false }: {
-  open?: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; height?: number; id?: string; embedded?:boolean;compact?:boolean;
+export function Dialog({ open = true, title, onClose, children, footer, width = 800, height = 700, id, embedded = false,compact=false,fullscreen=false }: {
+  open?: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; height?: number; id?: string; embedded?:boolean;compact?:boolean;fullscreen?:boolean;
 }) {
   const c = useColors(), window = useWindowDimensions(), [keyboardTop, setKeyboardTop] = useState<number | null>(null);
   const container = useRef<View>(null), close = useRef(onClose), childrenCount = useRef(0); close.current = onClose;
@@ -145,7 +145,10 @@ export function Dialog({ open = true, title, onClose, children, footer, width = 
     const target = (globalThis as any).document, previous = target?.activeElement;
     const focusable = () => Array.from((container.current as any)?.querySelectorAll('button, input, textarea, select, [tabindex]') || [])
       .filter((element: any) => element.tabIndex >= 0 && !element.disabled && element.getAttribute('aria-disabled') !== 'true' && element.getClientRects().length) as any[];
-    const frame = (globalThis as any).requestAnimationFrame?.(() => focusable()[0]?.focus());
+    const frame = (globalThis as any).requestAnimationFrame?.(() => {
+      // Don't steal focus if a child has already focused the image or a control.
+      if (!(container.current as any)?.contains?.(target?.activeElement)) focusable()[0]?.focus();
+    });
     const key = (event: any) => {
       if (childrenCount.current) return;
       // An attachment may open a host modal above this surface. Its own Escape
@@ -169,7 +172,10 @@ export function Dialog({ open = true, title, onClose, children, footer, width = 
   // Web Escape is handled above. The host can deliver a second native close
   // after a child unmounts; only native hardware-back uses this callback.
   return <NativeModal transparent visible onRequestClose={() => { if (Platform.OS !== 'web' && !childrenCount.current) onClose(); }} animationType="none"><DialogChildren.Provider value={childrenCount}>
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 12, paddingBottom: 12 + Math.max(0, window.height - (keyboardTop ?? window.height)) }}>
+    {fullscreen ? <View ref={container} testID={id} role="dialog" aria-modal={true} accessibilityLabel={title}
+      accessibilityViewIsModal style={{flex:1,minHeight:0,backgroundColor:'rgba(10,12,15,0.94)'}}>
+      {children}
+    </View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 12, paddingBottom: 12 + Math.max(0, window.height - (keyboardTop ?? window.height)) }}>
       <Pressable accessibilityRole="button" accessibilityLabel="关闭浮层" onPress={() => { if (!childrenCount.current) onClose(); }} style={{ position: 'absolute', inset: 0, backgroundColor: '#0006' }} />
       <View ref={container} testID={id} role="dialog" aria-modal={true} accessibilityLabel={title} accessibilityViewIsModal
         style={{ width: Math.min(width, window.width - 24), height: compact?undefined:Math.min(height, available), maxHeight: Math.min(height,available), borderWidth: 1, borderColor: c.border,
@@ -180,7 +186,7 @@ export function Dialog({ open = true, title, onClose, children, footer, width = 
         <View style={{ ...(compact?{flexShrink:1}:{flex:1}), minHeight: 0 }}>{children}</View>
         {footer ? <Footer>{footer}</Footer> : null}
       </View>
-    </View>
+    </View>}
   </DialogChildren.Provider></NativeModal>;
 }
 export const capabilityText: Record<string, string> = { pending: '待验证', verified: '已验证', unavailable: '不可用', failed: '失败' };

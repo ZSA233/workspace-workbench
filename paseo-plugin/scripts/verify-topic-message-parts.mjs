@@ -20,7 +20,12 @@ export async function verifyMessageParts({page,fixture,ui,report,check,shot}){
   await openIsolatedWorkbench(page,ui.url,'a');
   await page.getByText('话题',{exact:true}).filter({visible:true}).first().click();
   const panel=page.getByTestId('workbench-topics-panel');
-  const clear=panel.getByRole('button',{name:'清空材料',exact:true});if(await clear.isEnabled())await clear.click();
+  const basket=panel.getByTestId('topics-basket');
+  await basket.waitFor();
+  if(!await basket.getByText('未选材料',{exact:true}).isVisible()){
+    await basket.getByRole('button',{name:'清空材料',exact:true}).click();
+    await basket.getByText('未选材料',{exact:true}).waitFor();
+  }
   await page.getByTestId('topics-source-chat').click();
   await panel.getByRole('textbox',{name:'搜索话题',exact:true}).fill(topic.title);
   await page.getByTestId('topic-expand-'+topic.id).click();

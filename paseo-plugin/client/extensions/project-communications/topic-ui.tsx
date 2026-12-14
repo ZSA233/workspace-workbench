@@ -1,3 +1,4 @@
+import {ImageLightbox} from './image-lightbox';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
@@ -317,7 +318,13 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
       {removable ? <TopicIcon compact icon="X" label={'移除 ' + asset.name} onPress={onToggle} disabled={disabled} />
         : <Check checked={checked} label={'选择 ' + name} onPress={onToggle} disabled={disabled || asset.state !== 'ready' || !canSelect} />}
     </View>
-    <Dialog open={open} id="topics-asset-preview" title={name || '附件'} onClose={() => setOpen(false)}
+    {Platform.OS==='web'&&open&&image&&uri&&!imageFailed&&!error?
+      <ImageLightbox id="topics-asset-preview" title={name||'图片'} name={name||'图片'} alt={asset.name}
+        uri={uri} onClose={()=>setOpen(false)} onError={()=>setImageFailed(true)}
+        action={!disabled&&canSelect&&asset.state==='ready'?{
+          label:checked?'取消选择':'选择附件',run:()=>{onToggle();setOpen(false);}
+        }:undefined}/>
+    :<Dialog open={open} id="topics-asset-preview" title={name || '附件'} onClose={() => setOpen(false)}
       width={shortFile ? 500 : 800} height={shortFile ? 330 : 700}
       footer={!disabled ? <Button variant="primary" disabled={asset.state !== 'ready' || !canSelect} onPress={() => { onToggle(); setOpen(false); }}>
         {checked ? '取消选择' : video ? '选择原视频' : '选择附件'}
@@ -334,7 +341,7 @@ export function TopicAsset({ client, topicId, message, issue, requirement, asset
         {video && frames.data ? <TopicVideoFrames video={frames.data} /> : null}
         {error ? <><Label warning>{topicError(error.message)}</Label><Button onPress={() => { if (data.error) void data.refetch(); if (frames.error) void frames.refetch(); }}>重试预览</Button></> : null}
       </ScrollView>
-    </Dialog>
+    </Dialog>}
   </View>;
 }
 

@@ -1,5 +1,6 @@
+import {ImageLightbox} from './image-lightbox';
 import { useState } from 'react';
-import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { openExternalUrl } from '@getpaseo/plugin/client';
 import { ScrollView } from '../../native-components';
@@ -99,6 +100,11 @@ function Gallery({
   };
   const name = requirementFileName(picture.name, view.data);
   const canZoom = view.data?.preview === 'image' && failed !== picture.id;
+  if(Platform.OS==='web' && (canZoom || view.isFetching)){
+    return <ImageLightbox id="requirement-gallery" name={name} title={name}
+      uri={canZoom&&view.data?'data:'+view.data.mimeType+';base64,'+view.data.base64:undefined}
+      index={index} count={pictures.length} onChange={go} onClose={close} onError={()=>setFailed(picture.id)}/>;
+  }
   return (
     <Dialog
       title={name}

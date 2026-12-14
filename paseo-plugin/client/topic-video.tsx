@@ -1,5 +1,6 @@
+import {ImageLightbox} from './extensions/project-communications/image-lightbox';
 import {createElement,useState} from 'react';
-import {Image,Platform,Text,View} from 'react-native';
+import {Image,Platform,Pressable,Text,View} from 'react-native';
 import {Icon} from './native-components';
 import {Label,useColors} from './extensions/project-communications/ui';
 import {videoTime,videoFileSize,type TopicVideoPreview} from '../shared/topic-video';
@@ -23,14 +24,19 @@ export function TopicVideoPlayer({uri,poster}:{uri:string;poster?:string}) {
   </View>;
 }
 export function TopicVideoFrames({video}:{video:TopicVideoPreview}) {
-  const c=useColors();
+  const c=useColors(),[index,setIndex]=useState(-1);
+  const current=video.frames[index];
   return <View testID="topic-video-frames" style={{gap:8}}>
     <Label muted>{video.frames.length ? '原视频 + '+video.frames.length+' 帧 · '+videoTime(video.duration)+' · 不含音频转写' : '画面预览暂不可用，可发送原视频'}</Label>
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       {video.frames.map((frame,index)=><View key={index} style={{width:132,gap:3}}>
+        <Pressable disabled={Platform.OS!=='web'} accessibilityRole="button" accessibilityLabel={'查看画面 '+videoTime(frame.time)} onPress={()=>setIndex(index)}>
         <Image source={{uri:'data:'+frame.mimeType+';base64,'+frame.base64}} accessibilityLabel={'视频画面 '+videoTime(frame.time)} resizeMode="contain" style={{width:132,height:88,backgroundColor:c.surface2,borderRadius:4}}/>
+        </Pressable>
         <Text style={{color:c.foregroundMuted,fontSize:11}}>{videoTime(frame.time)}</Text>
       </View>)}
     </View>
+    {current?<ImageLightbox title="视频画面" name={'视频画面 '+videoTime(current.time)} index={index} count={video.frames.length}
+      uri={'data:'+current.mimeType+';base64,'+current.base64} onChange={setIndex} onClose={()=>setIndex(-1)}/>:null}
   </View>;
 }

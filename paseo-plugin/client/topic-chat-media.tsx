@@ -1,3 +1,4 @@
+import {ImageLightbox} from './extensions/project-communications/image-lightbox';
 import {useCallback,useEffect,useState} from 'react';
 import {ActivityIndicator,Image,Platform,Pressable,Text,View,useWindowDimensions} from 'react-native';
 import {useRpc,type PluginTimelineItemProps} from '@getpaseo/plugin/client';
@@ -68,6 +69,8 @@ function ChatMediaGallery({theme,load,save}:{theme:PluginTimelineItemProps['them
     })().catch(()=>{if(active)setFailed(true);});
     return ()=>{active=false;};
   },[video,load,revision]);
+  const available=images.filter(image=>uris[image.assetId]);
+  const current=available.findIndex(image=>image.assetId===open);
   const width=Math.max(100,Math.min(260,window.width-80));
   return <CommunicationsTheme theme={theme}><View testID="topic-chat-images" style={{alignSelf:'flex-end',maxWidth:'100%',gap:8,paddingVertical:4}}>
     {images.length||videos.length||files.length?<Text testID="chat-media-receipt-status" style={{fontSize:11,color:theme.colors.foregroundMuted,textAlign:'right'}}>
@@ -104,7 +107,10 @@ function ChatMediaGallery({theme,load,save}:{theme:PluginTimelineItemProps['them
     {failed?<Label muted>附件已发送，预览暂不可用</Label>:null}
     {fileError?<Label muted>暂时无法保存附件，请重试</Label>:null}
     {failed?<Button icon="RefreshCw" onPress={()=>setRevision(value=>value+1)}>重新加载附件</Button>:null}
-    {open?<Dialog title={video?'视频':'图片'} onClose={()=>setOpen('')} width={900} height={760}>
+    {Platform.OS==='web'&&current>=0?
+      <ImageLightbox name={available[current].name||'图片'} title="图片" alt="所选原图" uri={uris[open]}
+        index={current} count={available.length} onChange={i=>setOpen(available[i].assetId)} onClose={()=>setOpen('')}/>
+    :open?<Dialog title={video?'视频':'图片'} onClose={()=>setOpen('')} width={900} height={760}>
       {video?<ScrollView contentContainerStyle={{padding:16,gap:14}}>
         {uris[open]?<TopicVideoPlayer uri={uris[open]} poster={uris[video.frames[0]?.assetId]}/>
           : video.size && video.size>MAX_INLINE_VIDEO_BYTES || !video.frames.length ? <TopicVideoFile name={video.name} size={video.size} message="原视频已随材料发送"/> : <ActivityIndicator/>}

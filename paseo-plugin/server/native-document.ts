@@ -25,7 +25,7 @@ export function nativeDocuments(host:HostConnection,root:string|null){
   return {close:()=>reads.syntax.close(),async handle({workspaceId,path,request}:z.infer<typeof nativeDocumentInput>){
     const resolve=()=>nativeHtmlFiles(host,workspaceId,path);
     const selection=await resolve(),instance=hash(selection.files.key);
-    if(!request)return {path:selection.path,instance,prefix:selection.prefix};
+    if(!request)return {path:selection.path,instance,prefix:selection.prefix,...(selection.external?{external:true}:{})};
     const changed=()=>new WorkbenchError('workspace_instance_changed','Session Workspace changed. Reopen the file.');
     if(request.workspaceId!==workspaceId||request.instance!==instance)throw changed();
     if(request.action!=='document-cancel'&&request.action!=='document-asset'&&request.path!==selection.path)throw changed();

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {readFileSync,writeFileSync,mkdirSync,copyFileSync,existsSync,readdirSync} from 'node:fs';
+import {realpathSync,readFileSync,writeFileSync,mkdirSync,copyFileSync,existsSync,readdirSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {chromium} from 'playwright';
@@ -16,7 +16,10 @@ const report={kind:'actual-isolated-paseo-html-preview',browserAvailability:'Rep
 const check=text=>{report.checks.push(text);console.log(JSON.stringify({check:text}));};
 let host,exited,ui,logs='',browser,client,page;
 try{
- host=spawn(process.execPath,[join(plugin,'scripts/verify-live.mjs')],{env:{...process.env,WORKBENCH_LIVE_UI:'1',WORKBENCH_VERIFY_OUTPUT:out},stdio:['ignore','pipe','pipe']});exited=new Promise(r=>host.once('exit',r));host.stderr.on('data',data=>logs+=data);
+ const external=join(realpathSync(out),'external');mkdirSync(external,{recursive:true});
+ writeFileSync(join(external,'other.js'),'document.body.dataset.leaked="yes"');
+ writeFileSync(join(external,'outside.html'),'<button onclick="this.textContent=42">External interaction</button><script src="other.js"></script>');
+ host=spawn(process.execPath,[join(plugin,'scripts/verify-live.mjs')],{env:{...process.env,WORKBENCH_PREVIEW_DIRECTORIES:external,WORKBENCH_LIVE_UI:'1',WORKBENCH_VERIFY_OUTPUT:out},stdio:['ignore','pipe','pipe']});exited=new Promise(r=>host.once('exit',r));host.stderr.on('data',data=>logs+=data);
  ui=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Isolated host readiness timeout')),120000);createInterface({input:host.stdout}).on('line',line=>{logs+=line+'\n';try{const v=JSON.parse(line);if(v.kind==='ui-ready'){clearTimeout(timer);resolve(v);}}catch{}});void exited.then(code=>{clearTimeout(timer);reject(Error('Host exited '+code));});});
  writeFileSync(join(out,'connection.json'),JSON.stringify(ui));assert.match(ui.project,/^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);
  const folder=join(ui.project,'html-preview');mkdirSync(join(folder,'css'),{recursive:true});mkdirSync(join(folder,'assets'));
@@ -66,11 +69,11 @@ try{
    const find=term=>{const chunk=chunks.find(c=>c.startsWith('__d(function(')&&c.includes(term));if(!chunk)throw Error('Missing host module '+term);return Number(chunk.match(/\},(\d+),\[[\d,]*\]\);/)[1]);};
    return {opener:find('e.openWorkspaceFileFromExplorer='),layout:find('"useWorkspaceLayoutStore",'),keys:find('e.buildWorkspaceTabPersistenceKey='),route:find('e.parseHostWorkspaceRouteFromPathname=')};
  });
- const nativeOpen=async()=>page.evaluate(ids=>{
+ const nativeOpen=async(filePath='html-preview/page.html')=>page.evaluate(({ids,filePath})=>{
    const route=window.__r(ids.route).parseHostWorkspaceRouteFromPathname(location.pathname),layout=window.__r(ids.layout).useWorkspaceLayoutStore;
    const key=window.__r(ids.keys).buildWorkspaceTabPersistenceKey(route);
-   window.__r(ids.opener).openWorkspaceFileFromExplorer({filePath:'html-preview/page.html',persistenceKey:key,openWorkspaceTabInFocusedPane:(workspaceKey,target,placement)=>layout.getState().openTab({workspaceKey,target,intent:'reveal',placement}),revealWorkspaceTab:()=>{}});
- },hostModules);
+   window.__r(ids.opener).openWorkspaceFileFromExplorer({filePath,persistenceKey:key,openWorkspaceTabInFocusedPane:(workspaceKey,target,placement)=>layout.getState().openTab({workspaceKey,target,intent:'reveal',placement}),revealWorkspaceTab:()=>{}});
+ },{ids:hostModules,filePath});
  await nativeOpen();
  const picker=page.getByText(/^Workbench HTML/).filter({visible:true});await picker.waitFor({timeout:15000});await picker.click();await page.getByRole('button',{name:'Use',exact:true}).click();
  await page.getByTestId('native-html-panel').waitFor();await ready();await frame().getByRole('button',{name:'Try interaction'}).click();await frame().getByText('Interaction passed',{exact:true}).waitFor();check('Official file picker selects Workbench HTML and renders the same working page in the native file tab');
@@ -79,6 +82,13 @@ try{
  await page.getByTestId('native-html-panel').filter({visible:true}).screenshot({path:join(out,'native-file-html.png')});report.screenshots.push('native-file-html.png');
  const originalViewport=page.viewportSize();await page.setViewportSize({width:360,height:800});await page.getByTestId('html-preview-frame').filter({visible:true}).waitFor();await ready();const box=await page.getByTestId('html-preview-frame').filter({visible:true}).boundingBox();assert.ok(box.width>100&&box.width<=360);await page.getByTestId('native-html-panel').filter({visible:true}).screenshot({path:join(out,'mobile-width-html.png')});report.screenshots.push('mobile-width-html.png');await page.setViewportSize(originalViewport);check('A 360px viewport keeps the HTML container and controls usable');
 
+ await nativeOpen(join(external,'outside.html'));
+ const externalLabel=page.getByTestId('external-preview-readonly').filter({visible:true});
+ await Promise.race([picker.waitFor(),externalLabel.waitFor()]);
+ if(await picker.isVisible()){await picker.click();await page.getByRole('button',{name:'Use',exact:true}).click();}
+ await externalLabel.waitFor();await frame().getByText('External interaction').click();await frame().getByText('42',{exact:true}).waitFor();
+ assert.equal(await frame().locator('body').getAttribute('data-leaked'),null);
+ check('Native external HTML opens read-only with inline interaction and no access to adjacent scripts');
  const phoneState=await context.storageState();for(const origin of phoneState.origins)origin.localStorage=origin.localStorage.filter(item=>item.name!=='workspace-layout-state');writeFileSync(join(out,'storage.json'),JSON.stringify(phoneState));
  const desktopPage=page;
  const phone=await browser.newContext({locale:'en-US',storageState:join(out,'storage.json'),viewport:{width:360,height:800},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'light'});page=await phone.newPage();await page.bringToFront();page.on('pageerror',e=>report.pageErrors.push(e.message));

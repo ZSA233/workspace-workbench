@@ -25,7 +25,7 @@ function NativePreview({target,theme}:{target:NativeFileTarget;theme:any}){
 function SessionDocument({target,theme,open,back}:{target:NativeFileTarget;theme:any;open(path:string):void;back?:()=>void}){
   const {serverId,workspaceId,path}=target,activity=usePanelForeground();
   const rpc=useRpc(nativeDocumentRpc),save=useRpc(nativeFileRpc),ref=useRef(rpc);ref.current=rpc;
-  const [location,setLocation]=useState<{instance:string;path:string;prefix:string}>();
+  const [location,setLocation]=useState<{instance:string;path:string;prefix:string;external?:boolean}>();
   const [error,setError]=useState(''),[retry,setRetry]=useState(0);
   const call=useCallback(async(request?:Record<string,unknown>)=>{
     const response=await ref.current({workspaceId,path,request:request as any});
@@ -45,6 +45,6 @@ function SessionDocument({target,theme,open,back}:{target:NativeFileTarget;theme
   const selection={hostWorkspaceId:workspaceId,workspaceId,scope:'session:'+serverId,instance:location.instance,
     path:location.path,projectConfig:'',workspaceName:workspaceId,directory:''};
   return <DocumentViewer selection={selection} selections={[]} theme={theme} activity={activity} ready capable call={call}
-    native={{path,back,open:next=>open(location.prefix?location.prefix+'/'+next:next),
+    native={{path,back,external:location.external,open:next=>open(location.prefix?location.prefix+'/'+next:next),
       download:()=>saveNativeFile(target,save,()=>{})}}/>;
 }

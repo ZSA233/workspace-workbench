@@ -1,3 +1,4 @@
+import { externalPreviewParent } from './external-preview.ts';
 import { constants } from './io/fs.ts';
 import { lstat, open, realpath, type FileHandle } from './io/fs-promises.ts';
 import { resolve, relative, isAbsolute, join, sep } from 'node:path';
@@ -16,12 +17,14 @@ const inside=(root:string,path:string)=>{const p=relative(root,path);return !isA
 export async function nativeHtmlFiles(host:HostConnection,workspaceId:string,requested:string,locate:(directory:string,path:string)=>Promise<HtmlLocation|undefined>=nativeHtmlLocation){
   const directory=async()=>host.run(async api=>{const workspace=await api.workspaces.ref(workspaceId).refresh();if(!workspace?.workspaceDirectory)throw new WorkbenchError('workspace_not_found','Session Workspace is unavailable');return workspace.workspaceDirectory;},true);
   const original=await directory(),hostRoot=await realpath(original),lexical=resolve(original,requested);
-  if(requested.includes('\0')||/^[a-z][a-z\d+.-]*:\/\//i.test(requested)||!inside(resolve(original),lexical)&&!inside(hostRoot,lexical))throw new WorkbenchError('path_outside_root','File is outside the session Workspace');
-  const full=inside(resolve(original),lexical)?resolve(hostRoot,relative(resolve(original),lexical)):lexical,location=await locate(hostRoot,full);
+  if(requested.includes('\0')||/^[a-z][a-z\d+.-]*:\/\//i.test(requested))throw new WorkbenchError('path_outside_root','File is outside the session Workspace');
+  const external=!inside(resolve(original),lexical)&&!inside(hostRoot,lexical);
+  const externalRoot=external?await externalPreviewParent(requested):undefined;
+  const full=inside(resolve(original),lexical)?resolve(hostRoot,relative(resolve(original),lexical)):lexical,location=external?undefined:await locate(hostRoot,full);
   // A session may be rooted at the project while its file is in a registered
   // managed tree. Use that tree, never the surrounding state/other worktrees.
   // A session rooted more narrowly (e.g. one repository) keeps its narrow root.
-  const selected=location?.root&&inside(hostRoot,location.root)?location.root:hostRoot;
+  const selected=externalRoot??(location?.root&&inside(hostRoot,location.root)?location.root:hostRoot);
   if(location?.root&&!inside(location.root,selected))throw new WorkbenchError('path_outside_root','File is outside the session Workspace');
   const root=await realpath(selected);
   if(root!==selected||!inside(root,full))throw new WorkbenchError('workspace_instance_changed','Workspace file location changed; reopen the file');
@@ -32,11 +35,12 @@ export async function nativeHtmlFiles(host:HostConnection,workspaceId:string,req
   const protectedPaths=(location?.protectedPaths||[]).filter(value=>inside(root,value));
   const opened=async<T>(value:string,read:(handle:FileHandle,size:number,version:string)=>Promise<T>)=>{
     if(await realpath(original)!==hostRoot||await realpath(root)!==root)throw new WorkbenchError('workspace_instance_changed','Session Workspace changed; reopen the file');
+    if(external&&value!==path)throw new WorkbenchError('path_protected','Only the selected external file can be read');
     const parts=value.split('/');
     if(!value||isAbsolute(value)||value.includes('\\')||parts.some(p=>!p||p==='.'||p==='..'||p.includes('\0'))||htmlPreviewPathProtected(parts)||blockedRoot||protectedPaths.some(internal=>inside(internal,join(root,...parts))))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
     let selected=root;for(const part of parts){selected=join(selected,part);if((await lstat(selected)).isSymbolicLink())throw new WorkbenchError('path_symlink','Page previews cannot follow symbolic links');}
-    const handle=await open(selected,constants.O_RDONLY|constants.O_NOFOLLOW);
-    try{const before=await handle.stat();if(!before.isFile())throw new WorkbenchError('file_not_regular','Expected a regular file');const version=fileVersion(before);
+    const handle=await open(selected,constants.O_RDONLY|constants.O_NOFOLLOW|(external?constants.O_NONBLOCK:0));
+    try{const before=await handle.stat();if(!before.isFile()||external&&(before.nlink!==1||await realpath(selected)!==selected||fileVersion(await lstat(selected))!==fileVersion(before)))throw new WorkbenchError('file_not_regular','Expected a regular file');const version=fileVersion(before);
       const result=await read(handle,before.size,version);
       if(fileVersion(await handle.stat())!==version||await realpath(selected)!==selected||fileVersion(await lstat(selected))!==version||await realpath(original)!==hostRoot)throw new WorkbenchError('file_source_changed','File changed while reading');
       return result;
@@ -47,8 +51,8 @@ export async function nativeHtmlFiles(host:HostConnection,workspaceId:string,req
       const bytes=Buffer.alloc(limit===undefined?0:size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}
     return {bytes,version};
   });
-  const files:HtmlFiles={key:JSON.stringify([workspaceId,hostRoot,root,location?.instance,protectedPaths]),read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version};
-  return {path,files,opened,prefix:relative(hostRoot,root).split(sep).join('/')};
+  const files:HtmlFiles={key:JSON.stringify([workspaceId,hostRoot,root,location?.instance,protectedPaths,external?path:null]),read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version};
+  return {path,files,opened,external,prefix:external?'':relative(hostRoot,root).split(sep).join('/')};
 }
 export function createHtmlPreviewHandler(host:HostConnection){
   const previews=new HtmlPreviews();

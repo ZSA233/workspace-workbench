@@ -8,7 +8,7 @@ import {HighlightedCode,editorCodeFontFamily} from './syntax';
 import {documentLink,type MarkdownNode} from '../shared/document';
 type Tree=MarkdownNode&{nodes?:Tree[]};
 function tree(tokens:MarkdownNode[]):Tree[]{const root:Tree[]=[];const stack:Tree[][]=[root];for(const token of tokens){if(token.level===-1){if(stack.length>1)stack.pop();continue;}const node:Tree={...token,...(token.children?{children:token.children}:{}),nodes:[]};stack.at(-1)!.push(node);if(token.level===1)stack.push(node.nodes!);}return root;}
-type Props={nodes:MarkdownNode[];path:string;theme:any;fontSize:number;open(path:string):void;asset(path:string,offset:number,version?:string):Promise<any>};
+type Props={nodes:MarkdownNode[];path:string;theme:any;fontSize:number;open?(path:string):void;asset(path:string,offset:number,version?:string):Promise<any>};
 function LocalImage({href,alt,props}:{href:string;alt:string;props:Props}){
   const target=documentLink(props.path,href),[uri,setUri]=useState(''),[error,setError]=useState('');
   useEffect(()=>{let live=true;setUri('');setError('');if(!target){setError('Image URL is not a Workspace image');return;}
@@ -48,7 +48,8 @@ export function DocumentMarkdown(props:Props){
     if(node.type==='image')return <LocalImage key={index} href={node.attrs?.src||''} alt={node.content} props={props}/>;
     if(node.type==='link_open'){
       const href=node.attrs?.href||'',target=documentLink(props.path,href);
-      if(target)return <Text key={index} accessibilityRole="link" onPress={()=>props.open(target.path)} style={{color:c.accent,textDecorationLine:'underline'}}>{children}</Text>;
+      if(target&&!props.open)return <Text key={index}>{children}</Text>;
+      if(target)return <Text key={index} accessibilityRole="link" onPress={()=>props.open?.(target.path)} style={{color:c.accent,textDecorationLine:'underline'}}>{children}</Text>;
       if(/^https?:\/\//i.test(href))return <ExternalLink key={index} href={href}><Text style={{color:c.accent,textDecorationLine:'underline'}}>{children}</Text></ExternalLink>;
       return <Text key={index}>{children}</Text>;
     }

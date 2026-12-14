@@ -17,6 +17,7 @@ const plugin = resolve(import.meta.dirname, '..'),
 mkdirSync(output, { recursive: true });
 const fixture = await startArchiveFixture();
 fixture.project.enabled = true;
+const slow = process.env.WORKBENCH_VERIFY_SLOW_REQUIREMENTS === '1';
 fixture.requirements.directRecordId = 'two';
 for (const topic of fixture.state.topics) {
   topic.sourceAccountId = 'account-a';
@@ -176,6 +177,18 @@ try {
     if (await detail.isVisible()) await byButton(detail, '返回列表').click();
   };
   await one.waitFor();
+  if (slow) {
+    fixture.requirements.delayOnceMs = 31000;
+    await openIsolatedWorkbench(page, ui.url, 'a');
+    await page.getByText('话题', { exact: true }).filter({ visible: true }).first().click();
+    await page.getByTestId('topics-source-requirements').click();
+    const recent = page.getByTestId('requirements-recent');
+    await recent.getByText('下载提示', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await one.count(), 0);
+    await one.waitFor({ timeout: 50000 });
+    assert.equal(await recent.count(), 0);
+    check('reload shows a read-only snapshot before the 31-second live list replaces it');
+  }
   fixture.requirements.originals.set('inline', await page.getByTestId('requirements-list').screenshot());
   fixture.requirements.originals.set('attachment', fixture.image);
   const rowButton = page.getByTestId('requirement-expand-one');
@@ -738,26 +751,33 @@ try {
   const note=notice.getByTestId('requirement-notice-note');
   const summary=notice.getByRole('textbox',{name:/^汇总 · /});
   await byButton(notice, '核对发送').waitFor();
-  const noticeTemplate=await summary.inputValue();
-  assert.ok(noticeTemplate.includes('进度已更新'));
+  assert.ok((await summary.inputValue()).startsWith('本次处理进度'));
+  assert.equal(fixture.project.drafts.size, 0);
   assert.equal(await note.inputValue(),'');
   await byButton(notice, '核对发送').click();
+  await byButton(notice, '返回编辑').waitFor();
+  const noticeTemplate=[...fixture.project.drafts.values()][0].text;
   assert.equal(await notice.getByText(noticeTemplate,{exact:true}).count(),1);
   await byButton(notice, '返回编辑').click();
   const extra='请重点验证提现记录。';
   await note.fill(extra);
+  if (slow) fixture.project.delayOnceMs = 31000;
   await byButton(notice, '生成预览').click();
   await byButton(notice, '核对发送').waitFor();
   assert.equal(await summary.inputValue(),noticeTemplate);
   assert.equal(await note.inputValue(),extra);
+  assert.equal(fixture.project.drafts.size, 1);
   await shot('manual-notice-note');
   await byButton(notice, '核对发送').click();
+  await byButton(notice, '返回编辑').waitFor({timeout: slow ? 50000 : 15000});
+  assert.equal(fixture.project.drafts.size, 2);
   assert.ok((await notice.innerText()).includes(noticeTemplate+'\n\n'+extra));
   await byButton(notice, '返回编辑').click();
   await note.fill('补充已调整。');
   await summary.fill('两条进展，请复核。');
   await byButton(notice, '生成预览').click();
   await byButton(notice, '核对发送').click();
+  await byButton(notice, '返回编辑').waitFor();
   assert.equal(fixture.project.notifications, 0);
   assert.ok((await notice.innerText()).includes('两条进展，请复核。\n\n补充已调整。'));
   assert.ok(!(await notice.innerText()).includes(extra));

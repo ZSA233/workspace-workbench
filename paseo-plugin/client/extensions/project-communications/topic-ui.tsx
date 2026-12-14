@@ -134,7 +134,12 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
     {count === undefined ? null : <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{count}</Text>}
   </View>;
 }
+export function incompleteDingTalkResponse(error: string) {
+  return /DWS 响应格式无效或不完整|钉钉操作未完成，命令异常退出/.test(error);
+}
 export function topicError(error: string) {
+  if (incompleteDingTalkResponse(error))
+    return '钉钉数据服务未返回完整结果。读取可重试，已提交的操作请先核对回执。';
   const messages: Record<string, string> = {
     project_access_conflict:'表格权限已更新，请刷新权限后再保存业务配置。',
     project_access_changed:'权限或表格版本已变化，请刷新后核对。',

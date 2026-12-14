@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -293,4 +293,29 @@ test('pending status only blocks affected rows across restart and keeps the orig
   } finally {
     await s.close();
   }
+});
+
+test('reload exposes only a recent read-only summary of the current unfiltered first page', async () => {
+  const s = await setup();
+  try {
+    await bind(s.archive);
+    await s.archive.list({ query: 'unmatched', status: '' });
+    const reload = new ArchiveRequirements(s.connection, s.root, 'scope');
+    const recent = (await reload.sourceOptions()).recent!;
+    assert.equal(recent.items.length, 2);
+    assert.deepEqual(Object.keys(recent.items[0]).sort(), ['status', 'title']);
+    assert.equal(recent.items[0].status, '待处理');
+    assert.equal((await new ArchiveRequirements(s.connection, s.root, 'other').sourceOptions()).recent, undefined);
+    assert.equal((await reload.sources()).recent, undefined);
+    const binding = s.requirements.bindings[0];
+    binding.enabled = false;
+    assert.equal((await reload.sourceOptions()).recent, undefined);
+    binding.enabled = true;
+    const file = join(s.root, 'extensions', 'requirements-recent.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...snapshot, at: Date.now() - 16 * 60_000 }));
+    assert.equal((await reload.sourceOptions()).recent, undefined);
+    writeFileSync(file, '{');
+    assert.equal((await reload.sourceOptions()).recent, undefined);
+  } finally { await s.close(); }
 });

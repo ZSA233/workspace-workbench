@@ -56,6 +56,7 @@ export function requirementsFixture() {
       ['attachment', fixturePng(210, 70, 40)],
     ]),
     operations: new Map<string, Record<string, unknown>>(),
+    delayOnceMs: 0,
     writes: 0,
     deny: false,
     unavailable: false,
@@ -230,6 +231,9 @@ export function requirementsFixture() {
         return true;
       }
       if (rest === 'requirements') {
+        const delay = state.delayOnceMs;
+        state.delayOnceMs = 0;
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         const offset = Number(url.searchParams.get('cursor') || '0'),
           page = state.records.slice(offset, offset + state.pageSize),
           query = url.searchParams.get('query') || '',

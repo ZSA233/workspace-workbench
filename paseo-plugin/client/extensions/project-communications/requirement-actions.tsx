@@ -1,4 +1,4 @@
-import { noticeBody, previewNoticeDraft } from './notice-draft';
+import { noticeBody, noticeTemplate, previewNoticeDraft } from './notice-draft';
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -160,6 +160,8 @@ export function NoticeDialog({
     gcTime: 0,
   });
   const groups = targets.error || targets.isFetching ? [] : targets.data || [];
+  const [template] = useState(() => noticeTemplate(frozen.map((item) => item.requirement)));
+  const [drafted, setDrafted] = useState(false);
   const [note, setNote] = useState('');
   const [rows, setRows] = useState<NoticeRow[]>([]),
     [busy, setBusy] = useState(false),
@@ -181,13 +183,16 @@ export function NoticeDialog({
         try {
           if (kind === 'preview') {
             if (row.requestId) continue;
-            const draft = await previewNoticeDraft(row.edited ? row.text : undefined, note, (text) =>
-              client.call<NoticePreview>({
+            const draft = await previewNoticeDraft(
+              row.text,
+              note,
+              (text) => client.call<NoticePreview>({
                 action: 'requirements.previewNotice',
                 channelId: row.channelId,
                 records,
                 ...(text ? { text } : {}),
               }),
+              row.edited === true,
             );
             next[index] = { channelId: row.channelId, edited: row.edited, ...draft };
           } else if (kind === 'send') {
@@ -225,6 +230,7 @@ export function NoticeDialog({
         setRows([...next]);
       }
     } finally {
+      if (kind === 'preview') setConfirm(next.every((r) => r.preview && !r.error && r.preview.expiresAt > Date.now()));
       submitting.current = false;
       setBusy(false);
       if (kind !== 'preview') void cache.invalidateQueries({ queryKey: ['resource-pending', client.scopeKey] });
@@ -266,12 +272,15 @@ export function NoticeDialog({
                 rows.some((r) => (r.edited && !r.text.trim()) || noticeTooLong(noticeBody(r.text, note)))
               }
               onPress={() => {
-                if (!ready) void mapRows('preview');
+                if (!drafted) {
+                  setRows(rows.map((r) => r.edited ? r : { channelId: r.channelId, text: r.text || template }));
+                  setDrafted(true);
+                } else if (!ready) void mapRows('preview');
                 else if (confirm) void mapRows('send');
                 else setConfirm(true);
               }}
             >
-              {busy ? '处理中' : ready ? (confirm ? '确认发送到 ' + rows.length + ' 个群' : '核对发送') : '生成预览'}
+              {busy ? '正在核对钉钉…' : confirm && ready ? '确认发送到 ' + rows.length + ' 个群' : drafted ? '核对发送' : '生成预览'}
             </Button>
           )}
         </>
@@ -286,6 +295,9 @@ export function NoticeDialog({
           ))}
         </Section>
         <Label muted>由所选群的钉钉机器人发送进度汇总。只发送下方文字，不会自动引用原消息。</Label>
+        {drafted && !confirm && !locked ? (
+          <Label muted>{busy ? '正在核对需求和机器人权限，尚未发送。' : '本地预览来自所选需求。编辑或添加补充后将保留当前文字，请核对状态。确认发送前会展示最终正文。'}</Label>
+        ) : null}
         {targets.isFetching ? (
           <Label muted>正在核对群授权…</Label>
         ) : targets.error ? (
@@ -304,6 +316,7 @@ export function NoticeDialog({
                   disabled={busy || locked || confirm}
                   onPress={() => {
                     setConfirm(false);
+                    setDrafted(false);
                     setRows(row ? rows.filter((value) => value !== row) : [...rows, { channelId, text: '' }]);
                   }}
                 />
@@ -319,17 +332,27 @@ export function NoticeDialog({
                       value={row.text}
                       multiline
                       minHeight={96}
-                      onChange={(text) =>
-                        setRows(rows.map((r) => (r === row ? { ...row, text, edited: true, error: undefined, preview: undefined } : r)))
-                      }
+                      onChange={(text) => {
+                        setDrafted(false);
+                        setRows(rows.map((r) => (r === row ? { ...row, text, edited: true, error: undefined, preview: undefined } : r)));
+                      }}
                     />
                     {row.edited ? (
-                      <Button variant="link" onPress={() => setRows(rows.map((r) => r === row ? {channelId, text: ''} : r))}>
+                      <Button variant="link" onPress={() => {
+                        setDrafted(false);
+                        setRows(rows.map((r) => r === row ? { channelId, text: '' } : r));
+                      }}>
                         恢复默认模板
                       </Button>
                     ) : null}
                   </>
                 )
+              ) : null}
+              {row && drafted && note.trim() && !locked && !busy && !confirm ? (
+                <View style={{ gap: 4 }}>
+                  <Label muted>含补充的完整预览</Label>
+                  <Label>{noticeBody(row.text, note)}</Label>
+                </View>
               ) : null}
               {row && noticeTooLong(noticeBody(row.text, note)) ? (
                 <Label warning>汇总与补充合计超过 12000 字节，请缩短内容。</Label>
@@ -348,6 +371,7 @@ export function NoticeDialog({
               minHeight={84}
               value={note}
               onChange={(value) => {
+                setDrafted(false);
                 setNote(value);
                 setRows((current) => current.map((r) => ({ ...r, preview: undefined, error: undefined })));
               }}

@@ -131,19 +131,19 @@ export class WorkbenchExtensions {
       case 'asset':return archive.asset(request.topicId,request.messageId,request.assetId,request.contextOf,request.part||request.view,request.materialId);
       case 'requirements.access':case 'requirements.noticeGroups':
       case 'requirements.accounts':case 'requirements.discover':case 'requirements.provision':case 'requirements.publish':
-      case 'requirements.previewNotice':case 'requirements.notify':
       case 'resources.pending':
         return new ProjectResources(requirements,currentRequirements).run(request);
+      case 'requirements.previewNotice':case 'requirements.notify':
       case 'issues.transitions':case 'issues.transition':case 'resources.receipt':case 'requirements.save':
         return statusRequest(() => new ProjectResources(requirements,currentRequirements).run(request));
       case 'resources.wait':return waitForStatus(connection,request.ticket);
       case 'requirements.operations':return updates.pending();
-      case 'requirements.sources':return requirements.sources();
+      case 'requirements.sources':return requirements.sourceOptions();
       case 'requirements.bind':if(updates.pending().length)throw Error('capability_receipt_pending');return requirements.bind(request.source,request.revision);
-      case 'requirements.list':return requirements.list(request);
-      case 'requirements.read':return request.contexts && request.tableMaterialId
+      case 'requirements.list':return statusRequest(() => requirements.list(request));
+      case 'requirements.read':return statusRequest(() => request.contexts && request.tableMaterialId
         ? requirements.withContexts(request, request.tableMaterialId)
-        : requirements.read(request,request.contexts);
+        : requirements.read(request,request.contexts));
       case 'requirements.capture':return requirements.capture(request);
       case 'requirements.asset':return requirements.asset(request,request.assetId,request.part);
       case 'requirements.history':{

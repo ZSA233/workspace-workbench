@@ -29,6 +29,7 @@ export const requirementSourceSchema = requirementBindingSchema.extend({
 });
 export type RequirementSource = z.infer<typeof requirementSourceSchema>;
 export type RequirementSources = {
+  recent?: { at: number; items: { title: string; status: string }[] };
   accessPolicyVersion?: 1;
   state: 'ready' | 'unconfigured' | 'unavailable';
   items: RequirementSource[];

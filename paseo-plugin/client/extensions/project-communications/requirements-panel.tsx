@@ -20,7 +20,7 @@ import {
   type RequirementSource,
 } from '../../../shared/extensions/project-communications/requirements';
 import { Button, Choice, Label, Row, Search, useColors } from './ui';
-import { Check, TopicIcon, TopicRecord, topicError } from './topic-ui';
+import { Check, TopicIcon, TopicRecord, topicError, incompleteDingTalkResponse } from './topic-ui';
 import { RequirementRow } from './requirement-row';
 import { RequirementStatusDialog } from './requirement-status-dialog';
 import { PendingActions, Picker, problem } from './resource-controls';
@@ -105,13 +105,17 @@ export function RequirementsPanel({
     getNextPageParam: (page, pages) =>
       page.next && !pages.slice(0, -1).some((p) => p.next === page.next) ? page.next : undefined,
     enabled: active && !!source,
-    retry: false,
+    retry: (count, error) => count === 0 && incompleteDingTalkResponse(error.message),
+    retryDelay: 750,
     refetchOnWindowFocus: false,
   });
   const items = useMemo(
     () => [...new Map((list.data?.pages.flatMap((page) => page.items) || []).map((row) => [row.id, row])).values()],
     [list.data],
   );
+  const syncing = list.failureCount ? '钉钉读取失败，正在重试…' : '正在同步钉钉需求…';
+  const recent = active && source && !sources.error && !sources.isFetching && !list.data && !query && !column.query && !column.status
+    ? sources.data?.recent : undefined;
   const selected = Object.values(basket);
   const visible = new Map(items.map((item) => [requirementKey(requirementRef(item)), item]));
   const batch = selected.map(({ requirement, selection }) => visible.get(requirementKey(selection)) ?? requirement);
@@ -306,7 +310,22 @@ export function RequirementsPanel({
             extraData={basket}
             ListHeaderComponent={
               <>
-                {sources.isLoading || list.isLoading ? <ActivityIndicator style={{ padding: 20 }} /> : null}
+                {recent ? (
+                  <View testID="requirements-recent" style={{ padding: 12, gap: 12 }}>
+                    <Label muted>只读快照 · {new Date(recent.at).toLocaleTimeString()} · {list.isFetching ? syncing : '同步失败，请刷新'}</Label>
+                    {recent.items.map((row, index) => (
+                      <View key={index} style={{ gap: 4 }}>
+                        <Label>{row.title}</Label>
+                        <Label muted>{row.status}</Label>
+                      </View>
+                    ))}
+                  </View>
+                ) : sources.isLoading || list.isLoading ? (
+                  <View style={{ padding: 20, gap: 8 }}>
+                    <ActivityIndicator />
+                    <Label muted>{sources.isLoading ? '正在读取需求表…' : syncing}</Label>
+                  </View>
+                ) : null}
                 {!source && !sources.isLoading ? (
                   <View style={{ padding: 18, gap: 10 }}>
                     <Label muted>选择已有需求表，或按默认模板新建。</Label>
@@ -321,7 +340,7 @@ export function RequirementsPanel({
                     </Button>
                   </View>
                 ) : null}
-                {source && !list.isLoading && !items.length ? (
+                {source && !list.isLoading && !list.error && !items.length ? (
                   <View style={{ padding: 20 }}>
                     <Label muted>本页没有匹配需求</Label>
                   </View>
@@ -529,7 +548,7 @@ export function RequirementsPanel({
           onResult={() => invalidate(updates)}
         />
       ) : null}
-      {notify ? <NoticeDialog client={client} selected={selected} close={() => setNotify(false)} /> : null}
+      {notify ? <NoticeDialog client={client} selected={selected.map((item, i) => ({ ...item, requirement: batch[i] }))} close={() => setNotify(false)} /> : null}
     </View>
   );
 }

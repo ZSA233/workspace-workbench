@@ -290,7 +290,7 @@ export class ProjectResources {
         channelId: input.channelId,
         records,
         text: input.text,
-      }),
+      }, 90_000),
     );
     if (preview.channelId !== input.channelId || preview.expiresAt <= Date.now())
       throw Error('requirement_preview_changed');
@@ -607,7 +607,7 @@ export class ProjectResources {
         prepared.path,
         prepared.method || 'POST',
         prepared.body,
-        input.action === 'issues.transition' || input.action === 'requirements.save' ? 115_000 : undefined,
+        input.action === 'issues.transition' || input.action === 'requirements.save' || input.action === 'requirements.notify' ? 115_000 : undefined,
       ),
     );
   }

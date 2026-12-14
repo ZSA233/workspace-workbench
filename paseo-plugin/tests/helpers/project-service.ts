@@ -18,6 +18,7 @@ export function projectFixture(bindings: FixtureBinding[]) {
   const operations = new Map<string, unknown>();
   const state = {
     enabled: false,
+    delayOnceMs: 0,
     notifications: 0,
     transitions: 0,
     provisions: 0,
@@ -178,6 +179,9 @@ export function projectFixture(bindings: FixtureBinding[]) {
       return complete(requestId, row);
     }
     if (path.endsWith('notifications/preview')) {
+      const delay = state.delayOnceMs;
+      state.delayOnceMs = 0;
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       const text =
         input.text || input.records.map((r: { recordId: string }) => '#' + r.recordId + ' 进度已更新').join('\n');
       const sha256 = createHash('sha256').update(text).digest('hex');

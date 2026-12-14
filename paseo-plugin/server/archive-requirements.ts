@@ -1,3 +1,4 @@
+import { recentRequirements } from './requirement-recent.ts';
 import { requirementContexts } from './requirement-contexts.ts';
 import { enrichLabels, requirementAssets, requirementLabels, type RequirementContexts } from './requirement-assets.ts';
 import { topicVideoPreview } from './topic-video.ts';
@@ -315,6 +316,11 @@ export class ArchiveRequirements {
     }
     return persist ? this.copies.capture(body) : this.copies.offer(body);
   }
+  async sourceOptions(): Promise<RequirementSources> {
+    const catalog = await this.sources();
+    if (catalog.selected) catalog.recent = recentRequirements(this.root, this.scope, catalog.selected).read();
+    return catalog;
+  }
   async list(input: {
     query: string;
     status: string;
@@ -326,6 +332,7 @@ export class ArchiveRequirements {
     if (input.cursor) query.set('cursor', input.cursor);
     const page = await this.connection.archive<{ items: RawRequirement[]; hasMore: boolean; nextCursor?: string }>(
       this.path(`capability-bindings/${segment(source.id)}/requirements?${query}`),
+      'GET', undefined, { timeoutMs: 90_000 },
     );
     if (
       !Array.isArray(page.items) ||
@@ -334,8 +341,10 @@ export class ArchiveRequirements {
       (page.nextCursor === input.cursor && page.hasMore)
     )
       throw Error('capability_pagination_invalid');
+    const items = page.items.map((item) => this.project(item, source, false));
+    if (!input.query && !input.status && !input.cursor) recentRequirements(this.root, this.scope, source).save(items);
     return {
-      items: page.items.map((item) => this.project(item, source, false)),
+      items,
       ...(page.hasMore ? { next: page.nextCursor } : {}),
     };
   }

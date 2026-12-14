@@ -7,6 +7,7 @@ import { FlatList } from '../../native-components';
 import { selectedRequirement, toggleRequirementRows, sendableRequirements } from '../../requirement-selection';
 import {
   requirementKey,
+  pendingRequirementWrite,
   requirementRef,
   requirementTitle,
   requirementAttention,
@@ -115,7 +116,8 @@ export function RequirementsPanel({
   const visible = new Map(items.map((item) => [requirementKey(requirementRef(item)), item]));
   const batch = selected.map(({ requirement, selection }) => visible.get(requirementKey(selection)) ?? requirement);
   const selectionOnly = selected.length - Object.keys(sendableRequirements(basket)).length;
-  const pendingWrites = Boolean(pending.data?.length || pending.error);
+  const pendingWrites = (rows: RequirementDetail[]) =>
+    Boolean(pending.error) || pendingRequirementWrite(pending.data ?? [], rows.map(requirementRef));
   const failure = error || sources.error?.message || list.error?.message || pending.error?.message || '';
   useEffect(() => {
     if (client.active) onError(failure);
@@ -158,8 +160,8 @@ export function RequirementsPanel({
     });
   const select = (rows: RequirementDetail[]) => edit((old) => toggleRequirementRows(old, rows));
   const changeStatus = (rows: RequirementDetail[]) => {
-    if (pendingWrites) {
-      setError(pending.error ? problem(pending.error) : '请先核对上次状态修改的原回执。');
+    if (pendingWrites(rows)) {
+      setError(pending.error ? problem(pending.error) : '所选需求有待核对的状态修改。请先核对该条回执，或取消选择这条需求。');
       return;
     }
     setError('');
@@ -436,7 +438,7 @@ export function RequirementsPanel({
             />
             <Button
               id="requirements-update-selected"
-              disabled={!batch.length || busy || locked || pendingWrites}
+              disabled={!batch.length || busy || locked || pendingWrites(batch)}
               onPress={() => changeStatus(batch)}
             >
               批量改状态{batch.length ? ' · ' + batch.length : ''}

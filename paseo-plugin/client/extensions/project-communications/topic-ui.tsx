@@ -179,6 +179,7 @@ export function topicError(error: string) {
     capability_account_revoked: '钉钉账号授权不可用，请在档案服务核对授权',
     capability_mapping_unavailable: '请在需求设置中重新核对说明和状态字段',
     capability_binding_disabled: '需求表配置已停用', capability_binding_missing: '需求表配置已不存在',
+    requirement_write_blocked: '本次未提交。请等待前一笔操作完成或核对其回执后再更新。',
     capability_record_missing: '需求记录已不可读取', capability_receipt_pending: '原操作结果待核对，请勿重复提交',
     capability_revision_conflict: '需求表配置有更新，请刷新并重新选择',
     capability_pagination_invalid: '服务分页结果无效，请刷新后重试',

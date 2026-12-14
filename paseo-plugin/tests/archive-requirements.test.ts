@@ -277,3 +277,20 @@ test('a verified original status receipt remains recoverable after source config
     await s.close();
   }
 });
+
+test('pending status only blocks affected rows across restart and keeps the original operation', async () => {
+  const s = await setup();
+  try {
+    const refs = (await bind(s.archive)).map(requirementRef);
+    const updates = new RequirementUpdates(s.archive);
+    s.requirements.lostWriteReply = true;
+    const lost = await updates.update(refs, '进行中', randomUUID());
+    const restarted = new RequirementUpdates(new ArchiveRequirements(s.connection, s.root, 'scope'));
+    await assert.rejects(restarted.update([refs[0]], '待测试', randomUUID()), /capability_receipt_pending/);
+    assert.equal((await restarted.update([refs[1]], '待测试', randomUUID())).state, 'verified');
+    assert.equal((await restarted.reconcile(lost.requestId)).items[0].state, 'verified');
+    assert.equal(s.requirements.writes, 2);
+  } finally {
+    await s.close();
+  }
+});

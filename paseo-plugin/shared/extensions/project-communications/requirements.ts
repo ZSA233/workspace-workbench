@@ -164,6 +164,15 @@ export type RequirementUpdate = {
     observedStatus?: string;
   }>;
 };
+// A mapping revision can change while a receipt is outstanding. Keep the
+// fence on the binding and row even if the display fingerprint changes.
+export function pendingRequirementWrite(updates: RequirementUpdate[], records: RequirementRef[]) {
+  const key = (ref: RequirementRef) => JSON.stringify([ref.bindingId, ref.recordId]);
+  const selected = new Set(records.map(key));
+  return updates.some((update) =>
+    update.items.some((item) => (item.state === 'pending' || item.state === 'uncertain') && selected.has(key(item.ref))),
+  );
+}
 export function requirementKey(value: RequirementRef) {
   return JSON.stringify([value.bindingId, value.fingerprint, value.recordId]);
 }

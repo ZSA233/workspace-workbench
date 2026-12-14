@@ -85,7 +85,7 @@ export function RequirementStatusDialog({
       const message = e instanceof Error ? e.message : String(e);
       const refused =
         !result &&
-        /\b(invalid_capability_status|duplicate_requirement_selection|requirement_source_changed|resource_status_busy)\b/.test(
+        /\b(invalid_capability_status|duplicate_requirement_selection|capability_receipt_pending|requirement_source_changed|resource_status_busy)\b/.test(
           message,
         );
       setError((refused ? '未提交 · ' : '') + topicError(message));

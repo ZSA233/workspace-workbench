@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import {
   maxStatusBatch,
   requirementKey,
+  pendingRequirementWrite,
   type RequirementRef,
   type RequirementSources,
   type RequirementUpdate,
@@ -127,7 +128,7 @@ export class RequirementUpdates {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
-    if (this.pending().length) throw Error('capability_receipt_pending');
+    if (pendingRequirementWrite(this.pending(), records)) throw Error('capability_receipt_pending');
     if (
       records.length === 0 ||
       records.length > maxStatusBatch ||
@@ -145,7 +146,7 @@ export class RequirementUpdates {
       return { binding, expectedDigest };
     });
     this.current();
-    if (this.pending().length) throw Error('capability_receipt_pending');
+    if (pendingRequirementWrite(this.pending(), records)) throw Error('capability_receipt_pending');
     const value: RequirementUpdate = {
       requestId,
       status,

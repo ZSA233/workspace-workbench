@@ -179,6 +179,19 @@ export function projectFixture(bindings: FixtureBinding[]) {
       return complete(requestId, row);
     }
     if (path.endsWith('notifications/preview')) {
+      const members = [
+        { id: 'author', name: '提出甲' },
+        { id: 'watch', name: '关注乙' },
+        { id: 'extra', name: '测试丙' },
+      ];
+      const quotes = [
+        { id: 'q1', name: '提出甲', senderId: 'author', excerpt: '请补充两项需求', images: 2 },
+        { id: 'q2', name: '登记丁', senderId: 'register', excerpt: '请登记', images: 0 },
+      ];
+      if (input.card?.resolve) {
+        send({ version: '1'.repeat(64), members, quotes, author: 'author', defaults: ['author', 'watch'] });
+        return true;
+      }
       const delay = state.delayOnceMs;
       state.delayOnceMs = 0;
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -186,7 +199,16 @@ export function projectFixture(bindings: FixtureBinding[]) {
         input.text || input.records.map((r: { recordId: string }) => '#' + r.recordId + ' 进度已更新').join('\n');
       const sha256 = createHash('sha256').update(text).digest('hex');
       const previewId = 'preview-' + state.drafts.size;
-      const preview = { previewId, text, sha256, channelId: input.channelId, expiresAt: Date.now() + 60000 };
+      const card = input.card
+        ? {
+            short: '需求 · 待测试',
+            body: text,
+            link: input.card.link,
+            quote: quotes.find((q) => q.id === input.card.quoteId),
+            labels: members.filter((m) => m.id !== 'extra' || input.card.mentionIds.includes(m.id)).map((m) => m.name),
+          }
+        : undefined;
+      const preview = { previewId, text, sha256, card, channelId: input.channelId, expiresAt: Date.now() + 60000 };
       state.drafts.set(previewId, preview);
       send(preview);
       return true;

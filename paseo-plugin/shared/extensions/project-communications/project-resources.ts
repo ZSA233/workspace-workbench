@@ -85,7 +85,38 @@ const noticeText = z
   .min(1)
   .max(maxNoticeBytes)
   .refine((text) => !noticeTooLong(text));
+const noticeQuote = z.object({
+  id: text,
+  name: z.string().max(512),
+  senderId: text,
+  excerpt: z.string().max(2048),
+  images: z.number().nonnegative(),
+});
+export const noticeOptionsSchema = z.object({
+  version: digest,
+  author: z.string().max(512),
+  defaults: z.array(text).max(50),
+  members: z.array(z.object({ id: text, name: text })).max(500),
+  quotes: z.array(noticeQuote).max(2),
+});
+export type NoticeOptions = z.infer<typeof noticeOptionsSchema>;
+const noticeCardInput = z.object({
+  version: digest,
+  quoteId: text.optional(),
+  mentionIds: z.array(text).max(50),
+  link: z.boolean(),
+});
+export type NoticeCardInput = z.infer<typeof noticeCardInput>;
 const notice = z.object({
+  card: z
+    .object({
+      short: text,
+      body: z.string().max(32000),
+      labels: z.array(text).max(50),
+      link: z.boolean(),
+      quote: noticeQuote.nullish(),
+    })
+    .optional(),
   previewId: text,
   sha256: digest,
   channelId: text,
@@ -98,6 +129,7 @@ const noticeRecords = z
   .max(maxNoticeRecords);
 export const resourceActions = [
   reference.extend({ action: z.literal('requirements.access') }),
+  z.object({ action: z.literal('requirements.noticeOptions'), records: noticeRecords.length(1), channelId: text }),
   z.object({ action: z.literal('requirements.noticeGroups'), records: noticeRecords }),
   z.object({ action: z.literal('requirements.accounts') }),
   identity.extend({ action: z.literal('requirements.discover'), url: z.string().max(4096), tableId: key.optional() }),
@@ -115,6 +147,7 @@ export const resourceActions = [
     records: noticeRecords,
     channelId: text,
     text: noticeText.optional(),
+    card: noticeCardInput.optional(),
   }),
   z.object({ action: z.literal('requirements.notify'), preview: notice, requestId }),
   issue.extend({ action: z.literal('issues.transitions') }),

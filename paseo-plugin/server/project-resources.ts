@@ -17,6 +17,7 @@ import {
   commonNoticeGroups,
   tableAccessSummary,
   resourcePublication,
+  noticeOptionsSchema,
   noticeSchema,
   templateFields,
   resourceFieldMap,
@@ -286,12 +287,23 @@ export class ProjectResources {
     if (new Set(records.map((row) => digest(row))).size !== records.length)
       throw Error('duplicate_requirement_selection');
     const preview = noticeSchema.parse(
-      await this.request('project-resources/notifications/preview', 'POST', {
-        channelId: input.channelId,
-        records,
-        text: input.text,
-      }, 90_000),
+      await this.request(
+        'project-resources/notifications/preview',
+        'POST',
+        {
+          channelId: input.channelId,
+          records,
+          ...(input.card ? { card: input.card } : {}),
+          text: input.text,
+        },
+        90_000,
+      ),
     );
+    if (
+      !!input.card !== !!preview.card ||
+      (input.card && (preview.card?.quote?.id !== input.card.quoteId || preview.card?.link !== input.card.link))
+    )
+      throw Error('requirement_preview_changed');
     if (preview.channelId !== input.channelId || preview.expiresAt <= Date.now())
       throw Error('requirement_preview_changed');
     this.persist(join(this.root, 'previews', digest(preview.previewId)), {
@@ -341,7 +353,14 @@ export class ProjectResources {
           throw Error('capability_mapping_unavailable');
         return {
           path: 'project-resources',
-          body: { ...item, fieldMap, preserveAccess: true, groupGrants: [], projectKey: this.archive.projectKey, requestId },
+          body: {
+            ...item,
+            fieldMap,
+            preserveAccess: true,
+            groupGrants: [],
+            projectKey: this.archive.projectKey,
+            requestId,
+          },
           label: '保存配置 · ' + item.name,
           lookup: path + 'publications/' + requestId,
         };
@@ -541,6 +560,20 @@ export class ProjectResources {
     switch (input.action) {
       case 'requirements.access':
         return this.summary(await this.archive.source(input, await this.supportedCatalog()));
+      case 'requirements.noticeOptions': {
+        const records = await this.noticeRecords(input.records, input.channelId);
+        const options = await this.request(
+          'project-resources/notifications/preview',
+          'POST',
+          {
+            records,
+            channelId: input.channelId,
+            card: { resolve: true },
+          },
+          90_000,
+        );
+        return noticeOptionsSchema.parse(options);
+      }
       case 'requirements.noticeGroups':
         return (await this.noticeTargets(input.records)).groups;
       case 'requirements.accounts':
@@ -607,7 +640,11 @@ export class ProjectResources {
         prepared.path,
         prepared.method || 'POST',
         prepared.body,
-        input.action === 'issues.transition' || input.action === 'requirements.save' || input.action === 'requirements.notify' ? 115_000 : undefined,
+        input.action === 'issues.transition' ||
+          input.action === 'requirements.save' ||
+          input.action === 'requirements.notify'
+          ? 115_000
+          : undefined,
       ),
     );
   }

@@ -133,7 +133,7 @@ export class WorkbenchExtensions {
       case 'requirements.accounts':case 'requirements.discover':case 'requirements.provision':case 'requirements.publish':
       case 'resources.pending':
         return new ProjectResources(requirements,currentRequirements).run(request);
-      case 'requirements.previewNotice':case 'requirements.notify':
+      case 'requirements.noticeOptions':case 'requirements.previewNotice':case 'requirements.notify':
       case 'issues.transitions':case 'issues.transition':case 'resources.receipt':case 'requirements.save':
         return statusRequest(() => new ProjectResources(requirements,currentRequirements).run(request));
       case 'resources.wait':return waitForStatus(connection,request.ticket);

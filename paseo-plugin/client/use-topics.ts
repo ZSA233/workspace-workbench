@@ -32,7 +32,7 @@ export function useTopics(projectConfig: string, foreground: boolean, visible: b
       const endpoint = ['targets', 'models', 'preview', 'send', 'receipt'].includes(request.action) ? deliveryRpc : rpc;
       const route = { projectConfig, extensionId: 'project-communications' as const, connectionRevision: revision };
       const allowStatusWait = ['issues.transitions','issues.transition','resources.receipt','requirements.save','requirements.update','requirements.operation',
-        'requirements.list','requirements.read','requirements.previewNotice','requirements.notify'].includes(request.action);
+        'requirements.list','requirements.read','requirements.noticeOptions','requirements.previewNotice','requirements.notify'].includes(request.action);
       let result = await endpoint({ ...route, request, ...(allowStatusWait ? { allowStatusWait } : {}) });
       while (allowStatusWait && result && typeof result === 'object' && 'statusWaitTicket' in result && typeof result.statusWaitTicket === 'string') {
         if (current.current !== captured) throw Error('project_connection_changed');

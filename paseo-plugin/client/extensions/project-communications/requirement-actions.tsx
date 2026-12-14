@@ -1,3 +1,4 @@
+import { CardOptions, CardConfirmation } from './notice-card';
 import { noticeBody, noticeTemplate, previewNoticeDraft } from './notice-draft';
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
@@ -17,6 +18,8 @@ import {
   noticeTooLong,
   defaultPriorities,
   type NoticePreview,
+  type NoticeOptions,
+  type NoticeCardInput,
   type ResourceReceipt,
   type Transition,
 } from '../../../shared/extensions/project-communications/project-resources';
@@ -172,6 +175,34 @@ export function NoticeDialog({
     )?.name || channelId;
   const submitting = useRef(false);
   const locked = rows.some((r) => r.requestId);
+  const [plain, setPlain] = useState(false),
+    [picking, setPicking] = useState(false),
+    [summary, setSummary] = useState(true);
+  const [choice, setChoice] = useState<NoticeCardInput>();
+  const single = records.length === 1 && rows.length === 1;
+  const channel = single ? rows[0].channelId : '';
+  const cardMode = single && !plain;
+  const options = useQuery({
+    queryKey: ['requirement-notice-options', client.scopeKey, records, channel],
+    enabled: client.active && cardMode && groups.includes(channel) && !locked,
+    queryFn: () => client.call<NoticeOptions>({ action: 'requirements.noticeOptions', records, channelId: channel }),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const card: NoticeCardInput | undefined =
+    cardMode && options.data && !options.error
+      ? (choice ?? { version: options.data.version, quoteId: options.data.quotes[0]?.id, link: true, mentionIds: [] })
+      : undefined;
+  const description = frozen[0]?.requirement.description.trim().replace(/\s+/gu, ' ') || '';
+  const excerpt = Array.from(description).slice(0, 240).join('') + (Array.from(description).length > 240 ? '…' : '');
+  const draftText = cardMode && summary && excerpt ? template + '\n\n' + excerpt : template;
+  const resetPreview = () => {
+    setConfirm(false);
+    setRows((old) => old.map((r) => ({ ...r, preview: undefined, error: undefined })));
+  };
   const mapRows = async (kind: 'preview' | 'send' | 'check') => {
     if (submitting.current) return;
     submitting.current = true;
@@ -186,13 +217,15 @@ export function NoticeDialog({
             const draft = await previewNoticeDraft(
               row.text,
               note,
-              (text) => client.call<NoticePreview>({
-                action: 'requirements.previewNotice',
-                channelId: row.channelId,
-                records,
-                ...(text ? { text } : {}),
-              }),
-              row.edited === true,
+              (text) =>
+                client.call<NoticePreview>({
+                  action: 'requirements.previewNotice',
+                  channelId: row.channelId,
+                  records,
+                  ...(text ? { text } : {}),
+                  ...(card ? { card } : {}),
+                }),
+              !!card || row.edited === true,
             );
             next[index] = { channelId: row.channelId, edited: row.edited, ...draft };
           } else if (kind === 'send') {
@@ -239,7 +272,11 @@ export function NoticeDialog({
   const ready =
     rows.length > 0 &&
     rows.every(
-      (row) => row.preview && noticeBody(row.text, note) === row.preview.text && !row.error && row.preview.expiresAt > Date.now(),
+      (row) =>
+        row.preview &&
+        noticeBody(row.text, note) === row.preview.text &&
+        !row.error &&
+        row.preview.expiresAt > Date.now(),
     );
   const needsCheck = rows.some((r) => r.requestId && (!r.result || isPending(r.result)));
   return (
@@ -268,19 +305,26 @@ export function NoticeDialog({
               disabled={
                 busy ||
                 !rows.length ||
+                (drafted && cardMode && (!card || options.isFetching)) ||
                 rows.some((r) => !groups.includes(r.channelId)) ||
                 rows.some((r) => (r.edited && !r.text.trim()) || noticeTooLong(noticeBody(r.text, note)))
               }
               onPress={() => {
                 if (!drafted) {
-                  setRows(rows.map((r) => r.edited ? r : { channelId: r.channelId, text: r.text || template }));
+                  setRows(rows.map((r) => (r.edited ? r : { channelId: r.channelId, text: r.text || draftText })));
                   setDrafted(true);
                 } else if (!ready) void mapRows('preview');
                 else if (confirm) void mapRows('send');
                 else setConfirm(true);
               }}
             >
-              {busy ? '正在核对钉钉…' : confirm && ready ? '确认发送到 ' + rows.length + ' 个群' : drafted ? '核对发送' : '生成预览'}
+              {busy
+                ? '正在核对钉钉…'
+                : confirm && ready
+                  ? '确认发送到 ' + rows.length + ' 个群'
+                  : drafted
+                    ? '核对发送'
+                    : '生成预览'}
             </Button>
           )}
         </>
@@ -294,9 +338,15 @@ export function NoticeDialog({
             </Label>
           ))}
         </Section>
-        <Label muted>由所选群的钉钉机器人发送进度汇总。只发送下方文字，不会自动引用原消息。</Label>
+        <Label muted>
+          单条需求选择一个群时，可由群机器人发送引用回复和订阅卡片。批量或多群只发送文字汇总，不引用或提醒成员。
+        </Label>
         {drafted && !confirm && !locked ? (
-          <Label muted>{busy ? '正在核对需求和机器人权限，尚未发送。' : '本地预览来自所选需求。编辑或添加补充后将保留当前文字，请核对状态。确认发送前会展示最终正文。'}</Label>
+          <Label muted>
+            {busy
+              ? '正在核对需求和机器人权限，尚未发送。'
+              : '本地预览来自所选需求。编辑或添加补充后将保留当前文字，请核对状态。确认发送前会展示最终正文。'}
+          </Label>
         ) : null}
         {targets.isFetching ? (
           <Label muted>正在核对群授权…</Label>
@@ -317,14 +367,96 @@ export function NoticeDialog({
                   onPress={() => {
                     setConfirm(false);
                     setDrafted(false);
-                    setRows(row ? rows.filter((value) => value !== row) : [...rows, { channelId, text: '' }]);
+                    setChoice(undefined);
+                    setPicking(false);
+                    setPlain(false);
+                    setSummary(true);
+                    const next = row ? rows.filter((value) => value !== row) : [...rows, { channelId, text: '' }];
+                    setRows(
+                      next.map((r) => ({ ...r, text: r.edited ? r.text : '', preview: undefined, error: undefined })),
+                    );
                   }}
                 />
                 <Label strong>{name(channelId)}</Label>
               </Row>
+              {row && single && !locked && !confirm && !busy ? (
+                <View style={{ gap: 8 }}>
+                  <Check
+                    label="发送订阅卡片"
+                    caption="发送订阅卡片和短回复"
+                    checked={cardMode}
+                    onPress={() => {
+                      setPlain(!plain);
+                      setDrafted(false);
+                      setPicking(false);
+                      setRows([{ channelId, edited: row.edited, text: row.edited ? row.text : '' }]);
+                    }}
+                  />
+                  {cardMode ? (
+                    <>
+                      {options.error ? (
+                        <>
+                          <Label warning>{problem(options.error)}</Label>
+                          <Button
+                            onPress={() => {
+                              setChoice(undefined);
+                              resetPreview();
+                              void options.refetch();
+                            }}
+                          >
+                            重新核对通知成员
+                          </Button>
+                        </>
+                      ) : card && options.data ? (
+                        <CardOptions
+                          options={options.data}
+                          value={card}
+                          picking={picking}
+                          pick={setPicking}
+                          change={(v) => {
+                            setChoice(v);
+                            resetPreview();
+                          }}
+                        />
+                      ) : (
+                        <Label muted>正在核对原消息和通知成员…</Label>
+                      )}
+                      {row.error && options.data ? (
+                        <Button
+                          onPress={() => {
+                            setChoice(undefined);
+                            resetPreview();
+                            void options.refetch();
+                          }}
+                        >
+                          刷新原消息和通知成员
+                        </Button>
+                      ) : null}
+                      {excerpt && !row.edited ? (
+                        <Check
+                          label="附需求摘要"
+                          caption="附需求摘要"
+                          checked={summary}
+                          onPress={() => {
+                            setSummary(!summary);
+                            setDrafted(false);
+                            setRows([{ channelId, text: '' }]);
+                          }}
+                        />
+                      ) : null}
+                    </>
+                  ) : (
+                    <Label warning>仅发送普通文字，不会引用、@ 或发送订阅卡片。</Label>
+                  )}
+                </View>
+              ) : null}
               {row && (row.preview || row.text || row.edited) ? (
                 locked || confirm || busy ? (
-                  <Label>{row.preview?.text ?? noticeBody(row.text, note)}</Label>
+                  row.preview?.card ? (
+                    <CardConfirmation card={row.preview.card} />
+                  ) : (
+                    <Label>{row.preview?.text ?? noticeBody(row.text, note)}</Label>
+                  )
                 ) : (
                   <>
                     <Field
@@ -334,14 +466,21 @@ export function NoticeDialog({
                       minHeight={96}
                       onChange={(text) => {
                         setDrafted(false);
-                        setRows(rows.map((r) => (r === row ? { ...row, text, edited: true, error: undefined, preview: undefined } : r)));
+                        setRows(
+                          rows.map((r) =>
+                            r === row ? { ...row, text, edited: true, error: undefined, preview: undefined } : r,
+                          ),
+                        );
                       }}
                     />
                     {row.edited ? (
-                      <Button variant="link" onPress={() => {
-                        setDrafted(false);
-                        setRows(rows.map((r) => r === row ? { channelId, text: '' } : r));
-                      }}>
+                      <Button
+                        variant="link"
+                        onPress={() => {
+                          setDrafted(false);
+                          setRows(rows.map((r) => (r === row ? { channelId, text: '' } : r)));
+                        }}
+                      >
                         恢复默认模板
                       </Button>
                     ) : null}
@@ -372,6 +511,10 @@ export function NoticeDialog({
               value={note}
               onChange={(value) => {
                 setDrafted(false);
+                if (card && value === note + '@') {
+                  setPicking(true);
+                  return;
+                }
                 setNote(value);
                 setRows((current) => current.map((r) => ({ ...r, preview: undefined, error: undefined })));
               }}

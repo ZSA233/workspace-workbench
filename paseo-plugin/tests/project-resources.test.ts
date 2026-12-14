@@ -1136,3 +1136,31 @@ test('TAPD capability_receipt_pending remains uncertain across a restart and a c
   assert.equal(state.requests.filter((r) => r.method === 'POST' && r.url.endsWith('/transitions')).length, 1);
   assert.equal(project.transitions, 0);
 });
+
+test('notice card preview binds the displayed quote, recipients and message to the approved group', async (t) => {
+  const { run, publish, requirements, project } = await setup(t);
+  const source = await publish(resource('card'));
+  requirements.bindings.at(-1)!.groupGrants = grants();
+  const records = [{ bindingId: source.id, fingerprint: source.fingerprint, recordId: 'one' }];
+  const resolve = { action: 'requirements.noticeOptions' as const, records, channelId: 'feedback' };
+  await assert.rejects(run({ ...resolve, channelId: 'shared' }), /notification_denied/);
+  const options = await run<{ version: string; defaults: string[] }>(resolve);
+  assert.deepEqual(options.defaults, ['author', 'watch']);
+  assert.equal(project.drafts.size, 0);
+  const card = { version: options.version, quoteId: 'q1', mentionIds: ['extra'], link: true };
+  const preview = await run<NoticePreview>({
+    ...resolve,
+    action: 'requirements.previewNotice',
+    text: '请验证。',
+    card,
+  });
+  assert.deepEqual(preview.card?.labels, ['提出甲', '关注乙', '测试丙']);
+  const send = { action: 'requirements.notify' as const, preview, requestId: randomUUID() };
+  await assert.rejects(
+    run({ ...send, preview: { ...preview, card: { ...preview.card!, labels: [] } } }),
+    /preview_changed/,
+  );
+  assert.equal(project.notifications, 0);
+  assert.equal((await run(send)).state, 'verified');
+  assert.equal(project.notifications, 1);
+});

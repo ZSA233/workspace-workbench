@@ -1,3 +1,4 @@
+import { noticeBody, previewNoticeDraft } from './notice-draft';
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -159,6 +160,7 @@ export function NoticeDialog({
     gcTime: 0,
   });
   const groups = targets.error || targets.isFetching ? [] : targets.data || [];
+  const [note, setNote] = useState('');
   const [rows, setRows] = useState<NoticeRow[]>([]),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState(false);
@@ -179,16 +181,18 @@ export function NoticeDialog({
         try {
           if (kind === 'preview') {
             if (row.requestId) continue;
-            const preview = await client.call<NoticePreview>({
-              action: 'requirements.previewNotice',
-              channelId: row.channelId,
-              records,
-              ...(row.text.trim() ? { text: row.text.trim() } : {}),
-            });
-            next[index] = { channelId: row.channelId, preview, text: preview.text };
+            const draft = await previewNoticeDraft(row.edited ? row.text : undefined, note, (text) =>
+              client.call<NoticePreview>({
+                action: 'requirements.previewNotice',
+                channelId: row.channelId,
+                records,
+                ...(text ? { text } : {}),
+              }),
+            );
+            next[index] = { channelId: row.channelId, edited: row.edited, ...draft };
           } else if (kind === 'send') {
             if (row.requestId) continue;
-            if (!row.preview || row.text !== row.preview.text || row.preview.expiresAt <= Date.now())
+            if (!row.preview || noticeBody(row.text, note) !== row.preview.text || row.preview.expiresAt <= Date.now())
               throw Error('requirement_preview_changed');
             const requestId = newRequestId();
             next[index] = { ...row, requestId };
@@ -229,7 +233,7 @@ export function NoticeDialog({
   const ready =
     rows.length > 0 &&
     rows.every(
-      (row) => row.preview && row.text === row.preview.text && !row.error && row.preview.expiresAt > Date.now(),
+      (row) => row.preview && noticeBody(row.text, note) === row.preview.text && !row.error && row.preview.expiresAt > Date.now(),
     );
   const needsCheck = rows.some((r) => r.requestId && (!r.result || isPending(r.result)));
   return (
@@ -259,7 +263,7 @@ export function NoticeDialog({
                 busy ||
                 !rows.length ||
                 rows.some((r) => !groups.includes(r.channelId)) ||
-                rows.some((r) => r.edited && (!r.text.trim() || noticeTooLong(r.text.trim())))
+                rows.some((r) => (r.edited && !r.text.trim()) || noticeTooLong(noticeBody(r.text, note)))
               }
               onPress={() => {
                 if (!ready) void mapRows('preview');
@@ -281,7 +285,7 @@ export function NoticeDialog({
             </Label>
           ))}
         </Section>
-        <Label muted>只向共同授权的群发送本次进度汇总。修改文字后需重新生成预览。</Label>
+        <Label muted>由所选群的钉钉机器人发送进度汇总。只发送下方文字，不会自动引用原消息。</Label>
         {targets.isFetching ? (
           <Label muted>正在核对群授权…</Label>
         ) : targets.error ? (
@@ -289,7 +293,7 @@ export function NoticeDialog({
         ) : !groups.length ? (
           <Label warning>所选需求没有同时获准查看及通知的群，请检查账号和群授权。</Label>
         ) : null}
-        {groups.map((channelId) => {
+        {(locked || confirm ? rows.map((row) => row.channelId) : groups).map((channelId) => {
           const row = rows.find((v) => v.channelId === channelId);
           return (
             <View key={channelId} style={{ gap: 8 }}>
@@ -297,7 +301,7 @@ export function NoticeDialog({
                 <Check
                   label={'选择通知群 ' + name(channelId)}
                   checked={Boolean(row)}
-                  disabled={busy || locked}
+                  disabled={busy || locked || confirm}
                   onPress={() => {
                     setConfirm(false);
                     setRows(row ? rows.filter((value) => value !== row) : [...rows, { channelId, text: '' }]);
@@ -307,24 +311,50 @@ export function NoticeDialog({
               </Row>
               {row && (row.preview || row.text || row.edited) ? (
                 locked || confirm || busy ? (
-                  <Label>{row.text}</Label>
+                  <Label>{row.preview?.text ?? noticeBody(row.text, note)}</Label>
                 ) : (
-                  <Field
-                    label={'汇总 · ' + name(channelId)}
-                    value={row.text}
-                    multiline
-                    minHeight={126}
-                    onChange={(text) =>
-                      setRows(rows.map((r) => (r === row ? { ...row, text, edited: true, preview: undefined } : r)))
-                    }
-                  />
+                  <>
+                    <Field
+                      label={'汇总 · ' + name(channelId)}
+                      value={row.text}
+                      multiline
+                      minHeight={96}
+                      onChange={(text) =>
+                        setRows(rows.map((r) => (r === row ? { ...row, text, edited: true, error: undefined, preview: undefined } : r)))
+                      }
+                    />
+                    {row.edited ? (
+                      <Button variant="link" onPress={() => setRows(rows.map((r) => r === row ? {channelId, text: ''} : r))}>
+                        恢复默认模板
+                      </Button>
+                    ) : null}
+                  </>
                 )
               ) : null}
-              {row && noticeTooLong(row.text.trim()) ? <Label warning>汇总超过 12000 字节，请缩短内容。</Label> : null}
+              {row && noticeTooLong(noticeBody(row.text, note)) ? (
+                <Label warning>汇总与补充合计超过 12000 字节，请缩短内容。</Label>
+              ) : null}
               {row ? <WriteResult receipt={row.result} error={row.error} /> : null}
             </View>
           );
         })}
+        {!locked && !confirm && !busy && groups.length ? (
+          <View style={{ gap: 6 }}>
+            <Field
+              id="requirement-notice-note"
+              label="我的补充（选填）"
+              placeholder="例如：请重点测试提现前后的钻石余额和提现记录。"
+              multiline
+              minHeight={84}
+              value={note}
+              onChange={(value) => {
+                setNote(value);
+                setRows((current) => current.map((r) => ({ ...r, preview: undefined, error: undefined })));
+              }}
+            />
+            <Label muted>补充会另起一段，附在每个所选群的汇总末尾。留空只发汇总，不修改需求表。</Label>
+          </View>
+        ) : null}
         {confirm ? <Button onPress={() => setConfirm(false)}>返回编辑</Button> : null}
       </ScrollView>
     </Dialog>

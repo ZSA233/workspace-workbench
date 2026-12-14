@@ -162,6 +162,7 @@ export function topicError(error: string) {
     requirement_link_invalid:'请粘贴钉钉多维表的完整链接。',
     requirement_notification_denied:'当前群未获所选全部资源的查看及通知授权。',
     requirement_notice_check_failed:'发送前未能核对授权，未发送。请重新预览。',
+    requirement_notice_too_long:'汇总与补充合计超过 12000 字节，请缩短内容。',
     requirement_preview_changed:'汇总已变化或过期，请重新生成预览。',
     requirement_edit_conflict:'需求内容已更新，请重新打开后再编辑。',
     issue_transition_changed:'缺陷状态或权限已变化，请刷新后核对。',

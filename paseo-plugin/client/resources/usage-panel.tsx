@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { View, TextInput, Pressable, Text } from 'react-native';
+import { surfaceLuminance } from '../theme';
+import { createElement, useEffect, useRef, useState } from 'react';
+import { Platform, View, TextInput, Pressable, Text } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
-import { ScrollView } from '../native-components';
-import { Meter, ResourceDrawer, RText, Rule, type ResourceTheme } from './ui';
+import { ChartTools, QuotaBand, Trend, quotaValue, row, usageColors } from './usage-visuals';
+import { Icon, ScrollView } from '../native-components';
+import { Choice, Meter, ResourceDrawer, RText, Rule, type ResourceTheme } from './ui';
 import {
   dimensions,
   usageRpc,
@@ -135,6 +137,7 @@ export function UsagePanel({
     ),
     [custom, setCustom] = useState(range('今天')),
     [now, setNow] = useState(Date.now);
+  const [editingRange, editRange] = useState(false);
   const [start, setStart] = useState(''),
     [end, setEnd] = useState(''),
     [warning, warn] = useState('');
@@ -142,7 +145,7 @@ export function UsagePanel({
     [interval, change] = useState<Interval>('day'),
     [filters, filter] = useState<Filter>({});
   const [offset, page] = useState(0),
-    [drawer, show] = useState<'time' | 'detail' | 'history' | 'models' | 'total'>();
+    [drawer, show] = useState<'quotas' | 'time' | 'detail' | 'history' | 'models' | 'total'>();
   const [selected, pick] = useState<UsageRow>(),
     [dimension, drill] = useState<Dimension>(),
     [quota, selectQuota] = useState('');
@@ -326,6 +329,33 @@ export function UsagePanel({
       }}
     />
   );
+  const timeField = (label: string, value: string, update: (v: string) => void) =>
+    Platform.OS === 'web'
+      ? createElement('input', {
+          'aria-label': label,
+          type: 'datetime-local',
+          value: value.replace(' ', 'T'),
+          step: 60,
+          onChange: (event: { target: { value: string } }) => {
+            warn('');
+            update(event.target.value.replace('T', ' '));
+          },
+          style: {
+            colorScheme: (surfaceLuminance(c.surface0) ?? 0) < 0.35 ? 'dark' : 'light',
+            font: 'inherit',
+            fontSize: 14,
+            color: c.foreground,
+            backgroundColor: c.surface1,
+            border: '1px solid ' + c.border,
+            borderRadius: 8,
+            padding: '10px 12px',
+            minWidth: 0,
+            width: '100%',
+            minHeight: 44,
+            boxSizing: 'border-box',
+          },
+        })
+      : field(label, value, update);
   const trend = result?.trend || [],
     peak = trend.reduce((p, r) => Math.max(p, count(r)), 1);
   const dateRows = trend.filter((r) => r.label.startsWith(stamp(+month).slice(0, 7)));
@@ -335,18 +365,19 @@ export function UsagePanel({
       <Pressable
         accessibilityRole="button"
         key={q.key}
+        disabled={drawer === 'history'}
         onPress={() => goHistory(q.key)}
-        style={{ gap: 6, paddingVertical: 8 }}
+        style={{ gap: 8, paddingVertical: 12 }}
       >
         <View style={line}>
           <View style={{ flex: 1 }}>
             <RText theme={theme}>
-              {q.provider} · {q.account}
+              {q.provider === 'codex' ? 'Codex' : q.provider} · {q.account}
             </RText>
             {muted([q.plan, q.label].filter(Boolean).join(' · '))}
           </View>
           <RText theme={theme} size={24} bold>
-            {q.remaining == null || expired ? '—' : q.remaining + q.unit} ›
+            {quotaValue(q, now)}
           </RText>
         </View>
         {q.unit === '%' && q.remaining != null && !expired && (
@@ -366,221 +397,367 @@ export function UsagePanel({
       </Pressable>
     );
   }
+  const palette = usageColors(theme);
+  const outline = {
+    ...row,
+    borderRadius: 8,
+    borderColor: c.border,
+    borderWidth: 1,
+    justifyContent: 'center',
+    height: 38,
+    gap: 8,
+  } as const;
+  const caution = !!(result?.errors || result?.pending || result?.unsupported.length);
+  const timeLabel = name === '自定义' ? stamp(span.from).slice(5) + ' — ' + stamp(span.to).slice(5) : name;
   return (
     <View testID="workbench-usage-panel" style={{ flex: 1, minHeight: 0 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: mobile ? 16 : 24, paddingBottom: 48 }}>
-        <View style={line}>
-          {heading('订阅额度')}
-          {muted('账号全局 · 剩余')}
-        </View>
-        {quotas.map(quotaView)}
-        {!quotas.length && muted(result?.quotaStatus === 'disabled' ? '宿主未开启额度读取' : '等待宿主额度报告')}
-        {result?.quotaStatus === 'error' && muted('读取失败 · 保留上次记录')}
-        <Rule theme={theme} />
-        <View style={line}>
-          {heading('Token 消耗')}
-          {btn(name + ' ⌄', () => {
-            setStart(stamp(span.from));
-            setEnd(stamp(span.to));
-            warn('');
-            show('time');
-          })}
-        </View>
-        {muted((span.from ? stamp(span.from) : '最早记录') + ' — ' + stamp(span.to) + ' · ' + zoneId)}
-        <View style={wrap}>
-          {dimensions
-            .filter((d) => filters[d])
-            .map((d) =>
-              btn(
-                labels[d] + ' · ' + filters[d]!.label + ' ×',
-                () => {
-                  const next = { ...filters };
-                  delete next[d];
-                  filter(next);
-                  page(0);
-                },
-                true,
-              ),
-            )}
-          {btn('筛选模型', () => {
-            find('');
-            show('models');
-          })}
-        </View>
-        {error && muted('查询失败，请刷新重试')}
-        {result &&
-          !!(result.pending || result.errors) &&
-          muted('部分记录 · 待处理 ' + result.pending + ' · 待核对 ' + result.errors)}
-        {!result ? (
-          muted('读取用量…')
-        ) : (
-          <>
-            <Pressable accessibilityRole="button" onPress={() => show('total')} style={{ gap: 4 }}>
-              <RText theme={theme} size={30} bold>
-                {result.indexed ? compact(count(result.total)) : '—'} ›
-              </RText>
-              {muted(
-                result.indexed
-                  ? '输入 ' +
-                      compact(result.total.input) +
-                      '　输出 ' +
-                      compact(result.total.output) +
-                      '　合计 ' +
-                      amount(count(result.total))
-                  : '尚无已核对记录',
-              )}
+        <View style={{ maxWidth: 960, alignSelf: 'center', width: '100%' }}>
+          <QuotaBand
+            theme={theme}
+            quotas={quotas}
+            now={now}
+            status={loaded?.data.quotaStatus || 'pending'}
+            mobile={mobile}
+            open={goHistory}
+            all={() => show('quotas')}
+          />
+          <View style={{ ...line, marginTop: mobile ? 18 : 26, flexWrap: 'wrap' }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Token 明细"
+              disabled={!result}
+              onPress={() => show('total')}
+              style={{ gap: 4 }}
+            >
+              <Text style={{ fontSize: 14, color: c.foregroundMuted }}>Token 消耗</Text>
+              <View style={{ ...row, gap: 8 }}>
+                <Text
+                  testID="usage-total"
+                  style={{
+                    fontSize: mobile ? 30 : 36,
+                    color: c.foreground,
+                    fontWeight: '600',
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {result?.indexed ? compact(count(result.total)) : '—'}
+                </Text>
+                <Icon
+                  name={caution ? 'CircleAlert' : 'Info'}
+                  color={caution ? c.statusWarning : c.foregroundMuted}
+                  size={17}
+                />
+              </View>
             </Pressable>
+            <View style={{ ...row, gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={name + ' ⌄'}
+                hitSlop={3}
+                onPress={() => {
+                  setStart(stamp(span.from));
+                  setEnd(stamp(span.to));
+                  warn('');
+                  editRange(name === '自定义');
+                  show('time');
+                }}
+                style={{ ...outline, paddingHorizontal: mobile ? 9 : 12 }}
+              >
+                <Icon name="Calendar" color={c.foreground} size={16} />
+                <Text style={{ fontSize: 14, color: c.foreground }}>{name}</Text>
+                <Icon name="ChevronDown" color={c.foregroundMuted} size={15} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="筛选模型"
+                hitSlop={3}
+                style={{ ...outline, width: 38, borderColor: filters.model ? c.accent : c.border }}
+                onPress={() => {
+                  find('');
+                  show('models');
+                }}
+              >
+                <Icon name="SlidersHorizontal" color={filters.model ? c.accent : c.foreground} size={18} />
+              </Pressable>
+            </View>
+          </View>
+          {name === '自定义' && muted(timeLabel)}
+          {!!Object.keys(filters).length && (
             <View style={wrap}>
-              {(['hour', 'day', 'month'] as const).map((v, i) =>
-                btn(
-                  ['按小时', '按天', '按月'][i],
-                  () => {
+              {dimensions
+                .filter((d) => filters[d])
+                .map((d) =>
+                  btn(
+                    labels[d] + ' · ' + filters[d]!.label + ' ×',
+                    () => {
+                      const next = { ...filters };
+                      delete next[d];
+                      filter(next);
+                      page(0);
+                    },
+                    true,
+                  ),
+                )}
+            </View>
+          )}
+          {error && muted('查询失败，请刷新重试')}
+          {result && (
+            <>
+              <View style={{ ...line, flexWrap: 'wrap', marginTop: 16, gap: 12 }}>
+                <View style={{ ...row, gap: mobile ? 14 : 22 }}>
+                  {(
+                    [
+                      ['输入', result.total.input, palette.input],
+                      ['输出', result.total.output, palette.output],
+                    ] as const
+                  ).map(([label, n, color]) => (
+                    <View key={label} style={{ ...row, gap: 7 }}>
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />
+                      <Text style={{ fontSize: 13, color: c.foreground }}>
+                        {label} {result.indexed ? compact(n) : '—'}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                <ChartTools
+                  interval={interval}
+                  heat={heat}
+                  theme={theme}
+                  onChange={(v) => {
                     calendar(false);
                     change(v);
-                  },
-                  !heat && interval === v,
-                ),
-              )}
-              {btn(
-                '月度热力图',
-                () => {
-                  const d = new Date(Math.min(Date.now(), span.to - 1));
-                  setMonth(new Date(d.getFullYear(), d.getMonth(), 1));
-                  calendar(true);
-                },
-                heat,
-              )}
-            </View>
-            {heat ? (
-              <>
-                <View style={line}>
-                  {btn('‹ 上月', () => moveMonth(-1))}
-                  {heading(stamp(+month).slice(0, 7))}
-                  {btn('下月 ›', () => moveMonth(1))}
-                </View>
-                <Calendar
-                  rows={dateRows}
-                  month={month}
-                  theme={theme}
-                  choose={(r) => details(r)}
-                  complete={complete}
-                  {...span}
+                  }}
+                  onCalendar={() => {
+                    const d = new Date(Math.min(Date.now(), span.to - 1));
+                    setMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+                    calendar(true);
+                  }}
                 />
-              </>
-            ) : trend.length ? (
-              <Trend
-                key={name + interval + JSON.stringify(filters)}
-                rows={trend}
-                peak={peak}
-                theme={theme}
-                onPress={(r) => details(r)}
-              />
-            ) : (
-              muted('所选时段暂无记录')
-            )}
-            <Rule theme={theme} />
-            {heading('用量明细')}
-            <View style={wrap}>
-              {dimensions.map((d) =>
-                btn(
-                  labels[d],
-                  () => {
+              </View>
+              {heat ? (
+                <>
+                  <View style={line}>
+                    {btn('‹ 上月', () => moveMonth(-1))}
+                    {heading(stamp(+month).slice(0, 7))}
+                    {btn('下月 ›', () => moveMonth(1))}
+                  </View>
+                  <Calendar
+                    rows={dateRows}
+                    month={month}
+                    theme={theme}
+                    choose={(r) => details(r)}
+                    complete={complete}
+                    {...span}
+                  />
+                </>
+              ) : trend.length ? (
+                <Trend
+                  mobile={mobile}
+                  key={name + interval + JSON.stringify(filters)}
+                  rows={trend}
+                  peak={peak}
+                  theme={theme}
+                  onPress={(r) => details(r)}
+                />
+              ) : (
+                muted('所选时段暂无记录')
+              )}
+              <Rule theme={theme} />
+              <View style={{ ...line, zIndex: 5, marginBottom: 8 }}>
+                {heading('用量明细')}
+                <Choice<Dimension>
+                  label="明细分组"
+                  above
+                  theme={theme}
+                  value={group}
+                  options={dimensions.map((d) => ({ value: d, label: '按' + labels[d] }))}
+                  onChange={(d) => {
                     setGroup(d);
                     page(0);
-                  },
-                  group === d,
-                ),
-              )}
-            </View>
-            {result.rows.map((r) => (
-              <Pressable
-                key={r.key}
-                accessibilityRole="button"
-                onPress={() => details(r, group)}
-                style={{ ...line, borderTopWidth: 1, borderColor: c.border, minHeight: 54 }}
-              >
-                <View style={{ flex: 1 }}>
-                  <RText theme={theme} bold>
+                  }}
+                />
+              </View>
+              {result.rows.map((r, i) => (
+                <Pressable
+                  key={r.key}
+                  accessibilityRole="button"
+                  onPress={() => details(r, group)}
+                  style={({ pressed }) => ({
+                    ...line,
+                    borderTopWidth: i === 0 ? 0 : 1,
+                    borderColor: c.border,
+                    minHeight: 50,
+                    backgroundColor: pressed ? c.surface2 : undefined,
+                  })}
+                >
+                  <Text numberOfLines={1} style={{ width: mobile ? '36%' : '28%', color: c.foreground, fontSize: 14 }}>
                     {r.label}
-                  </RText>
-                  {muted('输入 ' + compact(r.input) + ' · 输出 ' + compact(r.output))}
-                </View>
-                <View style={{ width: mobile ? '18%' : '28%' }}>
-                  <View style={{ flexDirection: 'row' }}>
-                    <Meter theme={theme} value={count(r)} max={Math.max(1, count(result.total))} />
-                  </View>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <RText theme={theme}>{compact(count(r))} ›</RText>
-                  {muted(((100 * count(r)) / Math.max(1, count(result.total))).toFixed(1) + '%')}
-                </View>
-              </Pressable>
-            ))}
-            <View style={wrap}>
-              {offset > 0 && btn('上一页', () => page(offset - 30))}
-              {result.more && btn('下一页', () => page(offset + 30))}
-            </View>
-            <Rule theme={theme} />
-            {muted('已索引 ' + result.indexed + ' 个会话 · 待处理 ' + result.pending + ' · 待核对 ' + result.errors)}
-            {!!result.updated && muted('最后写入 ' + stamp(result.updated))}
-            {!!result.unsupported.length && muted('暂不支持统计 · ' + result.unsupported.join('、'))}
-          </>
-        )}
+                  </Text>
+                  <Meter theme={theme} value={count(r)} max={Math.max(1, count(result.total))} />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      textAlign: 'right',
+                      width: mobile ? 72 : 96,
+                      fontSize: 14,
+                      fontWeight: '600',
+                      color: c.foreground,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {compact(count(r))}
+                  </Text>
+                  <Icon name="ChevronRight" size={15} color={c.foregroundMuted} />
+                </Pressable>
+              ))}
+              <View style={wrap}>
+                {offset > 0 && btn('上一页', () => page(offset - 30))}
+                {result.more && btn('下一页', () => page(offset + 30))}
+              </View>
+            </>
+          )}
+          {!result && !error && muted('读取用量…')}
+        </View>
       </ScrollView>
       {drawer && (
         <ResourceDrawer
           theme={theme}
           mobile={mobile}
           title={
-            drawer === 'time'
-              ? '时间范围'
-              : drawer === 'detail'
-                ? selected?.label || '详情'
-                : drawer === 'models'
-                  ? '筛选模型'
-                  : drawer === 'total'
-                    ? 'Token 明细'
-                    : '额度历史'
+            drawer === 'quotas'
+              ? '订阅额度'
+              : drawer === 'time'
+                ? '时间范围'
+                : drawer === 'detail'
+                  ? selected?.label || '详情'
+                  : drawer === 'models'
+                    ? '筛选模型'
+                    : drawer === 'total'
+                      ? 'Token 明细'
+                      : '额度历史'
           }
           onClose={() => show(undefined)}
         >
-          {drawer === 'time' ? (
-            <View style={{ gap: 10 }}>
-              <View style={wrap}>{ranges.slice(0, -1).map((n) => btn(n, () => chooseRange(n), n === name))}</View>
-              <Rule theme={theme} />
-              {heading('自定义')}
-              {muted(zoneId + ' · YYYY-MM-DD HH:mm')}
-              {muted('开始（含）')}
-              {field('开始时间', start, setStart)}
-              {muted('结束（不含）')}
-              {field('结束时间', end, setEnd)}
-              {warning && muted(warning)}
-              {btn(
-                '应用',
-                () => {
-                  const from = parseTime(start),
-                    to = parseTime(end);
-                  if (!(from < to)) {
-                    warn('请检查日期、小时和分钟，结束时间须晚于开始时间');
-                    return;
-                  }
-                  setCustom({ from, to });
-                  chooseRange('自定义');
-                  change(to - from <= 48 * 3600000 ? 'hour' : 'day');
-                },
-                true,
+          {drawer === 'quotas' ? (
+            <>
+              {quotas.map((q) => (
+                <View key={q.key} style={{ borderBottomWidth: 1, borderColor: c.border, paddingVertical: 6 }}>
+                  {quotaView(q)}
+                </View>
+              ))}
+              {!quotas.length && muted(result?.quotaStatus === 'disabled' ? '宿主未开启额度读取' : '暂无额度报告')}
+              {result?.quotaStatus === 'error' && muted('读取失败 · 保留上次记录')}
+            </>
+          ) : drawer === 'time' ? (
+            <View style={{ gap: 12 }}>
+              {[
+                ['最近', ranges.slice(0, 5)],
+                ['日期', ranges.slice(5, 9)],
+                ['周期', ranges.slice(9, 13)],
+              ].map(([title, options]) => (
+                <View key={String(title)} style={{ gap: 6 }}>
+                  {muted(String(title))}
+                  <View style={{ ...wrap, gap: 8 }}>
+                    {(options as string[]).map((n) => (
+                      <Pressable
+                        key={n}
+                        accessibilityRole="button"
+                        accessibilityLabel={n}
+                        accessibilityState={{ selected: n === name }}
+                        onPress={() => chooseRange(n)}
+                        style={{
+                          ...outline,
+                          paddingHorizontal: 12,
+                          minHeight: 42,
+                          borderColor: n === name ? c.accent : c.border,
+                          backgroundColor: n === name ? c.surface2 : undefined,
+                        }}
+                      >
+                        <Text style={{ color: n === name ? c.accent : c.foreground, fontSize: 14 }}>
+                          {n.replace('最近 ', '')}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: editingRange }}
+                accessibilityLabel="自定义"
+                style={{ ...line, minHeight: 48, borderTopWidth: 1, borderColor: c.border }}
+                onPress={() => editRange(!editingRange)}
+              >
+                <View style={{ ...row, gap: 9 }}>
+                  <Icon name="Calendar" color={c.foregroundMuted} />
+                  <RText theme={theme} bold>
+                    自定义
+                  </RText>
+                </View>
+                <Icon name={editingRange ? 'ChevronUp' : 'ChevronDown'} color={c.foregroundMuted} />
+              </Pressable>
+              {editingRange && (
+                <>
+                  {muted(Platform.OS === 'web' ? zoneId : zoneId + ' · YYYY-MM-DD HH:mm')}
+                  {muted('开始')}
+                  {timeField('开始时间', start, setStart)}
+                  {muted('结束（不含）')}
+                  {timeField('结束时间', end, setEnd)}
+                  {warning && muted(warning)}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="应用"
+                    style={{ ...outline, height: 44, backgroundColor: c.accent }}
+                    onPress={() => {
+                      const from = parseTime(start),
+                        to = parseTime(end);
+                      if (!(from < to)) {
+                        warn('请检查日期、小时和分钟，结束时间须晚于开始时间');
+                        return;
+                      }
+                      setCustom({ from, to });
+                      chooseRange('自定义');
+                      change(to - from <= 48 * 3600000 ? 'hour' : 'day');
+                    }}
+                  >
+                    <Text style={{ color: c.surface0, fontWeight: '600' }}>应用</Text>
+                  </Pressable>
+                </>
               )}
             </View>
           ) : drawer === 'models' ? (
             <View style={{ gap: 8 }}>
-              {field('搜索完整模型名', search, find)}
+              {field('搜索模型', search, find)}
               {models
                 .filter((r) => r.key.toLowerCase().includes(search.trim().toLowerCase()))
-                .map((r) => btn(r.label + ' · ' + compact(count(r)), () => apply('model', r)))}
-              {!models.length && muted('当前范围暂无模型记录')}
+                .map((r) => (
+                  <Pressable
+                    key={r.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={r.label + ' · ' + compact(count(r))}
+                    onPress={() => apply('model', r)}
+                    style={{ ...line, borderBottomWidth: 1, borderColor: c.border, minHeight: 48 }}
+                  >
+                    <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 14, flex: 1 }}>
+                      {r.label}
+                    </Text>
+                    {muted(compact(count(r)))}
+                    <Icon
+                      name={filters.model?.key === r.key ? 'Check' : 'ChevronRight'}
+                      color={filters.model?.key === r.key ? c.accent : c.foregroundMuted}
+                      size={15}
+                    />
+                  </Pressable>
+                ))}
+              {!models.some((r) => r.key.toLowerCase().includes(search.trim().toLowerCase())) &&
+                muted(search ? '无匹配模型' : '当前范围暂无模型记录')}
             </View>
           ) : drawer === 'detail' && selected ? (
             <>
+              {dimension &&
+                result &&
+                muted('占比 ' + ((100 * count(selected)) / Math.max(1, count(result.total))).toFixed(1) + '%')}
               <Breakdown theme={theme} r={selected} />
               {dimension && btn('仅看此' + labels[dimension], () => apply(dimension, selected), true)}
               {!dimension &&
@@ -599,127 +776,57 @@ export function UsagePanel({
                 )}
             </>
           ) : drawer === 'total' && result ? (
-            <Breakdown r={result.total} theme={theme} />
+            <View style={{ gap: 12 }}>
+              {muted((span.from ? stamp(span.from) : '最早记录') + ' — ' + stamp(span.to) + ' · ' + zoneId)}
+              <Breakdown r={result.total} theme={theme} />
+              <Rule theme={theme} />
+              {heading('采集状态')}
+              {muted('已索引 ' + result.indexed + ' · 待处理 ' + result.pending + ' · 待核对 ' + result.errors)}
+              {!!result.updated && muted('最后写入 ' + stamp(result.updated))}
+              {!!result.unsupported.length && muted('暂不支持 · ' + result.unsupported.join('、'))}
+            </View>
           ) : (
             <>
               {activeQuota && quotaView(activeQuota)}
-              {activeQuota?.unit === '%' &&
-                activeQuota.remaining != null &&
-                muted('本周期已用 ' + (100 - activeQuota.remaining).toFixed(1) + '%')}
-              {muted(
-                activeQuota?.stable
-                  ? '账号全局 · 仅展示实际采样点，未采样时段留空'
-                  : '当前报告缺少稳定账号标识，无法拼接历史',
-              )}
-              {history?.history.map((q, i, rows) => (
-                <View key={q.at} style={{ gap: 6, paddingVertical: 8 }}>
-                  {i > 0 && rows[i - 1].at - q.at > 3600000 && muted('期间未采样')}
-                  {(!i || rows[i - 1].reset !== q.reset || rows[i - 1].plan !== q.plan) &&
-                    muted(q.reset ? '重置于 ' + stamp(q.reset) : q.label)}
-                  <View style={line}>
-                    <RText theme={theme}>{stamp(q.at)}</RText>
-                    <RText theme={theme}>
-                      {q.remaining}
-                      {q.unit}
-                    </RText>
-                  </View>
-                  {q.unit === '%' && (
-                    <View style={{ flexDirection: 'row' }}>
-                      <Meter theme={theme} value={q.remaining} max={100} />
+              {!activeQuota?.stable && muted('缺少稳定的账号标识，无法合并历史')}
+              {btn('全部额度', () => show('quotas'))}
+              {history?.history.some((q, i, rows) => i > 0 && rows[i - 1].at - q.at > 3600000) &&
+                muted('虚线表示采样间隔超过 1 小时')}
+              {history?.history.map((q, i, rows) => {
+                const prev = rows[i - 1],
+                  newCycle = prev && (prev.reset !== q.reset || prev.plan !== q.plan);
+                const gap = prev && prev.at - q.at > 3600000;
+                return (
+                  <View key={q.at}>
+                    {newCycle && (
+                      <View style={{ paddingVertical: 10 }}>
+                        {muted(q.reset ? '重置于 ' + stamp(q.reset) : q.label)}
+                      </View>
+                    )}
+                    <View
+                      style={{
+                        ...line,
+                        minHeight: 44,
+                        borderTopWidth: i ? 1 : 0,
+                        borderStyle: gap ? 'dashed' : 'solid',
+                        borderColor: gap ? c.foregroundMuted : c.border,
+                      }}
+                    >
+                      <Text style={{ fontSize: 13, color: c.foregroundMuted, width: 95 }}>{stamp(q.at).slice(5)}</Text>
+                      {q.unit === '%' && <Meter theme={theme} value={q.remaining} max={100} />}
+                      <Text style={{ textAlign: 'right', fontSize: 14, color: c.foreground, minWidth: 50 }}>
+                        {quotaValue(q, 0)}
+                      </Text>
                     </View>
-                  )}
-                </View>
-              ))}
+                  </View>
+                );
+              })}
               {historyOffset > 0 && btn('较新记录', () => nextHistory(historyOffset - 60))}
               {history?.more && btn('较早记录', () => nextHistory(historyOffset + 60))}
             </>
           )}
         </ResourceDrawer>
       )}
-    </View>
-  );
-}
-function Trend({
-  rows,
-  peak,
-  onPress,
-  theme,
-}: {
-  rows: UsageRow[];
-  peak: number;
-  onPress: (r: UsageRow) => void;
-  theme: ResourceTheme;
-}) {
-  const [back, move] = useState(0),
-    width = 24,
-    end = Math.max(1, rows.length - Math.min(back, rows.length - 1)),
-    items = rows.slice(Math.max(0, end - width), end);
-  return (
-    <View style={{ gap: 6 }}>
-      <View
-        style={{ height: 134, flexDirection: 'row', gap: 3, borderBottomWidth: 1, borderColor: theme.colors.border }}
-      >
-        {[0, 1, 2, 3].map((i) => (
-          <View
-            key={i}
-            style={{
-              position: 'absolute',
-              height: 1,
-              left: 0,
-              right: 0,
-              backgroundColor: theme.colors.border,
-              opacity: 0.6,
-              bottom: i * 30,
-            }}
-          />
-        ))}
-        {items.map((r) => (
-          <Pressable
-            key={r.key}
-            onPress={() => onPress(r)}
-            accessibilityRole="button"
-            accessibilityLabel={r.label + ' ' + count(r)}
-            style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }}
-          >
-            {items.length <= 7 && (
-              <Text numberOfLines={1} style={{ fontSize: 10, color: theme.colors.foregroundMuted, marginBottom: 4 }}>
-                {compact(count(r))}
-              </Text>
-            )}
-            <View
-              style={{
-                backgroundColor: theme.colors.accent,
-                opacity: 0.8,
-                borderTopLeftRadius: 4,
-                borderTopRightRadius: 4,
-                maxWidth: 44,
-                width: '86%',
-                height: `${Math.max(2, (count(r) * 82) / peak)}%`,
-              }}
-            />
-          </Pressable>
-        ))}
-      </View>
-      <View style={line}>
-        <RText theme={theme} muted size={12}>
-          {items[0].label.split(' GMT')[0]}
-        </RText>
-        <RText theme={theme} muted size={12}>
-          {items.at(-1)!.label.split(' GMT')[0]}
-        </RText>
-      </View>
-      <View style={wrap}>
-        {end > width && (
-          <Pressable onPress={() => move(back + width)} style={{ minHeight: 44 }}>
-            <RText theme={theme}>‹ 更早</RText>
-          </Pressable>
-        )}
-        {back > 0 && (
-          <Pressable onPress={() => move(Math.max(0, back - width))} style={{ minHeight: 44 }}>
-            <RText theme={theme}>更晚 ›</RText>
-          </Pressable>
-        )}
-      </View>
     </View>
   );
 }

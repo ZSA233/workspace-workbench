@@ -42,7 +42,7 @@ try{
  check('isolated Codex log indexed once for the native session and Workbench workspace');
 
  browser=await chromium.launch({headless:true});report.browser=browser.version();
- const context=await browser.newContext({locale:'zh-CN',viewport:{width:1440,height:1000},colorScheme:'light'});
+ const context=await browser.newContext({locale:'zh-CN',viewport:{width:1440,height:1000},colorScheme:'dark'});
  page=await context.newPage();page.on('pageerror',error=>report.pageErrors.push(error.message));page.on('console',event=>{if(['error','warning'].includes(event.type()))report.console.push(event.text());});
  const requests=[];page.on('websocket',socket=>socket.on('framesent',frame=>{try{const value=JSON.parse(frame.payload),message=value.type==='session'?value.message:value;
   if(message?.type==='plugin.rpc.invoke.request'&&message.pluginId===pluginId&&!/diagnostic/.test(message.method))requests.push(message);}catch{}}));
@@ -65,6 +65,18 @@ try{
  await settledCard();
  assert.match(await card().innerText(),/capsule-isolated-check/);assert.match(await card().innerText(),/排查验证/);
  const desktopBox=await card().boundingBox(),pillBox=await pill().boundingBox();assert.ok(desktopBox.width>=280&&desktopBox.width<=330);assert.ok(desktopBox.y+desktopBox.height<=pillBox.y+4);assert.ok(Math.abs(desktopBox.x-pillBox.x)<40);
+ const checkInsets=async({x=0,width}=page.viewportSize())=>{
+   const facts=await card().getByTestId('workbench-overview-facts').boundingBox();
+   const left=facts.x-x;
+   const right=width-left-facts.width;
+   const starts=await Promise.all(['工作区概览','当前会话 · 累计','仓库','打开 Workbench →'].map(async label=>(await card().getByText(label,{exact:true}).boundingBox()).x));
+   const bounds={width,left,right,starts};
+   console.log(JSON.stringify(bounds));
+   assert.ok(left>=12&&Math.abs(left-right)<=1,JSON.stringify(bounds));
+   assert.ok(starts.every(x=>Math.abs(x-facts.x)<=1),JSON.stringify(bounds));
+ };
+ await checkInsets(desktopBox);
+ await card().screenshot({path:join(out,'desktop-card.png')});
  await page.screenshot({path:join(out,'desktop-overview.png')});report.screenshots.push('desktop-overview.png');check('desktop overview anchors above the pill and displays the actual one-repository diagnostic workspace');
  const openIdle=requests.length;await pause(6000);assert.equal(requests.length,openIdle,'open overview has no timer');
  await card().getByRole('button',{name:'显示字段',exact:true}).click();await card().getByRole('checkbox',{name:'分支',exact:true}).click();
@@ -86,7 +98,14 @@ try{
  await pill().tap();await card().getByTestId('workbench-overview-facts').waitFor();
  await settledCard();
  const mobileBox=await card().boundingBox();assert.ok(mobileBox.height<844*0.5&&mobileBox.y>844*0.35);assert.ok(mobileBox.x>=0&&mobileBox.x+mobileBox.width<=391);assert.ok(await page.getByText('RECOVERY_FIXTURE_COMPLETED',{exact:true}).first().isVisible());
+ await checkInsets();
  await page.screenshot({path:join(out,'phone-overview.png')});report.screenshots.push('phone-overview.png');check('390px touch browser opens a modest bottom sheet, retains visible chat context and has no horizontal overflow');
+ for(const width of [360,430,390]){
+   await page.setViewportSize({width,height:844});
+   await settledCard();
+   await checkInsets();
+ }
+ check('symmetric sheet insets and matching title, metric, metadata and footer left edges at 360, 390 and 430px');
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).tap();await card().waitFor({state:'hidden'});await pill().tap();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).tap();await card().waitFor({state:'hidden'});await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('touch Close and Open Workbench operate through the formal host popover/sheet API');
  for(const before of [a,b]){const after=(await client.fetchAgent({agentId:before.id})).agent;assert.equal(after.runtimeInfo.sessionId,before.runtimeInfo.sessionId);assert.equal(after.currentModeId,before.currentModeId);}

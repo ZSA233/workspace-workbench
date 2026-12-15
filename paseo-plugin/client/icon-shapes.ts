@@ -10,6 +10,10 @@ const info=[circle(12,12,9),circle(12,7,1,true),line(12,11,12,17)];
 const file=path(5,21,5,3,14,3,19,8,19,21,5,21);
 const folded=[...file,...path(14,3,14,8,19,8)];
 export const iconShapes:Record<string,IconPart[]>={
+ SquareTerminal:[box(2,4,20,16,3),...path(6,9,9,12,6,15),line(12,15,17,15)],
+ Calendar:[box(3,5,18,16,2),line(7,3,7,7),line(17,3,17,7),line(3,10,21,10)],
+ CalendarDays:[box(3,5,18,16,2),line(7,3,7,7),line(17,3,17,7),line(3,10,21,10),...([7,12,17].flatMap(x=>[circle(x,13,1,true),circle(x,17,1,true)]))],
+ SlidersHorizontal:[line(2,6,12,6),circle(15,6,2),line(18,6,22,6),line(2,12,5,12),circle(8,12,2),line(11,12,22,12),line(2,18,11,18),circle(14,18,2),line(17,18,22,18)],
  Bot:[box(3,7,18,13,2),line(8,3,8,7),line(16,3,16,7),line(8,11,8,14),line(16,11,16,14),line(8,17,16,17)],
  Sparkles:[...path(12,3,15,9,21,12,15,15,12,21,9,15,3,12,9,9,12,3),line(19,1,19,5),line(17,3,21,3)],
  Database:[box(3,3,18,18,5),line(3,9,21,9),line(3,15,21,15)],

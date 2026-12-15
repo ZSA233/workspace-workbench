@@ -137,9 +137,11 @@ if(process.env.WORKBENCH_LIVE_USAGE==='1'){
   const id='codex:demo';
   store.sessions([{id,project:configs[0],workspace:'main',wid:'main',name:'Main workspace',agents:['example'],provider:'codex'}]);
   store.stage(id,Array.from({length:96},(_,i)=>({at:Date.now()-i*3600000,model:i%3?'gpt-demo':'gpt-example',vendor:'OpenAI',input:100000+(17*i%37)*10000,output:7000,read:30000,write:null,reason:5000})));
+  const today=new Date();today.setHours(0,0,0,0);
+  store.stage(id,[2400000,4700000,1600000].map((input,i)=>({at:+today-(6-i)*86400000+3600000,model:'gpt-mini',vendor:'OpenAI',input,output:Math.round(input*.15),read:null,write:null,reason:null})));
   store.commit(id,{},true);
   const reset=Date.now()+2*86400000;
-  for(let i=5;i>=0;i--)store.saveQuotas([{key:'test:weekly',provider:'codex',account:'示例账号',plan:'示例套餐',label:'每周',status:'available',stable:true,remaining:64+i*5,unit:'%',at:Date.now()-i*86400000,reset}],'ready');
+  for(let i=5;i>=0;i--)store.saveQuotas([{key:'test:five_hour',provider:'codex',account:'示例账号',plan:'示例套餐',label:'5 小时',status:'available',stable:true,remaining:82,unit:'%',at:Date.now()-i*86400000,reset:Date.now()+3600000},{key:'test:extra',provider:'示例来源',account:'示例账号',plan:'',label:'额度',status:'available',stable:false,remaining:18,unit:'credits',at:Date.now(),reset:null},{key:'test:weekly',provider:'codex',account:'示例账号',plan:'示例套餐',label:'每周',status:'available',stable:true,remaining:64+i*5,unit:'%',at:Date.now()-i*86400000,reset}],'ready');
   store.db.close();
 }
 const env = {

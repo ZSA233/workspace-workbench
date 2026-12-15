@@ -1,6 +1,6 @@
 import {UsageOverview} from './resources/usage-overview';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useRpc, useWorkspace, type PluginButtonContentProps, type PluginClientContext } from '@getpaseo/plugin/client';
 import { projectsQuery } from '../shared/projects';
 import { observerQuery } from '../shared/observer';
@@ -52,7 +52,7 @@ const strings = {
 
 function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: OpenWorkbench }) {
   const text = strings[localeFromHostProps(props) === 'zh-CN' ? 'zh' : 'en'];
-  const colors = props.theme.colors, { width } = useWindowDimensions();
+  const colors = props.theme.colors;
   const directoryFromHost = useWorkspace(props.workspaceId, workspace => workspace.directory);
   const snapshot = useWorkbenchWorkspaceSnapshot(props.workspaceId);
   const directory = directoryFromHost || snapshot?.directory || '';
@@ -101,7 +101,7 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
   const workspace = state.overview?.workspace, usage = workspace && overviewUsage(workspace);
   const label = { color: colors.foregroundMuted, fontSize: 12 };
   const button = { minHeight: props.layout.compact ? 40 : 30, justifyContent: 'center' as const, paddingHorizontal: 6 };
-  return <View testID="workbench-overview" style={{ width: props.layout.compact ? Math.min(340, Math.max(200, width - 48)) : 288, gap: 10 }}>
+  return <View testID="workbench-overview" style={{ width: props.layout.compact ? '100%' : 312, maxWidth: '100%', paddingHorizontal: 12, paddingBottom: 8, gap: 10 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: '600', fontSize: 14 }}>{text.title}</Text>
       <View style={{ flexDirection: 'row', gap: 2 }}>
@@ -130,7 +130,7 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
     </View> : null}
     {saveError ? <Text style={{ ...label, color: colors.statusWarning }}>{text.saveError}</Text> : null}
     <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <Pressable accessibilityRole="button" onPress={() => { props.close(); props.openWorkbench(props.workspaceId, props.context === 'agent' ? props.agentId : undefined); }} style={button}>
+      <Pressable accessibilityRole="button" onPress={() => { props.close(); props.openWorkbench(props.workspaceId, props.context === 'agent' ? props.agentId : undefined); }} style={{ ...button, paddingHorizontal: 0 }}>
         <Text style={{ color: colors.foreground, fontWeight: '500', fontSize: 13 }}>{text.open}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={text.refresh} disabled={state.status === 'loading'} onPress={() => refresh(value => value + 1)} style={button}>

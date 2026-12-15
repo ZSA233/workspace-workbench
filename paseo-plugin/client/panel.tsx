@@ -1,3 +1,4 @@
+import {watchUsage,type UsageLink} from './resources/usage-range';
 import { cacheTaskActive } from "../shared/cache-management";
 import {WorkspaceWorkflowDialog} from './workspace-workflow-dialog';
 import {projectNavigationKey,sessionSelectionKey,projectTab,rememberProjectTab,type WorkbenchTab} from './session-navigation';
@@ -362,7 +363,14 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       q.key[3] === selectedWorkspaceId && (kind === "workspace-detail" || q.key[4] === selectedRepoPath))),
     [queryClient, projectConfig, selectedWorkspaceId, selectedRepoPath]);
   const [tab,setTab]=useState<WorkbenchTab>(()=>projectTab(navigationKey));
-  const [resourceView,setResourceView]=useState<'space'|'io'>('space');
+  const [resourceView,setResourceView]=useState<'space'|'io'|'usage'>('space');
+  const [usageLink,setUsageLink]=useState<UsageLink>();
+  const [usageRefresh,setUsageRefresh]=useState(0);
+  const usageVisible=tab==='cache'&&resourceView==='usage';
+  const contextAgent='agentId' in props?props.agentId:undefined;
+  useEffect(()=>watchUsage(props.host.id,projectConfig,hostWorkspaceId,contextAgent,link=>{
+    setUsageLink(link);setTab('cache');setResourceView('usage');
+  }),[props.host.id,projectConfig,hostWorkspaceId,contextAgent]);
   const ioVisible=tab==='cache'&&resourceView==='io';
   const ioActivity=useIoActivity(projectConfig,foreground&&backendReady&&ioVisible,0);
   const [workflowDialog,setWorkflowDialog]=useState<{mode:'settings'|'usage';workspace?:WorkspaceSummary}|null>(null);
@@ -395,12 +403,12 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' || current === 'tools' ? current : "workspace");},[]);
   const onWorkspaceSelectionLost=useCallback(()=>{setSelectedRepoPath("");setSelectedCommit("");setSelectedFile("");scopeRepositoryIdentity.current="";},[]);
   const activityCapable = backendQuery.data?.readCapabilities?.workspaceActivityProtocol === WORKSPACE_ACTIVITY_PROTOCOL;
-  const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
+  const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible&&!usageVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
   const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen,props.host.id,tab==='tools');
   const cacheCapable = backendQuery.data?.readCapabilities?.cacheManagementProtocol === 1;
-  const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady && !ioVisible, foreground, visible: tab === 'cache' && resourceView === 'space', watching: selectorOpen, rpc });
+  const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady && !ioVisible&&!usageVisible, foreground, visible: tab === 'cache' && resourceView === 'space', watching: selectorOpen, rpc });
   const {mainRepositoriesOpen, setMainRepositoriesOpen, mainRepositoryFilter, setMainRepositoryFilter, mainRepositoryDraft, setMainRepositoryDraft, savingMainRepositories, linkedWorkspacesOpen, setLinkedWorkspacesOpen, linkedWorkspaceFilter, setLinkedWorkspaceFilter, linkedWorkspaceDraft, setLinkedWorkspaceDraft, savingLinkedWorkspaces, orphanId, setOrphanId, orphanBranches, setOrphanBranches, adoptingOrphan, orphanError, orphanPreviewQuery, orphanPreview, mainRepositoriesQuery, mainRepositories, linkedWorkspacesQuery, linkedWorkspaces, saveMainRepositories, saveLinkedWorkspaces, adoptSelectedOrphan}=useWorkspaceCatalog({projectConfig,backendReady,rpc,localizedCopy,refreshArea,onAdopted:selectCreatedWorkspace});
-  const sessionDemand=useSessionDemand(projectConfig,hostWorkspaceId,foreground&&backendReady&&listReady&&tab!=='session'&&!ioVisible);
+  const sessionDemand=useSessionDemand(projectConfig,hostWorkspaceId,foreground&&backendReady&&listReady&&tab!=='session'&&!ioVisible&&!usageVisible);
   const observationVersionsEnabled = backendReady && foreground && (tab==='workspace'||tab==='files');
   const {issue:observationIssue,pending:demandPending} = useObservationDemand(projectConfig, [tab==='files'?fileView?.id||selectedWorkspaceId:selectedWorkspaceId], observationVersionsEnabled,tab==='workspace');
   const [fileRefreshNonce,setFileRefreshNonce]=useState(0);
@@ -538,7 +546,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const refreshAll = useCallback(() => {
     if(tab==='session'){setSessionRefreshNonce(n=>n+1);return;}
     if (tab === 'communications') { void communications.refresh(); return; }
-    if (tab === 'cache') { if(resourceView==='io')ioActivity.refresh();else void cacheManagement.scan(); return; }
+    if (tab === 'cache') { if(resourceView==='usage')setUsageRefresh(n=>n+1);else if(resourceView==='io')ioActivity.refresh();else void cacheManagement.scan(); return; }
     if(tab==='files'){setFileRefreshNonce(n=>n+1);void demandObservations(queryClient,projectConfig);return;}
     void sessionDemand.refresh();
     refreshWorkspaceActivity();
@@ -555,9 +563,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   });
 
   const refreshFailed=Boolean(observerError||observationIssue||sessionDemand.failed||tab==='session'&&sessionRefresh.failed);
-  const resourceRefreshing=ioVisible?ioActivity.loading:cacheManagement.busy||cacheTaskActive(cacheManagement.data?.task);
-  const resourceFailed=ioVisible?Boolean(ioActivity.error):Boolean(cacheManagement.error);
-  const resourceStale=ioVisible?Boolean(ioActivity.data?.storage.error||ioActivity.data?.storage.dropped||ioActivity.data&&!ioActivity.data.settings.enabled):Boolean(cacheManagement.data?.stale);
+  const resourceRefreshing=usageVisible?false:ioVisible?ioActivity.loading:cacheManagement.busy||cacheTaskActive(cacheManagement.data?.task);
+  const resourceFailed=usageVisible?false:ioVisible?Boolean(ioActivity.error):Boolean(cacheManagement.error);
+  const resourceStale=usageVisible?false:ioVisible?Boolean(ioActivity.data?.storage.error||ioActivity.data?.storage.dropped||ioActivity.data&&!ioActivity.data.settings.enabled):Boolean(cacheManagement.data?.stale);
   const refreshBusy=tab==='cache'?resourceRefreshing:observationRefreshing, refreshError=tab==='cache'?resourceFailed:refreshFailed;
   const observationLabel = locale==='zh-CN'?(refreshBusy?'刷新中':refreshError?'刷新失败':'刷新'):(refreshBusy?'Refreshing':refreshError?'Refresh failed':'Refresh');
   const observationIcon = 'RefreshCw';
@@ -837,7 +845,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               styles={styles}
             />
             </View></View>
-          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <ResourcesPanel key={projectConfig} view={resourceView} onView={setResourceView} cache={cacheManagement} io={ioActivity} theme={theme} width={panelWidth} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
+          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <ResourcesPanel usage={{project:projectConfig,link:usageLink,refresh:usageRefresh,foreground}} key={projectConfig} view={resourceView} onView={setResourceView} cache={cacheManagement} io={ioActivity} theme={theme} width={panelWidth} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
 
         </BodyContainer>
         </SectionAllocationContext.Provider>

@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@getpaseo/client": "^0.10.2",
+    "@getpaseo/usage-client": "npm:@getpaseo/client@0.21.1",
     "@noble/hashes": "^2.4.0",
     "@parcel/watcher": "^2.5.6",
     "markdown-it": "^15.0.3",

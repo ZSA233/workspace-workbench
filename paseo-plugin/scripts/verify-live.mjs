@@ -131,10 +131,22 @@ for (const config of configs) {
 
   writeFileSync(config, JSON.stringify(value));
 }
+if(process.env.WORKBENCH_LIVE_USAGE==='1'){
+  const {UsageStore}=await import('../server/usage/store.ts');
+  const store=new UsageStore(join(home,'workbench','usage.sqlite'));
+  const id='codex:demo';
+  store.sessions([{id,project:configs[0],workspace:'main',wid:'main',name:'Main workspace',agents:['example'],provider:'codex'}]);
+  store.stage(id,Array.from({length:96},(_,i)=>({at:Date.now()-i*3600000,model:i%3?'gpt-demo':'gpt-example',vendor:'OpenAI',input:100000+(17*i%37)*10000,output:7000,read:30000,write:null,reason:5000})));
+  store.commit(id,{},true);
+  const reset=Date.now()+2*86400000;
+  for(let i=5;i>=0;i--)store.saveQuotas([{key:'test:weekly',provider:'codex',account:'示例账号',plan:'示例套餐',label:'每周',status:'available',stable:true,remaining:64+i*5,unit:'%',at:Date.now()-i*86400000,reset}],'ready');
+  store.db.close();
+}
 const env = {
   ...process.env,
   NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --expose-gc`.trim(),
   PASEO_HOME: home,
+  CODEX_HOME: join(root, "codex-home"),
   PASEO_DICTATION_ENABLED: "false",
   PASEO_VOICE_MODE_ENABLED: "false",
   WORKSPACE_WORKBENCH_PROJECT_REGISTRY: registry,
@@ -242,6 +254,11 @@ try {
     reload: () => execFileAsync(cli, ['plugin','reload','workspace-workbench-paseo','--host',`127.0.0.1:${port}`,'--json'], {env,timeout:120000}),
   });
   const health = [];
+  if(!process.env.WORKBENCH_LIVE_PLUGIN_ROOT){
+    const usage=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.usage',{action:'query',projectConfig:configs[0],zone:'Asia/Shanghai',from:0,to:Date.now()});
+    assert.ok(Array.isArray(usage.rows));
+    report.checks.push('actual plugin usage worker returned SQLite summary');
+  }
   if(!process.env.WORKBENCH_LIVE_PLUGIN_ROOT)for (const method of ['workspace.workbench.session','workspace.workbench.coordinator-review','workspace.workbench.delegate','workspace.workbench.orchestrate','workspace.workbench.agent-review.start','workspace.workbench.artifact.register']) await assert.rejects(client.invokePluginRpc('workspace-workbench-paseo',method,{projectConfig:configs[0]}),/not found|not registered|does not contribute|unknown|unsupported/i);
   if(!process.env.WORKBENCH_LIVE_PLUGIN_ROOT)report.checks.push('retired task, review and artifact registration RPCs are absent from the actual host');
   if(process.env.WORKBENCH_LIVE_CODEX_RETRY==='1')await verifyHostCodexRetry({client,root,configs,wait,report,reload:()=>execFileAsync(cli,['plugin','reload','workspace-workbench-paseo','--host',`127.0.0.1:${port}`,'--json'],{env,timeout:120000})});

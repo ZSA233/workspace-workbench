@@ -1,8 +1,8 @@
 # Resources and I/O activity
 
 Implementation of the approved five-state resources design. The primary label is
-资源 (saved `cache` navigation keys remain compatible); its only subviews are 空间
-and I/O 活动. The space view has an open summary band, scope rows and the three
+资源 (saved `cache` navigation keys remain compatible); its subviews are 空间, I/O 活动
+and [用量](subscription-usage/README.md). The space view has an open summary band, scope rows and the three
 largest Workspace directories. Paths, full lists and destructive actions belong
 in user-opened inspectors. Cleanup still uses the existing preview, durable request
 identity and uncertain-receipt protocol. Workspace directories are never cleanup

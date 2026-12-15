@@ -18,7 +18,7 @@ const output = mkdtempSync('/tmp/wb-resources-proof-');
 const report = { output, checks: [], measurements: {}, pageErrors: [], console: [], screenshots: [] };
 let hostLog = '', host, hostExit, ui, browser, page, client;
 try {
-    host = spawn(process.execPath, [plugin + '/scripts/verify-live.mjs'], { env: { ...process.env, WORKBENCH_LIVE_UI: '1', WORKBENCH_LIVE_CACHE: '1', WORKBENCH_VERIFY_OUTPUT: output }, stdio: ['ignore', 'pipe', 'pipe'] });
+    host = spawn(process.execPath, [plugin + '/scripts/verify-live.mjs'], { env: { ...process.env, WORKBENCH_LIVE_UI: '1', WORKBENCH_LIVE_CACHE: '1', WORKBENCH_LIVE_USAGE:'1', WORKBENCH_VERIFY_OUTPUT: output }, stdio: ['ignore', 'pipe', 'pipe'] });
     hostExit = new Promise(r => host.once('exit', r));
     host.stderr.on('data', b => hostLog += b);
     ui = await new Promise((yes, no) => { const timer = setTimeout(() => no(Error('isolated host readiness timeout')), 120000); createInterface({ input: host.stdout }).on('line', line => { hostLog += line + '\n'; try {
@@ -67,6 +67,41 @@ try {
     await page.getByTestId('workbench-cache-panel').waitFor();
     await pause(3000);
     await shot('01-space-desktop.png');
+    const usage=page.getByTestId('workbench-usage-panel');
+    const usageButton=name=>usage.getByRole('button',{name,exact:true});
+    await panel.getByRole('tab',{name:'用量',exact:true}).evaluate(el=>el.addEventListener('click',()=>{window.usageStart=performance.now()},{once:true,capture:true}));
+    await panel.getByRole('tab',{name:'用量',exact:true}).click();
+    await usage.getByText('64% ›',{exact:true}).waitFor();
+    report.measurements.usagePaintMs=await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now()-window.usageStart))));
+    if(process.env.WORKBENCH_BENCH_USAGE==='1'){
+      const samples=[];
+      for(let i=0;i<20;i++){
+        await panel.getByRole('tab',{name:'I/O 活动',exact:true}).click();
+        await usage.waitFor({state:'detached'});
+        const tab=panel.getByRole('tab',{name:'用量',exact:true});
+        await tab.evaluate(el=>el.addEventListener('click',()=>{window.usageStart=performance.now()},{capture:true,once:true}));
+        await tab.click();
+        await usage.getByText('64% ›',{exact:true}).waitFor();
+        samples.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now()-window.usageStart)))));
+      }
+      report.measurements.usagePaintP95=samples.sort((a,b)=>a-b)[18];
+    }
+    await usageButton('模型').click();
+    await usage.getByText('gpt-demo',{exact:true}).waitFor();
+    await shot('usage-models.png');
+    await usageButton('近 7 天 ⌄').click();
+    await usage.getByLabel('开始时间',{exact:true}).waitFor();
+    await shot('usage-range.png');
+    await usageButton('应用').click();
+    await usageButton('月度热力图').click();
+    await usage.getByText(/当月选区/).waitFor();
+    await shot('usage-calendar.png');
+    await usage.getByText('64% ›',{exact:true}).click();
+    await usage.getByText('69%',{exact:true}).waitFor();
+    await shot('usage-history.png');
+    await page.keyboard.press('Escape');
+    report.checks.push('usage SQLite fixture, model group, minute range, heatmap and quota history');
+
     await panel.getByRole('tab', { name: 'I/O 活动', exact: true }).click();
     await page.getByTestId('workbench-io-panel').waitFor();
     await pause(1500);
@@ -132,6 +167,19 @@ try {
     await page.setViewportSize({ width: 430, height: 1000 });
     await pause(400);
     await shot('05-io-mobile.png');
+    await panel.getByRole('tab',{name:'用量',exact:true}).click();
+    await usageButton('按小时').click();
+    await usage.getByText('64% ›',{exact:true}).waitFor();
+    await shot('usage-phone.png');
+    await usageButton('筛选模型').click();
+    await usage.getByLabel('搜索完整模型名').fill('demo');
+    await usage.getByRole('button',{name:/^gpt-demo/}).click();
+    await usageButton('模型 · gpt-demo ×').waitFor();
+    await usage.getByText(/合计 18,488,000/).waitFor();
+    assert.equal(await usage.getByText('18.49M ›',{exact:true}).count(),2);
+    await shot('usage-phone-model.png');
+    await panel.getByRole('tab',{name:'I/O 活动',exact:true}).click();
+    await page.getByTestId('workbench-io-panel').waitFor();
     await page.getByRole('button', { name: '记录设置', exact: true }).click();
     await shot('05-settings-mobile.png');
     await page.getByRole('button', { name: '取消', exact: true }).last().click();

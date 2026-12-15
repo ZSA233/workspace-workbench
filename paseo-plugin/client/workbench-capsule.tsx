@@ -1,3 +1,4 @@
+import {UsageOverview} from './resources/usage-overview';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useRpc, useWorkspace, type PluginButtonContentProps, type PluginClientContext } from '@getpaseo/plugin/client';
@@ -114,6 +115,7 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
       : !workspace ? <Text style={label}>{text.noWorkspace}</Text>
       : <View testID="workbench-overview-facts" style={{ gap: 8 }}>
         <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 14, fontWeight: '600' }}>{workspace.displayName || workspace.id}</Text>
+        <UsageOverview key={JSON.stringify([props.host.id,props.workspaceId,workspace.id,generation])} project={state.overview.project.configPath} workspace={workspace.id} props={props} zh={text===strings.zh} open={()=>{props.close();props.openWorkbench(props.workspaceId,props.context==='agent'?props.agentId:undefined)}}/>
         {fields.map(field => <View key={field} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
           <Text style={label}>{text[field]}</Text><Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 12, flexShrink: 1, textAlign: 'right' }}>
             {field === 'repositories' ? String(workspace.repositoryCount) : field === 'purpose' ? usage ? text[usage.purpose] : text.unknown : workspace.currentRef || text.unknown}

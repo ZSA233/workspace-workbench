@@ -1,3 +1,4 @@
+import {registerUsage} from './server/usage/service';
 import { communicationsSkillsRpc } from './shared/communications-skills';
 import { callCommunicationsSkill } from './server/workspace-skills/communications-bridge';
 import { manageCommunicationsSkills } from './server/workspace-skills/communications';
@@ -102,6 +103,7 @@ export default function contribute(server: PluginServerContext) {
     }),
   };
   measured.handle(ioActivityRpc,handleIoActivity);
+  const cleanupUsage=registerUsage(measured,pluginRoot());
   const cleanupOrganizer = registerOrganizer(measured, organizer);
   const readOnlyHostMethods = new Set(["workspace.workbench.agent_context"]);
   registerWorkspaceIntegration(measured, host);
@@ -261,5 +263,5 @@ export default function contribute(server: PluginServerContext) {
     return { ...response, result: { ...response.result, hostTransport: host.status() } };
   });
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { workspaceSkills.close(); htmlPreviews.close(); await documents.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
+  return async () => { await cleanupUsage(); workspaceSkills.close(); htmlPreviews.close(); await documents.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
 }

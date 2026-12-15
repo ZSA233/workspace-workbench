@@ -15,7 +15,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms)),check=text=>{report.checks.push
 const wait=async fn=>{const until=Date.now()+30000;while(Date.now()<until){const value=await fn();if(value)return value;await pause(100);}throw Error('verification_timeout');};
 let child,exited,ui,logs='',browser,client,page;
 try{
- child=spawn(process.execPath,[join(plugin,'scripts/verify-live.mjs')],{env:{...process.env,WORKBENCH_LIVE_UI:'1',WORKBENCH_LIVE_TOPICS:'1',WORKBENCH_VERIFY_OUTPUT:out},stdio:['ignore','pipe','pipe']});
+ child=spawn(process.execPath,[join(plugin,'scripts/verify-live.mjs')],{env:{...process.env,WORKBENCH_LIVE_UI:'1',WORKBENCH_LIVE_USAGE:'1',WORKBENCH_LIVE_TOPICS:'1',WORKBENCH_VERIFY_OUTPUT:out},stdio:['ignore','pipe','pipe']});
  exited=new Promise(r=>child.once('exit',r));child.stderr.on('data',data=>logs+=data);
  ui=await new Promise((yes,no)=>{const timer=setTimeout(()=>no(Error('isolated_host_readiness_timeout')),120000);createInterface({input:child.stdout}).on('line',line=>{logs+=line+'\n';try{const value=JSON.parse(line);if(value.kind==='ui-ready'){clearTimeout(timer);yes(value);}}catch{}});void exited.then(code=>{clearTimeout(timer);no(Error('host_exited_'+code));});});
  assert.match(ui.project,/^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);
@@ -27,6 +27,20 @@ try{
   const row=await wait(async()=>{const value=(await client.fetchAgent({agentId:agent.id})).agent;return value.status!=='running'&&value.workspaceId?value:null;});return row;};
  const a=await make('Workbench 胶囊验证',join(created.treePath,'one')),b=await make('独立会话验证',join(ui.project,'..','b'));
  report.nativeAgents=[a.id,b.id];
+ const sid=a.runtimeInfo.sessionId;
+ assert.match(sid,/^[a-f0-9-]{36}$/);
+ const folder=resolve(ui.project,'../codex-home/sessions/2026/12/15');
+ mkdirSync(folder,{recursive:true});
+ const timestamp=new Date().toISOString();
+ writeFileSync(join(folder,'rollout-'+sid+'.jsonl'),[
+  {type:'session_meta',payload:{id:sid}},{type:'turn_context',payload:{model:'gpt-fixture'}},
+  {type:'event_msg',payload:{type:'token_count',info:{total_token_usage:{input_tokens:500000,output_tokens:50000}}}}
+ ].map(r=>JSON.stringify({timestamp,...r})).join('\n')+'\n');
+ const stats=action=>client.invokePluginRpc(pluginId,'workspace.workbench.usage',{projectConfig:config,action,zone:'Asia/Shanghai',from:0,to:Date.now()+1,workspaceId:created.id,agentId:a.id});
+ await stats('refresh');
+ await wait(async()=>{const r=await stats('overview');return r.workspace===550000&&r.session===550000});
+ check('isolated Codex log indexed once for the native session and Workbench workspace');
+
  browser=await chromium.launch({headless:true});report.browser=browser.version();
  const context=await browser.newContext({locale:'zh-CN',viewport:{width:1440,height:1000},colorScheme:'light'});
  page=await context.newPage();page.on('pageerror',error=>report.pageErrors.push(error.message));page.on('console',event=>{if(['error','warning'].includes(event.type()))report.console.push(event.text());});
@@ -56,6 +70,10 @@ try{
  await card().getByRole('button',{name:'显示字段',exact:true}).click();await card().getByRole('checkbox',{name:'分支',exact:true}).click();
  await wait(async()=>{const settings=await client.invokePluginRpc(pluginId,observerSettingsRpc.read.name,{});return settings.values?.overviewFields?.includes('branch');});
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).click();await card().waitFor({state:'hidden'});await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();assert.match(await card().innerText(),/分支/);check('field choices persist across closing/reopening; neither open nor collapsed state polls');
+ await card().getByText('当前会话 · 累计',{exact:true}).click();
+ await page.getByTestId('workbench-usage-panel').getByText('gpt-fixture',{exact:true}).waitFor();
+ check('session metric opens usage with the right model filter context');
+ await page.goto(url(a.workspaceId));await pill().waitFor();await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).click();await card().waitFor({state:'hidden'});
  await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('footer opens the existing full Workbench in the same native conversation');
  await page.goto(url(b.workspaceId));await pill().waitFor();assert.equal(await pill().count(),1);await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();

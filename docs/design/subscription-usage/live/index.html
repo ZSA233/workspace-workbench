@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workbench · 用量界面</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#181b1a;color:#edf1ef;font:14px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+main{max-width:1260px;margin:auto;padding:24px}
+header,nav{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{justify-content:space-between}a{color:#68bbff;text-decoration:none}
+button{font:inherit;border:0;border-bottom:2px solid transparent;background:none;color:#a8b3ae;min-height:44px;cursor:pointer;padding:0 4px}
+button[aria-pressed=true]{color:#68bbff;border-color:currentColor}
+nav{border-bottom:1px solid #353937;margin:14px 0 18px}
+img{display:block;max-width:100%;max-height:74vh;margin:auto;border-radius:6px}
+h1{font-size:20px;margin:0}p,small{color:#a8b3ae}small{font-size:12px}
+@media(max-width:640px){main{padding:16px}nav{gap:4px 12px}}
+</style>
+<main>
+<header><h1>Workbench · 用量</h1><a href="../index.html">返回交互稿</a></header>
+<small>隔离 Paseo · 示例账号与会话 · 点击图片查看原图</small>
+<nav></nav>
+<p></p>
+<a id="full"><img alt=""></a>
+</main>
+<script>
+const views=[
+ ['工作区概览','desktop-overview','点击会话、Workspace 或额度数字，直接查看对应明细。'],
+ ['按模型核对','usage-models','比较当前项目中各个模型的输入、输出和占比。'],
+ ['小时筛选','usage-range','选择快捷范围，或输入跨天的起止日期和分钟。'],
+ ['月度热力图','usage-calendar','查看所选范围内的活跃天数、单日峰值和每天的消耗。'],
+ ['额度历史','usage-history','查看账号全局采样值和重置周期。'],
+ ['手机概览','phone-overview','手机浏览器在会话下方打开概览。'],
+ ['手机明细','usage-phone-model','按模型筛选后，趋势图和 Workspace 合计一起更新。']
+];
+const nav=document.querySelector('nav'),img=document.querySelector('img');
+for(const [title,file,description] of views){
+ const button=document.createElement('button');
+ button.textContent=title;
+ button.onclick=()=>{
+ for(const b of nav.children)b.setAttribute('aria-pressed',String(b===button));
+ document.querySelector('p').textContent=description;
+ img.alt=title;img.src=file+'.png';document.getElementById('full').href=img.src;
+ };
+ nav.append(button);
+}
+nav.firstChild.click();
+</script>
+</html>

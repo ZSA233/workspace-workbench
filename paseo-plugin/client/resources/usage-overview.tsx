@@ -48,7 +48,16 @@ export function UsageOverview({
   const q = accountCount === 1 ? quotas.find((v) => v.key.endsWith(':weekly')) || quotas[0] : undefined;
   const go = (kind: UsageLink['kind'], label: string, key?: string) => {
     if (!key) return;
-    openUsage({ host: props.host.id, native: props.workspaceId, agent, project, key, kind, label });
+    openUsage({
+      host: props.host.id,
+      native: props.workspaceId,
+      workspaceId: workspace,
+      agent,
+      project,
+      key,
+      kind,
+      label,
+    });
     open();
   };
   const stat = (kind: 'workspace' | 'session', label: string, value: number | null | undefined, key?: string) => (

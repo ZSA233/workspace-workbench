@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { collectOpenCode } from './opencode.ts';
+import { collectOpenCode, openCodeSessions } from './opencode.ts';
 import { parentPort, workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { localPaseoEndpoint } from '../paseo-endpoint.mjs';
 import { UsageStore } from './store.ts';
 import { attribute, catalog, locate, type Agent, type Log } from './catalog.ts';
-import { collect } from './collector.ts';
+import { collect, codexFormat } from './collector.ts';
 import { refreshQuotas } from './quota.ts';
 import type { UsageInput } from '../../shared/usage.ts';
 import { DaemonClient } from '@getpaseo/usage-client/internal/daemon-client';
@@ -115,6 +115,10 @@ async function sync() {
     const enabled = (await api.providers.snapshot()).entries.filter((e) => e.enabled !== false).map((e) => e.provider);
     store.set('providers', JSON.stringify(enabled));
 
+    for (const s of sessions) {
+      const p = data.projects.find((p) => p.configPath === s.project);
+      if (p && p.displayName !== 'Workspace') s.projectName = p.displayName;
+    }
     store.sessions(sessions);
     const wanted = new Set<string>();
     for (const s of sessions) {
@@ -126,15 +130,36 @@ async function sync() {
       if (!enabled.includes(s.provider) || s.id.includes(':pending:')) continue;
       wanted.add(s.id);
     }
-    const found = await locate(new Set([...wanted].filter((k) => k.startsWith('codex:'))));
-    if (!workerData.isolated)
-      for (const id of wanted)
-        if (id.startsWith('opencode:')) {
-          found.set(id, {
-            path: join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'opencode.db'),
-            mtime: Date.now(),
-          });
+    // A full census also includes local CLI sessions outside Paseo. Only
+    // the background worker discovers files, never the scope selector.
+    const allCodex = all && enabled.includes('codex') && (!workerData.isolated || !!process.env.CODEX_HOME);
+    const found = await locate(allCodex ? undefined : new Set([...wanted].filter((k) => k.startsWith('codex:'))));
+    let discoveryError = false;
+    if (!workerData.isolated && enabled.includes('opencode')) {
+      const path = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'opencode.db');
+      const ids = new Set([...wanted].filter((id) => id.startsWith('opencode:')));
+      if (all)
+        try {
+          for (const id of await openCodeSessions(path)) ids.add(id);
+        } catch {
+          discoveryError = true;
         }
+      for (const id of ids) found.set(id, { path, mtime: Date.now() });
+    }
+    const unassigned = [...found.keys()].filter((id) => !wanted.has(id));
+    store.sessions(
+      unassigned.map((id) => ({
+        id,
+        provider: id.split(':')[0],
+        project: '',
+        workspace: 'unknown',
+        name: '未归属',
+        wid: '',
+        agents: [],
+      })),
+    );
+    for (const id of unassigned) wanted.add(id);
+    if (all) store.markLegacyCodex(codexFormat);
     if (all) {
       paths = found;
       for (const id of queue.keys()) if (!wanted.has(id)) queue.delete(id);
@@ -145,7 +170,7 @@ async function sync() {
       const id = byAgent.get(agent);
       if (id && found.has(id)) enqueue(id, found.get(id)!, true);
     }
-    store.set('syncError', '');
+    store.set('syncError', discoveryError ? '1' : '');
     if (!workerData.isolated && all) await refreshQuotas(store, client, api);
     void drain();
   } catch {

@@ -84,6 +84,13 @@ try{
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).click();await card().waitFor({state:'hidden'});await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();assert.match(await card().innerText(),/分支/);check('field choices persist across closing/reopening; neither open nor collapsed state polls');
  await card().getByText('当前会话 · 累计',{exact:true}).click();
  await page.getByTestId('workbench-usage-panel').getByText('gpt-fixture',{exact:true}).waitFor();
+ const usage=page.getByTestId('workbench-usage-panel');
+ await usage.getByText('会话',{exact:true}).waitFor();
+ assert.equal(await usage.getByTestId('usage-total').innerText(),'0.55M');
+ await usage.getByRole('button',{name:'统计范围',exact:true}).click();
+ await usage.getByRole('button',{name:'本机',exact:true}).click();
+ await usage.getByText('按项目',{exact:true}).waitFor();
+ assert.notEqual(await usage.getByTestId('usage-total').innerText(),'0.55M');
  check('session metric opens usage with the right model filter context');
  await page.goto(url(a.workspaceId));await pill().waitFor();await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).click();await card().waitFor({state:'hidden'});

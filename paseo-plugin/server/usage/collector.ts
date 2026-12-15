@@ -6,7 +6,13 @@ import { setTimeout as pause } from 'node:timers/promises';
 import type { Quota, Totals } from '../../shared/usage.ts';
 import type { Event, UsageStore } from './store.ts';
 import { digest, historical } from './quota.ts';
+// A parser change invalidates each affected cursor once. Previous totals stay
+// visible until the replacement rows and checkpoint commit together.
+export const codexFormat = 2;
 type Cursor = {
+  format: number;
+  perResponse?: boolean;
+  awaitingSnapshot?: Event;
   file: string;
   size: number;
   mtime: number;
@@ -48,7 +54,14 @@ export function vendor(model: string) {
     if (pattern.test(model)) return label;
   return '未识别厂商';
 }
-export function codex(record: any, s: Cursor, id: string, quotas: Quota[], snapshots: Quota[]): Event | undefined {
+export function codex(
+  record: any,
+  s: Cursor,
+  id: string,
+  quotas: Quota[],
+  snapshots: Quota[],
+  accept: (response: string) => boolean,
+): Event | undefined {
   const p = record.payload,
     at = Date.parse(record.timestamp);
   if (!p) return;
@@ -67,6 +80,21 @@ export function codex(record: any, s: Cursor, id: string, quotas: Quota[], snaps
     s.model = typeof p.model === 'string' ? p.model.slice(0, 256) : '';
     return;
   }
+  if (record.type === 'token_usage_record') {
+    if (!s.own || !Number.isFinite(at) || (s.fork && at < s.fork)) return;
+    if ((p.thread_id || p.session_id) !== id) return;
+    const usage = tokens(p.usage);
+    if (!usage || !p.response_id || typeof p.response_id !== 'string') {
+      s.partial = true;
+      return;
+    }
+    // Per-response usage includes compaction, whose token_count is a zero
+    // snapshot. Never add the cumulative stream on top of these records.
+    s.perResponse = true;
+    if ((!usage.input && !usage.output) || !accept(p.response_id)) return;
+    const model = (typeof p.model === 'string' && p.model.slice(0, 256)) || s.model || '未记录模型';
+    return { at, model, vendor: vendor(model), ...usage };
+  }
   if (record.type !== 'event_msg' || p.type !== 'token_count' || !Number.isFinite(at)) return;
   const prev = s.last,
     now = tokens(p.info?.total_token_usage),
@@ -81,6 +109,7 @@ export function codex(record: any, s: Cursor, id: string, quotas: Quota[], snaps
     samples[q.key] = { at, value };
     snapshots.push(q);
   }
+  if (s.perResponse) return;
   if (!now) {
     if (last) s.partial = true;
     return;
@@ -119,17 +148,20 @@ export async function collect(store: UsageStore, id: string, path: string, throt
     if (!stat.isFile() || !stat.size) throw Error('usage_not_ready');
     const prev: Cursor | undefined = store.state(id);
     const previous = prev ? JSON.stringify(prev) : '';
-    if (prev?.file === key && prev.size === stat.size && prev.mtime === stat.mtimeMs) {
+    if (prev?.format === codexFormat && prev.file === key && prev.size === stat.size && prev.mtime === stat.mtimeMs) {
       store.recovered(id, prev.partial);
       return 0;
     }
     const append =
-      !!prev &&
+      prev?.format === codexFormat &&
       !compressed &&
       prev.file === key &&
       stat.size > prev.size &&
       (await boundary(file, prev.offset)) === prev.boundary;
-    const state: Cursor = append ? prev : { file: key, offset: 0, model: '', boundary: '', size: 0, mtime: 0 };
+    const accept = store.responseFilter(id, !append);
+    const state: Cursor = append
+      ? prev
+      : { format: codexFormat, file: key, offset: 0, model: '', boundary: '', size: 0, mtime: 0 };
     const start = state.offset;
     const current: Quota[] = JSON.parse(store.setting('quotas') || '[]');
     const input = file.createReadStream({ autoClose: false, start, end: stat.size - 1, highWaterMark: 128 * 1024 });
@@ -148,14 +180,45 @@ export async function collect(store: UsageStore, id: string, path: string, throt
       read = 0,
       skip = false;
     let began = performance.now();
+    // Codex may deliver a response in one read and its completion snapshot
+    // in the next. Count it immediately and correct only its timestamp later.
+    let outstanding = state.awaitingSnapshot;
+    const committed = outstanding;
+    let correction: { event: Event; at: number } | undefined;
+    const finish = (at?: number) => {
+      if (!outstanding) return;
+      if (outstanding === committed) {
+        if (at !== undefined && at !== outstanding.at) correction = { event: outstanding, at };
+      } else rows.push({ ...outstanding, at: at ?? outstanding.at });
+      outstanding = undefined;
+    };
     const consume = (line: Buffer) => {
-      if (!/"type"\s*:\s*"(session_meta|turn_context|event_msg)"/.test(line.toString('utf8', 0, 140))) return;
+      if (
+        !/"type"\s*:\s*"(session_meta|turn_context|event_msg|token_usage_record)"/.test(line.toString('utf8', 0, 140))
+      )
+        return;
       if (line.subarray(0, 140).includes('"event_msg"') && !line.subarray(0, 256).includes('"token_count"')) return;
+      let record;
       try {
-        const row = codex(JSON.parse(line.toString()), state, id.slice('codex:'.length), current, snapshots);
-        if (row) rows.push(row);
+        record = JSON.parse(line.toString());
       } catch {
         state.partial = true;
+        return;
+      }
+      const row = codex(record, state, id.slice('codex:'.length), current, snapshots, accept);
+      if (row && record.type === 'token_usage_record') {
+        finish();
+        outstanding = row;
+      } else if (row) rows.push(row);
+      if (outstanding && record.type === 'event_msg' && record.payload?.type === 'token_count') {
+        const last = tokens(record.payload.info?.last_token_usage);
+        const at = Date.parse(record.timestamp);
+        const matches =
+          last &&
+          last.input === outstanding.input &&
+          last.output === outstanding.output &&
+          (last.read == null || outstanding.read == null || last.read === outstanding.read);
+        finish(matches && at >= outstanding.at ? at : undefined);
       }
     };
     for await (const block of stream) {
@@ -170,6 +233,7 @@ export async function collect(store: UsageStore, id: string, path: string, throt
           size === segment.length &&
           !skip &&
           segment.length > 160 &&
+          !segment.subarray(0, 140).includes('"token_usage_record"') &&
           !segment.subarray(0, 140).includes('"session_meta"') &&
           !segment.subarray(0, 140).includes('"turn_context"') &&
           !segment.subarray(0, 140).includes('"event_msg"')
@@ -199,6 +263,8 @@ export async function collect(store: UsageStore, id: string, path: string, throt
     }
     if (compressed && size && !skip) consume(Buffer.concat(pending));
     if (!state.own) throw Error('usage_identity_mismatch');
+    state.awaitingSnapshot = outstanding;
+    finish();
     flush();
     const end = await file.stat();
     if (end.size < stat.size || (end.size === stat.size && end.mtimeMs !== stat.mtimeMs))
@@ -206,7 +272,7 @@ export async function collect(store: UsageStore, id: string, path: string, throt
     state.size = stat.size;
     state.mtime = stat.mtimeMs;
     state.boundary = compressed ? '' : await boundary(file, state.offset);
-    store.commit(id, state, !append, !!state.partial, previous);
+    store.commit(id, state, !append, !!state.partial, previous, correction);
     return read;
   } finally {
     store.discard(id);

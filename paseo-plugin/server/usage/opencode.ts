@@ -1,8 +1,21 @@
 import { DatabaseSync } from 'node:sqlite';
-import { stat } from 'node:fs/promises';
+import { stat, lstat } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { vendor } from './collector.ts';
 import type { Event, UsageStore } from './store.ts';
+
+export async function openCodeSessions(path: string) {
+  if (!(await lstat(path).catch(() => null))?.isFile()) return [];
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db
+      .prepare('SELECT id FROM session WHERE EXISTS (SELECT 1 FROM message WHERE session_id=session.id)')
+      .all()
+      .map((r) => 'opencode:' + String(r.id));
+  } finally {
+    db.close();
+  }
+}
 
 // The source index is (session_id,time_created,id). Only advance past finished
 // messages. Do not retrieve prompts, responses, or provider configuration.

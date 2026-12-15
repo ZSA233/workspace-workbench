@@ -86,6 +86,22 @@ try {
       }
       report.measurements.usagePaintP95=samples.sort((a,b)=>a-b)[18];
     }
+    await usage.getByText('本机',{exact:true}).waitFor();
+    await usage.getByText('未归属',{exact:true}).waitFor();
+    await usage.getByText('38.97M',{exact:true}).first().waitFor();
+    await shot('usage-host.png');
+    await usageButton('统计范围').click();
+    await shot('usage-scopes.png');
+    await usageButton('项目').click();
+    await usage.getByText('37.72M',{exact:true}).first().waitFor();
+    assert.equal(await usage.getByText('未归属',{exact:true}).count(),0);
+    await usageButton('统计范围').click();
+    await usageButton('工作区').click();
+    await usage.getByText('按会话',{exact:true}).waitFor();
+    await usageButton('统计范围').click();
+    await usageButton('本机').click();
+    await usage.getByText('按项目',{exact:true}).waitFor();
+    report.checks.push('host includes two projects and standalone CLI, project and workspace scopes stay separate');
     await usageButton('明细分组').click();
     await usageButton('按模型').click();
     await usage.getByText('gpt-demo',{exact:true}).waitFor();

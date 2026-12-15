@@ -305,3 +305,156 @@ test('concurrent generations cannot commit an already consumed batch; titles sta
   assert.doesNotMatch(JSON.stringify(store.db.prepare('SELECT * FROM usage_sessions').all()), /session display/);
   store.db.close();
 });
+
+test('host sums distinct projects and unassigned sessions, keeping project, workspace and agent scopes separate', () => {
+  const store = new UsageStore(':memory:');
+  try {
+    const local = { ...s, id: 'codex:outside', project: '', workspace: 'unknown', wid: '', name: '未归属', agents: [] };
+    const other = { ...s, id: 'codex:other', project: '/other/.workspace-workbench/project.json', agents: ['other'] };
+    const second = { ...s, id: 'codex:second', workspace: 'wk2', wid: 'wid2', agents: ['second'] };
+    const all = [s, second, other, local];
+    store.sessions(all);
+    all.forEach((session, i) => {
+      store.stage(session.id, [
+        {
+          at: t,
+          input: (i + 1) * 10,
+          output: 1,
+          model: 'gpt-demo',
+          vendor: 'OpenAI',
+          read: null,
+          reason: null,
+          write: null,
+        },
+      ]);
+      store.commit(session.id, {}, true);
+    });
+    const q = { ...query, scope: 'host' as const, group: 'project' as const };
+    const total = store.query(q);
+    assert.equal(count(total.total), 104);
+    assert.equal(count(total.trend[0]), 104);
+    assert.deepEqual(
+      total.rows.map((r) => [r.label, count(r)]),
+      [
+        ['未归属', 41],
+        ['proj', 32],
+        ['other', 31],
+      ],
+    );
+    assert.ok(!JSON.stringify(total).includes('project.json'));
+    const byWorkspace = store.query({ ...q, group: 'workspace' });
+    assert.equal(byWorkspace.rows.length, 4);
+    for (const group of ['project', 'workspace', 'session'] as const) {
+      for (const r of store.query({ ...q, group }).rows) {
+        assert.equal(count(store.query({ ...q, group: 'model', filters: { [group]: r.key } }).total), count(r));
+      }
+    }
+    assert.equal(count(store.query(query).total), 32);
+    assert.equal(count(store.query({ ...query, scope: 'workspace', workspaceId: s.wid }).total), 11);
+    assert.equal(count(store.query({ ...query, scope: 'session', agentId: 'second' }).total), 21);
+    for (const agentId of [undefined, 'other'])
+      assert.equal(count(store.query({ ...query, scope: 'session', agentId }).total), 0);
+    const summary = store.query({ ...q, action: 'overview', workspaceId: s.wid, agentId: 'a' });
+    assert.equal(summary.session, 11);
+    assert.equal(summary.workspace, 11);
+    store.sessions([{ ...local, project: 'proj', workspace: 'wk', wid: 'wid', agents: ['cli'] }]);
+    store.sessions([local]);
+    assert.equal(count(store.query(query).total), 73);
+    assert.equal(count(store.query(q).total), 104);
+  } finally {
+    store.db.close();
+  }
+});
+
+test('Codex response records include compaction, suppress repeated snapshots and migrate an old cursor once', async (ctx) => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'wb-usage-')),
+    file = join(root, 'rollout.jsonl'),
+    db = join(root, 'db');
+  let store = new UsageStore(db);
+  ctx.after(() => {
+    store.db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  store.sessions([s]);
+  const usage = (
+    response_id: string,
+    model: string,
+    input_tokens: number,
+    output_tokens: number,
+    thread_id = 'example',
+  ) => record('token_usage_record', { response_id, model, usage: { input_tokens, output_tokens }, thread_id });
+  const compressed = usage('compact', 'gpt-a', 450154, 3751);
+  const log =
+    meta +
+    turn('gpt-a') +
+    usage('regular', 'gpt-a', 10, 10) +
+    tokens(10) +
+    compressed +
+    tokens(10) +
+    usage('inherited', 'gpt-a', 600, 1, 'parent');
+  writeFileSync(file, log);
+  store.stage(s.id, [
+    { at: t, model: 'gpt-a', vendor: 'OpenAI', input: 10, output: 10, read: null, reason: null, write: null },
+  ]);
+  store.commit(s.id, { offset: Buffer.byteLength(log) }, true);
+  store.markLegacyCodex(2);
+  assert.equal(store.query(query).pending, 1);
+  assert.equal(count(store.query(query).total), 20);
+  assert.equal(await collect(store, s.id, file), Buffer.byteLength(log));
+  assert.equal(count(store.query(query).total), 453925);
+  assert.equal(store.query(query).pending, 0);
+  store.db.close();
+  store = new UsageStore(db);
+  const suffix = compressed + usage('second', 'gpt-b', 12, 8) + tokens(20);
+  appendFileSync(file, suffix);
+  assert.equal(await collect(store, s.id, file), Buffer.byteLength(suffix));
+  assert.equal(await collect(store, s.id, file), 0);
+  assert.deepEqual(
+    store.query(query).rows.map((r) => [r.label, count(r)]),
+    [
+      ['gpt-a', 453925],
+      ['gpt-b', 20],
+    ],
+  );
+  const archive = file + '.zst';
+  writeFileSync(archive, zstdCompressSync(log + suffix));
+  await collect(store, s.id, archive);
+  assert.equal(count(store.query(query).total), 453945);
+});
+
+test('completion snapshot crossing midnight moves one response between buckets even after restart', async (ctx) => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'usage-time-')),
+    db = join(dir, 'db'),
+    file = join(dir, 'log');
+  let store = new UsageStore(db);
+  ctx.after(() => {
+    store.db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.sessions([s]);
+  const at = Date.UTC(2026, 10, 2),
+    usage = { input_tokens: 42, output_tokens: 9 };
+  const first = meta + record('token_usage_record', { response_id: 'r1', thread_id: 'example', usage }, at - 1000);
+  const second = record(
+    'event_msg',
+    { type: 'token_count', info: { last_token_usage: usage, total_token_usage: usage } },
+    at + 1000,
+  );
+  writeFileSync(file, first);
+  await collect(store, s.id, file);
+  const oneDay = { ...query, from: at - 86400000, to: at };
+  assert.equal(count(store.query(oneDay).total), 51);
+  store.db.close();
+  store = new UsageStore(db);
+  appendFileSync(file, second);
+  await collect(store, s.id, file);
+  assert.equal(count(store.query(oneDay).total), 0);
+  assert.equal(count(store.query({ ...query, from: at, to: at + 86400000 }).total), 51);
+  assert.equal(count(store.query({ ...query, from: at, to: at + hour }).total), 51);
+  assert.equal(count(store.query({ ...query, from: at, to: at + 60000 }).total), 51);
+  assert.equal(count(store.query(query).total), 51);
+  const archive = file + '.zst';
+  writeFileSync(archive, zstdCompressSync(first + second));
+  await collect(store, s.id, archive);
+  assert.equal(count(store.query({ ...query, from: at, to: at + hour }).total), 51);
+});

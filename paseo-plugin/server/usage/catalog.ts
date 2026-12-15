@@ -134,10 +134,10 @@ export function attribute(agents: Agent[], data: Awaited<ReturnType<typeof catal
   return [...sessions.values()];
 }
 export type Log = { path: string; mtime: number };
-export async function locate(wanted: Set<string>) {
+export async function locate(wanted?: Set<string>) {
   const found = new Map<string, Log>();
   const home = await realpath(process.env.CODEX_HOME || join(homedir(), '.codex')).catch(() => '');
-  if (!home || !wanted.size) return found;
+  if (!home || wanted?.size === 0) return found;
   async function walk(root: string, level: number) {
     for (const f of await readdir(root, { withFileTypes: true }).catch(() => [])) {
       const path = join(root, f.name);
@@ -146,12 +146,17 @@ export async function locate(wanted: Set<string>) {
       const match = /([a-f0-9]{8}-[a-f0-9-]{27})\.jsonl(?:\.zst)?$/i.exec(f.name);
       if (!match) continue;
       const id = 'codex:' + match[1];
-      if (!wanted.has(id)) continue;
+      if (wanted && !wanted.has(id)) continue;
       const mtime = (await stat(path).catch(() => null))?.mtimeMs;
       if (mtime && (found.get(id)?.mtime || 0) < mtime) found.set(id, { path, mtime });
     }
   }
-  await walk(join(home, 'sessions'), 3);
-  await walk(join(home, 'archived_sessions'), 0);
+  for (const [folder, depth] of [
+    ['sessions', 3],
+    ['archived_sessions', 0],
+  ] as const) {
+    const root = join(home, folder);
+    if ((await realpath(root).catch(() => null)) === root) await walk(root, depth);
+  }
   return found;
 }

@@ -1,13 +1,16 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
-export const dimensions = ['workspace', 'session', 'model', 'provider', 'vendor'] as const;
+export const usageScopes = ['host', 'project', 'workspace', 'session'] as const;
+export type UsageScope = (typeof usageScopes)[number];
+export const dimensions = ['project', 'workspace', 'session', 'model', 'provider', 'vendor'] as const;
 export type Dimension = (typeof dimensions)[number];
 const key = z.string().min(1).max(1024);
 const time = z.number().int().min(0).max(8640000000000000);
 const input = z
   .object({
     projectConfig: key,
+    scope: z.enum(usageScopes).optional(),
     action: z.enum(['overview', 'query', 'models', 'history', 'refresh']),
     from: time,
     to: time,

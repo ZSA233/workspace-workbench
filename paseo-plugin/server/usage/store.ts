@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { digest } from './quota.ts';
+import { basename, dirname } from 'node:path';
 import {
   count,
   type Dimension,
@@ -22,6 +23,7 @@ export type Session = {
   provider: string;
   agents: string[];
   title?: string;
+  projectName?: string;
 };
 export type Event = Totals & { at: number; model: string; vendor: string };
 export const empty = (): Totals => ({ input: 0, output: 0, read: null, write: null, reason: null });
@@ -38,6 +40,29 @@ const increment = metrics
     (m) => m + '=CASE WHEN ' + m + ' IS NULL THEN excluded.' + m + ' ELSE ' + m + '+coalesce(excluded.' + m + ',0) END',
   )
   .join(',');
+function projectLabel(project: string) {
+  if (!project) return '未归属';
+  const dir = dirname(project);
+  return basename(dir) === '.workspace-workbench' ? basename(dirname(dir)) : dir === '.' ? project : basename(dir);
+}
+function scopeWhere(q: UsageInput) {
+  const scope = q.action === 'overview' ? 'project' : q.scope || 'project';
+  const params: SQLInputValue[] = [];
+  let where = '1';
+  if (scope !== 'host') {
+    where = 's.project=?';
+    params.push(q.projectConfig);
+  }
+  if (scope === 'workspace') {
+    where += " AND s.wid=? AND s.wid<>''";
+    params.push(q.workspaceId || '');
+  }
+  if (scope === 'session') {
+    where += ' AND s.id IN (SELECT sid FROM aliases WHERE agent=?)';
+    params.push(q.agentId || '');
+  }
+  return { where, params };
+}
 export class UsageStore {
   db: DatabaseSync;
   cache = new Map<string, UsageResult>();
@@ -49,6 +74,9 @@ export class UsageStore {
     if (path !== ':memory:') chmodSync(path, 0o600);
     this.db.exec(`PRAGMA busy_timeout=1500; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
  CREATE TABLE IF NOT EXISTS usage_sessions(id TEXT PRIMARY KEY,project TEXT,workspace TEXT,wid TEXT,name TEXT,provider TEXT);
+ CREATE TABLE IF NOT EXISTS usage_refs(sid TEXT PRIMARY KEY,projectKey TEXT,projectName TEXT,sessionKey TEXT);
+ CREATE TABLE IF NOT EXISTS usage_responses(sid TEXT, response TEXT, PRIMARY KEY(sid,response)) WITHOUT ROWID;
+ CREATE TEMP TABLE response_stage(sid TEXT, response TEXT, PRIMARY KEY(sid,response)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS projects ON usage_sessions(project,wid);
  CREATE TABLE IF NOT EXISTS aliases(agent TEXT,sid TEXT,PRIMARY KEY(agent,sid));
  CREATE TABLE IF NOT EXISTS usage_sources(sid TEXT PRIMARY KEY,state TEXT);
@@ -61,6 +89,15 @@ export class UsageStore {
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
  CREATE TEMP TABLE staged(${schema});
  CREATE TEMP TABLE quota_stage(sid TEXT,k TEXT,at INTEGER,snapshot TEXT,PRIMARY KEY(sid,k,at));`);
+    const missing = this.db
+      .prepare('SELECT id,project FROM usage_sessions WHERE id NOT IN (SELECT sid FROM usage_refs)')
+      .all();
+    if (missing.length)
+      this.transaction(() => {
+        const insert = this.db.prepare('INSERT OR IGNORE INTO usage_refs VALUES(?,?,?,?)');
+        for (const r of missing)
+          insert.run(r.id, digest(String(r.project)), projectLabel(String(r.project)), digest(String(r.id)));
+      });
   }
   transaction(fn: () => void, invalidate = true) {
     this.db.exec('BEGIN IMMEDIATE');
@@ -75,8 +112,11 @@ export class UsageStore {
   }
   sessions(rows: Session[]) {
     const put = this.db.prepare(`INSERT INTO usage_sessions VALUES(?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET workspace=excluded.workspace,wid=excluded.wid,name=excluded.name
- WHERE project=excluded.project AND (workspace<>excluded.workspace OR wid<>excluded.wid OR name<>excluded.name)`);
+ ON CONFLICT(id) DO UPDATE SET workspace=excluded.workspace,wid=excluded.wid,name=excluded.name,project=excluded.project
+ WHERE (project=excluded.project OR project='') AND (project<>excluded.project OR workspace<>excluded.workspace OR wid<>excluded.wid OR name<>excluded.name)`);
+    const refs = this.db
+      .prepare(`INSERT INTO usage_refs VALUES(?,?,?,?) ON CONFLICT(sid) DO UPDATE SET projectKey=excluded.projectKey,projectName=excluded.projectName
+       WHERE (projectKey<>excluded.projectKey OR projectName<>excluded.projectName) AND EXISTS(SELECT 1 FROM usage_sessions WHERE id=? AND project=?)`);
     const alias = this.db.prepare('INSERT OR IGNORE INTO aliases VALUES(?,?)');
     const removePending = this.db.prepare('DELETE FROM usage_sessions WHERE id=?');
     const removeAlias = this.db.prepare('DELETE FROM aliases WHERE agent=? AND sid=?');
@@ -85,6 +125,11 @@ export class UsageStore {
     this.transaction(() => {
       for (const s of rows) {
         put.run(s.id, s.project, s.workspace, s.wid, s.name, s.provider);
+        refs.run(s.id, digest(s.project), s.projectName || projectLabel(s.project), digest(s.id), s.id, s.project);
+        if (!s.project) {
+          status.run(s.id);
+          continue;
+        }
         if (s.title) this.titles.set(s.id, s.title.slice(0, 100));
         else this.titles.delete(s.id);
         for (const id of s.agents) {
@@ -99,6 +144,16 @@ export class UsageStore {
         status.run(s.id);
       }
     });
+  }
+  markLegacyCodex(format: number) {
+    const changes = this.db
+      .prepare(
+        `UPDATE usage_sync_state SET status='updating'
+       WHERE status IN ('ready','partial') AND sid IN (SELECT sid FROM usage_sources
+       WHERE sid LIKE 'codex:%' AND coalesce(json_extract(state,'$.format'),0)<>?)`,
+      )
+      .run(format);
+    if (changes.changes) this.cache.clear();
   }
   recovered(id: string, partial = false) {
     if (this.db.prepare("SELECT 1 FROM usage_sync_state WHERE sid=? AND status='error'").get(id))
@@ -124,11 +179,27 @@ export class UsageStore {
       for (const q of values) insert.run(id, q.key, q.at, JSON.stringify(q));
     });
   }
+  responseFilter(id: string, replace: boolean) {
+    const known = this.db.prepare('SELECT 1 FROM usage_responses WHERE sid=? AND response=?');
+    const insert = this.db.prepare('INSERT OR IGNORE INTO response_stage VALUES(?,?)');
+    return (response: string) => {
+      const key = digest(response);
+      return (replace || !known.get(id, key)) && !!insert.run(id, key).changes;
+    };
+  }
   discard(id: string) {
+    this.db.prepare('DELETE FROM response_stage WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM staged WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM quota_stage WHERE sid=?').run(id);
   }
-  commit(id: string, state: unknown, replace: boolean, partial = false, previous?: string) {
+  commit(
+    id: string,
+    state: unknown,
+    replace: boolean,
+    partial = false,
+    previous?: string,
+    correction?: { event: Event; at: number },
+  ) {
     this.transaction(() => {
       // A retiring plugin generation must never replay the same delta.
       if (
@@ -137,13 +208,40 @@ export class UsageStore {
       )
         throw Error('usage_snapshot_superseded');
       if (replace)
-        for (const tab of ['usage_events', 'usage_hourly', 'usage_daily'])
+        for (const tab of ['usage_events', 'usage_hourly', 'usage_daily', 'usage_responses'])
           this.db.prepare('DELETE FROM ' + tab + ' WHERE sid=?').run(id);
+      if (correction) {
+        const { event, at } = correction;
+        const updated = this.db
+          .prepare(
+            `UPDATE usage_events SET at=? WHERE rowid=(
+          SELECT rowid FROM usage_events WHERE sid=? AND at=? AND model=? AND ${metrics.map((m) => m + ' IS ?').join(' AND ')}
+          ORDER BY rowid DESC LIMIT 1)`,
+          )
+          .run(at, id, event.at, event.model, ...metrics.map((m) => event[m]));
+        if (!updated.changes) throw Error('usage_response_missing');
+      }
+      this.db.prepare('INSERT INTO usage_responses SELECT * FROM response_stage WHERE sid=?').run(id);
       this.db.prepare('INSERT INTO usage_events SELECT * FROM staged WHERE sid=?').run(id);
       for (const [tab, ms] of [
         ['usage_hourly', hour],
         ['usage_daily', day],
       ] as const) {
+        if (correction) {
+          const { event, at } = correction;
+          const before = Math.floor(event.at / ms) * ms,
+            after = Math.floor(at / ms) * ms;
+          if (before !== after)
+            for (const bucket of [before, after]) {
+              this.db.prepare(`DELETE FROM ${tab} WHERE sid=? AND at=? AND model=?`).run(id, bucket, event.model);
+              this.db
+                .prepare(
+                  `INSERT INTO ${tab} SELECT sid,?,model,vendor,${sums} FROM usage_events
+              WHERE sid=? AND at>=? AND at<? AND model=? GROUP BY sid,model`,
+                )
+                .run(bucket, id, bucket, bucket + ms, event.model);
+            }
+        }
         this.db
           .prepare(
             `INSERT INTO ${tab} SELECT sid,at/${ms}*${ms} bucket,model,vendor,${sums} FROM staged WHERE sid=? GROUP BY sid,bucket,model ON CONFLICT(sid,at,model) DO UPDATE SET ${increment}`,
@@ -186,17 +284,20 @@ export class UsageStore {
     const enabled = providers
       ? " AND provider IN (SELECT value FROM json_each((SELECT v FROM settings WHERE k='providers')))"
       : '';
+    const scope = scopeWhere(q);
     const health = this.db
       .prepare(
-        `SELECT sum(status='pending') pending,sum(status in ('partial','error')) errors,sum(status in ('partial','ready')) loaded,max(updated) updated FROM usage_sessions s JOIN usage_sync_state u ON u.sid=s.id WHERE project=?${enabled}`,
+        `SELECT sum(status in ('pending','updating')) pending,sum(status in ('partial','error')) errors,sum(status in ('partial','ready','updating')) loaded,max(updated) updated FROM usage_sessions s JOIN usage_sync_state u ON u.sid=s.id WHERE ${scope.where}${enabled}`,
       )
-      .get(q.projectConfig)!;
+      .get(...scope.params)!;
     const unsupported = this.db
       .prepare(
-        "SELECT DISTINCT provider FROM usage_sessions s JOIN usage_sync_state u ON u.sid=s.id WHERE project=? AND status='unsupported'" +
+        'SELECT DISTINCT provider FROM usage_sessions s JOIN usage_sync_state u ON u.sid=s.id WHERE ' +
+          scope.where +
+          " AND status='unsupported'" +
           enabled,
       )
-      .all(q.projectConfig)
+      .all(...scope.params)
       .map((r) => String(r.provider));
     const result: UsageResult = {
       total: empty(),
@@ -248,17 +349,23 @@ export class UsageStore {
   }
   // UTC aggregates cover whole buckets. Only partial boundary hours need event rows.
   private select(q: UsageInput, trend: boolean) {
-    const group = q.group || 'workspace',
+    const host = q.action !== 'overview' && q.scope === 'host';
+    const group = q.group || (host ? 'project' : 'workspace'),
       fields: Record<Dimension, string> = {
-        workspace: 'workspace',
-        session: 'sid',
+        project: 'projectKey',
+        workspace: host ? "projectKey || '/' || workspace" : 'workspace',
+        session: host ? 'sessionKey' : 'e.sid',
         provider: 'provider',
         model: 'model',
         vendor: 'vendor',
       };
-    const names: Record<Dimension, string> = { ...fields, session: 'substr(sid,-8)', workspace: 'name' };
-    const params: SQLInputValue[] = [q.projectConfig];
-    let where = 'project=?';
+    const names: Record<Dimension, string> = {
+      ...fields,
+      project: 'projectName',
+      session: 'substr(e.sid,-8)',
+      workspace: host ? "CASE WHEN s.project='' THEN '未归属' ELSE projectName||' · '||name END" : 'name',
+    };
+    let { params, where } = scopeWhere(q);
     if (this.setting('providers'))
       where += " AND provider IN (SELECT value FROM json_each((SELECT v FROM settings WHERE k='providers')))";
     for (const d of Object.keys(fields) as Dimension[]) {
@@ -272,7 +379,7 @@ export class UsageStore {
     function part(table: string, a: number, b: number) {
       if (a >= b) return;
       parts.push(
-        `SELECT ${trend ? 'at' : fields[group]} k,${trend ? "''" : names[group]} label,${sums} FROM usage_sessions s JOIN usage_${table} e ON e.sid=s.id WHERE ${where} AND at>=? AND at<? GROUP BY k`,
+        `SELECT ${trend ? 'at' : fields[group]} k,${trend ? "''" : names[group]} label,${sums} FROM usage_sessions s JOIN usage_refs r ON r.sid=s.id JOIN usage_${table} e ON e.sid=s.id WHERE ${where} AND at>=? AND at<? GROUP BY k`,
       );
       args.push(...params, a, b);
     }
@@ -297,7 +404,8 @@ export class UsageStore {
     const rows = this.select(q, false).sort((a, b) => count(b) - count(a) || a.key.localeCompare(b.key));
     for (const r of rows) {
       add(out.total, r);
-      if (q.group === 'session' && this.titles.has(r.key)) r.label = this.titles.get(r.key) + ' · ' + r.label;
+      if (q.scope !== 'host' && q.group === 'session' && this.titles.has(r.key))
+        r.label = this.titles.get(r.key) + ' · ' + r.label;
     }
     const offset = q.offset || 0;
     const page = q.action === 'models' ? 200 : 30;

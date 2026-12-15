@@ -7,6 +7,8 @@ import { Icon, ScrollView } from '../native-components';
 import { Choice, Meter, ResourceDrawer, RText, Rule, type ResourceTheme } from './ui';
 import {
   dimensions,
+  usageScopes,
+  type UsageScope,
   usageRpc,
   compact,
   count,
@@ -19,7 +21,15 @@ import {
 } from '../../shared/usage';
 import { labels, parseTime, range, ranges, stamp, zone, type UsageLink } from './usage-range';
 
-export type UsageProps = { project: string; link?: UsageLink; refresh: number; foreground: boolean };
+const scopeLabels: Record<UsageScope, string> = { host: '本机', project: '项目', workspace: '工作区', session: '会话' };
+export type UsageProps = {
+  project: string;
+  workspaceId?: string;
+  agentId?: string;
+  link?: UsageLink;
+  refresh: number;
+  foreground: boolean;
+};
 type Interval = 'hour' | 'day' | 'month';
 type Filter = Partial<Record<Dimension, { key: string; label: string }>>;
 const line = { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 } as const;
@@ -123,6 +133,8 @@ function Calendar({
 }
 export function UsagePanel({
   project,
+  workspaceId,
+  agentId,
   link,
   foreground,
   refresh,
@@ -141,7 +153,12 @@ export function UsagePanel({
   const [start, setStart] = useState(''),
     [end, setEnd] = useState(''),
     [warning, warn] = useState('');
-  const [group, setGroup] = useState<Dimension>('workspace'),
+  const [level, setLevel] = useState<UsageScope>(link && link.kind !== 'quota' ? link.kind : 'host');
+  const currentAgent = agentId || link?.agent;
+  const currentWorkspace = workspaceId || link?.workspaceId;
+  const [group, setGroup] = useState<Dimension>(
+      level === 'host' ? 'project' : level === 'session' ? 'model' : 'session',
+    ),
     [interval, change] = useState<Interval>('day'),
     [filters, filter] = useState<Filter>({});
   const [offset, page] = useState(0),
@@ -160,12 +177,27 @@ export function UsagePanel({
   const lastRefresh = useRef(refresh),
     c = theme.colors;
   const span = name === '自定义' ? custom : range(name, now);
-  const scope = JSON.stringify([project, name, custom, filters, group, offset, heat, interval]);
+  const scope = JSON.stringify([
+    project,
+    level,
+    currentAgent,
+    currentWorkspace,
+    name,
+    custom,
+    filters,
+    group,
+    offset,
+    heat,
+    interval,
+  ]);
   const result = loaded?.scope === scope ? loaded.data : undefined;
   const zoneId = zone(),
     complete = !!result?.indexed && !result.errors && !result.pending;
   const request: UsageInput = {
     projectConfig: project,
+    scope: level,
+    agentId: level === 'session' ? currentAgent : undefined,
+    workspaceId: level === 'workspace' ? currentWorkspace : undefined,
     action: 'query',
     ...span,
     zone: zoneId,
@@ -208,11 +240,28 @@ export function UsagePanel({
     page(0);
     show(undefined);
   }
+  function switchScope(value: UsageScope) {
+    if (value === level && !Object.keys(filters).length) return;
+    setLevel(value);
+    filter({});
+    page(0);
+    setGroup(({ host: 'project', project: 'workspace', workspace: 'session', session: 'model' } as const)[value]);
+  }
   function apply(d: Dimension, r: UsageRow) {
     filter({ ...filters, [d]: { key: r.key, label: r.label } });
     page(0);
     show(undefined);
-    setGroup(d === 'workspace' ? 'session' : d === 'session' ? 'model' : d === 'model' ? 'workspace' : 'model');
+    setGroup(
+      d === 'project'
+        ? 'workspace'
+        : d === 'workspace'
+          ? 'session'
+          : d === 'session'
+            ? 'model'
+            : d === 'model'
+              ? 'workspace'
+              : 'model',
+    );
   }
   useEffect(() => {
     if (!link) return;
@@ -221,7 +270,8 @@ export function UsagePanel({
       return;
     }
     chooseRange(link.kind === 'session' ? '全部历史' : '今天');
-    filter({ [link.kind]: { key: link.key, label: link.label } });
+    setLevel(link.kind);
+    filter({});
     setGroup(link.kind === 'session' ? 'model' : 'session');
   }, [link]);
   useEffect(() => {
@@ -422,34 +472,48 @@ export function UsagePanel({
             open={goHistory}
             all={() => show('quotas')}
           />
-          <View style={{ ...line, marginTop: mobile ? 18 : 26, flexWrap: 'wrap' }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Token 明细"
-              disabled={!result}
-              onPress={() => show('total')}
-              style={{ gap: 4 }}
-            >
-              <Text style={{ fontSize: 14, color: c.foregroundMuted }}>Token 消耗</Text>
-              <View style={{ ...row, gap: 8 }}>
-                <Text
-                  testID="usage-total"
-                  style={{
-                    fontSize: mobile ? 30 : 36,
-                    color: c.foreground,
-                    fontWeight: '600',
-                    fontVariant: ['tabular-nums'],
-                  }}
-                >
-                  {result?.indexed ? compact(count(result.total)) : '—'}
-                </Text>
-                <Icon
-                  name={caution ? 'CircleAlert' : 'Info'}
-                  color={caution ? c.statusWarning : c.foregroundMuted}
-                  size={17}
+          <View style={{ ...line, zIndex: 10, marginTop: mobile ? 14 : 20, flexWrap: 'wrap' }}>
+            <View style={{ zIndex: 10 }}>
+              <View style={{ ...row, gap: 8, zIndex: 10 }}>
+                <Choice<UsageScope>
+                  compact
+                  label="统计范围"
+                  theme={theme}
+                  value={level}
+                  options={usageScopes
+                    .filter((v) => (v !== 'session' || currentAgent) && (v !== 'workspace' || currentWorkspace))
+                    .map((v) => ({ value: v, label: scopeLabels[v] }))}
+                  onChange={switchScope}
                 />
+                <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Token</Text>
               </View>
-            </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Token 明细"
+                disabled={!result}
+                onPress={() => show('total')}
+                style={{ gap: 4 }}
+              >
+                <View style={{ ...row, gap: 8 }}>
+                  <Text
+                    testID="usage-total"
+                    style={{
+                      fontSize: mobile ? 30 : 36,
+                      color: c.foreground,
+                      fontWeight: '600',
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {result?.indexed ? compact(count(result.total)) : '—'}
+                  </Text>
+                  <Icon
+                    name={caution ? 'CircleAlert' : 'Info'}
+                    color={caution ? c.statusWarning : c.foregroundMuted}
+                    size={17}
+                  />
+                </View>
+              </Pressable>
+            </View>
             <View style={{ ...row, gap: 8 }}>
               <Pressable
                 accessibilityRole="button"
@@ -571,7 +635,9 @@ export function UsagePanel({
                   above
                   theme={theme}
                   value={group}
-                  options={dimensions.map((d) => ({ value: d, label: '按' + labels[d] }))}
+                  options={dimensions
+                    .filter((d) => d !== 'project' || level === 'host')
+                    .map((d) => ({ value: d, label: '按' + labels[d] }))}
                   onChange={(d) => {
                     setGroup(d);
                     page(0);

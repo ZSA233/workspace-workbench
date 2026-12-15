@@ -16,7 +16,8 @@ export const ranges = [
   '自定义',
 ];
 export const labels: Record<Dimension, string> = {
-  workspace: 'Workspace',
+  project: '项目',
+  workspace: '工作区',
   session: '会话',
   model: '模型',
   provider: '来源',
@@ -71,6 +72,7 @@ export type UsageLink = {
   host: string;
   project: string;
   native: string;
+  workspaceId?: string;
   agent?: string;
   kind: 'session' | 'workspace' | 'quota';
   key: string;

@@ -42,7 +42,7 @@ try{
  const read=async path=>{const response=await fetch(service.url+'/v2/archive/'+path,{headers:{Authorization:'Bearer '+service.token}});const body=await response.json();if(!response.ok)throw Error(JSON.stringify(body));return body.data;};
  await until(async()=>{try{return (await read('libraries/fixture/sources')).items.some(s=>s.id==='dingtalk:fixture'&&s.status?.identity?.profile);}catch{return false;}});
  check('real Go HTTP source is ready with only synthetic DWS evidence');
- const env={...process.env,PASEO_HOME:home,PASEO_DICTATION_ENABLED:'false',PASEO_VOICE_MODE_ENABLED:'false',WORKSPACE_WORKBENCH_PROJECT_REGISTRY:registry,WORKSPACE_WORKBENCH_PLUGIN_ROOT:plugin};
+ const env={...process.env,PASEO_HOME:home,CODEX_HOME:join(root,'codex-home'),WORKBENCH_TEST_HOST_DROP:'1',PASEO_DICTATION_ENABLED:'false',PASEO_VOICE_MODE_ENABLED:'false',WORKSPACE_WORKBENCH_PROJECT_REGISTRY:registry,WORKSPACE_WORKBENCH_PLUGIN_ROOT:plugin};
  delete env.WORKSPACE_WORKBENCH_CONFIG;
  daemon=spawn(process.env.PASEO_CLI||'paseo',['daemon','run','--home',home],{env,stdio:['ignore','pipe','pipe']});
  daemon.stdout.on('data',b=>{logs=(logs+b).slice(-100000)});daemon.stderr.on('data',b=>{logs=(logs+b).slice(-100000)});
@@ -90,6 +90,14 @@ try{
  check('desktop multi-selection uploads two original files and bot sends once per file to the newest group');
  await page.screenshot({path:join(proof,'desktop-receipts.png')});
  await page.getByRole('button',{name:/^(关闭|Close)$/,exact:true}).last().click();
+ // Seed an old, pre-preview failure in the isolated home with real staged fixture files.
+ const base=join(project,'state/extensions/outbound'),jobs=join(base,readdirSync(base)[0]);
+ const index=JSON.parse(readFileSync(join(jobs,'index.json'),'utf8'));
+ const {scope,request,files,uploaded,sourceId}=JSON.parse(readFileSync(join(jobs,index.items[0].id+'.json'),'utf8'));
+ const legacy={id:'a'.repeat(64),scope,sourceId,files,uploaded,request:{...request,requestId:'legacy',recipientId:'b'.repeat(64)},state:'failed',error:'outbound_person_unresolved',updatedAt:Date.now()};
+ writeFileSync(join(jobs,legacy.id+'.json'),JSON.stringify(legacy));
+ index.items.unshift({id:legacy.id,updatedAt:legacy.updatedAt});
+ writeFileSync(join(jobs,'index.json'),JSON.stringify(index));
  await openIsolatedWorkbench(page,url,'outbound-qa');
  await page.getByRole('tab',{name:/^(Files|文件)$/}).click();
  await page.setViewportSize({width:390,height:844});
@@ -99,6 +107,19 @@ try{
  await page.screenshot({path:join(proof,'mobile-restored.png')});
  assert.equal(sendCount(),2);
  check('mobile history restores the same receipts after a full page reload without resubmitting');
+ await page.getByRole('button',{name:/^(发送记录|Send history)$/}).click();
+ await page.getByRole('button',{name:/待选收件人|Choose recipient/}).click();
+ await page.getByRole('button',{name:/^(重选收件人|Reselect recipient)$/}).click();
+ await page.getByRole('button',{name:'最近联系人',exact:true}).click();
+ await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).click();
+ await page.getByRole('button',{name:/^(以机器人发送|Send as robot)$/}).waitFor({timeout:20000});
+ const updated=JSON.parse(readFileSync(join(jobs,'index.json'),'utf8'));
+ const recovered=JSON.parse(readFileSync(join(jobs,updated.items[0].id+'.json'),'utf8'));
+ assert.equal(recovered.originId,legacy.id);
+ assert.deepEqual(recovered.uploaded,uploaded);
+ assert.equal(recovered.preview.target.userId,'fixture-peer');
+ assert.equal(sendCount(),2);
+ check('mobile history recovers legacy unresolved jobs into a new preview with the same staged files and no automatic delivery');
  await page.getByRole('button',{name:/^(关闭|Close)$/,exact:true}).last().click();
  if(!await page.locator('[data-file-path="one/chart.png"]').isVisible())await page.locator('[data-file-path="one"]').click();
  await page.locator('[data-file-path="one/chart.png"]').click();
@@ -127,8 +148,13 @@ try{
  assert.equal(userSends.length,4);assert.ok(userSends[3].args.includes('--file'));assert.ok(!userSends[3].args.includes('send-by-bot'));
  check('known missing group bot produces an explicit user preview and sends only after user confirmation');
  await page.getByRole('button',{name:/^(新发送|New send)$/}).click();
- await page.getByRole('button',{name:/^(单聊|People)$/}).click();
- await page.getByLabel(/^(搜索群或人员|Search groups or people)$/).fill('合成同事');
+ await page.getByText(/^(查找人员|Find person) ›$/).waitFor();
+ await page.getByRole('button',{name:'合成同事',exact:true}).click();
+ await page.getByText('fixture-colleague',{exact:true}).waitFor();
+ assert.equal(await page.getByLabel(/^(搜索群或人员|Search groups or people)$/).inputValue(),'合成同事');
+ assert.ok(await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).isDisabled());
+ assert.equal(sendCount(),4);
+ check('a chat-only recent contact opens person search and requires an explicit identity selection');
  await page.getByRole('button',{name:'合成同事',exact:true}).click();
  await page.getByLabel(/合成同事(默认头像| default avatar)$/).waitFor({timeout:10000});
  await page.getByRole('button',{name:/^(准备发送|Prepare delivery)$/}).click();
@@ -181,6 +207,9 @@ try{
   const find=term=>{const c=chunks.find(c=>c.startsWith('__d(function(')&&c.includes(term));if(!c)throw Error('Missing host module '+term);return Number(c.match(/\},(\d+),\[[\d,]*\]\);/)[1]);};
   return {opener:find('e.openWorkspaceFileFromExplorer='),layout:find('"useWorkspaceLayoutStore",'),keys:find('e.buildWorkspaceTabPersistenceKey='),route:find('e.parseHostWorkspaceRouteFromPathname=')};
  });
+ // Current Paseo asks which viewer to use on first opening Markdown.
+ const useViewer=page.getByTestId('file-panel-picker-use');
+ await page.addLocatorHandler(useViewer,async()=>{await useViewer.click();});
  await page.evaluate(({ids,path})=>{
   const route=window.__r(ids.route).parseHostWorkspaceRouteFromPathname(location.pathname),layout=window.__r(ids.layout).useWorkspaceLayoutStore,key=window.__r(ids.keys).buildWorkspaceTabPersistenceKey(route);
   window.__r(ids.opener).openWorkspaceFileFromExplorer({filePath:path,persistenceKey:key,openWorkspaceTabInFocusedPane:(workspaceKey,target,placement)=>layout.getState().openTab({workspaceKey,target,intent:'reveal',placement}),revealWorkspaceTab:()=>{}});

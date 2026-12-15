@@ -3,15 +3,34 @@ import { File as NodeFile } from 'node:buffer';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from './io/fs.ts';
 import { join } from 'node:path';
 import type { CommunicationsConnection } from './communications-connection.ts';
-import { outboundFileName } from '../shared/outbound.ts';
+import { outboundFileName, outboundIdentity, recipientError } from '../shared/outbound.ts';
 import type { OutboundDelivery, OutboundFile, OutboundPage, OutboundPreparation, OutboundPreview, OutboundRequest, OutboundSource } from '../shared/outbound.ts';
 
 type Prepare=Extract<OutboundRequest,{action:'prepare'}>;
-type Job=OutboundPreparation & {scope:string;request:Prepare;uploaded:OutboundFile[];retryOf?:string};
+type Job=OutboundPreparation & {scope:string;request:Prepare;uploaded:OutboundFile[];retryOf?:string;originId?:string;selection?:Selection};
 type ReadFile=(entry:Prepare['entries'][number],offset:number)=>Promise<{data:string;sha256:string;size:number;offset:number}>;
 const digest=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 const flights=new Map<string,Promise<void>>();
 const active=new Set<string>();
+
+// RPC handlers are short-lived. Keep only bounded, scoped fingerprints of
+// directory results across calls, never a local address book or name mapping.
+type Selection={expiresAt:number;fingerprint:string};
+const directory=new Map<string,Selection>();
+const directoryKey=(root:string,source:string,snapshot:string,id:string)=>digest(JSON.stringify([root,source,snapshot,id]));
+function rememberPage(root:string,source:string,page:OutboundPage){
+ if(!Number.isFinite(page.expiresAt)||page.expiresAt<=Date.now())return;
+ for(const row of page.items){
+  const identity=outboundIdentity(row);
+  const key=directoryKey(root,source,page.snapshotId,row.id);
+  directory.set(key,{expiresAt:page.expiresAt,fingerprint:identity?digest(identity):''});
+  if(directory.size>10000)directory.delete(directory.keys().next().value!);
+ }
+}
+function needsRecipient(job:Job){
+ return !job.retryOf&&!job.delivery&&!job.preview&&job.state==='failed'&&
+  (!job.selection||job.selection.expiresAt<=Date.now()||recipientError(job.error||''));
+}
 
 /** Only this connector transfers bytes to the independent messaging service. */
 export class ArchiveOutbound {
@@ -42,8 +61,9 @@ export class ArchiveOutbound {
  }
  private load(id:string):Job{const path=this.file(id);if(!existsSync(path))throw Error('outbound_preparation_missing');const job=JSON.parse(readFileSync(path,'utf8')) as Job;if(job.scope!==this.scope||job.id!==id)throw Error('outbound_connection_changed');return job;}
  private view(job:Job):OutboundPreparation{
-  const {scope,request,uploaded,retryOf,...view}=job;
-  if(view.state==='preparing'&&!flights.has(this.file(job.id)))return {...view,state:'failed',error:'准备已中断，可继续准备原文件'};
+  const {scope,request,uploaded,retryOf,originId,selection,...view}=job;
+  if(view.state==='preparing'&&!flights.has(this.file(job.id)))return this.view({...job,state:'failed',error:'准备已中断，可继续准备原文件'});
+  if(needsRecipient(job))return {...view,needsRecipient:true};
   return view;
  }
  async sources():Promise<OutboundSource[]>{
@@ -70,20 +90,16 @@ export class ArchiveOutbound {
    case 'recipients':{
     const query=new URLSearchParams({query:input.query,kind:input.kind,limit:'50'});
     if(input.cursor)query.set('cursor',input.cursor);
-    return this.connection.archive<OutboundPage>(this.path(input.sourceId,'recipients?'+query));
+    const page=await this.connection.archive<OutboundPage>(this.path(input.sourceId,'recipients?'+query));
+    this.current();rememberPage(this.root,input.sourceId,page);
+    return page;
    }
-   case 'prepare':{
-    const id=digest(input.requestId),file=this.file(id);
-    let job:Job;
-    if(existsSync(file)){
-     job=this.load(id);
-     if(JSON.stringify(job.request)!==JSON.stringify(input))throw Error('outbound_request_conflict');
-    }else{
-     job={id,scope:this.scope,sourceId:input.sourceId,state:'preparing',request:input,uploaded:[],files:input.entries.map(e=>({name:outboundFileName(e.path),bytes:0})),updatedAt:Date.now()};
-     this.save(job);
-    }
-    if(job.state==='preparing'||job.state==='failed')this.start(job);
-    return this.view(job);
+   case 'prepare':return this.begin(input);
+   case 'retarget':{
+    const original=this.load(input.id);
+    if(original.state==='preparing'&&!flights.has(this.file(original.id)))original.state='failed';
+    if(original.sourceId!==input.sourceId||!needsRecipient(original))throw Error('outbound_preparation_not_retryable');
+    return this.begin({...original.request,requestId:input.requestId,snapshotId:input.snapshotId,recipientId:input.recipientId},original);
    }
    case 'resume':{
     const job=this.load(input.id);
@@ -139,8 +155,28 @@ export class ArchiveOutbound {
    }
   }
  }
+ private begin(request:Prepare,original?:Job){
+  const id=digest(request.requestId);
+  if(existsSync(this.file(id))){
+   const prior=this.load(id);
+   if(prior.originId!==original?.id||JSON.stringify(prior.request)!==JSON.stringify(request))throw Error('outbound_request_conflict');
+   return this.view(prior);
+  }
+  const selection=directory.get(directoryKey(this.root,request.sourceId,request.snapshotId,request.recipientId));
+  if(!selection||selection.expiresAt<=Date.now())throw Error('outbound_directory_conflict');
+  if(!selection.fingerprint)throw Error('outbound_person_unresolved');
+  const uploaded:OutboundFile[]=[];
+  for(const file of original?.uploaded||[]){
+   if(!(file.expiresAt>Date.now()))break;
+   uploaded.push(file);
+  }
+  const job:Job={id,scope:this.scope,sourceId:request.sourceId,state:'preparing',request,selection,originId:original?.id,uploaded,
+   files:request.entries.map((e,i)=>({name:outboundFileName(e.path),bytes:uploaded[i]?.bytes||0})),updatedAt:Date.now()};
+  this.start(job);return this.view(job);
+ }
  private start(job:Job){
   const key=this.file(job.id);if(flights.has(key))return;
+  if(needsRecipient(job)||(!job.retryOf&&(!job.selection||job.selection.expiresAt<=Date.now())))throw Error('outbound_directory_conflict');
   if(active.has(this.root))throw Error('outbound_preparation_busy');
   active.add(this.root);job.state='preparing';delete job.error;this.save(job);
   const promise=this.prepare(job).catch(error=>{job.state='failed';job.error=error instanceof Error?error.message:String(error);this.save(job);}).finally(()=>{flights.delete(key);active.delete(this.root);});
@@ -148,6 +184,9 @@ export class ArchiveOutbound {
  }
  private async prepare(job:Job){
   const request=job.request;
+  if(job.originId){
+   for(const entry of request.entries.slice(0,job.uploaded.length)){await this.readFile(entry,0);this.current();}
+  }
   for(let i=job.uploaded.length;i<request.entries.length;i++){
    this.current();if(this.connection.signal.aborted)throw Error('outbound_connection_changed');
    const entry=request.entries[i],parts:Uint8Array[]=[],hash=createHash('sha256');
@@ -169,9 +208,11 @@ export class ArchiveOutbound {
    job.uploaded.push(uploaded);job.files[i]={name,bytes:size};this.save(job);
   }
   this.current();
-  job.preview=await this.connection.archive<OutboundPreview>(this.path(job.sourceId,'previews'),'POST',{
+  const preview=await this.connection.archive<OutboundPreview>(this.path(job.sourceId,'previews'),'POST',{
    requestId:'workbench-preview:'+job.id,...(job.retryOf?{deliveryId:job.retryOf}:{snapshotId:request.snapshotId,recipientId:request.recipientId}),sender:request.sender,fileIds:job.uploaded.map(f=>f.id),
   });
+  if(!job.retryOf&&(preview.target.id!==request.recipientId||digest(outboundIdentity(preview.target)||'')!==job.selection?.fingerprint))throw Error('outbound_directory_conflict');
+  job.preview=preview;
   job.state='ready';this.save(job);
  }
 }

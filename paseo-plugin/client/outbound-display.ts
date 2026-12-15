@@ -19,7 +19,9 @@ export function outboundExecutionLabel(delivery:OutboundDelivery|undefined,state
 }
 export function outboundError(message:string,zh=true){
  const errors:Record<string,[string,string]>={
-  outbound_person_unresolved:['无法确认单聊收件人，请搜索并选择对应人员。','Search for and select this person to resolve the recipient.'],
+  outbound_person_unresolved:['缺少人员编号，请重选收件人。','Missing person ID. Select the recipient again.'],
+  outbound_target_missing:['收件人已失效，请重新选择。','This recipient is unavailable. Select again.'],
+  invalid_outbound_target:['无法确认收件人，请重新选择。','Select a verified recipient.'],
   outbound_not_authorized:['当前钉钉身份没有发送权限，请检查账号和应用授权。','Check the DingTalk account and application permissions.'],
   outbound_executor_not_ready:['正在等待钉钉账号就绪。','Waiting for the DingTalk account to become ready.'],
   outbound_source_disabled:['钉钉来源未启用，请先检查连接设置。','Enable and check the DingTalk source first.'],

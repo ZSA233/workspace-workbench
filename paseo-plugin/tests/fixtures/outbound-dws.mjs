@@ -11,6 +11,7 @@ else if(has('schema'))emit({parameters:Object.fromEntries(['file','file-path','r
 else if(has('+chat-members-list'))emit({bots:flag('--conversation-id')==='older'?[]:[{robotCode:'fixture-app',openBotId:'fixture-bot'}],complete:true,hasMore:false,failures:[],buckets:{bots:{complete:true}}});
 else if(has('list-all-conversations'))emit({result:{conversationList:[
  {openConversationId:'older',conversationType:'group',title:'早期项目群',lastMsgCreateAt:1700000000000},
+ {openConversationId:'chat-only',conversationType:'direct',title:'合成同事',lastMsgCreateAt:1700000001000},
  {openConversationId:'personal',conversationType:'direct',title:'最近联系人',peer:{userId:'fixture-peer',avatarUrl:avatar},lastMsgCreateAt:1700000002000},
  {openConversationId:'recent',conversationType:'group',title:'最近项目群',iconUrl:avatar,lastMsgCreateAt:1700000003000},
 ],hasMore:false}});

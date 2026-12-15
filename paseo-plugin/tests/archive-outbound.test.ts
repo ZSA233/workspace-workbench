@@ -10,7 +10,9 @@ import { CommunicationsConnection } from '../server/communications-connection.ts
 import type { OutboundPreparation } from '../shared/outbound.ts';
 
 const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
-async function fixture(options:{loseUpload?:boolean;loseSubmission?:boolean}={}){
+const directory={action:'recipients' as const,sourceId:'dingtalk:fixture',query:'',kind:'all' as const};
+const prepare={action:'prepare' as const,requestId:'initial',sourceId:directory.sourceId,snapshotId:hash('snapshot'),recipientId:hash('peer'),sender:'bot-first' as const,entries:[{workspaceId:'workspace',instance:'instance',path:'report.xlsx',version:'selected-version'}]};
+async function fixture(options:{loseUpload?:boolean;loseSubmission?:boolean;unresolved?:boolean;expiredUpload?:boolean;wrongPeer?:boolean}={}){
  const root=await mkdtemp(join(tmpdir(),'wb-outbound-'));
  const uploads=new Map<string,any>(),submissions=new Map<string,any>(),requests:Array<{url:string;body:any}>=[];
  let loseSubmission=options.loseSubmission!==false,loseUpload=options.loseUpload||false,created=0,changedFile=false;
@@ -24,16 +26,27 @@ async function fixture(options:{loseUpload?:boolean;loseSubmission?:boolean}={})
    requests.push({url:req.url!,body:input});
    let data:any;
    if(req.url==='/gateway/v2/archive/libraries/default/sources')data={items:[{id:'dingtalk:fixture',name:'DingTalk',provider:'dingtalk',enabled:true,credential:'private'}]};
+   else if(req.url?.includes('/recipients?')){
+    const query=new URL(req.url,'http://fixture').searchParams.get('query');
+    data={snapshotId:hash(query||'snapshot'),expiresAt:Date.now()+(query==='expired'?-100:600000),complete:true,nextCursor:'',items:[
+     {id:hash('peer'),kind:'direct',name:'Peer',userId:'staff-1'},
+     {id:hash('chat'),kind:'direct',name:'Peer',conversationId:'conversation'},
+     {id:hash('bad'),kind:'direct',name:'Peer',userId:'a,b',openDingTalkId:'open-2'},
+     {id:hash('other'),kind:'direct',name:'Peer',openDingTalkId:'open-2'},
+    ]};
+   }
    else if(req.url?.endsWith('/files')){
     const form=input as FormData,file=(form as any).get('file'),content=Buffer.from(await file.arrayBuffer());
     assert.equal(content.length,Number((form as any).get('bytes')));
     assert.equal(hash(content),(form as any).get('sha256'));
     const id=hash((form as any).get('requestId'));
-    data={id,name:(form as any).get('name'),bytes:content.length,sha256:hash(content),expiresAt:Date.now()+3600000};
+    data={id,name:(form as any).get('name'),bytes:content.length,sha256:hash(content),expiresAt:Date.now()+(options.expiredUpload&&uploads.size===0?-1:3600000)};
     uploads.set(id,data);
     if(loseUpload){loseUpload=false;res.destroy();return;}
    }else if(req.url?.endsWith('/previews')){
-    data={id:hash('preview'),accountId:'corp:user',sender:input.sender==='user'?'user':'bot',target:{id:hash('peer'),name:'Peer',kind:'direct'},files:input.fileIds.map((id:string)=>uploads.get(id)),expiresAt:Date.now()+600000};
+    if(options.unresolved){options.unresolved=false;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:400,message:'outbound_person_unresolved'}));return;}
+    const target=input.recipientId===hash('other')?{id:hash('other'),name:'Peer',kind:'direct',openDingTalkId:'open-2'}:{id:hash('peer'),name:'Peer',kind:'direct',userId:options.wrongPeer?'staff-3':'staff-1'};
+    data={id:hash('preview'),accountId:'corp:user',sender:input.sender==='user'?'user':'bot',target,files:input.fileIds.map((id:string)=>uploads.get(id)),expiresAt:Date.now()+600000};
    }else if(req.url?.endsWith('/deliveries')&&req.method==='POST'){
     if(!submissions.has(input.requestId)){created++;submissions.set(input.requestId,{id:hash('delivery'),previewId:input.previewId,accountId:'corp:user',sender:'bot',target:{id:hash('peer'),name:'Peer',kind:'direct'},state:'complete',revision:1,files:[...uploads.values()].map(f=>({...f,state:'accepted',attempt:1})),execution:{state:'complete'}});}
     data=submissions.get(input.requestId);
@@ -98,6 +111,7 @@ test('server connector uploads bounded workspace reads and retries a lost submit
   const client=f.connector(),sources=await client.request({action:'sources'});
   assert.deepEqual(sources,[{id:'dingtalk:fixture',name:'DingTalk'}]);
   const request={action:'prepare' as const,requestId:'prepare',sourceId:'dingtalk:fixture',snapshotId:hash('snapshot'),recipientId:hash('peer'),sender:'bot-first' as const,entries:[{workspaceId:'workspace',instance:'instance',path:'报告.pdf',version:'selected-version'}]};
+  await client.request(directory);
   const started=await client.request(request) as OutboundPreparation;
   const ready=await prepared(client,started.id);
   assert.equal(ready.state,'ready');assert.equal(ready.preview?.sender,'bot');
@@ -108,6 +122,7 @@ test('server connector uploads bounded workspace reads and retries a lost submit
   await assert.rejects(client.request({action:'send',id:ready.id}));
   const recovered=await f.connector().request({action:'preparation',id:ready.id}) as OutboundPreparation;
   assert.equal(recovered.state,'sending');assert.equal(f.created,1);
+  await assert.rejects(client.request({action:'retarget',id:ready.id,requestId:'uncertain',sourceId:request.sourceId,snapshotId:request.snapshotId,recipientId:hash('other')}),/not_retryable/);
   const delivered=await f.connector().request({action:'send',id:ready.id}) as OutboundPreparation;
   assert.equal(delivered.delivery?.state,'complete');assert.equal(f.created,1);
   const sends=f.requests.filter(r=>r.url.endsWith('/deliveries'));
@@ -127,6 +142,7 @@ test('lost upload resumes with the same request and changed preview files cannot
  const f=await fixture({loseUpload:true});try{
   const client=f.connector();
   const request={action:'prepare' as const,requestId:'lost-upload',sourceId:'dingtalk:fixture',snapshotId:hash('snapshot'),recipientId:hash('peer'),sender:'bot-first' as const,entries:[{workspaceId:'workspace',instance:'instance',path:'report.pdf',version:'selected-version'}]};
+  await client.request(directory);
   const started=await client.request(request) as OutboundPreparation;
   assert.equal((await prepared(client,started.id)).state,'failed');
   await client.request({action:'resume',id:started.id});
@@ -142,6 +158,7 @@ test('lost upload resumes with the same request and changed preview files cannot
 test('switching to user creates a new preview containing only definitely failed files',async()=>{
  const f=await fixture({loseSubmission:false});try{
   const client=f.connector(),entry={workspaceId:'workspace',instance:'instance',version:'selected-version'};
+  await client.request(directory);
   const started=await client.request({action:'prepare',requestId:'partial',sourceId:'dingtalk:fixture',snapshotId:hash('snapshot'),recipientId:hash('peer'),sender:'bot-first',entries:['failed.pdf','unknown.png','accepted.docx'].map(path=>({...entry,path}))}) as OutboundPreparation;
   const ready=await prepared(client,started.id);
   const original=await client.request({action:'send',id:ready.id}) as OutboundPreparation;
@@ -154,5 +171,56 @@ test('switching to user creates a new preview containing only definitely failed 
   assert.equal(request.deliveryId,original.delivery?.id);
   assert.equal(request.snapshotId,undefined);
   assert.equal(f.created,1,'preview must never submit a replacement automatically');
+ }finally{await f.close();}
+});
+test('chat-only, invalid, unseen, expired and cross-source identities fail before any file access',async()=>{
+ const f=await fixture();try{
+  const client=f.connector();
+  await assert.rejects(client.request(prepare),/directory_conflict/);
+  await client.request(directory);
+  await client.request({...directory,query:'expired'});
+  await assert.rejects(client.request({...prepare,snapshotId:hash('expired')}),/directory_conflict/);
+  await assert.rejects(client.request({...prepare,sourceId:'other'}),/directory_conflict/);
+  for(const id of ['chat','bad'])await assert.rejects(f.connector().request({...prepare,recipientId:hash(id)}),/person_unresolved/);
+  assert.deepEqual(f.reads,[]);
+  assert.ok(f.requests.every(r=>r.url.includes('/recipients?')));
+  assert.deepEqual(await client.request({action:'history'}),[]);
+ }finally{await f.close();}
+});
+for(const expiredUpload of [false,true])test('reselect after unresolved peer, expired upload = '+expiredUpload,async()=>{
+ const f=await fixture({unresolved:true,expiredUpload});try{
+  const client=f.connector();
+  await client.request(directory);
+  const first=await client.request(prepare) as OutboundPreparation;
+  const failed=await prepared(client,first.id);
+  assert.equal(failed.needsRecipient,true);
+  await assert.rejects(client.request({action:'resume',id:first.id}),/directory_conflict/);
+  const next=f.connector();
+  await next.request({...directory,kind:'direct',query:'Peer'});
+  const change={action:'retarget' as const,id:first.id,requestId:'reselect',sourceId:prepare.sourceId,snapshotId:hash('Peer'),recipientId:hash('other')};
+  await assert.rejects(next.request({...change,sourceId:'other'}),/not_retryable/);
+  const second=await next.request(change) as OutboundPreparation;
+  const ready=await prepared(next,second.id);
+  assert.equal(ready.preview?.target.openDingTalkId,'open-2');
+  assert.equal(ready.preview?.files[0].name,'report.xlsx');
+  assert.deepEqual(await next.request(change),ready);
+  await assert.rejects(next.request({...change,recipientId:prepare.recipientId}),/request_conflict/);
+  await assert.rejects(next.request({...change,id:second.id,requestId:'third'}),/not_retryable/);
+  assert.equal(f.requests.filter(r=>r.url.endsWith('/files')).length,expiredUpload?2:1);
+  assert.equal(f.created,0);
+  assert.deepEqual(await next.request({action:'preparation',id:first.id}),failed);
+ }finally{await f.close();}
+});
+test('changed file blocks reselect and same-name identity mismatch blocks preview',async()=>{
+ const f=await fixture({wrongPeer:true});try{
+  const client=f.connector();await client.request(directory);
+  const first=await client.request(prepare) as OutboundPreparation;
+  const failed=await prepared(client,first.id);
+  assert.equal(failed.error,'outbound_directory_conflict');assert.equal(failed.preview,undefined);
+  f.changeFile();
+  const second=await client.request({action:'retarget',id:first.id,requestId:'retry',sourceId:prepare.sourceId,snapshotId:prepare.snapshotId,recipientId:hash('other')}) as OutboundPreparation;
+  assert.equal((await prepared(client,second.id)).error,'file_source_changed');
+  assert.equal(f.requests.filter(r=>r.url.endsWith('/previews')).length,1);
+  assert.equal(f.created,0);
  }finally{await f.close();}
 });

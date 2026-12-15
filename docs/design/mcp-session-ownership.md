@@ -31,3 +31,7 @@ The existing create tool accepts additive purpose/source metadata. The same sess
 ## 按项目启用的技能调用
 
 工作区技能继续使用上述唯一 HTTP 网关。`workbench/skills/call` 是按需的通用宿主方法，不注册新的钉钉 MCP 或扩展全会话工具目录；项目设置统一启用，session-open 在注册 Workspace 的实际 cwd 自动准备技能文件和绑定环境，旧的逐 Workspace 安装保留兼容。请求仍核验同一项目、活跃会话身份、Workspace 实例、安装/配置修订与来源账号。更新后重新打开会话绑定当前修订；发现列表刷新和宿主 commands 的名称报告不能证明旧会话热加载内容版本。详见 [项目钉钉能力](project-dingtalk-resources.md)。
+
+## 托管安装目录切换
+
+Paseo 先启动候选包，随后更新安装路径。服务端打包时带入由 VERSION 生成的版本标记，网关每次启动时重新解析配置并核对包名及版本。切换期间由既有重试机制等待路径就绪，避免运行上一代网关。用量线程同样重新解析，卸载会取消等待。安装目录不进入已有会话的 HTTP 配置。

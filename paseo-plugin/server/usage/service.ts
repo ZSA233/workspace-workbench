@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { usageRpc, type UsageResult } from '../../shared/usage.ts';
 import { resolveProject } from '../projects.ts';
-export function registerUsage(server: PluginServerContext, root: string | null) {
+export function registerUsage(server: PluginServerContext, resolveRoot: () => string | null) {
   const home = process.env.PASEO_HOME?.replace(/^~(?=\/|$)/, homedir()) || join(homedir(), '.paseo');
   const pending = new Map<number, { resolve: (r: UsageResult) => void; reject: (e: Error) => void }>();
   let serial = 0,
@@ -12,7 +12,14 @@ export function registerUsage(server: PluginServerContext, root: string | null) 
     closed = false,
     retry: NodeJS.Timeout | undefined;
   function start() {
-    if (!root || closed) return;
+    if (closed) return;
+    // Managed updates publish the new checkout only after contribution returns.
+    // Never keep a path captured during activation across worker restarts.
+    const root = resolveRoot();
+    if (!root) {
+      retry = setTimeout(start, 500);
+      return;
+    }
     const w = (worker = new Worker(join(root, 'server/usage/worker.ts'), {
       execArgv: ['--experimental-strip-types'],
       workerData: {
@@ -26,7 +33,7 @@ export function registerUsage(server: PluginServerContext, root: string | null) 
       if (error) p?.reject(Error(error));
       else p?.resolve(result);
     });
-    w.on('error', () => console.warn('workbench_usage_worker_unavailable'));
+    w.on('error', (error) => console.warn('workbench_usage_worker_unavailable', (error as NodeJS.ErrnoException).code || 'startup'));
     w.on('exit', () => {
       worker = undefined;
       for (const p of pending.values()) p.reject(Error('usage_unavailable'));

@@ -11,6 +11,11 @@ const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const packagePath = (base) => join(base, "paseo-plugin", "package.json");
 const lockPath = (base) => join(base, "paseo-plugin", "package-lock.json");
 
+const releasePath = (base) => join(base, "paseo-plugin", "server", "release-version.ts");
+const releaseSource = (version) => `// Generated from VERSION by scripts/version.mjs.
+export const releaseVersion = "${version}";
+`;
+
 export class VersionError extends Error {}
 
 export function parseVersion(value) {
@@ -41,6 +46,8 @@ export async function checkMetadata(base = root, tag = null) {
   let version;
   try { version = await readVersion(base); }
   catch (error) { return [error.message]; }
+  if (await readFile(releasePath(base), "utf8").catch(() => "") !== releaseSource(version))
+    errors.push("server/release-version.ts does not match VERSION");
   if (tag !== null && tag !== `v${version}`) errors.push(`release tag ${JSON.stringify(tag)} does not match v${version}`);
   const packageFile = packagePath(base);
   const lockFile = lockPath(base);
@@ -90,6 +97,7 @@ export async function setVersion(base = root, target) {
   lock.version = target;
   if (lock.packages?.[""]) lock.packages[""].version = target;
   await atomicWrite(join(base, "VERSION"), `${target}\n`);
+  await atomicWrite(releasePath(base), releaseSource(target));
   await atomicWrite(packageFile, `${JSON.stringify(pkg, null, 2)}\n`);
   await atomicWrite(lockFile, `${JSON.stringify(lock, null, 2)}\n`);
 }

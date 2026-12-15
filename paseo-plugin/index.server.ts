@@ -1,4 +1,5 @@
-import {registerUsage} from './server/usage/service';
+import { registerUsage } from './server/usage/service';
+import { currentInstall } from './server/current-install';
 import { communicationsSkillsRpc } from './shared/communications-skills';
 import { callCommunicationsSkill } from './server/workspace-skills/communications-bridge';
 import { manageCommunicationsSkills } from './server/workspace-skills/communications';
@@ -27,7 +28,7 @@ import { topicChatMediaRpc } from './shared/topic-chat-media-rpc.ts';
 import { readTopicChatMedia, readTopicChatFile } from './server/topic-chat-media.ts';
 import { chatMediaRpc } from './shared/chat-media.ts';
 import { chatMediaDownloadPath, describeChatMediaFile, readChatMediaFileChunk, readChatMediaImage, readChatMediaReceipt } from './server/backend/chat-media.ts';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 
@@ -48,7 +49,7 @@ import {nativeDocuments} from './server/native-document';
 import { pluginRoot, closeBackends } from "./server/backend-manager";
 import { handleClientDiagnostic } from "./server/client-diagnostics";
 import { handleDiagnostics,handleMcpStatus } from "./server/diagnostics";
-import { defaultMcpGatewayEntry,McpGatewayManager,setMcpGateway } from "./server/mcp-gateway";
+import { McpGatewayManager,setMcpGateway } from "./server/mcp-gateway";
 import { closeObserverBridge,handleObserver,observerQuery } from "./server/observer";
 
 import { registeredProjects,resolveProject,withProject } from "./server/projects";
@@ -76,18 +77,25 @@ export default function contribute(server: PluginServerContext) {
   }
   const workspaceSkills=new WorkspaceSkills(extensions);
   const host = new HostConnection();
-  const documents=nativeDocuments(host,pluginRoot());
+  const resolveInstall = () => currentInstall(pluginRoot());
+  let documents: ReturnType<typeof nativeDocuments> | undefined;
   const htmlPreviews=createHtmlPreviewHandler(host);
   const organizer = new OrganizerService({ api: () => host.api(),legacyBranches:async()=>{if(!displaySettings?.read)return{};const state=await displaySettings.read();if(state.status!=='ready')throw Error('organizer_production_settings_unavailable');return state.values.productionBranches;} });
 
   const metrics = new RpcMetrics();
-  const gateway = new McpGatewayManager(defaultMcpGatewayEntry);
+  const gateway = new McpGatewayManager(() => {
+    const root = resolveInstall();
+    if (!root) throw new Error('plugin_install_pending');
+    return join(root, 'mcp-gateway.mjs');
+  });
   setMcpGateway(gateway);
   // Keep the plugin-owned HTTP endpoint alive for the whole generation. Agent
   // sessions retain the URL they received during injection; waiting until a
   // later injection to start the gateway leaves those existing sessions with
   // a dead port immediately after plugin reload.
   void gateway.ensure().catch(error => {
+    // The gateway retries on its own when the host completes the directory swap.
+    if (error instanceof Error && error.message === 'plugin_install_pending') return;
     console.error("workbench_gateway_start_failed", error instanceof Error ? error.message : String(error));
   });
   const measured: PluginServerContext = {
@@ -103,7 +111,7 @@ export default function contribute(server: PluginServerContext) {
     }),
   };
   measured.handle(ioActivityRpc,handleIoActivity);
-  const cleanupUsage=registerUsage(measured,pluginRoot());
+  const cleanupUsage=registerUsage(measured,resolveInstall);
   const cleanupOrganizer = registerOrganizer(measured, organizer);
   const readOnlyHostMethods = new Set(["workspace.workbench.agent_context"]);
   registerWorkspaceIntegration(measured, host);
@@ -126,7 +134,14 @@ export default function contribute(server: PluginServerContext) {
   measured.handle(nativeFileRpc, input => handleNativeFile(host, input));
   measured.handle(pdfAssetRpc,input=>readPdfAsset(pluginRoot(),input));
   measured.handle(nativeDocumentRpc,async input=>{
-    try{return {ok:true,result:await documents.handle(input)};}
+    try{
+      if (!documents) {
+        const root = resolveInstall();
+        if (!root) throw new Error('plugin_install_pending');
+        documents = nativeDocuments(host,root);
+      }
+      return {ok:true,result:await documents.handle(input)};
+    }
     catch(error){return {ok:false,error:{code:String((error as any)?.code||'document_read_failed'),message:error instanceof Error?error.message:String(error)}};}
   });
   measured.handle(htmlPreviewRpc,async input=>{
@@ -263,5 +278,5 @@ export default function contribute(server: PluginServerContext) {
     return { ...response, result: { ...response.result, hostTransport: host.status() } };
   });
   withHost.handle(workspaceLifecycle, (input, context) => withProject(input, () => handleWorkspaceLifecycle(input, context)));
-  return async () => { await cleanupUsage(); workspaceSkills.close(); htmlPreviews.close(); await documents.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
+  return async () => { await cleanupUsage(); workspaceSkills.close(); htmlPreviews.close(); await documents?.close(); await cleanupOrganizer(); await extensions.close(); cleanupAgents(); closeObserverBridge(); await Promise.all([gateway.close(), closeBackends(), host.close()]); setMcpGateway(null); configureIo(); closeIoStore(); };
 }

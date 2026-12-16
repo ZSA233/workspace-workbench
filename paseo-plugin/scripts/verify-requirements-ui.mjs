@@ -234,6 +234,20 @@ try {
   assert.equal(await byButton(refusal, '核对原回执').count(), 0);
   await shot('status-conflict');
   await byButton(refusal, '关闭').last().click();
+  for (const [code, message] of [
+    ['capability_authorization_revoked', /未提交.*写入前校验未通过/],
+    ['requirement_preflight_busy', /未提交.*钉钉请求排队或限流/],
+    ['requirement_preflight_timeout', /未提交.*核对需求时超时/],
+  ]) {
+    fixture.requirements.preflightFailure = code;
+    await page.getByTestId('requirement-one-status').click();
+    await byButton(refusal, '进行中').click();
+    await page.getByTestId('requirements-status-confirm').click();
+    await refusal.getByText(message).waitFor();
+    assert.equal(await byButton(refusal, '核对原回执').count(), 0);
+    await byButton(refusal, '关闭').last().click();
+  }
+  check('preflight failures show localized not-submitted receipts without a replay');
   assert.equal(fixture.requirements.writes, 0);
   check(
     'inline body and media are independent; right click, keyboard and touch menus reach selection and manual status only',

@@ -63,6 +63,7 @@ export function requirementsFixture() {
     contextAccount: 'account-a',
     directRecordId: '',
     inputs: [] as Record<string, unknown>[],
+    preflightFailure: '',
     lostWriteReply: false,
     rejectNext: undefined as { code: number; message: string } | undefined,
     pageSize: 2,
@@ -269,6 +270,17 @@ export function requirementsFixture() {
         let body = '';
         for await (const chunk of req) body += chunk;
         const input = JSON.parse(body);
+        if (state.preflightFailure) {
+          const id = hash(JSON.stringify([route[1], input.requestId]));
+          const receipt = {
+            id, bindingId: route[1], recordId: record.id, libraryId: 'default',
+            state: 'failed', submissionState: 'not_submitted', error: state.preflightFailure,
+          };
+          state.preflightFailure = '';
+          state.operations.set(id, receipt);
+          send(receipt);
+          return true;
+        }
         state.writes++;
         state.inputs.push(input);
         if (input.status) record.status = record.effectiveStatus = input.status;

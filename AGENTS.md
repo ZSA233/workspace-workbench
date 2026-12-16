@@ -48,3 +48,22 @@ host session delivery; local following and remote discovery policy are separate.
 Keep topic reads in `server/archive-topics.ts` and frozen previews/receipts in
 `server/topic-materials.ts`. Refreshing must not expand selected materials.
 Preserve legacy extension IDs, API-v1 compatibility and historical requirements.
+
+## Skill integration
+
+Workbench installs each Skill once per project, in the main work area's
+`.agents/skills/<id>/`. Resolve the canonical project config and use
+`ProjectSkills.area` and its project owner. Never offer a Workspace picker,
+accept a checkout as the install target, or install copies in child repositories.
+Show bundled Skills under 内置技能 with the project path and one install/disable
+action. Existing and future Workspaces in the same project share the root package.
+Exclude separately registered nested projects and other projects.
+
+Installation scope is independent of runtime dependencies. Standalone Skills
+must work without a Workbench token, gateway, Communications account or new MCP
+registration. For child Git roots, contribute the verified canonical SKILL.md
+path on session open while preserving other instructions and the actual cwd.
+Host-mediated Skills retain their own session, permission and receipt checks.
+Never enable a project from a legacy per-Workspace installation without explicit
+project installation. Preserve modified, unowned and ambiguous files.
+See docs/design/workspace-skills.md for the integration and verification checklist.

@@ -4,48 +4,89 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { localPackages } from '../server/workspace-skills/local.ts';
+import { localSkillInstructions,manageLocalSkills } from '../server/workspace-skills/local.ts';
+import { localSkillsRpc } from '../shared/local-skills.ts';
+import { resolveProject } from '../server/projects.ts';
+import { registerAgentIntegration } from '../server/agent-integration.ts';
 import { SkillInstallations } from '../server/workspace-skills/installations.ts';
 import { skillPackage, hostSkillCaller } from '../server/workspace-skills/packages.ts';
 import { discoverCodexSkill } from '../server/workspace-skills/discovery.ts';
 
-test('standalone packages are portable and have independent Workspace ownership',async t=>{
+test('a non-Git project owns one standalone package for existing and new child repos, with the MCP bridge disabled',async t=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-local-skills-')));
-  t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const store=new SkillInstallations(join(root,'state'));
-  const targets=['one','two'].map(id=>{
-    const cwd=join(root,id);
-    mkdirSync(cwd);
-    execFileSync('git',['init','-q',cwd]);
-    return {workspaceId:id,workspaceName:id,instanceKey:id,cwd};
+  const previous=process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+  t.after(()=>{
+    if(previous===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+    else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=previous;
+    rmSync(root,{recursive:true,force:true});
   });
-  const [a,b]=targets;
-  const id='lanhu-mcp';
-  const install={projectConfig:'fixture',packageId:id,action:'install' as const};
-  const run=(request:Parameters<typeof localPackages>[0])=>localPackages(request,store,targets).find(pkg=>pkg.id===id)!.targets;
-  assert.throws(()=>run({...install,...a,packageId:'dingtalk-resources'}),/unavailable/);
-  assert.throws(()=>run({...install,...a,instanceKey:'other'}),/unavailable/);
+  const config=(area:string)=>{
+    mkdirSync(join(area,'.workspace-workbench'),{recursive:true});
+    const path=join(area,'.workspace-workbench/project.json');
+    writeFileSync(path,JSON.stringify({sourceRoot:'..',stateRoot:'state',workspaceRoot:'../workspaces',agent:{bridge:{autoInject:false}}}));
+    return path;
+  };
+  const area=join(root,'main'),projectConfig=config(area),other=config(join(root,'other')),nested=config(join(area,'nested'));
+  process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=join(root,'registry.json');
+  writeFileSync(process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY,JSON.stringify({configs:[projectConfig,other,nested]}));
+  const repo=(name:string)=>{
+    const cwd=join(area,'workspaces',name);
+    mkdirSync(cwd,{recursive:true});
+    execFileSync('git',['init','-q',cwd]);
+    return cwd;
+  };
+  const a=repo('one');
+  const route=resolveProject({projectConfig});
+  const store=new SkillInstallations(route.stateRoot);
+  const id='lanhu-mcp',base={projectConfig,packageId:id};
+  const install={...base,action:'project.install' as const,revision:0};
+  const status=async (config=projectConfig)=>(await manageLocalSkills({projectConfig:config,action:'project.list'})).find(row=>row.id===id)!;
+  assert.equal(localSkillsRpc.input.safeParse({...install,action:'install',cwd:a}).success,false);
+  assert.equal(localSkillsRpc.input.safeParse({...install,cwd:a}).success,false);
+  assert.equal((await status()).installed,false);
+  assert.deepEqual(localSkillInstructions(route,a),[]);
+  await assert.rejects(manageLocalSkills({...install,packageId:'dingtalk-resources'}),/unavailable/);
   assert.deepEqual(skillPackage('dingtalk-resources').files['scripts/call.mjs'],hostSkillCaller());
-  const first=run({...install,...a});
-  assert.deepEqual(first.map(row=>row.installed),[true,false]);
-  assert.throws(()=>run({...install,...a}),/revision_conflict/);
-  const path=(cwd:string)=>join(store.location(cwd,id),'scripts/call.mjs');
-  assert.equal(existsSync(path(b.cwd)),false);
-  const discovery=await discoverCodexSkill(a.cwd,id);
+  await manageLocalSkills(install);
+  await assert.rejects(manageLocalSkills(install),/revision_conflict/);
+  const row=await status(),b=repo('two');
+  assert.equal(row.area,area);
+  assert.ok(row.installed);
+  assert.equal('targets' in row,false);
+  const entry=join(area,'.agents/skills/lanhu-mcp/SKILL.md');
+  const script=join(store.location(area,id),'scripts/call.mjs');
+  assert.ok(existsSync(entry));
+  const discovery=await discoverCodexSkill(area,id);
   if(discovery.detail!=='codex_cli_unavailable')assert.equal(discovery.state,'discovered',JSON.stringify(discovery));
-  const both=run({...install,...b});
-  assert.deepEqual(both.map(row=>row.installed),[true,true]);
-  assert.deepEqual(readFileSync(path(a.cwd)),readFileSync(path(b.cwd)));
+  const hooks=new Map<string,any>();
+  const cleanup=registerAgentIntegration({before:(name:string,cb:unknown)=>{hooks.set(name,cb);return ()=>{};},on:()=>()=>{},handle:()=>{}} as any);
+  try{
+    for(const cwd of [area,a,b]){
+      const request={cwd,agentId:'child',purpose:'interactive',env:{},appendSystemPrompt:['keep']};
+      const opened=await hooks.get('agent.session_open')({request});
+      assert.equal(opened.appendSystemPrompt[0],'keep');
+      assert.equal(opened.appendSystemPrompt.filter((line:string)=>line.includes(entry)).length,1);
+      assert.equal(opened.env.WORKBENCH_SKILL_GATEWAY,undefined);
+      assert.equal(opened.env.WORKBENCH_AGENT_TOKEN,undefined);
+      if(cwd!==area)assert.equal(existsSync(join(cwd,'.agents')),false);
+    }
+  }finally{cleanup();}
+  assert.equal((await status(other)).installed,false);
+  assert.equal((await status(nested)).installed,false);
+  assert.deepEqual(localSkillInstructions(route,join(area,'nested')),[]);
   for(const [action,url,error] of [['lanhu_say','https://lanhuapp.com','lanhu_read_only'],['lanhu_get_pages','https://example.org','lanhu_invalid_url']]){
-    const check=spawnSync(process.execPath,[path(b.cwd)],{env:{},cwd:b.cwd,input:JSON.stringify({action,input:{url}}),encoding:'utf8'});
+    const check=spawnSync(process.execPath,[script],{env:{},cwd:b,input:JSON.stringify({action,input:{url}}),encoding:'utf8'});
     assert.equal(check.status,1);
     assert.equal(JSON.parse(check.stderr).error,error);
   }
-  writeFileSync(path(b.cwd),'user edit');
-  run({...install,...both[0],action:'remove'});
-  assert.equal(existsSync(path(a.cwd)),false);
-  assert.equal(run({...install,...both[1],action:'remove'})[1].modified,true);
-  assert.equal(readFileSync(path(b.cwd),'utf8'),'user edit');
+  writeFileSync(script,'user edit');
+  assert.deepEqual(localSkillInstructions(route,a),[]);
+  await manageLocalSkills({...base,action:'project.disable',revision:row.revision});
+  assert.equal(existsSync(entry),false);
+  assert.equal(readFileSync(script,'utf8'),'user edit');
+  assert.equal((await status()).modified,true);
+  assert.equal((await status()).installed,false);
+  assert.deepEqual(localSkillInstructions(route,b),[]);
 });
 
 test('standalone caller preserves the selected version, handles SSE and saves private image files',async t=>{

@@ -1,3 +1,5 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { localSkillsRpc, type LocalSkill } from '../shared/local-skills';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
@@ -13,7 +15,23 @@ type Props = { projectConfig: string; foreground: boolean; connectionRevision?: 
 
 export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevision }: Props) {
   const call = useRpc(workspaceSkillsRpc);
+  const localCall = useRpc(localSkillsRpc);
+  const cache = useQueryClient();
+  const localKey = ['project-local-skills',projectConfig];
+  const local = useQuery({
+    queryKey:localKey,enabled:foreground,
+    queryFn:()=>localCall({projectConfig,action:'project.list'}),
+  });
+  const changeLocal = useMutation({
+    mutationFn:({skill,action}:{skill:LocalSkill;action:'project.install'|'project.disable'})=>
+      localCall({projectConfig,packageId:skill.id,revision:skill.revision,action}),
+    onSuccess:result=>cache.setQueryData(localKey,result),
+    onError:()=>{void local.refetch();},
+  });
+  const localBusy=local.isFetching || changeLocal.isPending;
+  const localError=String(local.error || changeLocal.error || '');
   const [project, setProject] = useState<ProjectSkillStatus>();
+  const area=local.data?.[0]?.area || project?.area;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [editing,setEditing] = useState<SkillConfiguration>();
@@ -77,12 +95,12 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
     <Row>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Label strong>内置技能</Label>
-        {project ? <Label muted>{project.area}</Label> : null}
+        {area ? <Label muted>{area}</Label> : null}
       </View>
       {busy ? <ActivityIndicator size="small" /> : null}
-      <Button icon="RefreshCw" label="刷新技能" disabled={busy} onPress={() => setRefresh(value => value + 1)} />
+      <Button icon="RefreshCw" label="刷新技能" disabled={busy || localBusy} onPress={() => {void local.refetch();setRefresh(value => value + 1);}} />
     </Row>
-    {project ? <Card>
+    {project ? <View testID="project-skill-dingtalk-resources"><Card>
       <Label strong>钉钉文档与文件</Label>
       <Label muted>区域内的工作区和新会话共用</Label>
       {source ? <Label muted>{source.name} · {source.sourceAccountId} · {active?.allowWrites ? '允许直接写入' : '只读'}</Label> : null}
@@ -110,7 +128,27 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
       {!canEnable && !diagnostic ? <Label muted>{!active && project.sources.length>1
         ? '有多个已登录来源，请在 Communications 核对来源绑定。' : '请在 Communications 确认服务与授权。'}</Label> : null}
       {project.enabled && project.workspaces.some(item => item.state === 'reopen_required') ? <Label muted>已有会话重新打开后生效。</Label> : null}
-    </Card> : null}
+    </Card></View> : null}
+    {local.data?.map(skill => <View key={skill.id} testID={'project-skill-'+skill.id}>
+      <Card>
+        <Label strong>{skill.name}</Label>
+        <Label muted>主工作区安装一次，项目下已有和新建的工作区共用。</Label>
+        {skill.description ? <Label muted>{skill.description}</Label> : null}
+        <Row>
+          <View style={{flex:1}}><Label>{skill.installed ? (skill.modified?'文件已变更':'已启用') : '未启用'}</Label></View>
+          {skill.installed && skill.installedVersion!==skill.version ?
+            <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>更新</Button> : null}
+          {skill.installed ?
+            <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.disable'})}>停用</Button> :
+            <Button variant="primary" disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>安装</Button>}
+        </Row>
+        {skill.installed ? <Label muted>已有会话重新打开后生效。</Label> : null}
+        {skill.modified ? <Label warning>已保留修改过的文件，请检查主工作区的技能目录。</Label> : null}
+        {skill.legacyCopies ? <Label warning>检测到 {skill.legacyCopies} 份旧版副本。安装时仅清理可确认归属且未修改的文件。</Label> : null}
+      </Card>
+    </View>)}
+    {localError ? <Label warning>{localError.includes('skill_user_file_conflict') ? '技能目录已有同名文件，未覆盖。'
+      : localError.includes('skill_project_revision_conflict') ? '项目安装状态已变化，请核对刷新后的状态。' : localError}</Label> : null}
     {pendingDrafts.length ? <Section title="待确认的文档权限申请">
       {pendingDrafts.map(draft => <Card key={draft.scope + draft.id}>
         <Label strong>{draft.roleName ? draft.roleName + '（' + draft.role + '）' : draft.role}</Label>

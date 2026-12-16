@@ -76,13 +76,16 @@ export class SkillInstallations {
     }
   }
   inherited(projectConfig:string,id:string){
+    return this.records(id).filter(row=>row.inheritedFrom===projectConfig);
+  }
+  records(id:string){
     if(!existsSync(this.root))return [];
     const rows:SkillInstallation[]=[];
     for(const file of readdirSync(this.root).filter(file=>/^[a-f0-9]{64}\.json$/.test(file))){
       try{
       const path=join(this.root,file);if(!lstatSync(path).isFile()||lstatSync(path).isSymbolicLink())continue;
       const row=JSON.parse(readFileSync(path,'utf8')) as SkillInstallation;
-      if(row.packageId===id&&row.inheritedFrom===projectConfig&&file===this.key(row.cwd,id)+'.json')rows.push(row);
+      if(row.packageId===id&&typeof row.cwd==='string'&&row.files&&file===this.key(row.cwd,id)+'.json')rows.push(row);
       }catch{/* Unreadable or corrupt journals are never cleanup authority. */}
     }
     return rows;

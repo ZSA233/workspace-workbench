@@ -12,7 +12,6 @@ import { Button, Card, Field, Label, Row, Toggle } from './extensions/project-co
 import { ScrollView } from './native-components';
 import type { TopicsClient } from './use-topics';
 import { CommunicationsSkillsPanel } from './communications-skills-panel';
-import { localSkillsRpc, type LocalSkillTarget } from '../shared/local-skills';
 import { WorkspaceSkillsPanel } from './workspace-skills-panel';
 
 type Props = {
@@ -44,7 +43,6 @@ export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, 
       {page === 'skills' ? <>
         {client.connection?.hasToken ? <CommunicationsSkillsPanel key={client.connection.revision} projectConfig={projectConfig}
           connectionRevision={client.connection.revision} foreground={foreground} /> : null}
-        <LocalSkillsPanel key={projectConfig} projectConfig={projectConfig} foreground={foreground} />
         <WorkspaceSkillsPanel projectConfig={projectConfig} foreground={foreground} connectionRevision={client.connection?.revision} />
       </> : <Card>
         <Label strong>Workspace Workbench</Label>
@@ -126,66 +124,4 @@ function CommunicationsSource({ client, onManageSources }: { client: TopicsClien
     {onManageSources ? <Row><Button onPress={onManageSources}>管理来源</Button></Row> : null}
     {feedback ? <Label>{feedback}</Label> : null}
   </Card>;
-}
-
-function LocalSkillsPanel({projectConfig,foreground}: Pick<Props,'projectConfig'|'foreground'>) {
-  const call = useRpc(localSkillsRpc);
-  const cache = useQueryClient();
-  const [expanded,setExpanded] = useState('');
-  const [search,setSearch] = useState('');
-  const queryKey = ['local-skills',projectConfig];
-  const status = useQuery({
-    queryKey, enabled: foreground,
-    queryFn: () => call({projectConfig,action:'list'}),
-  });
-  const change = useMutation({
-    mutationFn: ({packageId,target,action}:{packageId:string;target:LocalSkillTarget;action:'install'|'remove'}) =>
-      call({projectConfig,packageId,action,cwd:target.cwd,workspaceId:target.workspaceId,
-        instanceKey:target.instanceKey,revision:target.revision}),
-    onSuccess: result => cache.setQueryData(queryKey,result),
-    onError: () => { void status.refetch(); },
-  });
-  const busy = status.isFetching || change.isPending;
-  const query = search.trim().toLowerCase();
-  const visible = (item:LocalSkillTarget) => !query || [item.workspaceName,item.cwd].some(value=>value.toLowerCase().includes(query));
-  const error = String(status.error || change.error || '');
-  const message = error.includes('skill_user_file_conflict') ? '目录内存在同名或已修改的技能文件，未覆盖。'
-    : error.includes('skill_revision_conflict') ? '安装状态已变化，请核对刷新后的目录。'
-    : error.includes('skill_workspace_replaced') ? '工作区已重建，原目录中的文件已保留。'
-    : error;
-  return <>
-    {status.data?.map(skill => <Card key={skill.id}>
-      <Row>
-        <View style={{flex:1}}><Label strong>{skill.name}</Label></View>
-        <Button onPress={() => {
-          if(expanded!==skill.id) void status.refetch();
-          setSearch('');
-          setExpanded(expanded===skill.id?'':skill.id);
-        }}>
-          {expanded===skill.id?'收起':'管理工作区'}
-        </Button>
-      </Row>
-      {skill.description ? <Label muted>{skill.description}</Label> : null}
-      {skill.targets.some(item=>item.installed) ? <Label muted>已安装到 {skill.targets.filter(item=>item.installed).length} 个目录</Label> : null}
-      {expanded===skill.id ? <>
-        <Label muted>选择会话使用的目录安装，安装后新开会话。移除时会保留修改过的文件。</Label>
-        <Field label="搜索工作区或目录" value={search} onChange={setSearch} />
-        {skill.targets.filter(visible).map(item => <Row key={item.workspaceId+'-'+item.cwd}>
-          <View style={{flex:1,minWidth:160}}>
-            <Label>{item.workspaceName}{item.installed?' · 已安装 '+item.version:''}</Label>
-            <Label muted>{item.cwd}</Label>
-            {item.modified ? <Label warning>工作区或技能文件已变更</Label> : null}
-          </View>
-          {item.installed && item.version!==skill.version ?
-            <Button disabled={busy} onPress={() => change.mutate({packageId:skill.id,target:item,action:'install'})}>更新</Button> : null}
-          <Button id={'local-skill-'+skill.id+'-'+item.cwd} disabled={busy} onPress={() => change.mutate({packageId:skill.id,target:item,action:item.installed?'remove':'install'})}>
-            {item.installed?'移除':'安装'}
-          </Button>
-        </Row>)}
-        {query && skill.targets.length>0 && !skill.targets.some(visible) ? <Label muted>没有匹配的工作目录</Label> : null}
-        {skill.targets.length===0 ? <Label muted>当前项目没有可安装的工作目录。</Label> : null}
-      </> : null}
-    </Card>)}
-    {message ? <Label warning>{message}</Label> : null}
-  </>;
 }

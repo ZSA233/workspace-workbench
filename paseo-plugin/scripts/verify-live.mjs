@@ -257,27 +257,43 @@ try {
     for(const config of configs)await wait(async()=>{const value=await rpc(config,'observer.health');return value.ok&&value.result.implementation==='node';});
     await wait(async()=>{const value=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.mcp.status',{});return value.state==='ready';});
     if(process.env.WORKBENCH_LIVE_LANHU==='1'){
-      const skill=async(action,target={})=> (await client.invokePluginRpc('workspace-workbench-paseo',
-        'workspace.workbench.local-skills',{projectConfig:configs[0],packageId:'lanhu-mcp',action,...target})).find(pkg=>pkg.id==='lanhu-mcp').targets;
-      const installed=[];
-      const script=target=>join(target.cwd,'.agents/skills/lanhu-mcp/scripts/call.mjs');
-      for(const name of ['lanhu-first','lanhu-second']){
+      const skill=async(action,revision,projectConfig=configs[0])=> (await client.invokePluginRpc('workspace-workbench-paseo',
+        'workspace.workbench.local-skills',{projectConfig,action,...(action==='project.list'?{}:{packageId:'lanhu-mcp',revision})})).find(pkg=>pkg.id==='lanhu-mcp');
+      const create=async name=>{
         const created=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.workspace-create',{
           projectConfig:configs[0],requestId:name,name,repositories:['one'],baseRefs:{}});
         assert.ok(created.ok);
-        const target=await wait(async()=> (await skill('list')).find(item=>item.workspaceId===created.workspaceId));
-        assert.ok(!target.installed && !existsSync(script(target)));
-        const row=(await skill('install',target)).find(item=>item.cwd===target.cwd);
-        assert.ok(row.installed);
-        installed.push(row);
-      }
-      for(const row of installed){
-        const check=await execFileAsync(process.execPath,[script(row),'{"action":"check"}'],{cwd:row.cwd,env:{},timeout:15000});
+        return wait(async()=> (await rpc(configs[0],'workspace.skill-targets')).result.items.find(item=>item.workspaceId===created.workspaceId));
+      };
+      const before=await create('lanhu-first');
+      const {SkillInstallations}=await import('../server/workspace-skills/installations.ts');
+      const store=new SkillInstallations(JSON.parse(readFileSync(configs[0],'utf8')).stateRoot);
+      const {roots, ...legacyTarget}=before;
+      const legacy=store.install({...legacyTarget,cwd:roots[0]},'lanhu-mcp');
+      const initial=await skill('project.list');
+      assert.equal(initial.installed,false);
+      assert.equal(initial.legacyCopies,1);
+      assert.equal(store.integrity(legacy),'intact');
+      assert.ok(!existsSync(join(initial.area,'.agents/skills/lanhu-mcp')));
+      await assert.rejects(client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.local-skills',
+        {projectConfig:configs[0],action:'install',packageId:'lanhu-mcp',cwd:roots[0],...legacyTarget}));
+      assert.equal((await skill('project.list')).installed,false);
+      const installed=await skill('project.install',initial.revision);
+      assert.ok(installed.installed);
+      assert.equal(installed.legacyCopies,0);
+      assert.equal(store.read(roots[0],'lanhu-mcp'),null);
+      assert.equal(installed.area,resolve(configs[0],'..'));
+      assert.equal((await skill('project.list',undefined,configs[1])).installed,false);
+      const script=join(installed.area,'.agents/skills/lanhu-mcp/scripts/call.mjs');
+      const after=await create('lanhu-second');
+      for(const cwd of [...before.roots,...after.roots]){
+        assert.ok(!existsSync(join(cwd,'.agents/skills/lanhu-mcp')));
+        const check=await execFileAsync(process.execPath,[script,'{"action":"check"}'],{cwd,env:{},timeout:15000});
         assert.equal(JSON.parse(check.stdout).tools.length,6);
-        await skill('remove',row);
-        assert.ok(!existsSync(script(row)));
       }
-      report.checks.push('Two Workspaces independently install, discover local Lanhu tools without host environment and remove');
+      await skill('project.disable',installed.revision);
+      assert.ok(!existsSync(script));
+      report.checks.push('One shared Lanhu installation serves existing and new Workspaces and repositories without host credentials');
     }else{
       report.checks.push('actual plugin and project workers ready for focused document capability UI');
       console.log(JSON.stringify({kind:'ui-ready',url:`http://127.0.0.1:${port}`,project:resolve(configs[0],'..'),continueFile:join(root,'continue')}));

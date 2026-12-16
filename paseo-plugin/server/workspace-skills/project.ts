@@ -13,6 +13,10 @@ export class ProjectSkills{
  constructor(route:ProjectRoute){this.route=route;}
  get file(){return join(this.route.stateRoot,'workspace-skills','project-dingtalk.json');}
  get area(){const parent=dirname(this.route.configPath);return basename(parent)==='.workspace-workbench'?dirname(parent):parent;}
+ get owner(){
+  const key='project:'+hash(this.route.configPath);
+  return {cwd:this.area,workspaceId:key,workspaceName:this.route.displayName,instanceKey:key,inheritedFrom:this.route.configPath};
+ }
  read():ProjectSkillPolicy{return existsSync(this.file)?JSON.parse(readFileSync(this.file,'utf8')):{revision:0,enabled:false};}
  save(revision:number|undefined,enabled:boolean,configuration?:SkillConfiguration){
   const old=this.read();if(old.revision!==(revision??0))throw Error('skill_project_revision_conflict');

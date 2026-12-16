@@ -1,3 +1,4 @@
+import { localSkillInstructions } from './workspace-skills/local.ts';
 import { bindCommunicationsSkills } from './workspace-skills/communications.ts';
 import type { WorkbenchExtensions } from './extensions.ts';
 import { bindWorkspaceSkills } from './workspace-skills/service.ts';
@@ -82,6 +83,13 @@ export function registerAgentIntegration(server: PluginServerContext, extensions
     try { const project=resolveProject({directory:request.cwd}); request={...request,env:await bindSessionEnvironment(project,request.cwd,request.env || {})}; } catch {}
     let project;
     try { project = resolveProject({ directory: request.cwd }); } catch { return request; }
+    try {
+      const local = localSkillInstructions(project,request.cwd);
+      if (local.length) {
+        const appended = (request as SessionOpen).appendSystemPrompt || [];
+        request = { ...request, appendSystemPrompt: [...new Set([...appended, ...local])] } as SessionOpen;
+      }
+    } catch (error) { console.warn('workbench_local_skill_unavailable',error instanceof Error ? error.message : String(error)); }
     if (!bridgeEnabled(project.configPath)) return request;
     try {
       return await withProject({ projectConfig: project.configPath }, async () => {

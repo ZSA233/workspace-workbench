@@ -1,4 +1,17 @@
+import {copy} from './copy.ts';
 import type {OrganizerJob} from './organizer.ts';
+
+export function associationTimeout(job:OrganizerJob){
+  return job.error==='organizer_associations_timeout'||(job.stage==='discovering'&&job.error===copy.text_abffafb4f9);
+}
+
+// A successful read can finish without creating a job (for example a cache hit).
+// Keep old failures in history, but don't revive a cleared error in the panel.
+export function currentSessionJob(jobs:OrganizerJob[],sessionError?:string){
+  const latest=jobs[0];
+  if(latest?.state==='failed'&&!sessionError&&associationTimeout(latest))return undefined;
+  return latest;
+}
 
 export const sessionStageLabels:Record<string,string>={queued:'排队中',retrying:'资料已更新，重新核对',discovering:'读取会话关联',materials:'读取提交与差异',production:'核对生产分支',fetching:'更新生产引用',conversation:'读取会话记录','model-queued':'等待本地模型',checking:'连接本地模型',requesting:'生成标题和摘要',validating:'校验模型结果',complete:'模型已返回',verifying:'核对资料版本',titles:'写入会话标题',finished:'处理结束',failed:'模型返回未通过校验'};
 export function sessionJobProgress(job:OrganizerJob,now=Date.now()){

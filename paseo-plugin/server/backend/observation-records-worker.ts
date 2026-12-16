@@ -21,6 +21,7 @@ parentPort!.on('message', async ({ id, operation, input, config, event,io }) => 
         const discovered = await workspaces!.discoverySnapshot(false, 0);
         return { orphanScan, discovered };
       }
+      if (operation === 'titleAssociations') return { workspaces: await workspaces!.titleAssociations(input) };
       if (operation === 'roster') return { workspaces: await workspaces!.roster() };
       if (operation === 'list') return workspaces!.list();
       if (operation === 'identify') return workspaces!.identify(input.directory);

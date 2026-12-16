@@ -54,7 +54,7 @@ export const organizerRpc = defineRpc({
     z.object({ action: action('session.history'), targetId:z.string().min(1) }),
     z.object({ action: action('session.apply'), targetId:z.string().min(1), previewId:z.string().min(1) }),
     z.object({ action: action('session.automatic'), targetId:z.string().min(1), enabled:z.boolean() }),
-    z.object({ action: action('session.associations'), targetId:z.string().min(1) }),
+    z.object({ action: action('session.associations'), targetId:z.string().min(1), linkedOnly:z.boolean().optional() }),
     z.object({ action: action('session.associations.save'), targetId:z.string().min(1), revision:z.string().min(1), workspaceKeys:z.array(z.string().min(1)).max(1000) }),
     z.object({ action: action('status') }),
     z.object({ action: action('refresh'), hostWorkspaceId: z.string().optional(), workspaceIds:ids.optional(), forceFetch: z.boolean().default(false), productionOnly: z.boolean().optional(), productionBranches: z.record(z.string(), z.string()).optional() }),
@@ -96,6 +96,7 @@ export type OrganizerJob = { id: string; state: 'queued' | 'running' | 'complete
   current?:{workspaceId?:string;name?:string;repository?:string;ref?:string;repositoryCount?:number;agentId?:string;page?:number};
   model?:{profileId?:string;name?:string;model?:string;state:'not-requested'|'queued'|OrganizerModelPhase;calls:number;completed:number;reason?:'automatic-off' | 'automatic-paused'|'production-only'|'cached'|'no-material'|'no-profile'|'interval'|'scope'|'git-pending'|'backoff';runId?:string;requestedAt?:string;timeoutMs?:number};
   result?:{analyzed:number;cached:number;skipped:number;failed:number;titleWrites:number;conversations:number;previewReady?:boolean;previewId?:string;previewStale?:boolean};
+  associationReadMs?:number[];
   diagnostic?:{trigger:string;factsMs?:number;materialsMs?:number;modelMs?:number;writeMs?:number;cacheMisses?:Record<string,string>};
   events?:Array<{at:string;stage:OrganizerStage;workspaceId?:string;message:string;current?:OrganizerJob['current']}>;
 };

@@ -42,7 +42,7 @@ export class ObservationRecords {
       if (stable(value) !== stable(this.supplementValue)) { this.supplementValue = value; this.changed(); }
     });
   }
-  request(operation: 'list' | 'get' | 'context' | 'roster' | 'identify' | 'supplements', input: Json = {}, background = false): Promise<any> {
+  request(operation: 'titleAssociations' | 'list' | 'get' | 'context' | 'roster' | 'identify' | 'supplements', input: Json = {}, background = false): Promise<any> {
     if (this.closed) return Promise.reject(new WorkbenchError('observer_closed', 'Metadata reader closed'));
     const config = this.config(), key = stable({ operation, input, config });
     const existing = this.flights.get(key);

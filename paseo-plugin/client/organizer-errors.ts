@@ -1,5 +1,6 @@
 import {organizerStorageBlocks} from '../shared/organizer.ts';
 const messages:Record<string,string>={
+ organizer_associations_timeout:'读取关联工作区超时，已自动重试一次。原有标题和关联已保留。',
  organizer_storage_limit:'上次更新超出旧版标题存储上限，现已升级存储，可重新更新。',
  organizer_record_limit:'单条整理记录超出容量上限，已暂停自动重试。请检查模型输入或诊断记录大小。',
  organizer_storage_invalid:'整理记录无法安全读取，请检查文件类型、大小与权限。',

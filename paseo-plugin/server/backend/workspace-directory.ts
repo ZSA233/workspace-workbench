@@ -1,3 +1,6 @@
+import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
+import { workspaceCreator } from '../../shared/workspace-creator.ts';
+import { readWorkspaceUsage } from '../../shared/workspace-usage.ts';
 import { dirname, join } from "node:path";
 import { type Config } from "./config.ts";
 import { childPath, commitGitlinks } from "./gitlinks.ts";
@@ -66,6 +69,40 @@ export class WorkspaceDirectory {
     private recordCatalog = new RecordCatalog();
     private recordValidationMs = 0;
     recordReadHealth() { return { ...this.recordCatalog.health(), validationMs: this.recordValidationMs }; }
+    // Check the cached record index for new creators, but validate and transfer
+    // only candidates and the exact requirement instances they reference.
+    async titleAssociations(input: Json) {
+        const ids = new Set<string>(input.workspaceIds), keys = new Set<string>(input.instanceKeys);
+        const agents = new Set<string>(input.agentIds);
+        const entries = await this.recordCatalog.read(this.deps.config().recordsRoot);
+        const candidates = new Map<string, typeof entries[number]>();
+        const pending = new Set<string>();
+        for (const entry of entries) {
+            const row = entry.value;
+            if (!row || typeof row.id !== 'string' || entry.path !== join(this.deps.config().recordsRoot, row.id + '.json')) continue;
+            const key = workspaceInstanceKey(row as any);
+            candidates.set(key, entry);
+            const creator = workspaceCreator(row.creator);
+            if (keys.has(key) || ids.has(row.id) || (creator && agents.has(creator.agentId))) pending.add(key);
+        }
+        const rows: Json[] = [];
+        for (const key of pending) {
+            const entry = candidates.get(key);
+            if (!entry?.value) continue;
+            const row = this.deps.records.validateRecord(entry.path, entry.value, displayRecordPaths);
+            if (!row || row.managed === false || ['removed','record_invalid','deletion_pending'].includes(row.state)) continue;
+            rows.push(row);
+            for (const ref of readWorkspaceUsage(row.usage)?.requirements || []) {
+                if (candidates.get(ref.instanceKey)?.value?.id === ref.id) pending.add(ref.instanceKey);
+            }
+        }
+        rows.sort((a,b)=>String(b.updatedAt||b.createdAt||'').localeCompare(String(a.updatedAt||a.createdAt||'')));
+        return rows.map(row=>({
+            id:row.id, instanceKey:workspaceInstanceKey(row as any), managed:true, state:row.state||'active',
+            displayName:row.displayName||row.id, createdAt:row.createdAt, creator:workspaceCreator(row.creator),
+            usage:row.usage, taskBrief:row.taskBrief, repositoryCount:row.repositories.length,
+        }));
+    }
     async roster(): Promise<Json[]> {
         const browserSettingsPath = fileBrowserSettingsPath(this.deps.config());
         const rows = await this.recordCatalog.read(this.deps.config().recordsRoot, [this.deps.catalog.mainSelectionPath(), this.deps.catalog.linkedSelectionPath(), browserSettingsPath]);

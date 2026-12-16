@@ -60,6 +60,7 @@ export class Workspaces {
     orphanPreview = (...args: Parameters<WorkspaceCatalog["orphanPreview"]>) => this.catalog.orphanPreview(...args);
     adoptOrphan = (...args: Parameters<WorkspaceCreation["adoptOrphan"]>) => this.creation.adoptOrphan(...args);
     recordReadHealth = (...args: Parameters<WorkspaceDirectory["recordReadHealth"]>) => this.directory.recordReadHealth(...args);
+    titleAssociations = (input: Parameters<WorkspaceDirectory["titleAssociations"]>[0]) => this.directory.titleAssociations(input);
     roster = (...args: Parameters<WorkspaceDirectory["roster"]>) => this.directory.roster(...args);
     list = (...args: Parameters<WorkspaceDirectory["list"]>) => this.directory.list(...args);
     get = (...args: Parameters<WorkspaceDirectory["get"]>) => this.directory.get(...args);

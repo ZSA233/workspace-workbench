@@ -15,7 +15,7 @@ import {organizerErrorLabel} from './organizer-errors';
 import {SessionAssociationsDialog} from './session-associations-dialog';
 import {SessionProgress} from './session-progress';
 import {SessionProductionDialog} from './session-production-dialog';
-import {sessionJobProgress} from '../shared/session-progress';
+import {currentSessionJob,sessionJobProgress} from '../shared/session-progress';
 function jobLabel(job:OrganizerJob|undefined){return job?sessionJobProgress(job).label:'读取会话关联';}
 function readableError(value:string){return organizerErrorLabel(value,'本次更新未完成，请查看过程或重试');}
 
@@ -42,7 +42,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
     lastDemand.current=Date.now();const old=demandOwner.current,id='view-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),token=++requestGeneration.current;demandOwner.current=id;setChecking(true);setCheckFailed(false);
     try{
       const input=demandInput.current;
-      if(associationStamp.current!==input.rosterStamp){await input.organizer.call({action:'session.associations',targetId:hostWorkspaceId});associationStamp.current=input.rosterStamp;}
+      if(associationStamp.current!==input.rosterStamp){await input.organizer.call({action:'session.associations',targetId:hostWorkspaceId,linkedOnly:true});associationStamp.current=input.rosterStamp;}
       if(!demandInput.current.foreground||token!==requestGeneration.current)return;
       await input.organizer.call<OrganizerJob>({action:'session.observe',targetId:hostWorkspaceId,requestId:id,manual});
       if(token===requestGeneration.current)await input.organizer.invalidate();
@@ -77,11 +77,12 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   };
   const scope=requirementScope(Object.fromEntries((data?.workspaces||[]).map(w=>[w.key,w])),target?.workspaceKeys||[]);
   const rows=useMemo(()=>sessionWorkspaceRows(target?.workspaceKeys||[],data?.workspaces||[],workspaces),[target?.workspaceKeys,data?.workspaces,workspaces]);
-  const failure=error||(!active?session?.error||(jobs[0]?.state!=='cancelled'?jobs[0]?.error:''):'')||organizer.snapshot.error?.message;
+  const latest=currentSessionJob(jobs,session?.error);
+  const failure=error||(!active?session?.error||(latest?.state!=='cancelled'?latest?.error:''):'')||organizer.snapshot.error?.message;
   // Keep the saved result visible during cheap source/head probes. A real
   // material read or generation still exposes its own progress immediately.
   const checkingCached=!session?.autoStart&&!!session?.preview&&active&&active.model?.calls===0&&!['materials','fetching','requesting','model-queued','titles'].includes(active.stage||'');
-  let activity=checkingCached?jobs.find(j=>j.state==='complete'&&j.result?.previewReady):active||(failure?jobs.find(j=>j.state==='failed'):undefined)||jobs[0];
+  let activity=checkingCached?jobs.find(j=>j.state==='complete'&&j.result?.previewReady):active||(failure?jobs.find(j=>j.state==='failed'&&j.error===failure):undefined)||latest;
   if(activity?.state==='complete'&&session?.preview&&previewState&&previewState!=='ready'&&!(session.enabled&&session.acceptedBody))activity={...activity,result:{...activity.result!,previewReady:false,previewStale:true}};
   const readRun=()=>{setEvidence(v=>!v);const runId=session?.preview?.runId||jobs[0]?.model?.runId;if(runId){setRunError('');void organizer.call<OrganizerRun|null>({action:'run',runId}).then(setRun).catch(e=>setRunError(e.message));}};
   const divider={borderBottomWidth:1,borderBottomColor:c.border} as const;

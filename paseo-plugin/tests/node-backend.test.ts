@@ -1375,3 +1375,27 @@ test('partial versioned observations can recover without a new filesystem event'
     assert.equal(recovered.observation.state, 'ready');
   } finally { await cache.close(); rmSync(f.root, { recursive: true, force: true }); }
 });
+
+test('title lookup validates linked instances, new creators and requirement sources without reconciling a partial project',async()=>{
+  const f=fixture(), service=new Service(f.config);
+  try{
+    const save=(id:string,extra:Json={})=>writeFileSync(join(f.config.recordsRoot,id+'.json'),JSON.stringify({
+      schemaVersion:1,id,instanceId:'one',treePath:join(f.config.treesRoot,id),repositories:[],state:'active',...extra
+    }));
+    save('other');save('manual');save('bound');save('source');save('reused',{instanceId:'two'});
+    save('carrier',{creator:{agentId:'owner',recordedAt:'2026-01-01'},usage:{version:1,purpose:'test-integration',requirements:[
+      {id:'source',instanceKey:'source:one',displayName:'source'},{id:'reused',instanceKey:'reused:one',displayName:'old'}
+    ]}});
+    const scope={agentIds:['owner'],workspaceIds:['bound'],instanceKeys:['manual:one','reused:one']};
+    const read=async()=> (await service.handle('workspace.list',{titleAssociations:scope})).workspaces;
+    const before=gitDiagnostics().commands;
+    const rows=await read();
+    assert.deepEqual(rows.map((r:Json)=>r.id).sort(),['bound','carrier','manual','source']);
+    assert.ok(rows.every((r:Json)=>r.repositories===undefined&&r.treePath===undefined));
+    save('manual',{instanceId:'new'});
+    save('new',{creator:{agentId:'owner',recordedAt:'2026-01-02'}});
+    assert.deepEqual((await read()).map((r:Json)=>r.id).sort(),['bound','carrier','new','source']);
+    assert.equal(gitDiagnostics().commands,before);
+    assert.ok((await service.handle('workspace.list',{})).workspaces.some((r:Json)=>r.id==='other'));
+  }finally{await service.close();rmSync(f.root,{recursive:true,force:true});}
+});

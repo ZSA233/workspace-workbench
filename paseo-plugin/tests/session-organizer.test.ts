@@ -9,7 +9,7 @@ import {OrganizerService} from '../server/organizer/service.ts';
 import {OrganizerSettings,organizerHash} from '../server/organizer/storage.ts';
 import type {WorkspaceMaterial} from '../shared/organizer.ts';
 import {sessionEvidence} from '../server/organizer/session-model.ts';
-import {sessionJobProgress} from '../shared/session-progress.ts';
+import {currentSessionJob,sessionJobProgress} from '../shared/session-progress.ts';
 
 const pause=()=>new Promise(r=>setTimeout(r,5));
 async function fixture(count=3){
@@ -22,10 +22,17 @@ async function fixture(count=3){
  const route={configPath:config,sourceRoot:root,stateRoot:join(root,'state'),workspaceRoot:join(root,'workspaces'),treesRoot:join(root,'trees'),recordsRoot:join(root,'records'),socketPath:join(root,'s.sock'),displayName:'session'};
  settings.save('project',1,{profileId:'local',analysisIntervalSeconds:0,debounceSeconds:0},[],route);
  const natives=new Map<string,{id:string;title:string}>(),agent={id:'agent',workspaceId:'native',cwd:root,archivedAt:null as string|null};let agentVisible=true;const api={agents:{list:async()=>({entries:agentVisible?[{agent}]:[],pageInfo:{hasMore:false}}),ref:()=>({timeline:{refetch:async(options:any)=>{let entries:any[]=options?.cursor?.seq>=head?[]:[{seqStart:head,seqEnd:head,item:{type:'user_message',text:messageText}}];if(toolHead>head&&(!options?.cursor||options.cursor.seq<toolHead))entries.push({seqStart:toolHead,seqEnd:toolHead,item:{type:'tool_call',name:'read'}});if(options.direction==='before'&&options.limit===1)entries=entries.slice(-1);return{epoch:'epoch',hasOlder:false,hasNewer:options.direction==='after'&&hasNewer,entries};}}})},workspaces:{list:async()=>({entries:[{id:'native',title},...natives.values()],pageInfo:{hasMore:false}}),ref:(id:string)=>({refresh:async()=>id==='native'?{id,title}:natives.get(id)||null,setTitle:async(value:string)=>{writes++;if(failWrite)throw Error('closed');if(id==='native')title=value;else natives.get(id)!.title=value;}})}} as unknown as PaseoApi;
- const query=async({method,params}:any)=>{if(method==='organizer.versions'&&factsMode&&params.factsOnly){factsCount++;factsGroups.push([...params.workspaceIds]);if(params.workspaceIds.length>factsBatchLimit)return{ok:false,error:{code:'observer_timeout',message:'facts batch deadline exceeded'}};if(factsDelay)await new Promise(r=>setTimeout(r,factsDelay));return{ok:true,result:{facts:Object.fromEntries(materials.filter(m=>params.workspaceIds.includes(m.workspaceId)).map(m=>[m.workspaceId,{ready:true,commitKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.baseSha,r.head])),productionKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha])),repositories:m.repositories.map(r=>({...r}))}]))}};}if(method==='organizer.versions'&&versionCache)return{ok:true,result:{instanceId:'backend-generation',notesRevision:'notes-generation',materialTokens:Object.fromEntries(materials.map(m=>[m.workspaceId,JSON.stringify(m)]))}};if(method==='repository.compare')return{ok:true,result:{refs:remoteEnabled?[{kind:'remote',name:'origin/main'}]:[]}};if(method==='repository.fetch'){fetchCount++;if(remotePublished)for(const m of materials){m.state='deployed';Object.assign(m.repositories[0],{productionSha:'published',state:'deployed',committedState:'deployed',covered:1,pending:0});}return{ok:true,result:{state:'ready'}};}if(method==='workspace.list')return {ok:true,result:{workspaces:materials.map((m,i)=>({id:m.workspaceId,instanceKey:m.instance,displayName:m.name,usage:m.usage,creator:{agentId:m.creatorAgentId},createdAt:m.createdAt,managed:true,state:'active',latestCommitAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}))}};if(method==='notes.read')return{ok:true,result:{notes:[]}};if(method==='organizer.materials'){reads.push(params.workspaceId);if(failedRead===params.workspaceId){failedRead=undefined;return{ok:false,error:{code:'observer_timeout',message:'material read timed out'}};}if(readDelay)await new Promise(r=>setTimeout(r,readDelay));const material=structuredClone(materials.find(m=>m.workspaceId===params.workspaceId))!;if(factsMode&&params.committedOnly)material.fingerprint=material.committedFingerprint!;return {ok:true,result:material};}throw Error(method);};
+ const associationReads:any[]=[],failures:string[]=[];
+ const query=async({method,params}:any)=>{
+  if(method==='workspace.list'){
+    associationReads.push(params);
+    const code=failures.shift();
+    if(code)return {ok:false,error:{code,message:code}};
+  }
+  if(method==='organizer.versions'&&factsMode&&params.factsOnly){factsCount++;factsGroups.push([...params.workspaceIds]);if(params.workspaceIds.length>factsBatchLimit)return{ok:false,error:{code:'observer_timeout',message:'facts batch deadline exceeded'}};if(factsDelay)await new Promise(r=>setTimeout(r,factsDelay));return{ok:true,result:{facts:Object.fromEntries(materials.filter(m=>params.workspaceIds.includes(m.workspaceId)).map(m=>[m.workspaceId,{ready:true,commitKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.baseSha,r.head])),productionKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha])),repositories:m.repositories.map(r=>({...r}))}]))}};}if(method==='organizer.versions'&&versionCache)return{ok:true,result:{instanceId:'backend-generation',notesRevision:'notes-generation',materialTokens:Object.fromEntries(materials.map(m=>[m.workspaceId,JSON.stringify(m)]))}};if(method==='repository.compare')return{ok:true,result:{refs:remoteEnabled?[{kind:'remote',name:'origin/main'}]:[]}};if(method==='repository.fetch'){fetchCount++;if(remotePublished)for(const m of materials){m.state='deployed';Object.assign(m.repositories[0],{productionSha:'published',state:'deployed',committedState:'deployed',covered:1,pending:0});}return{ok:true,result:{state:'ready'}};}if(method==='workspace.list')return {ok:true,result:{workspaces:materials.map((m,i)=>({id:m.workspaceId,instanceKey:m.instance,displayName:m.name,usage:m.usage,creator:{agentId:m.creatorAgentId},createdAt:m.createdAt,managed:true,state:'active',latestCommitAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}))}};if(method==='notes.read')return{ok:true,result:{notes:[]}};if(method==='organizer.materials'){reads.push(params.workspaceId);if(failedRead===params.workspaceId){failedRead=undefined;return{ok:false,error:{code:'observer_timeout',message:'material read timed out'}};}if(readDelay)await new Promise(r=>setTimeout(r,readDelay));const material=structuredClone(materials.find(m=>m.workspaceId===params.workspaceId))!;if(factsMode&&params.committedOnly)material.fingerprint=material.committedFingerprint!;return {ok:true,result:material};}throw Error(method);};
  let service=new OrganizerService({settings,api:async()=>api,query:query as any});const request=async(request:any)=>{const value=await service.request({projectConfig:config,request});if(!value.ok)throw Error(value.error);return value.result as any;};
  const done=async(j:any)=>{if(!['queued','running'].includes(j.state))return j;for(let i=0;i<1000;i++){const state=await request({action:'job',jobId:j.id});if(!['running','queued'].includes(state.state))return state;await pause();}throw Error('timeout');};
- return{root,route,settings,service,agent,natives,remote:()=>{remoteEnabled=true;for(const m of materials)m.repositories[0].productionRef='origin/main';},publish:()=>{remotePublished=true;},fetchCount:()=>fetchCount,factsCount:()=>factsCount,factsGroups,limitFacts:(value:number)=>{factsBatchLimit=value;},delayFacts:(value:number)=>{factsDelay=value;},resume:()=>service.resumeObservers(),afterModel:(fn:()=>void)=>afterModel=fn,failReadOnce:(id:string)=>failedRead=id,checkSources:async()=>{for(const t of Object.values(service.store(route).read().targets))if(t.session?.enabled)await request({action:'session.observe',targetId:t.id});},enableCache:(value=true)=>versionCache=value,enableFacts:()=>{factsMode=true;versionCache=true;for(const m of materials){m.committedFingerprint=m.fingerprint;for(const r of m.repositories){r.head='head-'+m.workspaceId;r.baseSha='base';r.productionSha='production';r.committedState='pending';}}},commit:(index:number)=>{const m=materials[index];m.fingerprint+='-commit';m.committedFingerprint=m.fingerprint;m.repositories[0].head+='-commit';m.evidence.push({id:'commit:'+m.fingerprint,kind:'commit',text:'fix: repair committed business behavior'});},echoCache:(unknown=false)=>{echoCached=true;unknownWorkspace=unknown;},echoTitle:()=>extraTitle=true,citeSummary:(value:boolean)=>summaryCitation=value,hideAgent:()=>agentVisible=false,watchState:()=>({watches:((service as any).sessions.sourceWatches?.size||0),timers:((service as any).sessions.timers?.size||0)}),changed:()=>service.changed(route,agent.id),restart:async(productionDefaults=false)=>{await service.close();service=new OrganizerService({settings,api:async()=>api,query:query as any});},request,done,materials,inputs,reads,counts:()=>({writes,calls:inputs.length}),title:(value?:string)=>{if(value)title=value;return title;},modelTitle:(value:string)=>{modelTitle=value;},delay:(value:number)=>{delay=value;},delayRead:(value:number)=>{readDelay=value;},longHistory:()=>{messageText="讨论统计查询与后续实现。".repeat(400);hasNewer=true;},toolActivity:()=>toolHead=Math.max(head,toolHead)+1,advance:()=>head=Math.max(head,toolHead)+1,bad:()=>badSource=true,failWrite:()=>failWrite=true,recoverWrite:()=>failWrite=false,close:async()=>{await service.close();await new Promise<void>(r=>server.close(()=>r()));if(oldRegistry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=oldRegistry;rmSync(root,{recursive:true,force:true});}};
+ return{root,route,settings,service,agent,natives,associationReads,failures,remote:()=>{remoteEnabled=true;for(const m of materials)m.repositories[0].productionRef='origin/main';},publish:()=>{remotePublished=true;},fetchCount:()=>fetchCount,factsCount:()=>factsCount,factsGroups,limitFacts:(value:number)=>{factsBatchLimit=value;},delayFacts:(value:number)=>{factsDelay=value;},resume:()=>service.resumeObservers(),afterModel:(fn:()=>void)=>afterModel=fn,failReadOnce:(id:string)=>failedRead=id,checkSources:async()=>{for(const t of Object.values(service.store(route).read().targets))if(t.session?.enabled)await request({action:'session.observe',targetId:t.id});},enableCache:(value=true)=>versionCache=value,enableFacts:()=>{factsMode=true;versionCache=true;for(const m of materials){m.committedFingerprint=m.fingerprint;for(const r of m.repositories){r.head='head-'+m.workspaceId;r.baseSha='base';r.productionSha='production';r.committedState='pending';}}},commit:(index:number)=>{const m=materials[index];m.fingerprint+='-commit';m.committedFingerprint=m.fingerprint;m.repositories[0].head+='-commit';m.evidence.push({id:'commit:'+m.fingerprint,kind:'commit',text:'fix: repair committed business behavior'});},echoCache:(unknown=false)=>{echoCached=true;unknownWorkspace=unknown;},echoTitle:()=>extraTitle=true,citeSummary:(value:boolean)=>summaryCitation=value,hideAgent:()=>agentVisible=false,watchState:()=>({watches:((service as any).sessions.sourceWatches?.size||0),timers:((service as any).sessions.timers?.size||0)}),changed:()=>service.changed(route,agent.id),restart:async(productionDefaults=false)=>{await service.close();service=new OrganizerService({settings,api:async()=>api,query:query as any});},request,done,materials,inputs,reads,counts:()=>({writes,calls:inputs.length}),title:(value?:string)=>{if(value)title=value;return title;},modelTitle:(value:string)=>{modelTitle=value;},delay:(value:number)=>{delay=value;},delayRead:(value:number)=>{readDelay=value;},longHistory:()=>{messageText="讨论统计查询与后续实现。".repeat(400);hasNewer=true;},toolActivity:()=>toolHead=Math.max(head,toolHead)+1,advance:()=>head=Math.max(head,toolHead)+1,bad:()=>badSource=true,failWrite:()=>failWrite=true,recoverWrite:()=>failWrite=false,close:async()=>{await service.close();await new Promise<void>(r=>server.close(()=>r()));if(oldRegistry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=oldRegistry;rmSync(root,{recursive:true,force:true});}};
 }
 test('session view batches its own workspaces, leaves native titles alone, and caches unchanged summaries',async()=>{
  const f=await fixture();try{const job=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));assert.equal(job.state,'complete',job.error);assert.equal(f.counts().calls,1);assert.equal(f.counts().writes,0);assert.equal(f.inputs[0].workspaces.find((w:any)=>w.key===f.inputs[0].latestWorkspace).name,'task-2');assert.equal(f.inputs[0].workspaces.length,3);assert.equal(f.inputs[0].wantTitle,true);
@@ -599,5 +606,70 @@ test('permanent storage errors do not trigger repeated automatic model calls; a 
   const retried=await f.done(await f.request({action:'session.observe',targetId:'native',manual:true}));
   assert.equal(retried.state,'complete',retried.error);
   assert.equal(store.read().targets.native.session?.error,undefined);
+ }finally{await f.close();}
+});
+
+test('a transient roster timeout retries only the scoped lookup, never the model or title write',async()=>{
+ const f=await fixture(1);try{
+  await f.request({action:'session.associations',targetId:'native'});
+  assert.equal(f.associationReads[0].titleAssociations,undefined);
+  f.failures.push('observer_timeout');
+  await f.request({action:'session.automatic',targetId:'native',enabled:true});
+  const job=await f.done((await f.request({action:'snapshot'})).jobs[0]);
+  assert.equal(job.state,'complete',job.error);
+  assert.deepEqual(f.counts(),{writes:1,calls:1});
+  assert.equal(job.associationReadMs.length,2);
+  assert.equal(f.associationReads.length,4); // picker, timeout, retry, pre-write validation
+  for(const params of f.associationReads.slice(1))assert.deepEqual(params.titleAssociations,{agentIds:['agent'],workspaceIds:[],instanceKeys:['w0:instance']});
+ }finally{await f.close();}
+});
+
+test('two roster timeouts preserve links and a later empty check clears only the stale discovery failure',async()=>{
+ const f=await fixture(1);try{
+  f.materials[0].evidence=[];
+  await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+  f.failures.push('observer_timeout','observation_timeout');
+  await f.request({action:'session.automatic',targetId:'native',enabled:true});
+  const failed=await f.done((await f.request({action:'snapshot'})).jobs[0]);
+  assert.equal(failed.associationReadMs.length,2);
+  assert.equal(failed.error,'organizer_associations_timeout');
+  assert.equal(currentSessionJob([failed],failed.error),failed);
+  assert.equal(currentSessionJob([failed]),undefined);
+  assert.equal(currentSessionJob([{...failed,error:'organizer_storage_full'}])?.state,'failed');
+  assert.match(sessionJobProgress({...failed,state:'running',stage:'model-queued'}).label,/等待本地模型/);
+  assert.equal(f.associationReads.length,3);
+  const view=async()=> (await f.request({action:'snapshot'})).targets[0];
+  assert.deepEqual((await view()).workspaceKeys,['w0:instance']);
+  assert.equal((await view()).session.error,failed.error);
+  const run=()=>f.request({action:'session.refresh',targetId:'native'}).then(f.done);
+  const next=await run();
+  assert.equal(next.state,'complete');assert.equal(next.model.reason,'no-material');
+  assert.match(sessionJobProgress(next).label,/暂无.*提交/);
+  assert.equal((await view()).session.error,undefined);
+  const store=f.service.store(f.route);
+  store.update(l=>{
+    const old=l.jobs.find(j=>j.id===failed.id)!;
+    old.error=l.targets.native.session!.error='Workspace Workbench 查询超时，已保留上次观察结果。';
+  });
+  await run();assert.equal((await view()).session.error,undefined);
+  store.update(l=>{l.targets.native.session!.error='organizer_model_required';});
+  await run();assert.equal((await view()).session.error,'organizer_model_required');
+  assert.deepEqual(f.counts(),{writes:0,calls:0});
+ }finally{await f.close();}
+});
+
+test('permanent roster errors and cancelled retries never repeat a lookup',async()=>{
+ const f=await fixture(1);try{
+  f.failures.push('record_invalid');
+  const start=()=>f.request({action:'session.refresh',targetId:'native',preview:true});
+  assert.equal((await f.done(await start())).error,'record_invalid');
+  assert.equal(f.associationReads.length,1);
+  f.failures.push('observer_timeout');
+  const pending=await start();
+  for(let i=0;i<100&&f.associationReads.length<2;i++)await pause();
+  await f.request({action:'cancel',jobId:pending.id});
+  assert.equal((await f.done(pending)).state,'cancelled');
+  await new Promise(r=>setTimeout(r,300));assert.equal(f.associationReads.length,2);
+  assert.deepEqual(f.counts(),{writes:0,calls:0});
  }finally{await f.close();}
 });

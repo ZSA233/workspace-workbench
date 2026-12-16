@@ -214,7 +214,13 @@ export class Service {
         const metadata = await this.workspaces.observationRecords.request('roster', {});
         return {items:metadata.workspaces.filter((w:Json)=>w.state!=='removed'&&w.state!=='record_invalid').map((w:Json)=>({workspaceId:w.id,workspaceName:w.displayName||w.id,instanceKey:workspaceInstanceKey(w as any),roots:[...new Set([w.treePath,...(w.repositories||[]).map((r:Json)=>r.worktreePath||r.sourcePath)].filter(Boolean))]}))};
       }
-      case "workspace.list": { const result = await this.observation.list(params, signal); this.files.reconcile(result.workspaces); return result; }
+      case "workspace.list": {
+        // A partial roster must never evict unrelated file handles or activity.
+        if (params.titleAssociations) return this.workspaces.observationRecords.request('titleAssociations', params.titleAssociations);
+        const result = await this.observation.list(params, signal);
+        this.files.reconcile(result.workspaces);
+        return result;
+      }
       case "workspace.activity":
         return this.observation.activityRequest(params);
       case "workspace.orphan.preview":

@@ -299,7 +299,9 @@ export class ObserverBridge {
     const key = `${configuredSocketPath()}:${input.method}:${JSON.stringify(params)}`;
     const projectPrefix = `${configuredSocketPath()}:`;
     this.trimCache();
-    const cached = versionedMethods.has(input.method) || mutationMethods.has(input.method) ? undefined : this.cache.get(key);
+    // Recheck the association set before writing a title, even inside the UI cache TTL.
+    const titleRead = input.method === 'workspace.list' && !!params.titleAssociations;
+    const cached = titleRead || versionedMethods.has(input.method) || mutationMethods.has(input.method) ? undefined : this.cache.get(key);
     if (cached && cached.expiresAt > Date.now()) {ioReuse('connection','backend response','reused');return cached.response;}
     this.cache.delete(key);
     const active = this.inFlight.get(key);
@@ -309,7 +311,7 @@ export class ObserverBridge {
     if (this.inFlight.size >= (control ? 64 : BRIDGE_IN_FLIGHT))
       return { ok: false, error: { code: "observer_busy", message: "observer request limit reached; retry" } };
     const request: SocketRequest = { id: `${process.pid}:${++this.sequence}`, method: input.method, params, io:ioEnvelope() };
-    const timeout = configuredBridgeTimeoutMs(input.method);
+    const timeout = titleRead ? 10_000 : configuredBridgeTimeoutMs(input.method);
     if (READ_METHODS.has(input.method)) request.deadline = boundedDeadline(undefined, timeout - OBSERVATION_TIMING_DEFAULTS.cleanupReserveMs);
     const pending = this.request(request, timeout)
       .then((response) => {
@@ -324,7 +326,7 @@ export class ObserverBridge {
         if (response.ok && mutationMethods.has(input.method)) {
           for (const cachedKey of this.cache.keys()) if (cachedKey.startsWith(projectPrefix)) this.cache.delete(cachedKey);
         }
-        if (!versionedMethods.has(input.method) && !mutationMethods.has(input.method) && (!input.method.startsWith("workspace.") || !["workspace.orphan.preview", "workspace.runtime"].includes(input.method))) {
+        if (!titleRead && !versionedMethods.has(input.method) && !mutationMethods.has(input.method) && (!input.method.startsWith("workspace.") || !["workspace.orphan.preview", "workspace.runtime"].includes(input.method))) {
           if (cacheable(response)) {
             const bytes = Buffer.byteLength(JSON.stringify(response));
             if (bytes <= BRIDGE_CACHE_BYTES) {

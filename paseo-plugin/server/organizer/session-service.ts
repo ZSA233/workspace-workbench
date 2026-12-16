@@ -1,4 +1,5 @@
 import {updateWorkingActivity} from './working-activity.ts';
+import {associationTimeout} from '../../shared/session-progress.ts';
 import {randomUUID} from 'node:crypto';
 import {requirementScope,sessionRequirementState,sessionRequirementDirty} from '../../shared/requirement-scope.ts';
 import {isIntegrationCarrier,readWorkspaceUsage} from '../../shared/workspace-usage.ts';
@@ -19,6 +20,15 @@ import type {ModelContext} from './model-gateway.ts';
 
 type Request=Extract<OrganizerInput['request'],{action:'session.observe'|'session.refresh'|'session.history'|'session.apply'|'session.automatic'|'session.associations'|'session.associations.save'}>;
 type Dependencies={settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
+async function cancellableRead<T>(read:Promise<T>,signal?:AbortSignal){
+  if(!signal)return read;
+  let cancel=()=>{};
+  try{return await Promise.race([read,new Promise<never>((_,reject)=>{
+    cancel=()=>reject(Error('organizer_cancelled'));
+    signal.addEventListener('abort',cancel,{once:true});
+    if(signal.aborted)cancel();
+  })]);}finally{signal.removeEventListener('abort',cancel);}
+}
 const at=()=>new Date().toISOString();
 const managedTitle=(target:OrganizerTarget)=>target.session?.autoStart?target.session.autoStart.expectedTitle:target.lastWritten;
 const scopeRows=(l:OrganizerLedger,t:OrganizerTarget)=>requirementScope(l.workspaces,t.workspaceKeys).readRows;
@@ -102,15 +112,55 @@ export class SessionOrganizer {
     }).finally(()=>this.active.delete(job.id));
     this.active.set(job.id,{project:route.configPath,targetId,abort,promise,preview,force,history,demandOnly,configuration:this.deps.settings.fingerprint(route)});if(!preview)this.tails.set(route.configPath,promise);return job;
   }
-  private async discover(route:ProjectRoute,targetId:string,api:PaseoApi,assertCurrent:()=>void) {
+  private async discover(route:ProjectRoute,targetId:string,api:PaseoApi,assertCurrent:()=>void,all=false,signal?:AbortSignal,progress?:OrganizerProgress) {
     const native=await api.workspaces.ref(targetId).refresh();if(!native||(native as {archivedAt?:string}).archivedAt)throw Error('organizer_host_workspace_unavailable');
-    const roster=await this.deps.read(route,'workspace.list'),bindings=withProject({projectConfig:route.configPath},allAgentBindings),agents=new Map<string,PaseoAgent>();let cursor:string|undefined;
+    assertCurrent();
+    const bindings=withProject({projectConfig:route.configPath},allAgentBindings),agents=new Map<string,PaseoAgent>();let cursor:string|undefined;
     for(let page=0;page<20;page++){const result=await api.agents.list({filter:{includeArchived:true},sort:[{key:'created_at',direction:'desc'}],page:{limit:200,...(cursor?{cursor}:{})}});for(const row of result.entries)agents.set(row.agent.id,row.agent);if(!result.pageInfo.hasMore)break;const next=result.pageInfo.nextCursor||undefined;if(!next||next===cursor||page===19)throw Error('organizer_agents_incomplete');cursor=next;}
-    assertCurrent();const rows=eligibleAssociationWorkspaces(roster.workspaces||[]);
-    const store=this.deps.store(route);store.update(l=>{
+    assertCurrent();
+    const store=this.deps.store(route),previous=store.read().targets[targetId];
+    const agentIds=[...agents.values()].filter(a=>a.workspaceId===targetId).map(a=>a.id);
+    const workspaceIds=bindings.filter(b=>b.paseoWorkspaceId===targetId).map(b=>b.workspaceId);
+    const params=all?{}:{titleAssociations:{agentIds,workspaceIds,instanceKeys:previous?.workspaceKeys||[]}};
+    // Only repeat this idempotent read. Never replay model work or a native write.
+    let roster;
+    for(let attempt=0;;attempt++){
+      const started=performance.now();
+      try{
+        try{roster=await cancellableRead(this.deps.read(route,'workspace.list',params),signal);}
+        finally{
+          const elapsed=Math.round(performance.now()-started);
+          progress?.update(job=>{
+            job.associationReadMs=[...(job.associationReadMs||[]),elapsed];
+          });
+        }
+        break;
+      }
+      catch(error){
+        assertCurrent();
+        const code=(error as {code?:string})?.code;
+        if(code!=='observer_timeout'&&code!=='observation_timeout')throw error;
+        if(attempt)throw Error('organizer_associations_timeout');
+        await cancellableRead(new Promise(resolve=>setTimeout(resolve,250)),signal);
+        assertCurrent();
+      }
+    }
+    assertCurrent();
+    if(!Array.isArray(roster.workspaces))throw Error('organizer_associations_changed');
+    const rows=eligibleAssociationWorkspaces(roster.workspaces);
+    store.update(l=>{
       const t=l.targets[targetId]||{id:targetId,agentIds:[],workspaceKeys:[],currentTitle:native.title||null,state:'unknown',policy:'preview',history:[]};
+      // An association dialog may have saved another selection during the read.
+      if(!all&&organizerHash(t.workspaceKeys)!==organizerHash(previous?.workspaceKeys||[]))throw Error('organizer_associations_changed');
       const linked=syncSessionAssociations(l,t,rows,agents,bindings);
       t.session||={version:1,enabled:false};
+      // A successful roster supersedes only its own timeout, including v0.53.3
+      // failures. Keep model, write and storage failures until their own recovery.
+      const lastFailure=l.jobs.slice().reverse().find(j=>j.hostWorkspaceId===targetId&&j.state==='failed');
+      if(t.session.error==='organizer_associations_timeout'||(lastFailure&&t.session.error===lastFailure.error&&associationTimeout(lastFailure))){
+        delete t.session.error;
+        delete t.session.retryAt;
+      }
       if(t.pendingWrite){t.session.enabled=false;t.session.paused='此前标题写入结果未确认，请重新核对';if(native.title===t.pendingWrite.to){t.lastWritten=native.title||null;delete t.pendingWrite;}}
       if(t.session.enabled&&managedTitle(t)!==undefined&&native.title!==managedTitle(t)){t.session.enabled=false;t.session.autoStart=undefined;t.session.paused='标题已在外部修改';}
       t.currentTitle=native.title||null;
@@ -118,7 +168,7 @@ export class SessionOrganizer {
     });const keys=new Set(store.read().targets[targetId].workspaceKeys);return {linked:rows.filter(row=>keys.has(row.instanceKey)),rows,agents,bindings};
   }
   private async associations(route:ProjectRoute,request:Extract<Request,{action:'session.associations'|'session.associations.save'}>){
-    const store=this.deps.store(route),api=await this.deps.api(),context=await this.discover(route,request.targetId,api,()=>{if(this.closed)throw Error('organizer_closed');});
+    const store=this.deps.store(route),api=await this.deps.api(),context=await this.discover(route,request.targetId,api,()=>{if(this.closed)throw Error('organizer_closed');},request.action==='session.associations.save'||!request.linkedOnly);
     let ledger=store.read(),target=ledger.targets[request.targetId],view=sessionAssociations(ledger,target,context.rows);
     if(request.action==='session.associations')return view;
     if(request.revision!==view.revision)throw Error('organizer_associations_changed');
@@ -142,9 +192,7 @@ export class SessionOrganizer {
   private fingerprint(store:OrganizerStore,targetId:string){const l=store.read();return sessionFingerprint(l,l.targets[targetId]);}
   private async material(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,signal?:AbortSignal,committedOnly=false){
     if(signal?.aborted||this.closed)throw Error('organizer_cancelled');
-    const read=this.deps.materials(route,id,key,policy,committedOnly);let cancel=()=>{};
-    try{return await Promise.race([read,new Promise<never>((_,reject)=>{cancel=()=>reject(Error('organizer_cancelled'));signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();})]);}
-    finally{signal?.removeEventListener('abort',cancel);}
+    return cancellableRead(this.deps.materials(route,id,key,policy,committedOnly),signal);
   }
   private async versions(route:ProjectRoute,ids:string[],policy:OrganizerPolicy,semantic=false,signal?:AbortSignal){
     const stamps:Versions=new Map(),bindings=withProject({projectConfig:route.configPath},allAgentBindings);
@@ -209,7 +257,7 @@ export class SessionOrganizer {
     const store=this.deps.store(route),settings=this.deps.settings,policy=settings.response(route).effective,token=settings.fingerprint(route),configuration=this.config(route),contentConfiguration=this.config(route,true),api=await this.deps.api();
     const assertCurrent=()=>{if(signal.aborted||this.closed)throw Error('organizer_cancelled');if(settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');};
     const progress=organizerProgress(store,id);assertCurrent();progress.update(j=>{j.state='running';j.startedAt||=at();});progress.stage('discovering');
-    const context=await this.discover(route,targetId,api,assertCurrent),needed=new Set(scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)),roster=context.rows.filter(row=>needed.has(row.instanceKey));progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
+    const context=await this.discover(route,targetId,api,assertCurrent,false,signal,progress),needed=new Set(scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)),roster=context.rows.filter(row=>needed.has(row.instanceKey));progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
     let target=store.read().targets[targetId];
     if(!preview&&!target.session?.enabled){
       const facts=await this.versions(route,roster.map(row=>row.id),policy,true,signal);assertCurrent();const fingerprint=organizerHash([...facts]);
@@ -311,7 +359,7 @@ export class SessionOrganizer {
     if(preview.configurationFingerprint!==configuration||preview.sourceFingerprint!==this.fingerprint(store,targetId))throw Error('organizer_preview_changed');
     const originalKeys=[...target.workspaceKeys],expected=target.currentTitle,control=target.session!.controlRevision||0;
     const assertCurrent=()=>{if(signal?.aborted)throw Error('organizer_cancelled');if(this.closed||settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');};
-    const {linked:roster}=await this.discover(route,targetId,api,assertCurrent);if(organizerHash(roster.map(r=>r.instanceKey).sort())!==organizerHash([...originalKeys].sort()))throw Error('organizer_source_changed');
+    const {linked:roster}=await this.discover(route,targetId,api,assertCurrent,false,signal);if(organizerHash(roster.map(r=>r.instanceKey).sort())!==organizerHash([...originalKeys].sort()))throw Error('organizer_source_changed');
     await this.verifyMaterials(route,scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key),policy,assertCurrent,undefined,undefined,signal,!explicit);
     for(const [id,head]of Object.entries(explicit?preview.messageHeads||{}:{})){const page=await api.agents.ref(id).timeline.refetch({limit:1,direction:'before'});assertCurrent();if(page.error||page.staleCursor||!(await samePublicConversation(api,id,head,{epoch:page.epoch,seq:page.entries.at(-1)?.seqEnd||0},assertCurrent)).same)throw Error('organizer_source_changed');}
     target=store.read().targets[targetId];const current=store.read(),state=productionState(current,target),workingChanges=sessionRequirementDirty(current.workspaces,target),title=formatOrganizerTitle(preview.body,state,policy,false,workingChanges);

@@ -102,3 +102,19 @@ test('read admission rejects excess distinct queries while versions remain avail
     assert.equal(pending.length,16);
   } finally {await f.close();}
 });
+
+test('title association reads allow ten seconds and bypass the ordinary roster TTL before writing',async()=>{
+ const f=await fixture(()=>{}),timeouts:number[]=[];
+ try{
+  (f.bridge as any).request=async(request:any,timeout:number)=>{
+   timeouts.push(timeout);
+   if(request.params.titleAssociations)assert.ok(request.deadline>Date.now()+9000);
+   return {ok:true,result:{workspaces:[]}};
+  };
+  for(const params of [{},{titleAssociations:{agentIds:['agent'],workspaceIds:[],instanceKeys:[]}}]){
+   await f.bridge.call({method:'workspace.list',params});
+   await f.bridge.call({method:'workspace.list',params});
+  }
+  assert.deepEqual(timeouts,[5000,10000,10000]);
+ }finally{await f.close();}
+});

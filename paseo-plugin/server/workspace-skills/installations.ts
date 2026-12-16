@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from '../io/fs.ts';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import type { SkillConfiguration, SkillInstallation, SkillTarget } from '../../shared/workspace-skills.ts';
-import { skillPackage, type SkillPackage } from './packages.ts';
+import { bundledIds, skillPackage, type SkillPackage } from './packages.ts';
 export const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 export function within(root:string,path:string){const rel=relative(root,path);return rel===''||!rel.startsWith('..')&&!isAbsolute(rel);}
 export class SkillInstallations {
@@ -10,7 +10,7 @@ export class SkillInstallations {
   constructor(root:string){this.root=join(root,'workspace-skills');}
   key(cwd:string,id:string){return hash(JSON.stringify([cwd,id]));}
   path(cwd:string,id:string){return join(this.root,this.key(cwd,id)+'.json');}
-  location(cwd:string,id:string){if(id!=='dingtalk-resources'&&!/^communications-[a-f0-9]{32}$/.test(id))throw Error('skill_package_unavailable');return join(cwd,'.agents','skills',id);}
+  location(cwd:string,id:string){if(!bundledIds.some(key=>key===id)&&!/^communications-[a-f0-9]{32}$/.test(id))throw Error('skill_package_unavailable');return join(cwd,'.agents','skills',id);}
   read(cwd:string,id:string):SkillInstallation|null {const path=this.path(cwd,id);if(!existsSync(path))return null;const row=JSON.parse(readFileSync(path,'utf8')) as SkillInstallation;if(row.cwd!==cwd||row.packageId!==id||!row.files)throw Error('skill_installation_invalid');return row;}
   save(row:SkillInstallation){mkdirSync(this.root,{recursive:true,mode:0o700});const path=this.path(row.cwd,row.packageId),temp=path+'.'+randomUUID();writeFileSync(temp,JSON.stringify(row),{mode:0o600});renameSync(temp,path);}
   /** Every managed path component must be a real directory, including during cleanup. */

@@ -1,5 +1,26 @@
 # 工作区技能分发与钉钉资料读取
 
+## 安装和运行
+
+「工具与技能 → Skills」按包清单区分运行方式。插件内置包在 `server/workspace-skills/packages.ts` 登记 ID，由 `manifest.json` 列出需要安装的文件。未声明运行方式时按独立包处理。安装器只写入清单内允许的文件并记录摘要。托管调用器只为显式声明 `runtime: workbench` 的包提供。
+
+- `standalone` 通过 `workspace.workbench.local-skills` 列举、安装、更新和移除。目标是已登记 Workspace 的具体目录，包含多仓容器和各个 checkout。安装时核对 Workspace 实例、路径归属与安装修订。每个目录独立管理，无需在线 Agent、会话令牌、Communications 账号或 MCP 注册。移除文件不会撤销外部服务的权限。
+- `workbench` 保留已有项目配置和宿主授权。钉钉读写使用项目的 Communications API 地址，浏览器 publicUrl 不影响 API 请求。服务令牌、账号绑定、宿主规划状态与写入回执由既有模块管理。API 可以位于本机，或使用 HTTPS。可信局域网也可以在原有服务地址字段显式填写 HTTP 私有 IPv4 地址（10/8、172.16/12、192.168/16），支持自定义端口和路径前缀。HTTP 明文传输令牌和资料。局域网请求直连该地址，不走环境代理、不跟随重定向、不回退到其他地址。切换服务地址时需要重新提供该服务的令牌，浏览器公网地址仍要求 HTTPS。宿主授权与 API 网络路径彼此独立。
+
+### 蓝湖
+
+在「蓝湖原型与设计稿 → 管理工作区」选择会话工作目录安装。也可以直接将整个 `skill-packages/lanhu-mcp` 目录放入其他 Workspace 的 `.agents/skills/`。手工复制的文件由用户管理。新会话通过原生 Skills 发现机制加载。
+
+Node.js 20+ 脚本只连接同一台机器的 `http://127.0.0.1:18013/mcp`。蓝湖服务和登录由外部部署管理。脚本仅提供六个读取操作，不包含留言、邀请或成员管理。可在目标目录运行以下检查，工具发现成功不代表具体文档有权限。
+
+```sh
+node .agents/skills/lanhu-mcp/scripts/call.mjs '{"action":"check"}'
+```
+
+可用 `WORKBENCH_LIVE_LANHU=1 node paseo-plugin/scripts/verify-live.mjs` 在隔离的 Paseo 中创建临时 Workspace、安装、清空脚本环境后查询本机工具、移除并卸载插件。
+
+## 钉钉历史设计
+
 > 以下记录旧版按 Workspace 安装的兼容实现。当前入口及启用方式已改为项目统一配置，见[项目钉钉能力](project-dingtalk-resources.md)；旧 RPC 和安装所有权保留兼容，不再作为主要配置流程。新版包为1.1.0，支持有界写入等待、版本编辑和原件上传。
 
 

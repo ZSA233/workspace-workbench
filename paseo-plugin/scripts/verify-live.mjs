@@ -253,15 +253,39 @@ try {
       return false;
     }
   });
-  if(process.env.WORKBENCH_LIVE_SKILLS_ONLY==='1'){
+  if(process.env.WORKBENCH_LIVE_SKILLS_ONLY==='1'||process.env.WORKBENCH_LIVE_LANHU==='1'){
     for(const config of configs)await wait(async()=>{const value=await rpc(config,'observer.health');return value.ok&&value.result.implementation==='node';});
     await wait(async()=>{const value=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.mcp.status',{});return value.state==='ready';});
-    report.checks.push('actual plugin and project workers ready for focused document capability UI');
-    console.log(JSON.stringify({kind:'ui-ready',url:`http://127.0.0.1:${port}`,project:resolve(configs[0],'..'),continueFile:join(root,'continue')}));
-    await wait(()=>existsSync(join(root,'continue')),600000);
+    if(process.env.WORKBENCH_LIVE_LANHU==='1'){
+      const skill=async(action,target={})=> (await client.invokePluginRpc('workspace-workbench-paseo',
+        'workspace.workbench.local-skills',{projectConfig:configs[0],packageId:'lanhu-mcp',action,...target})).find(pkg=>pkg.id==='lanhu-mcp').targets;
+      const installed=[];
+      const script=target=>join(target.cwd,'.agents/skills/lanhu-mcp/scripts/call.mjs');
+      for(const name of ['lanhu-first','lanhu-second']){
+        const created=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.workspace-create',{
+          projectConfig:configs[0],requestId:name,name,repositories:['one'],baseRefs:{}});
+        assert.ok(created.ok);
+        const target=await wait(async()=> (await skill('list')).find(item=>item.workspaceId===created.workspaceId));
+        assert.ok(!target.installed && !existsSync(script(target)));
+        const row=(await skill('install',target)).find(item=>item.cwd===target.cwd);
+        assert.ok(row.installed);
+        installed.push(row);
+      }
+      for(const row of installed){
+        const check=await execFileAsync(process.execPath,[script(row),'{"action":"check"}'],{cwd:row.cwd,env:{},timeout:15000});
+        assert.equal(JSON.parse(check.stdout).tools.length,6);
+        await skill('remove',row);
+        assert.ok(!existsSync(script(row)));
+      }
+      report.checks.push('Two Workspaces independently install, discover local Lanhu tools without host environment and remove');
+    }else{
+      report.checks.push('actual plugin and project workers ready for focused document capability UI');
+      console.log(JSON.stringify({kind:'ui-ready',url:`http://127.0.0.1:${port}`,project:resolve(configs[0],'..'),continueFile:join(root,'continue')}));
+      await wait(()=>existsSync(join(root,'continue')),600000);
+    }
     await execFileAsync(cli,['plugin','disable','workspace-workbench-paseo','--host',`127.0.0.1:${port}`,'--json'],{env,timeout:60000});
     await wait(()=>configs.every(config=>!existsSync(join(resolve(config,'..'),'s.sock'))));
-    report.checks.push('focused UI host unload reclaimed project sockets');
+    report.checks.push('focused host unload reclaimed project sockets');
   }else{
   if (process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1') await verifyMcpIdentity({client,root,configs,wait,report,
     reload: () => execFileAsync(cli, ['plugin','reload','workspace-workbench-paseo','--host',`127.0.0.1:${port}`,'--json'], {env,timeout:120000}),

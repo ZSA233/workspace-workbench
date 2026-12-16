@@ -91,3 +91,14 @@ export async function projectSkillTarget(route: ProjectRoute, cwd: string): Prom
  const candidates=rows.flatMap(row=>row.roots.flatMap(root=>{try{return within(realpathSync(root),cwd)?[{...row,cwd,root}]:[];}catch{return [];}})).sort((a,b)=>b.root.length-a.root.length);
  return candidates[0];
 }
+
+export async function registeredSkillRoots(route:ProjectRoute){
+  const response=await withProject({projectConfig:route.configPath},()=>queryObserver({method:'workspace.skill-targets',params:{}}));
+  if(!response.ok)throw Error(response.error?.message||'skill_targets_unavailable');
+  const rows=(response.result as {items:Array<Omit<SkillTarget,'cwd'> & {roots:string[]}>}).items;
+  if(!Array.isArray(rows))throw Error('skill_targets_contract_invalid');
+  const project=new ProjectSkills(route);
+  return rows.flatMap(({roots,...target})=>[...new Set(roots.flatMap(root=>{
+    try{return [realpathSync(root)];}catch{return [];}
+  }))].filter(cwd=>project.belongs(cwd)).map(cwd=>({...target,cwd})));
+}

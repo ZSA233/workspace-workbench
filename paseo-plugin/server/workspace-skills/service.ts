@@ -1,5 +1,5 @@
 import { WorkspaceSkillReads } from './reads.ts';
-import { ProjectSkills,prepareProjectSkill,projectSkillTarget } from './project.ts';
+import { ProjectSkills,prepareProjectSkill,projectSkillTarget,registeredSkillRoots } from './project.ts';
 import { actualPlanningState } from '../session-planning.ts';
 import { realpathSync } from '../io/fs.ts';
 import type { PaseoApi, PaseoAgent } from '@getpaseo/client';
@@ -7,7 +7,6 @@ import type { SkillCall, SkillInstallation, SkillSession, SkillStatus, SkillTarg
 import { skillConfigurationSchema } from '../../shared/workspace-skills.ts';
 import type { WorkbenchExtensions } from '../extensions.ts';
 import { resolveProject, withProject, type ProjectRoute } from '../projects.ts';
-import { queryObserver } from '../observer.ts';
 import { readState, writeState, digest } from '../session-state.ts';
 import { liveAgentIdentity } from '../agent-identity.ts';
 import { skillPackage } from './packages.ts';
@@ -48,11 +47,7 @@ export class WorkspaceSkills {
       const target=await projectSkillTarget(route,verifiedCwd);
       return target?[target]:[];
     }
-    const response=await withProject({projectConfig:route.configPath},()=>queryObserver({method:'workspace.skill-targets',params:{}}));
-    if(!response.ok)throw Error(response.error?.message||'skill_targets_unavailable');
-    const rows=(response.result as {items:Array<{workspaceId:string;workspaceName:string;instanceKey:string;roots:string[]}>}).items;
-    if(!Array.isArray(rows))throw Error('skill_targets_contract_invalid');
-    const roots=rows.flatMap(row=>row.roots.flatMap(cwd=>{try{return [{...row,cwd:realpathSync(cwd)}];}catch{return [];}}));
+    const roots=await registeredSkillRoots(route);
     const agents=await activeAgents(api);
     const extra=agents.flatMap(agent=>{
       if(agent.archivedAt)return [];let cwd:string;try{cwd=realpathSync(agent.cwd);}catch{return [];}
@@ -60,7 +55,7 @@ export class WorkspaceSkills {
       return owner?[{...owner,cwd}]:[];
     });
     const targets=[...new Map([...roots,...extra].map(root=>[root.workspaceId+'\0'+root.cwd,root])).values()];
-    return targets.filter(root=>new ProjectSkills(route).belongs(root.cwd)).map(({roots:_roots,...target})=>target);
+    return targets.filter(root=>new ProjectSkills(route).belongs(root.cwd));
   }
   scope(route:ProjectRoute,row:SkillInstallation,agentId:string){return digest({project:route.configPath,workspace:row.instanceKey,cwd:row.cwd,packageId:row.packageId,configuration:row.configuration,agentId});}
   async resource(route:ProjectRoute,row:SkillInstallation,agentId:string,current:()=>void,beforeSubmit?:()=>Promise<void>,signal?:AbortSignal){
@@ -147,6 +142,7 @@ export class WorkspaceSkills {
     return {project:result};
   }
   async manage(input:z.infer<typeof workspaceSkillsRpc.input>,api:PaseoApi):Promise<{targets?:SkillTarget[];status?:SkillStatus;project?:ProjectSkillStatus}>{
+    if(input.packageId!=='dingtalk-resources')throw Error('skill_package_unavailable');
     const route=resolveProject(input),targets=await this.targets(route,api);
     if(input.action.startsWith('project.'))return this.manageProject(input,route,targets,api);
     if(input.action==='targets')return {targets};
@@ -182,6 +178,7 @@ export class WorkspaceSkills {
     return {status};
   }
   async call(input:SkillCall,api:PaseoApi){
+    if(input.packageId!=='dingtalk-resources')throw Error('skill_package_unavailable');
     const route=resolveProject(input);
     return withProject(input,async()=>{
       const identity=await liveAgentIdentity(input.token,api);

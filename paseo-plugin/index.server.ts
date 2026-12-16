@@ -1,3 +1,5 @@
+import { localSkillsRpc } from './shared/local-skills';
+import { manageLocalSkills } from './server/workspace-skills/local';
 import { registerUsage } from './server/usage/service';
 import { currentInstall } from './server/current-install';
 import { communicationsSkillsRpc } from './shared/communications-skills';
@@ -214,6 +216,7 @@ export default function contribute(server: PluginServerContext) {
   withHost.handle(archiveTopicsDeliveryRpc,(input,context)=>extensions.topics(input.projectConfig,input.extensionId,input.connectionRevision,input.request,context));
   // Delivery alone needs the host connection. Other extension operations remain usable while it reconnects.
   withHost.handle(communicationsDeliveryRpc,(input,context)=>extensions.request(input.projectConfig,input.extensionId,input.request,context));
+  measured.handle(localSkillsRpc,async input=>manageLocalSkills(input));
   withHost.handle(workspaceSkillsRpc,(input,context)=>workspaceSkills.manage(input,context.paseo));
   withHost.handle(skillCallRpc,async(input,context)=>{try{return await (input.packageId.startsWith('communications-')
     ? callCommunicationsSkill(input,context.paseo,extensions) : workspaceSkills.call(input,context.paseo));}catch(error){return {ok:false,error:{code:error instanceof Error?error.message:String(error)}};}});

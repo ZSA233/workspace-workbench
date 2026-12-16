@@ -173,6 +173,20 @@ try{
    await panel.getByText('连接正常',{exact:true}).waitFor();
    check('MCP source management opens followed groups and repairs an expired credential via the existing connection dialog');
  }else{
+ await panel.getByRole('button',{name:'管理工作区',exact:true}).click();
+ const local=panel.getByTestId('local-skill-lanhu-mcp-'+targetA.cwd);
+ const filter=panel.getByRole('textbox',{name:'搜索工作区或目录'});
+ await filter.fill('no-such-target');
+ await panel.getByText('没有匹配的工作目录').waitFor();
+ await filter.fill(targetA.cwd);
+ await local.click();
+ await local.getByText('移除',{exact:true}).waitFor();
+ assert.ok(existsSync(join(targetA.cwd,'.agents/skills/lanhu-mcp/scripts/call.mjs')));
+ await local.click();
+ await local.getByText('安装',{exact:true}).waitFor();
+ assert.ok(!existsSync(join(targetA.cwd,'.agents/skills/lanhu-mcp')));
+ await panel.getByRole('button',{name:'收起',exact:true}).click();
+ check('standalone Lanhu installs and removes in the selected Workspace without configuring DingTalk');
  const skills=page.getByTestId('workspace-skills-panel');
  await skills.getByRole('button',{name:'安装',exact:true}).click();
  await skills.getByText('已启用',{exact:true}).waitFor();

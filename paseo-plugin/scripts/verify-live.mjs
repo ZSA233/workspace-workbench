@@ -289,7 +289,9 @@ try {
       for(const cwd of [...before.roots,...after.roots]){
         assert.ok(!existsSync(join(cwd,'.agents/skills/lanhu-mcp')));
         const check=await execFileAsync(process.execPath,[script,'{"action":"check"}'],{cwd,env:{},timeout:15000});
-        assert.equal(JSON.parse(check.stdout).tools.length,6);
+        const {tools}=JSON.parse(check.stdout);
+        assert.ok(tools.includes('lanhu_resolve_invite_link') && tools.includes('lanhu_get_pages'));
+        assert.equal(tools.length,7);
       }
       await skill('project.disable',installed.revision);
       assert.ok(!existsSync(script));

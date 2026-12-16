@@ -1,1 +1,1 @@
-{"id":"lanhu-mcp","name":"蓝湖原型与设计稿","version":"1.0.0","files":["SKILL.md","scripts/call.mjs"],"runtime":"standalone","description":"直连本机蓝湖服务，读取原型、设计稿与切图。无需在工作区配置 MCP。"}
+{"id":"lanhu-mcp","name":"蓝湖原型与设计稿","version":"1.1.0","files":["SKILL.md","scripts/call.mjs"],"runtime":"standalone","description":"直接粘贴蓝湖短链或长链，读取原型、设计稿与切图。"}

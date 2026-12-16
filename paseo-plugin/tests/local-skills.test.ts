@@ -96,7 +96,10 @@ test('standalone caller preserves the selected version, handles SSE and saves pr
   const {statSync}=await import('node:fs');
   const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-lanhu-call-')));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const url='https://lanhuapp.com/web/#/item/project/product?pid=p&docId=d&versionId=v1';
+  const url='https://lanhuapp.com/web/#/item/project/product?tid=t&pid=p&docId=d&versionId=v1&pageId=p1&image_id=d';
+  const invite='https://lanhuapp.com/link/#/invite?sid=Case_23';
+  const wrap=(target:string)=>'https://lanhuapp.com/web/?share_redirect='+encodeURIComponent(target)+'#/';
+  let resolution={status:'partial_success',resolved_url:wrap(url)};
   const calls:string[]=[];
   const server=createServer(async(req,res)=>{
     assert.equal(req.headers.host,'127.0.0.1:18013');
@@ -112,6 +115,11 @@ test('standalone caller preserves the selected version, handles SSE and saves pr
     }
     assert.equal(req.headers['mcp-session-id'],'fixture');
     if(method==='notifications/initialized'){res.writeHead(202);res.end();return;}
+    if(params.name==='lanhu_resolve_invite_link'){
+      assert.deepEqual(params.arguments,{invite_url:invite});
+      res.end(JSON.stringify({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(resolution)}]}}));
+      return;
+    }
     assert.equal(params.arguments.url,url);
     assert.deepEqual(params.arguments.page_names,['说明']);
     assert.equal(params.name,'lanhu_get_ai_analyze_page_result');
@@ -142,5 +150,30 @@ test('standalone caller preserves the selected version, handles SSE and saves pr
   assert.equal(text,'原型正文');
   assert.equal(readFileSync(image.path,'utf8'),'image');
   assert.equal(statSync(image.path).mode&0o777,0o600);
-  assert.deepEqual(calls,['initialize','notifications/initialized','tools/call','delete']);
+  const session=['initialize','notifications/initialized','tools/call','delete'];
+  assert.deepEqual(calls.splice(0),session);
+  const invoke=async (link:string,resolveOnly=false)=>{
+    const request=resolveOnly?{action:'resolve',input:{url:link}}:{...args,input:{...args.input,url:link}};
+    const reply=await promisify(execFile)(process.execPath,['--import',shim,caller,JSON.stringify(request)],{cwd:root,env:{TMPDIR:root},timeout:10000});
+    return JSON.parse(reply.stdout);
+  };
+  assert.equal((await invoke(' '+invite+'&#x20; '))[0],'原型正文');
+  assert.deepEqual(calls.splice(0),[...session,...session]);
+  assert.equal((await invoke(wrap(url),true)).resolved_url,url);
+  const sso=(next:string)=>'https://lanhuapp.com/sso/#/main/home?tid=t&redirect_to='+encodeURIComponent(encodeURIComponent(next));
+  assert.equal((await invoke(sso(wrap(url)),true)).resolved_url,url);
+  await assert.rejects(invoke(sso('https://lanhuapp.com/web/?type=autologout&pathName=%2F')),/lanhu_login_required/);
+  assert.equal((await invoke(url.replaceAll('&','&amp;'),true)).resolved_url,url);
+  assert.deepEqual(calls,[]);
+  resolution={status:'success',resolved_url:url};
+  assert.equal((await invoke(invite+'&nbsp;',true)).resolved_url,url);
+  assert.deepEqual(calls.splice(0),session);
+  for(const bad of ['https://other.invalid/web/#/item/project/product?pid=x','https://lanhuapp.com/web/#/login',invite]){
+    resolution={status:'partial_success',resolved_url:wrap(bad)};
+    await assert.rejects(invoke(invite));
+    assert.deepEqual(calls.splice(0),session,'invalid target must not reach a business tool');
+  }
+  await assert.rejects(invoke(invite+'&sid=duplicate'));
+  await assert.rejects(invoke(wrap('https://example.org/')));
+  assert.deepEqual(calls,[]);
 });

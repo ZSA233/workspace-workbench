@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 const endpoint = 'http://127.0.0.1:18013/mcp?role=Developer&name=LanhuSkill';
 const protocol = '2025-06-18';
+const resolver = 'lanhu_resolve_invite_link';
 const tools = new Map([
   ['lanhu_list_product_documents', []],
   ['lanhu_get_pages', []],
@@ -78,13 +79,69 @@ async function request(call){
   }
 }
 
+function lanhuUrl(value){
+  if(typeof value!=='string'||value.length>8192)throw Error('lanhu_invalid_url');
+  const clean=value.trim().replace(/&amp;/gi,'&').replace(/(?:&#(?:x0*20|0*32|0*160);|&nbsp;|[。，；、）】>\s])+$/gi,'');
+  if(!/^https:\/\/lanhuapp\.com\//i.test(clean)||/[\s\\]/.test(clean))throw Error('lanhu_invalid_url');
+  const url=new URL(clean);
+  if(url.origin!=='https://lanhuapp.com'||url.username||url.password)throw Error('lanhu_invalid_url');
+  return url;
+}
+
+function unwrap(url){
+  // Decode only known redirect envelopes, never the inner project parameters.
+  for(let n=0;n<4;n++){
+    const sso=url.pathname==='/sso/' && url.hash.startsWith('#/main/home?');
+    const params=sso ? new URLSearchParams(url.hash.slice(url.hash.indexOf('?')+1)) : url.searchParams;
+    const key=sso?'redirect_to':'share_redirect';
+    if(!params.has(key)){
+      if(sso || url.searchParams.get('type')==='autologout')throw Error('lanhu_login_required');
+      return url;
+    }
+    if(params.getAll(key).length!==1)throw Error('lanhu_invalid_redirect');
+    let target=params.get(key);
+    if(/^https%3a%2f%2f/i.test(target)){
+      try { target=decodeURIComponent(target); } catch { throw Error('lanhu_invalid_redirect'); }
+    }
+    url=lanhuUrl(target);
+  }
+  throw Error('lanhu_invalid_redirect');
+}
+
+async function resolveLink(value){
+  let url=unwrap(lanhuUrl(value));
+  if(/^\/link\/?$/.test(url.pathname)){
+    const match=/^#\/invite\?(.+)$/.exec(url.hash);
+    const query=new URLSearchParams(match?.[1]||'');
+    const sid=query.get('sid');
+    if(query.getAll('sid').length!==1 || !/^[a-zA-Z0-9_-]{1,256}$/.test(sid||''))throw Error('lanhu_invalid_invite');
+    // Only a canonical invite can reach the service's browser. No arbitrary navigation.
+    const invite_url='https://lanhuapp.com/link/#/invite?sid='+sid;
+    const result=await request({name:resolver,arguments:{invite_url}});
+    if(result.isError)throw Error('lanhu_resolve_failed');
+    let data=result.structuredContent;
+    if(!data?.resolved_url){
+      try { data=JSON.parse(result.content?.find(part=>part.type==='text')?.text); }
+      catch { throw Error('lanhu_resolve_failed'); }
+    }
+    if(!['success','partial_success'].includes(data?.status)||!data.resolved_url)throw Error('lanhu_resolve_failed');
+    url=unwrap(lanhuUrl(data.resolved_url));
+  }
+  const fragment=url.hash.split('?');
+  const params=new URLSearchParams(fragment[1]);
+  if(!/^\/web\/?$/.test(url.pathname)||!/^#\/item\/project(?:\/|$)/.test(fragment[0])||
+    fragment.length!==2||!params.get('pid')||url.hash.includes('#',1))throw Error('lanhu_project_link_required');
+  for(const key of ['pid','tid','docId','pageId','versionId','image_id']){
+    if(params.getAll(key).length>1)throw Error('lanhu_ambiguous_link');
+  }
+  return url.href;
+}
+
 function validate(action,input) {
-  const fields=tools.get(action);
+  const fields=action==='resolve'?[]:tools.get(action);
   if(!fields)throw Error('lanhu_read_only');
   if(!input || typeof input.url!=='string' || input.url.length>8192 ||
     Object.keys(input).some(key=>key!=='url'&&!fields.includes(key)))throw Error('lanhu_invalid_arguments');
-  const url=new URL(input.url);
-  if(url.origin!=='https://lanhuapp.com'||url.username||url.password)throw Error('lanhu_invalid_url');
   for(const key of ['page_names','design_names']){
     if(fields.includes(key)&&(!Array.isArray(input[key])||!input[key].length||
       input[key].some(name=>typeof name!=='string'||!name.trim())))throw Error('lanhu_invalid_names');
@@ -100,11 +157,14 @@ async function main(){
   if(action==='check'||action==='capabilities'){
     const result=await request();
     const available=new Set(result.tools.map(tool=>tool.name));
-    if([...tools.keys()].some(key=>!available.has(key)))throw Error('lanhu_tools_missing');
-    return {tools:[...tools.keys()]};
+    const required=[resolver,...tools.keys()];
+    if(required.some(key=>!available.has(key)))throw Error('lanhu_tools_missing');
+    return {tools:required};
   }
   validate(action,input);
-  const result=await request({name:action,arguments:input});
+  const url=await resolveLink(input.url);
+  if(action==='resolve')return {resolved_url:url};
+  const result=await request({name:action,arguments:{...input,url}});
   if(result.isError||!result.content?.length)throw Error('lanhu_tool_failed');
   let directory;
   return result.content.map((item,index)=>{

@@ -1,3 +1,5 @@
+import { Pool } from 'undici';
+import { serviceEndpointKind } from '../shared/service-endpoint.ts';
 import { ioFetch } from './io/network.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync } from './io/fs.ts';
@@ -26,7 +28,23 @@ export class CommunicationsConnection {
   private controller=new AbortController();
   readonly config:ServiceConnection;
   private token:()=>string;
-  constructor(config:ServiceConnection,token:()=>string){this.config=config;this.token=token;}
+  private readonly direct?:Pool;
+  private readonly endpoint:string;
+  constructor(config:ServiceConnection,token:()=>string){
+    const kind=serviceEndpointKind(config.endpoint);
+    if(!kind)throw Error('service_endpoint_invalid');
+    this.config=config;
+    this.token=token;
+    this.endpoint=config.endpoint.replace(/\/$/,'');
+    // An explicit origin pool bypasses environment proxies, including Node's --use-env-proxy.
+    if(kind==='lan')this.direct=new Pool(new URL(this.endpoint).origin,{connections:4});
+  }
+  private send(path:string,options:NonNullable<Parameters<typeof ioFetch>[1]>){
+    if(!path.startsWith('/'))throw Error('service_path_invalid');
+    const request={...options,redirect:'error' as const};
+    if(this.direct)Object.assign(request,{dispatcher:this.direct});
+    return ioFetch(this.endpoint+path,request);
+  }
   get signal() { return this.controller.signal; }
   async metadata(path:string):Promise<{mimeType:string;size?:number}> {
     const token=this.token();if(!token)throw Error('service_unauthorized');
@@ -34,7 +52,7 @@ export class CommunicationsConnection {
     const controller=new AbortController(),cancel=()=>controller.abort(),timer=setTimeout(cancel,5000);
     this.controller.signal.addEventListener('abort',cancel,{once:true});
     try {
-      const response=await ioFetch(this.config.endpoint.replace(/\/$/,'')+path,{method:'HEAD',headers:{Authorization:`Bearer ${token}`},signal:controller.signal,redirect:'error'});
+      const response=await this.send(path,{method:'HEAD',headers:{Authorization:`Bearer ${token}`},signal:controller.signal});
       if(!response.ok)throw Error('service_http_'+response.status);
       const length=response.headers.get('content-length'),size=length===null?undefined:Number(length);
       return {mimeType:(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),
@@ -47,7 +65,7 @@ export class CommunicationsConnection {
     const controller=new AbortController(),cancel=()=>controller.abort();this.controller.signal.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,options.timeoutMs??40000);options.signal?.addEventListener('abort',cancel,{once:true});if(options.signal?.aborted)cancel();
     try {
       const multipart=body instanceof FormData;
-      const response=await ioFetch(this.config.endpoint.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${token}`,...(multipart?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)}),signal:controller.signal,redirect:'error'});
+      const response=await this.send(path,{method,headers:{Authorization:`Bearer ${token}`,...(multipart?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)}),signal:controller.signal});
       const reader=response.body?.getReader();if(!reader)throw Error('service_empty_response');let bytes=0;const chunks:Uint8Array[]=[];
       try{while(true){const next=await reader.read();if(next.done)break;bytes+=next.value.length;if(bytes>limit)throw Error('service_response_too_large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
       const result=Buffer.concat(chunks);
@@ -81,5 +99,5 @@ export class CommunicationsConnection {
   async register(name:string){await this.check();return this.request(`/v1/projects/${encodeURIComponent(this.config.projectId)}`,'PUT',{name});}
   async action(request:unknown){return (await this.request(`/v1/projects/${encodeURIComponent(this.config.projectId)}/actions`,'POST',request)).result;}
   async delivery(id:string,action:'claim'|'finish',receipt?:unknown){return (await this.request(`/v1/projects/${encodeURIComponent(this.config.projectId)}/deliveries/${encodeURIComponent(id)}/${action}`,'POST',receipt||{})).result;}
-  close(){this.controller.abort();}
+  close(){this.controller.abort();void this.direct?.destroy();}
 }

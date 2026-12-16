@@ -1,3 +1,4 @@
+import { serviceEndpointKind } from '../../../shared/service-endpoint';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { openExternalUrl } from '@getpaseo/plugin/client';
@@ -38,7 +39,7 @@ export function TopicSettings({ client, open, onClose, initialPage }: {
   const save = (connection: boolean) => run(async () => {
     if (!client.connection) return;
     await client.updateConnection({
-      ...client.connection.connection, endpoint: connection ? endpoint : client.connection.connection.endpoint,
+      ...client.connection.connection, endpoint: connection ? endpoint.trim() : client.connection.connection.endpoint,
       publicUrl: connection ? publicUrl.trim() || undefined : client.connection.connection.publicUrl,
       libraryId: connection ? libraryId : client.connection.connection.libraryId || 'default',
       watchedGroups: connection && libraryId !== (client.connection.connection.libraryId || 'default') ? [] : watched,
@@ -68,6 +69,7 @@ export function TopicSettings({ client, open, onClose, initialPage }: {
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 18, gap: 18 }}>
       {page === 'connection' ? <>
         <Field id="communications-service-endpoint" label="服务地址" value={endpoint} onChange={setEndpoint} />
+        {serviceEndpointKind(endpoint.trim())==='lan' ? <Label warning>HTTP 会明文传输令牌和资料，仅在可信局域网使用。</Label> : null}
         <Field id="communications-public-url" label="档案服务公网地址" value={publicUrl} placeholder="https://archive.example.com/communications/" onChange={setPublicUrl} />
         <Field id="communications-service-token" label="API Token" value={token || ''} secret placeholder={client.connection?.hasToken ? '已保存' : '服务端 Token'} onChange={setToken} />
         <Field id="topics-library" label="资料库" value={libraryId} onChange={value => { setLibraryId(value); setWatched([]); }} />

@@ -1,3 +1,4 @@
+import { serviceEndpointKind } from './service-endpoint.ts';
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import { watchedGroupSchema } from './extensions/project-communications/topics.ts';
@@ -28,10 +29,8 @@ export function archivePublicUrl(value?: string): URL | undefined {
 }
 
 export const serviceConnectionSchema = z.object({
-  endpoint: z.string().url().max(2048).superRefine((value, ctx) => {
-    let url:URL;try{url=new URL(value);}catch{return;}
-    if (url.username || url.password || url.search || url.hash || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1','localhost','[::1]'].includes(url.hostname)))) ctx.addIssue({ code:'custom', message:'服务地址需使用 HTTPS；本机可使用 HTTP，地址中不能包含凭证或查询参数' });
-  }),
+  endpoint: z.string().max(2048).refine(value=>!!serviceEndpointKind(value),
+    '请使用 HTTPS。本机和可信局域网的私有 IPv4 地址可使用 HTTP。地址不能包含凭证、查询参数或片段。'),
   publicUrl: z.string().trim().max(2048).refine(value => {
     const url = archivePublicUrl(value);
     return Boolean(url && !url.search && !url.hash);

@@ -151,7 +151,14 @@ try{
    const dialog=page.getByTestId('communications-settings-dialog');
    await dialog.getByPlaceholder('搜索群').waitFor();
    await dialog.getByRole('button',{name:'连接',exact:true}).click();
-   await dialog.getByTestId('communications-service-endpoint').waitFor();
+   const serviceAddress=dialog.getByTestId('communications-service-endpoint');
+   await serviceAddress.waitFor();
+   await serviceAddress.fill('http://172.22.4.8:45678/prefix');
+   const warning=dialog.getByText(/HTTP 会明文传输令牌和资料/);
+   await warning.waitFor();
+   await serviceAddress.fill(endpoint);
+   await warning.waitFor({state:'hidden'});
+   check('existing service address field warns about plaintext LAN HTTP without saving or sending a request');
    await dialog.getByTestId('topics-library').waitFor();
    await dialog.getByRole('button',{name:/^(启用|停用)话题$/}).waitFor();
    await page.screenshot({path:join(output,'mcp-source-management.png')});

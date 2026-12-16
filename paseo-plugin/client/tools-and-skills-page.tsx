@@ -1,3 +1,4 @@
+import { serviceEndpointKind } from '../shared/service-endpoint';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
@@ -112,6 +113,7 @@ function CommunicationsSource({ client, onManageSources }: { client: TopicsClien
       })}>检测连接</Button>
     </Row> : connection ? <>
       <Field label="服务地址" value={endpoint} onChange={setEndpoint} />
+      {serviceEndpointKind(endpoint.trim())==='lan' ? <Label warning>HTTP 会明文传输令牌和资料，仅在可信局域网使用。</Label> : null}
       <Field label="API Token" secret value={token} onChange={setToken} />
       <Row><Button variant="primary" disabled={busy || !endpoint.trim() || !token.trim()}
         onPress={() => void run(async () => {

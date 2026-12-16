@@ -43,8 +43,8 @@ export async function catalog() {
       } catch {}
     }
     try {
-      const ledger = new OrganizerStore(p).read();
-      for (const target of Object.values(ledger.targets)) {
+      const targets = new OrganizerStore(p).targets();
+      for (const target of Object.values(targets)) {
         for (const [instance, link] of Object.entries(target.workspaceLinks || {})) {
           if (link.source !== 'manual') continue;
           const w = roots.find(

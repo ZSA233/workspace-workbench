@@ -1,4 +1,13 @@
+import {organizerStorageBlocks} from '../shared/organizer.ts';
 const messages:Record<string,string>={
+ organizer_storage_limit:'上次更新超出旧版标题存储上限，现已升级存储，可重新更新。',
+ organizer_record_limit:'单条整理记录超出容量上限，已暂停自动重试。请检查模型输入或诊断记录大小。',
+ organizer_storage_invalid:'整理记录无法安全读取，请检查文件类型、大小与权限。',
+ organizer_ledger_invalid:'标题数据校验失败，已停止处理。请保留原始记录并检查存储。',
+ organizer_storage_full:'存储空间或配额不足，请释放空间后刷新。',
+ organizer_storage_readonly:'标题存储不可写，请检查目录权限后刷新。',
+ organizer_storage_busy:'标题数据正在写入，请稍后刷新。',
+ organizer_storage_io:'标题存储读写失败，请检查磁盘和项目目录后刷新。',
  organizer_background_refresh_paused:'后台自动刷新已暂停，请使用手动操作',
  organizer_model_backoff:'本次生成失败，稍后重试',organizer_model_cooling:'模型连接冷却中',organizer_model_retry_paused:'连续失败，已暂停自动重试',
  organizer_model_probe_invalid:'模型返回了意外的测试结果',organizer_model_probe_timeout:'模型连接检测超时',
@@ -9,3 +18,7 @@ const messages:Record<string,string>={
  organizer_model_required:'请选择模型连接',organizer_source_changed:'资料已更新，请刷新预览',organizer_preview_changed:'预览已过期，请刷新预览',organizer_settings_changed:'命名设置已更新，请刷新预览',organizer_title_write_busy:'标题正在应用，请稍候',organizer_external_title_change:'标题已被修改，需人工核对',settings_revision_conflict:'设置已更新，请重新保存',organizer_model_evidence_invalid:'模型来源引用未通过校验',organizer_sushi_model_not_loaded:'指定模型未就绪',organizer_model_output_incomplete:'模型输出不完整',organizer_context_budget_too_small:'输入预算不足',organizer_queue_full:'任务队列已满',organizer_model_queue_full:'模型队列已满',organizer_job_missing:'任务记录已不存在',organizer_legacy_job_reselect:'请重新选择处理范围',organizer_restore_unavailable:'当前标题无法恢复，请核对维护记录',
 };
 export function organizerErrorLabel(value:string,fallback?:string){const code=Object.keys(messages).find(code=>value===code);if(code)return messages[code];if(value.startsWith('organizer_model_http_'))return '模型接口返回 HTTP '+value.slice('organizer_model_http_'.length);if(Object.values(messages).includes(value)||/^模型接口返回 HTTP \d+$/.test(value))return value;return fallback??value;}
+
+export function canRetryOrganizer(value:string){
+  return !organizerStorageBlocks.some(code=>value===code||value===messages[code]);
+}

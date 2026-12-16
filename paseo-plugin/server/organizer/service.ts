@@ -8,7 +8,7 @@ import { organizerRpc, aggregateProduction, aggregateRepositoryCoverage, hasWork
 import { resolveProject, registeredProjects, withProject, type ProjectRoute } from '../projects.ts';
 import { queryObserver } from '../observer.ts';
 import { allAgentBindings } from '../legacy-session-links.ts';
-import { OrganizerSettings, OrganizerStore, OrganizerTestStore, organizerHash, type OrganizerLedger } from './storage.ts';
+import { organizerFailure as failure, OrganizerSettings, OrganizerStore, OrganizerTestStore, organizerHash, type OrganizerLedger } from './storage.ts';
 import { callOrganizerModel, checkOrganizerModel, mergeOrganizerItems, probeOrganizerModel, retainOrganizerSources } from './model.ts';
 import { conversationBatch } from './conversation.ts';
 import {organizerProgress,type OrganizerProgress} from './jobs.ts';
@@ -18,7 +18,6 @@ import {eligibleAssociationWorkspaces,syncSessionAssociations} from './session-a
 type Dependencies = { api(): Promise<PaseoApi>; query?: typeof queryObserver; settings?: OrganizerSettings;legacyBranches?():Promise<Record<string,string>> };
 type JobOptions = OrganizerJobOptions;
 const now = () => new Date().toISOString();
-const failure = (error: unknown) => error instanceof Error ? error.message : String(error);
 const matches = (ids: string[], target: OrganizerTarget) => ids.includes(target.id) || target.workspaceKeys.some(key => ids.includes(key) || ids.includes(key.split(':')[0]));
 const visible = (policy: OrganizerPolicy, target: OrganizerTarget) => !matches(policy.excludedIds, target) && (policy.mode !== 'selected' || matches(policy.selectedIds, target));
 
@@ -38,7 +37,7 @@ export class OrganizerService {
   constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,id,key,policy,committed)=>this.materials(route,id,key,policy,committed),model:(work,context)=>this.model(work,context)}); }
   store(route: ProjectRoute) {
     let value = this.stores.get(route.configPath);
-    if (!value) { value = new OrganizerStore(route, this.settings.root); value.recover(); this.stores.set(route.configPath, value); }
+    if (!value) { value = new OrganizerStore(route, this.settings.root); try{value.recover();}catch(error){value.close();throw error;} this.stores.set(route.configPath, value); }
     return value;
   }
   resumeObservers() { /* Reads resume only from an explicit client demand. */ }
@@ -50,7 +49,7 @@ export class OrganizerService {
   snapshot(route: ProjectRoute, hostWorkspaceId?: string): OrganizerSnapshot {
     const l = this.store(route).read(), targets = Object.values(l.targets).filter(t => !hostWorkspaceId || t.id === hostWorkspaceId);
     const keys = new Set(targets.flatMap(t => requirementScope(l.workspaces,t.workspaceKeys).readRows.map(w=>w.key))), agents = new Set(targets.filter(t=>t.workspaceKeys.length).flatMap(t => t.agentIds));
-    return { revision: l.revision, workspaces: Object.values(l.workspaces).filter(w => keys.has(w.key)||!hostWorkspaceId&&l.unlinked.includes(w.material.workspaceId)), targets,previewStates:this.sessions.previewStates(route,l,targets),
+    return { revision: l.revision, workspaces: hostWorkspaceId ? Object.keys(l.workspaces).filter(key=>keys.has(key)).map(key=>l.workspaces[key]) : Object.values(l.workspaces).filter(w => keys.has(w.key)||l.unlinked.includes(w.material.workspaceId)), targets,previewStates:this.sessions.previewStates(route,l,targets),
       conversations: Object.values(l.conversations).filter(c => agents.has(c.agentId)), jobs: l.jobs.slice(-15).reverse(), runs: l.runs.slice(-20).reverse(), unlinked: l.unlinked, error: l.error };
   }
   private async syncLegacy(route:ProjectRoute,values?:Record<string,string>){if(values||this.deps.legacyBranches)this.settings.importLegacyBranches(route,values||await this.deps.legacyBranches!());}
@@ -401,7 +400,7 @@ export class OrganizerService {
     store.update(l => { const t = l.targets[id]; t.currentTitle = target.originalTitle!; t.lastWritten = target.originalTitle; delete t.pendingWrite; t.reason = '已恢复原标题并排除自动维护'; });
   }
   changed(route: ProjectRoute,agentId?:string) {if(!this.closed)this.sessions.changed(route,agentId);}
-  async close() { this.closed = true;for(const test of this.tests.values())test.abort();for (const job of this.running.values()) job.abort.abort();await this.sessions.close();await Promise.allSettled([...this.running.values()].map(j => j.promise));await this.gateway.close(); }
+  async close() { this.closed = true;for(const test of this.tests.values())test.abort();for (const job of this.running.values()) job.abort.abort();await this.sessions.close();await Promise.allSettled([...this.running.values()].map(j => j.promise));await this.gateway.close();for(const store of this.stores.values())store.close();this.stores.clear(); }
 }
 
 export function registerOrganizer(server: PluginServerContext, service: OrganizerService) {

@@ -1,3 +1,4 @@
+import { OrganizerDatabase } from './ledger.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync, unlinkSync } from '../io/fs.ts';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -7,13 +8,24 @@ import type { ProjectRoute } from '../projects.ts';
 
 export const organizerHash = (value: unknown) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 export const organizerRoot = () => process.env.WORKBENCH_ORGANIZER_HOME || join(process.env.PASEO_HOME || join(homedir(), '.paseo'), 'workspace-workbench', 'organizer');
+export function organizerFailure(error:unknown){
+  const {code,errcode}=error as {code?:string;errcode?:number} || {};
+  const sqlite=code==='ERR_SQLITE_ERROR' && typeof errcode==='number' ? errcode&255 : 0;
+  if(code==='ENOSPC'||code==='EDQUOT'||sqlite===13)return 'organizer_storage_full';
+  if(code==='EROFS'||code==='EACCES'||code==='EPERM'||sqlite===8)return 'organizer_storage_readonly';
+  if(sqlite===11||sqlite===26)return 'organizer_ledger_invalid';
+  if(sqlite===5||sqlite===6)return 'organizer_storage_busy';
+  if(sqlite||code==='EIO')return 'organizer_storage_io';
+  return error instanceof Error?error.message:String(error);
+}
+
 export function readOrganizerJson<T>(path: string, fallback: T): T {
   try { const stat = lstatSync(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8 * 1024 * 1024) throw Error('organizer_storage_invalid'); return JSON.parse(readFileSync(path, 'utf8')); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback; throw error; }
 }
 export function writeOrganizerJson(path: string, value: unknown) {
   const data = JSON.stringify(value);
-  if (Buffer.byteLength(data) > 8 * 1024 * 1024) throw Error('organizer_storage_limit');
+  if (Buffer.byteLength(data) > 8 * 1024 * 1024) throw Error('organizer_record_limit');
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = path + '.' + randomUUID() + '.tmp';
   try { writeFileSync(tmp, data + '\n', { mode: 0o600 }); renameSync(tmp, path); }
@@ -119,28 +131,24 @@ export type OrganizerLedger = { version: 1; revision: number; workspaces: Record
 export class OrganizerStore {
   readonly route: ProjectRoute;
   private hostIdentity: string;
-  constructor(route: ProjectRoute, hostIdentity = organizerRoot()) { this.route = route; this.hostIdentity = organizerHash(hostIdentity).slice(0, 24); }
+  private database: OrganizerDatabase;
+  constructor(route: ProjectRoute, hostIdentity = organizerRoot()) { this.route = route; this.hostIdentity = organizerHash(hostIdentity).slice(0, 24); this.database=new OrganizerDatabase(this.root()); }
   private root() { return join(this.route.stateRoot, 'organizer', 'hosts', this.hostIdentity); }
-  read(): OrganizerLedger {
-    const value = readOrganizerJson<OrganizerLedger>(join(this.root(), 'ledger.json'), { version: 1, revision: 0, workspaces: {}, targets: {}, conversations: {}, jobs: [], runs: [], unlinked: [] });
-    if (value.version !== 1 || !Number.isInteger(value.revision)) throw Error('organizer_ledger_invalid');
-    return value;
-  }
-  update(edit: (ledger: OrganizerLedger) => void): OrganizerLedger {
-    const ledger = this.read(); edit(ledger); ledger.revision++; ledger.jobs = ledger.jobs.slice(-40); ledger.runs = ledger.runs.slice(-30);
-    writeOrganizerJson(join(this.root(), 'ledger.json'), ledger); return ledger;
-  }
+  read(){return this.database.read();}
+  targets(){return this.database.targets();}
+  close(){this.database.close();}
+  update(edit:(ledger:OrganizerLedger)=>void){return this.database.update(edit);}
   addRun(run: OrganizerRun) {
-    writeOrganizerJson(join(this.root(), 'runs', organizerHash(run.id) + '.json'), run);
-    const old = this.read().runs;
-    this.update(l => { const metadata={ ...run, input: '', prompt: '', output: undefined },index=l.runs.findIndex(r=>r.id===run.id);if(index<0)l.runs.push(metadata);else l.runs[index]=metadata; });
-    for (const item of old.slice(0, Math.max(0, old.length + (old.some(r=>r.id===run.id)?0:1) - 30))) {
-      const file = join(this.root(), 'runs', organizerHash(item.id) + '.json'); if (existsSync(file)) unlinkSync(file);
-    }
+    this.database.update(ledger=>{
+      const metadata={...run,input:'',prompt:'',output:undefined};
+      const index=ledger.runs.findIndex(item=>item.id===run.id);
+      if(index<0)ledger.runs.push(metadata);
+      else ledger.runs[index]=metadata;
+    },run);
   }
   run(id: string) {
     if (!this.read().runs.some(run => run.id === id)) throw Error('organizer_run_missing');
-    return readOrganizerJson<OrganizerRun | null>(join(this.root(), 'runs', organizerHash(id) + '.json'), null);
+    return this.database.run(id) ?? readOrganizerJson<OrganizerRun | null>(join(this.root(), 'runs', organizerHash(id) + '.json'), null);
   }
   recover() {
     const value = this.read();

@@ -43,7 +43,7 @@ async function caller(input: Input, paseo: PaseoApi): Promise<IntegrationSession
 }
 
 async function sourceSessions(input: Input, paseo: PaseoApi, read: Read) {
-  const bindings = allAgentBindings(), ledger = new OrganizerStore(currentProject()!).read();
+  const bindings = allAgentBindings(), targets = new OrganizerStore(currentProject()!).targets();
   const output: Record<string, IntegrationSession[]> = {};
   for (const source of input.sources || []) {
     const response = await read({ method: 'workspace.detail', params: { workspaceId: source.id } });
@@ -51,7 +51,7 @@ async function sourceSessions(input: Input, paseo: PaseoApi, read: Read) {
     const row = (response.result as any)?.workspace;
     if (!row || workspaceInstanceKey(row) !== source.instanceKey) fail('integration_workspace_changed', '来源工作区实例已变化');
     const candidates = new Set<string>([row.creator?.agentId, ...bindings.filter(b => b.workspaceId === source.id).map(b => b.agentId)].filter(Boolean));
-    for (const target of Object.values(ledger.targets)) if (target.workspaceLinks?.[source.instanceKey]?.included && target.workspaceLinks[source.instanceKey].workspaceId === source.id) for (const id of target.agentIds) candidates.add(id);
+    for (const target of Object.values(targets)) if (target.workspaceLinks?.[source.instanceKey]?.included && target.workspaceLinks[source.instanceKey].workspaceId === source.id) for (const id of target.agentIds) candidates.add(id);
     if (candidates.size > 64) fail('integration_session_limit', '来源会话超过 64 个，请先核对关联');
     const sessions: IntegrationSession[] = [];
     for (const id of candidates) {

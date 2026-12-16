@@ -549,3 +549,55 @@ test('explicit preview and consented apply preserve on-demand choice without sta
   assert.deepEqual(f.watchState(),{watches:0,timers:0});
  }finally{await f.close();}
 });
+
+test('title generation crosses the old 8 MiB boundary and does not reanalyze unrelated Workspaces after restart',async()=>{
+ const f=await fixture(2);
+ try{
+  f.enableFacts();
+  await f.request({action:'session.associations',targetId:'native'});
+  const store=f.service.store(f.route);
+  store.update(l=>{
+    const large='unrelated archived changes '.repeat(3800);
+    for(let i=0;i<100;i++){
+      const key='historical-'+i,material={...f.materials[0],workspaceId:key,instance:key,evidence:[{kind:'diff' as const,id:key,text:large}]};
+      l.workspaces[key]={key,material,committedMaterial:material,title:key,brief:'',items:[]};
+    }
+    l.targets.native.session!.error='organizer_storage_limit';
+  });
+  assert.ok(Buffer.byteLength(JSON.stringify(store.read()))>16*1024*1024);
+  const enabled=await f.request({action:'session.automatic',targetId:'native',enabled:true});
+  assert.ok(enabled.session.enabled);
+  const job=await f.done((await f.request({action:'snapshot',hostWorkspaceId:'native'})).jobs[0]);
+  assert.equal(job.state,'complete',job.error);
+  assert.deepEqual(f.counts(),{writes:1,calls:2});
+  await f.restart();
+  const snap=await f.request({action:'snapshot',hostWorkspaceId:'native'});
+  assert.equal(snap.workspaces.length,2);
+  assert.equal(snap.targets[0].session.error,undefined);
+  assert.equal(snap.targets[0].history.length,1);
+  assert.ok(!JSON.stringify(f.inputs).includes('unrelated archived changes'));
+  assert.deepEqual(f.counts(),{writes:1,calls:2});
+ }finally{await f.close();}
+});
+
+test('permanent storage errors do not trigger repeated automatic model calls; a manual check can recover',async()=>{
+ const f=await fixture(1);
+ try{
+  f.enableFacts();
+  await f.request({action:'session.associations',targetId:'native'});
+  const store=f.service.store(f.route);
+  await f.request({action:'session.automatic',targetId:'native',enabled:true});
+  await f.done((await f.request({action:'snapshot',hostWorkspaceId:'native'})).jobs[0]);
+  const count=store.read().jobs.length,before=f.counts();
+  store.update(l=>{l.targets.native.session!.error='organizer_storage_full';});
+  for(let i=0;i<3;i++){
+    const job=await f.request({action:'session.observe',targetId:'native',requestId:'focus-'+i});
+    assert.equal(job.model.reason,'backoff');
+  }
+  assert.equal(store.read().jobs.length,count);
+  assert.deepEqual(f.counts(),before);
+  const retried=await f.done(await f.request({action:'session.observe',targetId:'native',manual:true}));
+  assert.equal(retried.state,'complete',retried.error);
+  assert.equal(store.read().targets.native.session?.error,undefined);
+ }finally{await f.close();}
+});

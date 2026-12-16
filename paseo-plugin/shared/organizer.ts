@@ -131,3 +131,13 @@ export function formatOrganizerTitle(body: string, state: ProductionState, polic
   const marker = policy.markers[requirementState(state)].replace(/[\u0000-\u001f\u007f]/g, '').trim();
   return [marker,workingChanges?'✎':'', preserveBody?clean:[...clean].slice(0, policy.titleLength).join('')].filter(Boolean).join(' ');
 }
+
+// An explicit refresh can check for a repair. A focus event must not replay
+// work that is known to be unable to save its result.
+export const organizerStorageBlocks = [
+  'organizer_record_limit','organizer_storage_invalid','organizer_ledger_invalid',
+  'organizer_storage_full','organizer_storage_readonly','organizer_storage_io',
+] as const;
+export function organizerStorageBlocked(code?:string){
+  return organizerStorageBlocks.some(item=>item===code);
+}

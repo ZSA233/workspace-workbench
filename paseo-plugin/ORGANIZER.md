@@ -80,3 +80,13 @@ Git 与文件界面复用缓存和正在执行的请求。刷新状态沿用原�
 运行 `npm run typecheck`、`npm test`、`npm run test:organizer-ui`。界面验证使用实际隔离 PASEO、临时注册表和真实临时 Git，协议 Agent 与 HTTP 模型夹具；真实 Sushi/YUVA 取材试验另记，不将夹具当成真实模型证据，不更新正常安装或派发业务 Agent 来测试。
 
 `node --experimental-strip-types scripts/verify-demand-observation.mjs` 使用实际隔离宿主、真实临时 Git 和 HTTP 模型夹具，验证闲置零 Git、按需标题与状态、合并请求、引用变化，以及桌面和手机宽度的实际页面。`verify-background-paused.mjs` 与 `verify-background-observation.mjs` 旧命令转到同一当前验收，不再测试已移除的定时方案。实现边界见 [按需刷新设计](../docs/on-demand-refresh.md)。
+
+### 标题记录的存储和升级
+
+从 v0.53.3 起，标题整理器在原项目和主机目录内使用 `ledger.sqlite`。工作区、会话目标与对话分行保存。工作区当前材料和已提交材料按完整内容的 SHA-256 共享，内容不同的快照分别保存。未引用的材料在同一事务中回收。任务进度更新跳过未访问的记录。最近 40 个任务和 30 次模型运行继续按原规则保留，新的运行详情和索引在同一事务内写入。
+
+首次打开时，旧 `ledger.json` 只读导入。程序在事务提交前逐项比较迁移后的记录，包括未知字段、标题历史、未确认写入和对话游标。校验失败会回滚并报告错误。保留的 JSON 与旧版 runs 文件供核对历史使用，升级后以 SQLite 为准。不要用旧 JSON 覆盖当前数据库，也不要直接回退到只认识 JSON 的版本，否则会丢失升级后的授权或写入状态。备份应在插件停用后复制整个主机目录，或使用 SQLite 一致性备份。
+
+存储故障不会成为自动重发标题的理由。不可写、磁盘空间不足或校验失败时先检查提示并修复存储，随后手动刷新；不确定的写入仍须单独核对。旧版容量错误允许升级后重新核对。模型设置和独立诊断文件仍有单文件安全上限。
+
+回归验证使用 `node --experimental-strip-types --test tests/organizer-ledger.test.ts tests/session-organizer.test.ts`。在插件目录执行 `WORKBENCH_LARGE_LEDGER=1 WORKBENCH_SESSION_ORDER_ONLY=1 node scripts/verify-organizer-ui.mjs` 会在隔离的 Paseo 中建立超过旧上限的测试数据，验证导入、标题更新、缓存复用和会话隔离。HTTP 模型响应由测试夹具提供。

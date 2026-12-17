@@ -1,6 +1,15 @@
 // The daemon supplies the hint for this response. Never derive a host from a
 // subnet, a saved profile, or a build-time environment variable.
-let retrying = false;
+let issue = "";
+let chooseManual: (() => void) | undefined;
+
+export function chooseManualSetup() {
+  chooseManual?.();
+}
+
+export function bootstrapIssue() {
+  return issue;
+}
 const listeners = new Set<() => void>();
 
 export function subscribeToBootstrap(listener: () => void) {
@@ -9,12 +18,12 @@ export function subscribeToBootstrap(listener: () => void) {
 }
 
 export function isBootstrapRetrying() {
-  return retrying;
+  return Boolean(issue);
 }
 
-function setRetrying(value: boolean) {
-  if (retrying === value) return;
-  retrying = value;
+function setIssue(value: string) {
+  if (issue === value) return;
+  issue = value;
   for (const listener of listeners) listener();
 }
 
@@ -28,6 +37,33 @@ export function matchesPage(listen: string, tls: boolean, origin: string): boole
   }
 }
 
+// Return only fixed local messages. No error strings, identifiers or response
+// bodies are displayed or sent to a diagnostics endpoint.
+export async function describeFailure(error: unknown): Promise<string> {
+  if (error instanceof Error) {
+    if (error.name === "QuotaExceededError" || error.name === "SecurityError")
+      return "网页存储或安全策略阻止了连接";
+    if (error.message.includes("Invalid host connection")) return "此浏览器无法解析连接地址";
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch("/api/status", {
+      signal: controller.signal, mode: "same-origin", credentials: "same-origin",
+      redirect: "manual", cache: "no-store",
+    });
+    if (response.status === 401 || response.type === "opaqueredirect") return "登录已失效，请重新打开";
+    if (response.status === 403) return "当前账号没有访问权限";
+    if (!response.ok) return "服务暂时不可用，正在重试";
+    if (error instanceof Error && /timed out|timeout/i.test(error.message)) return "连接超时，正在重试";
+    return "服务可达，实时连接尚未建立，正在重试";
+  } catch {
+    return "无法访问服务，正在重试";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function connectWebEntry(
   registered: () => boolean,
   probe: (timeoutMs: number) => Promise<unknown>,
@@ -35,20 +71,31 @@ export async function connectWebEntry(
   wait: (ms: number) => Promise<void>,
 ): Promise<void> {
   let backoff = 1000;
+  let manual = false;
+  const stop = new Promise<void>((resolve) => {
+    chooseManual = () => { manual = true; resolve(); };
+  });
   try {
-    while (!registered()) {
+    while (!manual && !registered()) {
       try {
         await probe(10000);
         return;
       } catch (error) {
         // A protocol rejection needs user action. Never try a different host.
         if (refused(error) || registered()) return;
-        setRetrying(true);
-        await wait(backoff);
+        if (manual) return;
+        if (backoff === 1000) setIssue("retry");
+        if (backoff === 2000 && typeof window !== "undefined") {
+          const message = await Promise.race([describeFailure(error), stop]);
+          if (!message || manual || registered()) return;
+          setIssue(message);
+        }
+        await Promise.race([wait(backoff), stop]);
         backoff = Math.min(backoff * 2, 15000);
       }
     }
   } finally {
-    setRetrying(false);
+    chooseManual = undefined;
+    setIssue("");
   }
 }

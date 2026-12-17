@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 const src = await readFile(new URL('../recipes/paseo/web/web-bootstrap.ts',import.meta.url),'utf8');
 const {outputText} = ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
-const {connectWebEntry,matchesPage,subscribeToBootstrap,isBootstrapRetrying}=await import('data:text/javascript,'+encodeURIComponent(outputText));
+const {connectWebEntry,matchesPage,subscribeToBootstrap,isBootstrapRetrying,describeFailure,chooseManualSetup}=await import('data:text/javascript,'+encodeURIComponent(outputText));
 
 test('only the serving origin qualifies, including effective default ports',()=>{
   assert.ok(matchesPage('example.org:443',true,'https://example.org'));
@@ -38,4 +38,26 @@ test('saved hosts, registration during backoff and explicit refusals stop retrie
   await connectWebEntry(()=>false,probe,()=>true,assert.fail);
   assert.equal(calls,2);
   assert.equal(isBootstrapRetrying(),false);
+});
+test('manual setup interrupts a pending backoff without another probe',async()=>{
+  let attempts=0;
+  await connectWebEntry(()=>false,async()=>{attempts++;throw Error('offline')},()=>false,
+    ()=>new Promise(()=>{chooseManualSetup()}));
+  assert.equal(attempts,1);
+  assert.equal(isBootstrapRetrying(),false);
+});
+test('local diagnostics distinguish access, storage, timeout and transport faults',async t=>{
+  const fetch=t.mock.method(globalThis,'fetch',async()=>({status:401}));
+  assert.match(await describeFailure(Error('private')),/登录/);
+  fetch.mock.mockImplementation(async()=>({ok:true,status:200}));
+  assert.match(await describeFailure(Error('Connection timed out')),/超时/);
+  assert.match(await describeFailure(Error('private')),/实时连接/);
+  assert.match(await describeFailure(Object.assign(Error('private'),{name:'QuotaExceededError'})),/存储/);
+  assert.match(await describeFailure(Error('Invalid host connection.')),/解析/);
+  assert.equal(fetch.mock.calls.length,3);
+  for(const {arguments:[path,options]} of fetch.mock.calls){
+    assert.equal(path,'/api/status');
+    assert.equal(options.redirect,'manual');
+    assert.equal(options.credentials,'same-origin');
+  }
 });

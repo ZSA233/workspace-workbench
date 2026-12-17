@@ -10,6 +10,14 @@ function requireOnce(source, anchor, file) {
     process.exit(78);
   }
 }
+// Without the desktop bridge, even constructing a desktop credential target
+// can fail on engines that treat non-special schemes as opaque URLs.
+const desktop = join(root, "desktop/daemon/local-credential.ts");
+const credential = await readFile(desktop, "utf8");
+const uri = "  const uri = hostConnectionUri(host.connection, host.serverId);";
+requireOnce(credential, uri, desktop);
+requireOnce(credential, 'getDesktopHost()?.invoke?.("desktop_local_credential"', desktop);
+requireOnce(credential, 'const credential = await invoke(listen);', desktop);
 const host = await readFile(runtime, "utf8");
 const screen = await readFile(splash, "utf8");
 const anchor = "    if (registryHasConnection(this.hosts, connectionWithHint)) {";
@@ -17,6 +25,7 @@ requireOnce(host, anchor, runtime);
 requireOnce(host, "await this.bootstrapInitialConnectionHint(initialHint)", runtime);
 requireOnce(screen, "  const isError = bootstrapState", splash);
 requireOnce(screen, "          <LogoShimmer />\n        </View>", splash);
+await writeFile(desktop, credential.replace(uri, "  if (!getDesktopHost()) return undefined;\n" + uri));
 const imports = 'import { connectWebEntry, matchesPage } from "./web-bootstrap";\n';
 await writeFile(runtime, imports + host.replace(anchor, `    if (
       isWeb && typeof window !== "undefined" && connectionWithHint.type === "directTcp" &&
@@ -32,13 +41,21 @@ await writeFile(runtime, imports + host.replace(anchor, `    if (
     }
 ` + anchor));
 await writeFile(splash, `import { useSyncExternalStore } from "react";
-import { isBootstrapRetrying, subscribeToBootstrap } from "@/runtime/web-bootstrap";
+import { bootstrapIssue, subscribeToBootstrap, chooseManualSetup } from "@/runtime/web-bootstrap";
 ` + screen.replace("  const isError = bootstrapState",
-  "  const retrying = useSyncExternalStore(subscribeToBootstrap, isBootstrapRetrying, isBootstrapRetrying);\n  const isError = bootstrapState")
+  "  const issue = useSyncExternalStore(subscribeToBootstrap, bootstrapIssue, bootstrapIssue);\n  const isError = bootstrapState")
   .replace("          <LogoShimmer />\n        </View>", `          <LogoShimmer />
         </View>
-        {retrying && (
-          <Text accessibilityRole="alert" style={{ color: theme.colors.foreground, marginTop: 16 }}>
-            {t("devices.status.reconnecting")}
-          </Text>
+        {issue && (
+          <View style={{ alignItems: "center", marginTop: 16, gap: 12 }}>
+            <Text accessibilityRole="alert" style={{ color: theme.colors.foreground, textAlign: "center" }}>
+              {issue === "retry" ? t("devices.status.reconnecting") : issue}
+            </Text>
+            {issue !== "retry" && (
+              <View style={{ flexDirection: "row", gap: 12 }}>
+                <Button variant="default" onPress={() => window.location.reload()}>重新打开</Button>
+                <Button variant="outline" onPress={chooseManualSetup}>手动连接</Button>
+              </View>
+            )}
+          </View>
         )}`));

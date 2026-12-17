@@ -93,6 +93,15 @@ try {
     }
     socket.connectToServer();
   });
+  // Chromium 114 represents tcp://host:port with an opaque path. A browser
+  // must connect via ws(s) without invoking the desktop-only address parser.
+  await page.addInitScript(()=>{
+    const NativeURL=window.URL;
+    window.URL=class extends NativeURL {
+      get pathname(){return this.protocol==="tcp:" ? "//"+this.host : super.pathname;}
+      set pathname(value){super.pathname=value;}
+    };
+  });
   const response=await page.goto(url,{waitUntil:'load'});
   assert.equal(response.status(),200);
   await page.waitForFunction(()=>Boolean(document.getElementById('root')?.textContent?.trim()),{},{timeout:30_000});

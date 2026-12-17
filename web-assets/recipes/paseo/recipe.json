@@ -2,18 +2,19 @@
   "schema": 1,
   "id": "paseo",
   "repository": "getpaseo/paseo",
-  "recipe_version": "wb.8",
+  "recipe_version": "wb.9",
   "compatible_runtimes": {"@getpaseo/server": ["${upstream_version}"]},
   "capabilities": ["access.download-handoff.v1"],
-  "source_transforms": ["web/integrate-download.mjs"],
+  "source_transforms": ["web/integrate-download.mjs", "web/integrate-bootstrap.mjs"],
   "copies": {
+    "web/web-bootstrap.ts": "packages/app/src/runtime/web-bootstrap.ts",
     "web/access-download.ts": "packages/app/src/utils/access-download.ts",
     "web/access-download.web.ts": "packages/app/src/utils/access-download.web.ts",
     "web/access-download-handoff.test.ts": "packages/app/src/stores/access-download-handoff.test.ts"
   },
   "dist": "packages/server/dist/server/web-ui",
   "licenses": {"LICENSE": "LICENSE-Paseo"},
-  "notice": "Official Paseo web UI with the reviewed Access HTTP download adapter. Routed host recovery uses the upstream implementation. Apache-2.0; original notices apply.",
+  "notice": "Official Paseo web UI with same-origin startup retry and the Access HTTP download adapter. Routed host recovery uses the upstream implementation. Apache-2.0; original notices apply.",
   "commands": [
     ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
     ["npm", "run", "postinstall"],

@@ -76,16 +76,39 @@ try {
     if(new URL(request.url()).origin===url && ['script','stylesheet'].includes(request.resourceType()))
       errors.push(`${new URL(request.url()).pathname}: ${request.failure()?.errorText}`);
   });
+  // Fail only the initial handshake. The packaged UI must recover without
+  // navigation, pairing input or a probe of the fallback localhost port.
+  let attempts=0;
+  const unexpected=[];
+  await page.routeWebSocket(/.*/, socket=>{
+    const target=new URL(socket.url());
+    if(target.port!==String(port) || !['localhost','127.0.0.1'].includes(target.hostname) || target.pathname!=='/ws'){
+      unexpected.push(target.pathname);
+      void socket.close();
+      return;
+    }
+    if(++attempts===1) {
+      void socket.close({code:1011,reason:'test handshake interruption'});
+      return;
+    }
+    socket.connectToServer();
+  });
   const response=await page.goto(url,{waitUntil:'load'});
   assert.equal(response.status(),200);
   await page.waitForFunction(()=>Boolean(document.getElementById('root')?.textContent?.trim()),{},{timeout:30_000});
+  await page.waitForFunction(serverId=>{
+    const registry=localStorage.getItem('@paseo:daemon-registry');
+    return registry?.includes(serverId) && !location.pathname.startsWith('/welcome');
+  },status.serverId,{timeout:45_000});
+  assert.ok(attempts>=2,'startup must reconnect after the dropped handshake');
+  assert.deepEqual(unexpected,[],'unexpected fallback connection');
   assert.ok(scripts.size,'The packaged application JavaScript must load');
   for(const width of [1280,390]) {
     await page.setViewportSize({width,height:900});
     await page.screenshot({path:join(evidence,`web-${width}.png`)});
   }
   assert.deepEqual(errors,[],'The packaged web UI must load without script or asset errors');
-  const report={ok:true,backend:status.version,viewports:[1280,390],archive:descriptor.archive.name,packaged_web:true,isolated_home:true};
+  const report={ok:true,backend:status.version,viewports:[1280,390],archive:descriptor.archive.name,bootstrap_recovered:true,packaged_web:true,isolated_home:true};
   await writeFile(join(evidence,'result.json'),JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));
 } catch(error) {

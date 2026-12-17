@@ -48,7 +48,7 @@ class PreflightTests(unittest.TestCase):
                         for dest in recipe["copies"].values():
                             (source / dest).parent.mkdir(parents=True, exist_ok=True)
                         build()
-                        self.assertEqual(run.call_args_list[1].args[0][:2], ["npm", "ci"])
+                        self.assertEqual(run.call_args_list[len(recipe['source_transforms'])].args[0][:2], ["npm", "ci"])
                     self.assertEqual(run.call_args_list[0].args[0][0], "node")
                     if code:
                         self.assertEqual(run.call_count, 1)

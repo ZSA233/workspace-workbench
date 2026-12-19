@@ -1,5 +1,5 @@
 import type { ObserverResponse } from '../shared/observer.ts';
-import { observationQueryOptions as schedulingOptions } from '../shared/observation-policy.ts';
+import { hostReadOptions, observationQueryOptions as schedulingOptions } from '../shared/observation-policy.ts';
 import { responseObservationState, mergePartialDetail, type DetailResult } from './model.ts';
 import { classifyObservationResponse } from './observation-response.ts';
 type ContentResponse = ObserverResponse & {
@@ -53,4 +53,6 @@ export function retainObservationContent(previous: unknown, incoming: unknown): 
         content = next;
     return content && content !== next ? { ...next, retainedContent: withoutRetention(content) } : next;
 }
-export const observationQueryOptions = { ...schedulingOptions, structuralSharing: retainObservationContent } as const;
+// Preparation can reconcile a pending command. Keep its original network gate.
+export const taskQueryOptions = { ...schedulingOptions, structuralSharing: retainObservationContent } as const;
+export const observationQueryOptions = { ...taskQueryOptions, networkMode: hostReadOptions.networkMode } as const;

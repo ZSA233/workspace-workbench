@@ -25,6 +25,10 @@ import {verifyHostCodexRetry} from "./verify-host-codex-retry.mjs";
 import { verifyMcpIdentity } from "./verify-mcp-identity.mjs";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import WebSocket from "ws";
+const verifyHostReads = process.env.WORKBENCH_LIVE_HOST_READS === "1";
+const fixtureSuccess = verifyHostReads || process.env.WORKBENCH_LIVE_TOPICS === '1'
+  || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' || process.env.WORKBENCH_LIVE_INTEGRATION === '1';
+const webEnabled = verifyHostReads || process.env.WORKBENCH_LIVE_UI === "1";
 const plugin = resolve(process.env.WORKBENCH_LIVE_PLUGIN_ROOT || resolve(import.meta.dirname, "..")),
   root = realpathSync(mkdtempSync("/tmp/wb-live-")),
   home = join(root, "paseo"),
@@ -107,13 +111,13 @@ writeFileSync(
   JSON.stringify({
     version: 1,
     pluginsEnabled: true,
-    daemon: { listen: `0.0.0.0:${port}`, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false } },
-    features: { webUi: { enabled: process.env.WORKBENCH_LIVE_UI === "1",
-      ...(process.env.WORKBENCH_LIVE_UI === "1" && process.env.WORKBENCH_LIVE_WEB_DIST ? {distDir:resolve(process.env.WORKBENCH_LIVE_WEB_DIST)} : {}) } },
-    ...(process.env.WORKBENCH_LIVE_CODEX_RETRY === "1" || process.env.WORKBENCH_LIVE_TOPICS === '1' || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' || process.env.WORKBENCH_LIVE_INTEGRATION === '1' ? { agents: { metadataGeneration:{providers:[{provider:'workbench-isolated-unavailable'}]}, providers: { codex: {
+    daemon: { listen: verifyHostReads ? `127.0.0.1:${port}` : `0.0.0.0:${port}`, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false } },
+    features: { webUi: { enabled: webEnabled,
+      ...(webEnabled && process.env.WORKBENCH_LIVE_WEB_DIST ? {distDir:resolve(process.env.WORKBENCH_LIVE_WEB_DIST)} : {}) } },
+    ...(process.env.WORKBENCH_LIVE_CODEX_RETRY === "1" || fixtureSuccess ? { agents: { metadataGeneration:{providers:[{provider:'workbench-isolated-unavailable'}]}, providers: { codex: {
       command: [process.execPath, join(plugin, "scripts/fixtures/codex-protocol.mjs")],
       env: { WORKBENCH_PROTOCOL_FIXTURE_ROOT: join(root, "codex-protocol"),
-        ...(process.env.WORKBENCH_LIVE_TOPICS === '1' || process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' || process.env.WORKBENCH_LIVE_INTEGRATION === '1' ? { WORKBENCH_PROTOCOL_FIXTURE_SUCCEED: '1' } : {}),
+        ...(fixtureSuccess ? { WORKBENCH_PROTOCOL_FIXTURE_SUCCEED: '1' } : {}),
         ...(process.env.WORKBENCH_LIVE_MCP_IDENTITY === '1' ? { WORKBENCH_MCP_IDENTITY_FIXTURE: '1' } : {}) },
     } } } } : {}),
     plugins: {
@@ -253,10 +257,14 @@ try {
       return false;
     }
   });
-  if(process.env.WORKBENCH_LIVE_SKILLS_ONLY==='1'||process.env.WORKBENCH_LIVE_LANHU==='1'){
+  if(verifyHostReads||process.env.WORKBENCH_LIVE_SKILLS_ONLY==='1'||process.env.WORKBENCH_LIVE_LANHU==='1'){
     for(const config of configs)await wait(async()=>{const value=await rpc(config,'observer.health');return value.ok&&value.result.implementation==='node';});
     await wait(async()=>{const value=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.mcp.status',{});return value.state==='ready';});
-    if(process.env.WORKBENCH_LIVE_LANHU==='1'){
+    if (verifyHostReads) {
+      const { verifyOfflineReads } = await import("./verify-offline-reads.mjs");
+      await verifyOfflineReads({client, rpc, config: configs[0], git, port});
+      report.checks.push("Git and session RPCs stayed available across an offline signal and reconnect");
+    } else if(process.env.WORKBENCH_LIVE_LANHU==='1'){
       const skill=async(action,revision,projectConfig=configs[0])=> (await client.invokePluginRpc('workspace-workbench-paseo',
         'workspace.workbench.local-skills',{projectConfig,action,...(action==='project.list'?{}:{packageId:'lanhu-mcp',revision})})).find(pkg=>pkg.id==='lanhu-mcp');
       const create=async name=>{

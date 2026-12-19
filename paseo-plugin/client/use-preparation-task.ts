@@ -2,7 +2,7 @@ import { uncertainControlFailure } from "../shared/task-state.ts";
 import { useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ObserverResponse } from '../shared/observer.ts';
-import { observationQueryOptions } from './observation-content.ts';
+import { taskQueryOptions } from './observation-content.ts';
 type Rpc = (input: any) => Promise<ObserverResponse>;
 export function usePreparationTask(project: string, workspaceId: string, enabled: boolean, rpc: Rpc) {
     const client = useQueryClient();
@@ -15,7 +15,7 @@ export function usePreparationTask(project: string, workspaceId: string, enabled
         const task = response.result as any;
         return response.ok && task ? { ...response, result: { ...task, observation: { state: 'ready', ...(['queued', 'running'].includes(task.state) ? { readTask: { state: task.state, nextPollMs: 1000, deadline: Date.now() + 300000 } } : {}) } } } : response;
     };
-    const query = useQuery({ queryKey: key, enabled, ...observationQueryOptions, queryFn: async () => {
+    const query = useQuery({ queryKey: key, enabled, ...taskQueryOptions, queryFn: async () => {
             const request = uncertain.current.get(scope);
             const response = await rpc({ method: 'workspace.prepare.task', params: request || { action: 'status', workspaceId } });
             if (response.ok || !uncertainControlFailure(response.error?.code))

@@ -8,6 +8,7 @@ import { applyWorkspaceActivity, matchesWorkspaceFilter, resolveWorkspaceSelecti
 import { reportNativeDiagnostic } from './native-diagnostics';
 import { initialContentState, useLastSuccessfulResponse } from './observation';
 import { observationQueryOptions } from './observation-content';
+import { hostReadOptions } from '../shared/observation-policy';
 import { queryDiagnosticDetails } from './panel/observation-display';
 import type { useObserverPreferences } from './preferences';
 import { useWorkspaceActivity } from './use-workspace-activity';
@@ -88,7 +89,7 @@ export function useWorkspaceSelection({ projectConfig, foreground, observeActivi
         enabled: Boolean(workspaceDirectory && backendReady && preferences.hydrated && !selectionResolved && listReady),
         refetchInterval: false,
         refetchIntervalInBackground: false,
-        retry: false,
+        ...hostReadOptions,
         staleTime: observationTiming.clientQueryStaleTimeMs,
         refetchOnWindowFocus: false,
     });

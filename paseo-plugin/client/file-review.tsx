@@ -14,6 +14,7 @@ import { createDiffReadClient, type DiffRpc } from "./diff-read-client.ts";
 import { DIFF_READ_PROTOCOL, DIFF_READ_BUILD } from "../shared/diff-read.ts";
 import { observationMeta } from "./observation-coordinator.ts";
 import { observationQueryOptions } from './observation-content.ts';
+import { hostReadOptions } from '../shared/observation-policy';
 import { useObservationVersions, observationRefreshDiagnostics } from "./use-observation-versions";
 import { usePanelForeground } from "./foreground-activity";
 import { useEffect, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -117,7 +118,7 @@ function SingleFileReviewPanel(props: FilePanelProps) {
     enabled: foreground&&Boolean(activeSelection?.projectConfig),
     refetchInterval: false,
     refetchOnWindowFocus: true,
-    retry: false,
+    ...hostReadOptions,
   });
   const observationTiming = useMemo(
     () => observationTimingFromWire(backendStatusQuery.data?.timing),

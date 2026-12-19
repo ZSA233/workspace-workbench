@@ -26,6 +26,7 @@ type PluginAgentPanelProps,
 type PluginWorkspacePanelProps
 } from "@getpaseo/plugin/client";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
+import { hostReadOptions } from "../shared/observation-policy";
 import { lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import { AccessibilityInfo,LayoutAnimation,Platform,Pressable,Text,UIManager,View } from "react-native";
 import { type WorkbenchCopy,type WorkbenchLocale } from "../shared/copy";
@@ -151,7 +152,7 @@ export function ObserverPanelContent(props: ObserverPanelContentProps) {
   const hostContextUnavailable = hostContextRequired && !directory && snapshotStatus !== "pending";
   let projects;
   try {
-    projects = useQuery({ queryKey: ["workbench-projects", props.host.id, directory], queryFn: () => getProjects({ directory: directory || undefined }), refetchOnWindowFocus: false, retry: false });
+    projects = useQuery({ queryKey: ["workbench-projects", props.host.id, directory], queryFn: () => getProjects({ directory: directory || undefined }), refetchOnWindowFocus: false, ...hostReadOptions });
     reportNativeDiagnostic("observer-project-query-ready", { pending: String(projects.isPending) });
   } catch (error) {
     reportNativeRenderError("observer-project-query-failed", error);
@@ -310,7 +311,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     queryFn: () => getStorage({ projectConfig }),
     enabled: Boolean(projectConfig),
     refetchOnWindowFocus: false,
-    retry: false,
+    ...hostReadOptions,
     staleTime: 60_000,
     });
     reportNativeDiagnostic("project-panel-storage-query-ready", { pending: String(storageQuery.isPending) });
@@ -332,7 +333,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     queryKey: ["workspace-workbench", projectConfig, "backend-start"],
     queryFn: () => startBackend({ projectConfig }),
     enabled: Boolean(projectConfig),
-    retry: false,
+    ...hostReadOptions,
     staleTime: Infinity,
     refetchInterval: false,
     refetchOnWindowFocus: false,

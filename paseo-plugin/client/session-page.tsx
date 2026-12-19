@@ -87,6 +87,12 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   const readRun=()=>{setEvidence(v=>!v);const runId=session?.preview?.runId||jobs[0]?.model?.runId;if(runId){setRunError('');void organizer.call<OrganizerRun|null>({action:'run',runId}).then(setRun).catch(e=>setRunError(e.message));}};
   const divider={borderBottomWidth:1,borderBottomColor:c.border} as const;
   if(!hostWorkspaceId)return <View style={{padding:12}}><Label muted>打开一个会话以查看关联工作区</Label></View>;
+  if(!data)return <View testID="workbench-session-tab" style={{padding:12,gap:8}}>
+    {organizer.snapshot.isError?<Row>
+      <Label warning>未能读取关联工作区</Label>
+      <Button variant="link" disabled={organizer.snapshot.isFetching} onPress={()=>{void organizer.invalidate();}}>重试</Button>
+    </Row>:<Label muted>读取关联工作区…</Label>}
+  </View>;
   return <View testID="workbench-session-tab" style={{flex:1,minWidth:0,minHeight:0}}>
     <ScrollView contentContainerStyle={{paddingBottom:16}}>
       <View style={{paddingHorizontal:12,paddingVertical:10,gap:7,...divider}}>
@@ -106,7 +112,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
           </View><Icon name="ChevronRight" size={16} color={c.foregroundMuted}/></View>
         </Pressable>;})}
       {scope.issues.filter(message=>!message.endsWith('载体独立改动尚未核对')).length?<View style={{padding:12}}><Label warning>{scope.issues.filter(message=>!message.endsWith('载体独立改动尚未核对'))[0]}</Label></View>:null}
-      {!rows.length&&!active?<View style={{padding:12}}><Label muted>{organizer.snapshot.isPending?'读取关联工作区…':'尚未关联工作区，请选择“关联工作区”'}</Label></View>:null}
+      {!rows.length&&!active?<View style={{padding:12}}><Label muted>尚未关联工作区，请选择“关联工作区”</Label></View>:null}
     </ScrollView>
     {productionOpen?<SessionProductionDialog workspaces={data?.workspaces||[]} onClose={()=>setProductionOpen(false)}/>:null}
     {associationWorkspace?<SessionAssociationsDialog targetId={hostWorkspaceId} title={target?.currentTitle||''} currentWorkspace={associationWorkspace} call={organizer.call} onClose={()=>setAssociationWorkspace(null)} onSaved={()=>{setAssociationWorkspace(null);void organizer.invalidate().then(()=>start(false,true));}}/>:null}

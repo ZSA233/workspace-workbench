@@ -10,6 +10,15 @@ export const OBSERVATION_POLICY = {
   warningMs: 90_000,
 } as const;
 
+// A WebView can report offline while the Paseo RPC channel still works.
+// Let the host answer each read. Keep reconnect recovery for ordinary reads;
+// the observation coordinator owns refreshes for Git and workspace snapshots.
+export const hostReadOptions = {
+  networkMode: 'always',
+  retry: false,
+  refetchOnReconnect: true,
+} as const;
+
 export const observationQueryOptions = {
   staleTime: Infinity,
   gcTime: OBSERVATION_POLICY.retentionMs,

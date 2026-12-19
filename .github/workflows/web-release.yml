@@ -108,7 +108,7 @@ jobs:
           if [ "${result[0]}" = 78 ]; then
             echo 'incompatible=true' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_RUN_ID" > .local/web-release/incompatible
-            echo '::error::Download adapter no longer matches upstream. Review web-verification/build.log.'
+            echo 'Web source incompatibility. See the failed transform and source file in web-verification/build.log.' >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "${result[0]}" != 0 ]; then exit "${result[0]}"; fi
           exit "${result[1]}"

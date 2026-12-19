@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
 
@@ -17,6 +18,13 @@ def sha(raw): return hashlib.sha256(raw).hexdigest()
 def safe(value):
     path = Path(value)
     return value and not path.is_absolute() and '..' not in path.parts and str(path) == value
+
+def incompatible(step, detail):
+    message = f'{step}: {detail}'
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        message = '::error::' + message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    print(message, file=sys.stderr, flush=True)
+    raise SystemExit(78)
 
 def source_url(lock, recipe):
     if not re.fullmatch(STABLE_VERSION, lock['upstream_version']): raise ValueError('Invalid stable upstream version')
@@ -82,16 +90,21 @@ def build(lock_path, work, output):
         # Preflight and apply in one pass, before any upstream npm install or script.
         print(f'Checking upstream compatibility: {name}', flush=True)
         result = subprocess.run(['node', str(recipe_dir / name), str(source)], cwd=source,
-                                env=env, timeout=60)
+                                env=env, timeout=60, stderr=subprocess.PIPE)
+        diagnostic = (result.stderr or b'').decode(errors='replace').strip()
         if result.returncode == 78:
             # Signal only an explicit structural mismatch. Other failures remain retryable.
-            raise SystemExit(78)
+            incompatible(name, diagnostic.replace(str(source) + os.sep, '') or 'unsupported upstream structure')
+        if diagnostic:
+            print(diagnostic, file=sys.stderr)
         result.check_returncode()
     for name,dest in recipe['copies'].items():
         if not safe(name) or not safe(dest): raise ValueError('Unsafe adapter path')
         target = source/dest
         if target.exists() or target.is_symlink():
-            raise ValueError(f'Upstream owns adapter destination: {dest}')
+            incompatible(name, f'upstream owns adapter destination: {dest}')
+        if not target.parent.is_dir():
+            incompatible(name, f'missing upstream directory for {dest}')
         shutil.copy2(recipe_dir/name,target)
     for command in recipe['commands']:
         if not isinstance(command,list) or not all(isinstance(s,str) for s in command): raise ValueError('Invalid recipe command')

@@ -39,6 +39,13 @@ invalidate cached state, and directory watches/receipts retain file-operation
 correctness. Native watcher infrastructure remains independently testable; it
 does not own automatic Git payload refreshes.
 
+The file tree requests each visible batch once and keeps its rows on screen
+while the decoration cache refreshes. A raced Git publication or a source
+change during the read permits one retry for the same live Workspace instance.
+The retry can reuse the status published by the Git view. Cancellation detaches
+only that consumer. Repeated invalidation or Git errors leave the previous
+marks stale, or unknown when there is no prior result.
+
 `WorkspaceActivityIndex` drains finite selected/visible or explicit full-scan
 queues. It retains four HEAD/two Git concurrency limits and shared commit dates.
 No idle tick discovers new work. Expired view leases retain sequence fences so

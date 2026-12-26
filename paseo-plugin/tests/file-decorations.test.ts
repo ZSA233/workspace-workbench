@@ -11,6 +11,7 @@ import { RepositoryStatus } from '../server/backend/repository-status.ts';
 import { FileDecorationsService } from '../server/backend/file-decorations.ts';
 import { Git } from '../server/backend/git.ts';
 import { fileRequest } from '../shared/files.ts';
+import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
 import { gitMark, directoryGitMark, emptyGitCounts, type FileDecorations } from '../shared/file-decorations.ts';
 import { FilesTreeState } from '../client/files-tree-store.ts';
 import { fileTreeIcon, fileGitDescription, fileGitPalette, fileGitColor } from '../client/files-decoration-display.ts';
@@ -118,11 +119,98 @@ test('external ignore edits are revalidated on next use and manual refresh is im
     const context = await f.service.files.roots.context(f.id);
     const first = await decorations.query(context, ['repo/key.secret']); assert.ok(first.entries[0].ignored);
     await put(global, ''); clock += 30_001;
+    // The visible tree requests this batch once. It does not poll for the
+    // completion of a background cache refresh.
     let result = await decorations.query(context, ['repo/key.secret']);
-    for (let i = 0; i < 100 && result.freshness !== 'fresh'; i++) { await sleep(10); result = await decorations.query(context, ['repo/key.secret']); }
+    assert.equal(result.freshness, 'fresh');
     assert.equal(result.entries[0].mark, 'U'); assert.equal(result.entries[0].ignored, undefined);
     await put(global, '*.secret\n'); result = await decorations.query(context, ['repo/key.secret'], true); assert.ok(result.entries[0].ignored); assert.equal(result.freshness, 'fresh');
   } finally { status.close(); await f.close(); }
+});
+
+test('an overlapping Git view can publish a new source version during the first visible ignore check', async () => {
+  const f = await fixture(), original = Git.prototype.run;
+  let checks = 0, statuses = 0;
+  try {
+    await put(join(f.repo, '.gitignore'), 'dist/\n');
+    await put(join(f.repo, 'dist/output'), 'generated');
+    const { scheduler, status } = f.service.observation;
+    const instance = workspaceInstanceKey(f.service.workspaces.get(f.id) as { id: string });
+    Git.prototype.run = async function (...args) {
+      const result = await original.apply(this, args);
+      if (this.path === f.repo && args[0][0] === 'status') statuses++;
+      if (this.path === f.repo && args[0][0] === 'check-ignore' && ++checks === 1) {
+        const raw = await status.read(f.id, f.repo, false, instance);
+        scheduler.sourceObserved(f.repo, 'head', 'working');
+        status.adopt(f.id, f.repo, raw, false, instance);
+      }
+      return result;
+    };
+    const result = await f.query(['repo/dist'], false);
+    assert.equal(result.freshness, 'fresh');
+    assert.ok(result.entries[0].ignored);
+    assert.equal(checks, 2);
+    assert.equal(statuses, 1, 'reuse the status published by the overlapping Git view');
+    assert.equal((await f.query(['repo/dist'], false)).freshness, 'fresh');
+    assert.equal(checks, 2);
+    assert.equal(statuses, 1);
+  } finally { Git.prototype.run = original; await f.close(); }
+});
+
+test('a file changed during status gets one fresh observation, persistent churn remains bounded', async () => {
+  const f = await fixture(), original = Git.prototype.run;
+  let statuses = 0, churn = false;
+  try {
+    const file = join(f.repo, 'mod.txt');
+    Git.prototype.run = async function (...args) {
+      const result = await original.apply(this, args);
+      if (this.path === f.repo && args[0][0] === 'status' && (++statuses === 1 || churn)) {
+        await put(file, 'changed ' + statuses);
+        f.service.observation.scheduler.filesChanged(f.id, [file]);
+      }
+      return result;
+    };
+    const result = await f.query(['repo/mod.txt'], false);
+    assert.equal(result.freshness, 'fresh');
+    assert.equal(result.entries[0].mark, 'M');
+    assert.equal(statuses, 2);
+    churn = true;
+    const stale = await f.query(['repo/mod.txt'], true);
+    assert.equal(stale.freshness, 'stale');
+    assert.equal(stale.entries[0].mark, 'M');
+    assert.equal(statuses, 4, 'at most one retry per demand');
+  } finally { Git.prototype.run = original; await f.close(); }
+});
+
+test('cancelling a file decoration request detaches it from a shared ignore check', { timeout: 15000 }, async () => {
+  const f = await fixture(), original = Git.prototype.run;
+  const cancel = new AbortController();
+  let entered!: () => void, release!: () => void, checks = 0;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await put(join(f.repo, 'mod.txt'), 'modified');
+    Git.prototype.run = async function (...args) {
+      if (this.path === f.repo && args[0][0] === 'check-ignore') {
+        checks++;
+        entered();
+        await gate;
+      }
+      return original.apply(this, args);
+    };
+    const request = { action: 'decorations', workspaceId: f.id, paths: ['repo/mod.txt'] };
+    const first = f.service.handle('files.request', request, cancel.signal);
+    await ready;
+    const sibling = f.service.handle('files.request', request);
+    cancel.abort();
+    await assert.rejects(first, { code: 'observer_cancelled' });
+    release();
+    const result = await sibling;
+    assert.equal(result.freshness, 'fresh');
+    assert.equal(result.entries[0].mark, 'M');
+    await assert.rejects(f.service.handle('files.request', request, cancel.signal), { code: 'observer_cancelled' });
+    assert.equal(checks, 1);
+  } finally { release(); Git.prototype.run = original; await f.close(); }
 });
 
 test('multiple and nested repositories use the nearest registered owner and aggregate once', async () => {
@@ -139,11 +227,16 @@ test('multiple and nested repositories use the nearest registered owner and aggr
 
 test('failed refresh retains useful decorations and initial incomplete results stay unknown', async () => {
   const f = await fixture(), original = Git.prototype.run;
+  let attempts = 0;
   try {
     await put(join(f.repo, 'mod.txt'), 'modified'); const first = await f.query(['repo', 'repo/mod.txt']); assert.equal(first.entries[1].mark, 'M');
-    Git.prototype.run = async function(...args) { if (args[0][0] === 'status') throw new Error('injected offline Git'); return original.apply(this, args); };
+    Git.prototype.run = async function(...args) {
+      if (args[0][0] === 'status') { attempts++; throw new Error('injected offline Git'); }
+      return original.apply(this, args);
+    };
     const stale = await f.query(['repo', 'repo/mod.txt']); assert.equal(stale.freshness, 'stale'); assert.equal(stale.entries[1].mark, 'M');
     const unknown = await f.query(['repo/clean.txt']); assert.equal(unknown.freshness, 'unknown'); assert.equal(unknown.entries[0].state, 'unknown');
+    assert.equal(attempts, 2, 'a persistent Git failure is not a superseded read');
   } finally { Git.prototype.run = original; await f.close(); }
 });
 
@@ -151,12 +244,7 @@ test('an unregistered outer checkout supplies ignore rules without expanding Wor
   const f = await fixture();
   try {
     const query = async (paths: string[]) => {
-      let result = await f.query(paths);
-      // Initial watcher preparation may supersede the first snapshot. Assert the
-      // ownership and ignore rules only after its replacement is ready.
-      for (let i = 0; i < 100 && result.freshness !== 'fresh'; i++) {
-        await sleep(10); result = await f.query(paths, false);
-      }
+      const result = await f.query(paths);
       assert.equal(result.freshness, 'fresh', JSON.stringify(result));
       return entries(result);
     };
@@ -208,16 +296,11 @@ test('Gitlink content and pointer changes respect child checkout boundaries', as
     await f.service.handle('linked.workspaces.save', { revision: candidates.revision, repositories: [f.repo] });
     const live = f.service.workspaces.list().find(row => row.kind === 'linked-live')!;
     const query = async () => {
-      const deadline = Date.now() + 3000;
-      let result: FileDecorations;
-      do {
-        result = await f.service.handle('files.request', { action: 'decorations', workspaceId: live.id, paths: ['', 'server', 'server/mod.txt'], force: true }) as FileDecorations;
-        // A generation change during a forced read may retain the previous
-        // snapshot. Assert committed Git state only after a fresh observation.
-        if (result.freshness === 'fresh') return result;
-        await sleep(10);
-      } while (Date.now() < deadline);
-      assert.fail('Gitlink decorations did not become fresh: ' + JSON.stringify(result));
+      const result = await f.service.handle('files.request', {
+        action: 'decorations', workspaceId: live.id, paths: ['', 'server', 'server/mod.txt'], force: true,
+      }) as FileDecorations;
+      assert.equal(result.freshness, 'fresh', JSON.stringify(result));
+      return result;
     };
     await put(join(f.repo, 'server/mod.txt'), 'child working change');
     let rows = entries(await query()); assert.equal(rows.get('server/mod.txt')?.repository, 'server'); assert.equal(rows.get('')?.directory?.total, 1, 'dirty child content is not also an outer pointer modification');

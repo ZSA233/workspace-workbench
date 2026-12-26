@@ -130,7 +130,7 @@ export class WorkspaceFiles {
     if (input.action === 'mutate') { const result = await this.workspaces.mutations.run(() => this.tasks.operation(input)); return 'noop' in result ? result : this.tasks.settled(input.id); }
     const context = await this.roots.context(input.workspaceId, input.instance, input.action === 'mkdir');
     if(isDocumentRequest(input))return this.documents.request(context,input,signal);
-    if (input.action === 'decorations') return this.decorations.query(context, input.paths, input.force);
+    if (input.action === 'decorations') return this.decorations.query(context, input.paths, input.force, signal);
     if (input.action === 'versions') {
       const versions: Record<string, string> = Object.create(null), orders:Record<string,string>=Object.create(null);
       for (const path of input.paths) {

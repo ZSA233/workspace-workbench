@@ -5,11 +5,13 @@ import { join, relative, isAbsolute, sep, dirname } from 'node:path';
 import { directoryGitMark, gitMark, type FileDecoration, type FileDecorations } from '../../shared/file-decorations.ts';
 import { FileRoots, type FileRoot } from './file-roots.ts';
 import { RepositoryStatus } from './repository-status.ts';
+import { checkReadActive } from './read-cancellation.ts';
 import { Git } from './git.ts';
 import { hash, issue, now, stable, WorkbenchError, type Json } from './storage.ts';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 
 type Repo = { path: string; gitlinkRoot: boolean };
+type Batch = { result: FileDecorations; superseded?: boolean };
 const inside = (root: string, path: string) => {
   const part = relative(root, path);
   return !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep);
@@ -25,11 +27,25 @@ export class FileDecorationsService {
     this.roots = roots;
     this.status = status;
   }
-  async query(context: FileRoot, paths: string[], force = false): Promise<FileDecorations> {
+  async query(context: FileRoot, paths: string[], force = false, signal?: AbortSignal): Promise<FileDecorations> {
     if (Buffer.byteLength(JSON.stringify(paths)) > 60 * 1024)
       throw new WorkbenchError('file_request_invalid', 'Decoration path batch exceeds the request byte budget');
     paths = [...new Set(paths)];
     paths.forEach((path) => this.roots.parts(path));
+    const id = String(context.workspace.id);
+    const cache = this.status.cache;
+    const epoch = cache.workspaceEpoch(id);
+    const first = await this.readBatch(context, paths, force, signal);
+    // Files asks once per visible path batch. A concurrent Git view can publish
+    // a new version during check-ignore. Reuse that status once, with the same
+    // Workspace identity, and leave further changes to the next user demand.
+    if (!first.superseded || epoch !== cache.workspaceEpoch(id)) return first.result;
+    const current = await this.roots.context(id, context.instance).catch(() => undefined);
+    if (!current || epoch !== cache.workspaceEpoch(id)) return first.result;
+    return (await this.readBatch(current, paths, false, signal)).result;
+  }
+  private async readBatch(context: FileRoot, paths: string[], force: boolean, signal?: AbortSignal): Promise<Batch> {
+    checkReadActive(signal);
     const id = String(context.workspace.id),
       cache = this.status.cache;
     const instance = workspaceInstanceKey(context.workspace as Json & { id: string });
@@ -82,18 +98,22 @@ export class FileDecorationsService {
     // Track only requested repositories. Leave Git capacity for other consumers.
     const failures = new Map<string, unknown>();
     await mapBounded(relevant, 2, async (repo) => {
+      checkReadActive(signal);
       await this.status.scheduler.track(id, repo.path);
       try {
-        await this.status.refresh(id, repo.path, repo.gitlinkRoot, instance, undefined, force);
+        await this.status.refresh(id, repo.path, repo.gitlinkRoot, instance, signal, force);
       } catch (error) {
+        checkReadActive(signal);
         failures.set(repo.path, error);
       }
     });
-    const fingerprint = stable([
-      context.instance,
-      this.status.cache.workspaceEpoch(id),
-      relevant.map((repo) => [repo.path, this.status.version(id, repo.path, instance)]),
-    ]);
+    const version = () =>
+      stable([
+        context.instance,
+        cache.workspaceEpoch(id),
+        relevant.map((repo) => [repo.path, this.status.version(id, repo.path, instance)]),
+      ]);
+    const fingerprint = version();
     const key = `file-decorations:v1:${hash(context.instance)}:${hash(stable(paths))}`;
     let partial: FileDecorations | undefined;
     try {
@@ -221,14 +241,7 @@ export class FileDecorationsService {
           };
           // A failed refresh must not overwrite a complete, previously useful decoration snapshot.
           if (issues.length) throw new WorkbenchError('file_git_incomplete', 'Git status is pending an update', issues);
-          if (
-            fingerprint !==
-            stable([
-              context.instance,
-              cache.workspaceEpoch(id),
-              relevant.map((repo) => [repo.path, this.status.version(id, repo.path, instance)]),
-            ])
-          ) {
+          if (fingerprint !== version()) {
             partial.freshness = 'unknown';
             partial.entries = paths.map((path) => ({ path, state: 'unknown' }));
             throw new WorkbenchError('file_git_superseded', 'Git state changed during decoration');
@@ -236,25 +249,32 @@ export class FileDecorationsService {
           return { ...partial, observation: { state: 'ready' } };
         },
         true,
-        force,
+        // The tree keeps its current rows while awaiting this response. No
+        // subscription will deliver a background cache replacement to it.
+        true,
         { workspaceId: id },
+        signal,
       );
-      return this.result(value);
+      return { result: this.result(value) };
     } catch (error) {
-      const old = cache.retained(key);
-      if (old) return { ...this.result(old), freshness: 'stale' };
+      checkReadActive(signal);
       const failure = issue(error);
-      return (
-        partial || {
-          workspaceId: id,
-          instance: context.instance,
-          version: hash(fingerprint),
-          observedAt: now(),
-          freshness: 'unknown',
-          entries: paths.map((path) => ({ path, state: 'unknown' })),
-          issues: [{ code: failure.code, message: failure.message }],
-        }
-      );
+      const superseded =
+        failure.code === 'file_git_superseded' ||
+        failure.code === 'observation_superseded' ||
+        (failure.code === 'file_git_incomplete' && partial?.issues.every((i) => i.code === 'observation_superseded'));
+      const old = cache.retained(key);
+      if (old) return { result: { ...this.result(old), freshness: 'stale' }, superseded };
+      const result: FileDecorations = partial || {
+        workspaceId: id,
+        instance: context.instance,
+        version: hash(fingerprint),
+        observedAt: now(),
+        freshness: 'unknown',
+        entries: paths.map((path) => ({ path, state: 'unknown' })),
+        issues: [{ code: failure.code, message: failure.message }],
+      };
+      return { result, superseded };
     }
   }
   private result(value: Json): FileDecorations {

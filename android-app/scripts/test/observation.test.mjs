@@ -170,3 +170,60 @@ test('previously selected 0.12 pages retain bounded connection observation', () 
   assert.equal(f.all.size, 1); f.api.dispose();
   assert.equal(f.all.size, 0); assert.equal(f.timers.size, 0);
 });
+
+test('background events do not sample the host or leave pending timers and resume publishes one current snapshot', () => {
+  const f = fixture(); f.activate();
+  const store = f.window.__paseoHostRuntimeStore;
+  let reads = 0;
+  const original = store.getSnapshot;
+  store.getSnapshot = id => { reads++; return original(id); };
+  f.emit();
+  assert.equal(f.timers.size, 1);
+  f.api.foreground(false);
+  f.snapshots.get('private-host').connectionStatus = 'offline';
+  for (let i = 0; i < 1000; i++) f.emit();
+  f.api.inspect(false);
+  f.api.refresh();
+  assert.equal(f.timers.size, 0);
+  f.advance(30000);
+  assert.equal(reads, 0);
+  const old = f.messages.length;
+  f.api.foreground(true);
+  assert.equal(f.latest('state').hosts[0].phase, 'offline');
+  assert.equal(f.messages.length, old + 1);
+  assert.equal(reads, 1);
+  assert.equal(f.checks(), 0);
+});
+
+test('repeated inspection and callbacks from a retired observer cannot double count long tasks', () => {
+  const f = fixture(); f.activate(); f.api.inspect(true, true);
+  const first = [...f.observers][0];
+  f.api.inspect(true);
+  assert.ok(f.observers.has(first));
+  f.advance(500);
+  f.api.inspect(true, true);
+  const second = [...f.observers][0];
+  assert.notEqual(first, second);
+  const rows = { getEntries: () => [{ startTime: 501, duration: 60 }] };
+  first.fn(rows);
+  assert.equal(f.timers.size, 0);
+  second.fn(rows);
+  f.advance(1001);
+  assert.equal(f.latest('tasks').count, 1);
+  f.api.inspect(false);
+  second.fn(rows);
+  assert.equal(f.timers.size, 0);
+});
+
+test('a verification queued during attachment belongs only to that foreground visit', () => {
+  const f = fixture();
+  const store = f.window.__paseoHostRuntimeStore;
+  delete f.window.__paseoHostRuntimeStore;
+  f.api.foreground(true, true);
+  f.api.foreground(false);
+  f.window.__paseoHostRuntimeStore = store;
+  f.api.foreground(true, false);
+  assert.equal(f.latest('state').hosts[0].phase, 'ready');
+  assert.equal(f.checks(), 0);
+  assert.equal(f.timers.size, 0);
+});

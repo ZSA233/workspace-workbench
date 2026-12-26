@@ -20,7 +20,7 @@
   };
   function fail(reason) {
     clearTimeout(attachTimer); clearTimeout(verifyTimer); clearTimeout(flushTimer); clearTimeout(taskFlushTimer);
-    attachTimer = verifyTimer = flushTimer = null; verifying = false;
+    attachTimer = verifyTimer = flushTimer = taskFlushTimer = null; verifying = pendingVerify = false;
     for (const off of unsubs.splice(0)) { try { off(); } catch (_) {} }
     if (taskObserver) taskObserver.disconnect();
     taskObserver = null; store = null;
@@ -66,7 +66,7 @@
     });
   }
   function publish(force = false) {
-    if (!store || disposed) return;
+    if (!active || !store || disposed) return;
     try {
       const hosts = capture();
       // RTT age changes alone do not create a stream of events.
@@ -75,7 +75,7 @@
     } catch (_) { fail('incompatible'); }
   }
   function changed() {
-    if (!flushTimer && !disposed) flushTimer = setTimeout(() => { flushTimer = null; publish(); }, 80);
+    if (active && !flushTimer && !disposed) flushTimer = setTimeout(() => { flushTimer = null; publish(); }, 80);
   }
   function attach() {
     attachTimer = null;
@@ -122,6 +122,7 @@
       verifying = true; verifyStarted = now(); post('verification', { busy: true });
       // Reuses Paseo's existing transport, verification deduplication and reconnect policy.
       store.ensureConnectedAll({ verify: true }); publish(true);
+      if (!verifying || !store) return false;
       verifyTimer = setTimeout(checkVerification, 100);
       return true;
     } catch (_) { fail('incompatible'); return false; }
@@ -135,21 +136,29 @@
     post('tasks', { supported: !!supported, count: taskCount, totalMs: Math.round(taskTotal), maxMs: Math.round(taskMax) });
     if (!supported) return;
     try {
-      taskObserver = new PerformanceObserver(list => {
+      const owner = new PerformanceObserver(list => {
+        if (owner !== taskObserver || !active || !inspecting || disposed) return;
+        let changed = false;
         for (const entry of list.getEntries()) {
-          if (!active || !inspecting || entry.startTime < taskStarted) continue;
+          if (entry.startTime < taskStarted) continue;
+          changed = true;
           taskCount = Math.min(100000, taskCount + 1);
           taskTotal = Math.min(3600000, taskTotal + Math.min(entry.duration, 60000));
           taskMax = Math.max(taskMax, Math.min(entry.duration, 60000));
         }
-        if (!taskFlushTimer) taskFlushTimer = setTimeout(() => {
+        if (changed && !taskFlushTimer) taskFlushTimer = setTimeout(() => {
           taskFlushTimer = null; lastTaskPost = now();
           if (active && inspecting && !disposed)
             post('tasks', { supported: true, count: taskCount, totalMs: Math.round(taskTotal), maxMs: Math.round(taskMax) });
         }, Math.max(0, 1000 - (now() - lastTaskPost)));
       });
-      taskObserver.observe({ type: 'longtask', buffered: false });
-    } catch (_) { post('tasks', { supported: false, count: 0, totalMs: 0, maxMs: 0 }); }
+      taskObserver = owner;
+      owner.observe({ type: 'longtask', buffered: false });
+    } catch (_) {
+      taskObserver?.disconnect();
+      taskObserver = null;
+      post('tasks', { supported: false, count: 0, totalMs: 0, maxMs: 0 });
+    }
   }
   let taskStarted = now();
   const api = Object.freeze({
@@ -159,21 +168,30 @@
     },
     foreground(value, shouldVerify = false) {
       if (disposed || !generation) return;
-      active = !!value; taskStarted = now();
+      const transition = active !== !!value;
+      active = !!value;
+      if (transition) taskStarted = now();
       clearTimeout(attachTimer); attachTimer = null;
       if (active) {
         if (shouldVerify && !store) pendingVerify = true;
         if (!store) { attachDeadline = now() + 15000; attach(); }
         else if (shouldVerify) verify();
+        else if (transition) publish(true);
       } else {
+        // Store notifications can continue during the WebView grace period.
+        // Leave the transport alone and take one fresh snapshot on return.
+        pendingVerify = false;
+        clearTimeout(flushTimer); flushTimer = null;
         clearTimeout(verifyTimer); verifyTimer = null;
         if (verifying) finishVerification();
       }
-      tasks();
+      if (transition) tasks();
     },
     inspect(value, reset = false) {
+      if (disposed || (!reset && !!value === inspecting)) return;
       inspecting = !!value;
-      if (reset) { taskCount = taskTotal = taskMax = 0; taskStarted = now(); }
+      if (inspecting) taskStarted = now();
+      if (reset) taskCount = taskTotal = taskMax = 0;
       tasks(); publish(true);
     },
     refresh() { publish(true); },

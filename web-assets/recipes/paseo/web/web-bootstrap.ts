@@ -39,13 +39,12 @@ export function matchesPage(listen: string, tls: boolean, origin: string): boole
 
 // Return only fixed local messages. No error strings, identifiers or response
 // bodies are displayed or sent to a diagnostics endpoint.
-export async function describeFailure(error: unknown): Promise<string> {
+export async function describeFailure(error: unknown, controller = new AbortController()): Promise<string> {
   if (error instanceof Error) {
     if (error.name === "QuotaExceededError" || error.name === "SecurityError")
       return "网页存储或安全策略阻止了连接";
     if (error.message.includes("Invalid host connection")) return "此浏览器无法解析连接地址";
   }
-  const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
     const response = await fetch("/api/status", {
@@ -72,9 +71,26 @@ export async function connectWebEntry(
 ): Promise<void> {
   let backoff = 1000;
   let manual = false;
-  const stop = new Promise<void>((resolve) => {
-    chooseManual = () => { manual = true; resolve(); };
-  });
+  let interrupt: (() => void) | undefined;
+  const stop = () => {
+    manual = true;
+    interrupt?.();
+  };
+  // Each retry owns just its current wait. Racing all attempts against one
+  // long-lived promise would retain a reaction for every offline interval.
+  async function untilManual<T>(work: () => Promise<T>, cancel?: () => void) {
+    if (manual) return;
+    const interrupted = new Promise<undefined>((resolve) => {
+      interrupt = () => { resolve(undefined); cancel?.(); };
+    });
+    try {
+      return await Promise.race([work(), interrupted]);
+    } finally {
+      interrupt = undefined;
+    }
+  }
+  chooseManual?.();
+  chooseManual = stop;
   try {
     while (!manual && !registered()) {
       try {
@@ -86,16 +102,19 @@ export async function connectWebEntry(
         if (manual) return;
         if (backoff === 1000) setIssue("retry");
         if (backoff === 2000 && typeof window !== "undefined") {
-          const message = await Promise.race([describeFailure(error), stop]);
+          const controller = new AbortController();
+          const message = await untilManual(() => describeFailure(error, controller), () => controller.abort());
           if (!message || manual || registered()) return;
           setIssue(message);
         }
-        await Promise.race([wait(backoff), stop]);
+        await untilManual(() => wait(backoff));
         backoff = Math.min(backoff * 2, 15000);
       }
     }
   } finally {
-    chooseManual = undefined;
-    setIssue("");
+    if (chooseManual === stop) {
+      chooseManual = undefined;
+      setIssue("");
+    }
   }
 }

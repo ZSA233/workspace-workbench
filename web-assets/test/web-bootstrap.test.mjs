@@ -61,3 +61,51 @@ test('local diagnostics distinguish access, storage, timeout and transport fault
     assert.equal(options.credentials,'same-origin');
   }
 });
+
+test('a replacement startup retires only the previous retry loop and keeps manual setup available', { timeout: 2000 }, async () => {
+  const calls = [0, 0];
+  function start(index) {
+    let entered;
+    const waiting = new Promise(resolve => { entered = resolve; });
+    const boot = connectWebEntry(() => false, async () => {
+      calls[index]++;
+      throw Error('offline');
+    }, () => false, () => new Promise(() => entered()));
+    return { boot, waiting };
+  }
+  const first = start(0);
+  await first.waiting;
+  const second = start(1);
+  await second.waiting;
+  await first.boot;
+  assert.equal(isBootstrapRetrying(), true);
+  chooseManualSetup();
+  await second.boot;
+  assert.equal(isBootstrapRetrying(), false);
+  assert.deepEqual(calls, [1, 1]);
+});
+
+test('manual setup interrupts a pending same-origin diagnostic without another delay or probe', async t => {
+  const previous = globalThis.window;
+  globalThis.window = {};
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  let requests = 0, attempts = 0;
+  const waits = [];
+  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+    requests++;
+    return new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true });
+      chooseManualSetup();
+    });
+  });
+  await connectWebEntry(() => false, async () => { attempts++; throw Error('offline'); }, () => false,
+    async ms => { waits.push(ms); });
+  assert.equal(isBootstrapRetrying(), false);
+  assert.deepEqual(waits, [1000]);
+  assert.equal(attempts, 2);
+  assert.equal(requests, 1);
+  assert.ok(globalThis.fetch.mock.calls[0].arguments[1].signal.aborted);
+});

@@ -31,6 +31,15 @@ try{
  writeFileSync(join(folder,'app.js'),'document.querySelector("#action").addEventListener("click",()=>document.querySelector("#result").textContent="Interaction passed");document.body.dataset.classic="ready";');
  const html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/theme.css"><style>.inline{color:rgb(137,42,19)}</style></head><body><main><h1>HTML 页面预览</h1><p class="nested">Local CSS, nested imports, images and fonts</p><section class="card badge"><strong>Workspace Workbench</strong><p class="inline">本地关联资源完整显示</p></section><section class="card"><img id="logo" src="assets/logo.svg" width="96" height="64" srcset="assets/logo.svg 1x, /html-preview/assets/logo.svg 2x"><p id="result">Ready</p><button id="action">Try interaction</button></section><a href="#result">Jump to result</a></main><script src="app.js"></script><script>document.body.dataset.inline="ready";try{parent.document.body;document.body.dataset.parent="unsafe"}catch{document.body.dataset.parent="blocked"}try{localStorage.getItem("secret");document.body.dataset.storage="unsafe"}catch{document.body.dataset.storage="blocked"}</script></body></html>';
  writeFileSync(join(folder,'page.html'),html);writeFileSync(join(folder,'missing.html'),'<link rel="stylesheet" href="missing.css"><script src="https://cdn.invalid/test.js"></script><p>Readable despite missing resources</p>');writeFileSync(join(folder,'notes.txt'),'Existing text reader remains available.');writeFileSync(join(folder,'guide.md'),'# Existing Markdown\n\n**Still rendered.**');
+ writeFileSync(join(folder,'offline.html'),`<!doctype html>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+  <button id="demo">Open offline demo</button>
+  <iframe id="stage" sandbox="allow-scripts allow-downloads"></iframe>
+  <script>
+    document.querySelector('#demo').onclick=()=>{
+      document.querySelector('#stage').srcdoc='<button onclick="this.textContent=42">Try demo</button>';
+    };
+  </script>`);
  client=new DaemonClient({url:`ws://${new URL(ui.url).host}/ws`,clientId:'html-preview-ui',clientType:'mcp',reconnect:{enabled:false},webSocketFactory:(u,o)=>new WebSocket(u,o?.protocols,{headers:o?.headers})});await client.connect();
  const native=await client.createWorkspace({source:{kind:'directory',path:ui.project},title:'HTML preview acceptance',idempotencyKey:'html-preview-native'});assert.ok(native.workspace?.id);
  let executable=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||chromium.executablePath();if(!existsSync(executable)){const cache=join(homedir(),process.platform==='darwin'?'Library/Caches/ms-playwright':'.cache/ms-playwright');const name=readdirSync(cache).filter(n=>n.startsWith('chromium_headless_shell-')).sort().at(-1);executable=join(cache,name,process.platform==='darwin'?'chrome-headless-shell-mac-arm64/chrome-headless-shell':'chrome-headless-shell-linux64/chrome-headless-shell');}
@@ -57,6 +66,17 @@ try{
  writeFileSync(join(folder,'css','nested.css'),'@font-face{font-family:PreviewFixture;src:url(../assets/font.ttf)} .nested{color:rgb(19,133,81)}');await page.getByTestId('html-preview-error').getByText('HTML or a linked resource changed. Refresh to preview the new version.',{exact:true}).waitFor({timeout:15000});await page.getByRole('button',{name:'Reload page preview',exact:true}).click();await ready();assert.equal(await frame().locator('.nested').evaluate(e=>getComputedStyle(e).color),'rgb(19, 133, 81)');check('Editing only an imported CSS file invalidates the snapshot; refresh displays the new stylesheet');
  writeFileSync(join(folder,'page.html'),html.replace('<h1>HTML 页面预览</h1>','<h1>HTML 页面预览 — refreshed</h1>'));await page.getByTestId('html-preview-error').waitFor({timeout:15000});await page.getByRole('button',{name:'Reload page preview',exact:true}).click();await ready();await frame().getByRole('heading',{name:'HTML 页面预览 — refreshed',exact:true}).waitFor();check('Reload after an HTML edit adopts the new source version and rebuilds the page');
 
+ await open('offline.html');
+ await frame().getByRole('button',{name:'Open offline demo'}).click();
+ const demo=frame().frameLocator('#stage');
+ await demo.getByRole('button',{name:'Try demo'}).click();
+ await demo.getByText('42',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:/Some resources unavailable/}).count(),0);
+ assert.equal(await frame().locator('#stage').getAttribute('sandbox'),'allow-scripts');
+ assert.equal(await demo.locator('body').evaluate(()=>{
+   try{parent.document.body;return false;}catch{return location.href==='about:srcdoc'&&origin==='null';}
+ }),true);
+ check('Offline demo scripts populate an initially empty iframe via srcdoc and stay isolated from the parent');
  await open('missing.html');await frame().getByText('Readable despite missing resources').waitFor();await page.getByRole('button',{name:/Some resources unavailable/}).click();assert.match(await page.getByTestId('html-preview-warnings').innerText(),/missing.css/);check('Missing local/CDN resources show explanations while the document remains readable');
  await open('guide.md');await page.getByTestId('document-markdown').getByText('Existing Markdown',{exact:true}).waitFor();await open('notes.txt');await doc.getByTestId('document-source-lines').getByText('Existing text reader remains available.',{exact:true}).waitFor();check('Existing Markdown and text readers remain usable');
  await open('page.html');await ready();

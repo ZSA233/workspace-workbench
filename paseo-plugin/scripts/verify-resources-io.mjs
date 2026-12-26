@@ -49,7 +49,16 @@ try {
     }
     browser = await chromium.launch({ headless: true, executablePath });
     page = await browser.newPage({ viewport: { width: 1568, height: 1003 }, colorScheme: 'dark' });
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ui.url });
+    const memoryClipboard = process.env.WORKBENCH_TEST_MEMORY_CLIPBOARD === '1';
+    if (memoryClipboard) {
+        await page.addInitScript(() => {
+            let text = '';
+            Object.defineProperty(navigator, 'clipboard', { value: {
+                writeText: async value => { text = String(value); },
+                readText: async () => text,
+            } });
+        });
+    } else await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ui.url });
     client = new DaemonClient({ url: ui.url.replace('http:', 'ws:') + '/ws', clientId: 'resources-proof', clientType: 'mcp', reconnect: { enabled: false }, webSocketFactory: (url, options) => new WebSocket(url, options?.protocols, { headers: options?.headers }) });
     const rpc = async (name, input) => { const r = await client.invokePluginRpc('workspace-workbench-paseo', name, input); if (r.error)
         throw Error(r.error); return r; };
@@ -90,11 +99,20 @@ try {
     await usage.getByText('未归属',{exact:true}).waitFor();
     await usage.getByText('38.97M',{exact:true}).first().waitFor();
     await shot('usage-host.png');
+    await usageButton('Token 明细').click();
+    await usage.getByText('Codex · 来源身份不匹配 1', { exact: true }).waitFor();
+    await shot('usage-health.png');
+    await page.keyboard.press('Escape');
     await usageButton('统计范围').click();
     await shot('usage-scopes.png');
     await usageButton('项目').click();
     await usage.getByText('37.72M',{exact:true}).first().waitFor();
     assert.equal(await usage.getByText('未归属',{exact:true}).count(),0);
+    await usageButton('Token 明细').click();
+    await usage.getByText('采集状态', { exact: true }).waitFor();
+    assert.equal(await usage.getByText(/来源身份不匹配/).count(), 0);
+    await page.keyboard.press('Escape');
+    report.checks.push('collection issue summary is visible only in the affected scope');
     await usageButton('统计范围').click();
     await usageButton('工作区').click();
     await usage.getByText('按会话',{exact:true}).waitFor();
@@ -158,11 +176,24 @@ try {
     await shot('04-settings-desktop.png');
     await page.getByRole('button', { name: '存储与导出', exact: true }).click();
     await page.getByRole('button', { name: '复制导出记录', exact: true }).click();
-    await page.waitForFunction(async () => { try { return JSON.parse(await navigator.clipboard.readText()).format === 'workbench-io-export'; } catch { return false; } });
-    const exported = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    // Await each asynchronous read. Polling a promise as a truthy predicate
+    // races the export RPC and a second clipboard read can see different data.
+    let exported;
+    for (let attempt = 0; attempt < 100 && !exported; attempt++) {
+        exported = await page.evaluate(async () => {
+            try {
+                const value = JSON.parse(await navigator.clipboard.readText());
+                return value?.format === 'workbench-io-export' ? value : null;
+            } catch { return null; }
+        });
+        if (!exported) await pause(100);
+    }
+    assert.ok(exported, 'export did not reach the clipboard');
     assert.equal(exported.format, 'workbench-io-export');
     assert.ok(exported.groups.length > 0);
-    report.checks.push('the real export RPC and clipboard contain the retained JSON document');
+    report.checks.push(memoryClipboard
+        ? 'the real export RPC delivered retained JSON to a page-local test clipboard'
+        : 'the real export RPC and clipboard contain the retained JSON document');
     await page.getByRole('button', { name: '保留时长', exact: true }).click();
     await page.getByRole('button', { name: '3 天', exact: true }).click();
     await page.getByRole('switch', { name: '详细采样', exact: true }).click();

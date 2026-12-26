@@ -21,6 +21,8 @@ Workbench 只提供当前安装插件的 `workspace-workbench` HTTP MCP 入口�
 
 隔离 Paseo home、项目注册表与真实临时 Git 仓库，覆盖旧 stdio 配置、已保存的 HTTP 配置、重复恢复、连续两次插件更新、无关同名服务、并行同目录会话和退役 Reviewer／worker 凭据拒绝。断言有效 Workbench 入口只有一个，工具名称唯一，创建记录指向正确会话，自动关联可见，原生线程／历史／模式保留，配置迁移有可回读备份且重复执行不再修改。
 
+`WORKBENCH_LIVE_MCP_IDENTITY=1` 运行真实 Paseo 与 Workbench HTTP 网关，原生 Codex 进程使用本地协议夹具。会话重新打开时，夹具对 `thread/backgroundTerminals/list` 返回空的 `data` 数组和空游标，让宿主完成终端恢复流程。检查旧线程在两次重载后的正常回合能否继续使用唯一的当前入口。该验证不调用模型，也不调整生产会话的权限或工作模式。
+
 发布包验收断言 `mcp.mjs` 和 `shared/mcp-dispatcher.mjs` 不存在；工具目录、角色范围和初始化通过实际 HTTP 网关验证。旧配置迁移夹具仅保存旧包身份与配置数据，不提供可执行的 stdio 服务。Git、后端协议测试和宿主 Agent 的进程输入输出与 MCP 传输无关。
 
 工具目录在 `tests/mcp-tools.test.ts` 验证公共名称、角色范围、短描述和序列化规模。新增功能先复用既有入口，目录增长需要明确评审；不重复每个工具的公共说明，不默认 `alwaysLoad` 全量工具。目录字符数、注册工具数与实际模型 Token 消耗分别报告，不把配置数量或磁盘旧版本数量当作每轮上下文成本。

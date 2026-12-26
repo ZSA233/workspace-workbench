@@ -49,6 +49,9 @@ createInterface({ input: process.stdin }).on("line", line => {
     if (method === "skills/list") return reply({ data: [], errors: [] });
     if (method === "thread/list") return reply({ data: [], nextCursor: null });
     if (method === "thread/loaded/list") return reply({ data: current ? [current.id] : [] });
+    // This local fixture launches no commands or background terminals. Paseo
+    // keeps the old provider alive if its terminal inventory is incomplete.
+    if (method === "thread/backgroundTerminals/list") return reply({ data: [], nextCursor: null });
     if (method === "thread/start") {
       current = { id: randomUUID(), cwd: params.cwd, modelProvider: "openai", createdAt: Math.floor(Date.now() / 1000), updatedAt: Math.floor(Date.now() / 1000), turns: [], status: { type: "idle" } };
       if (process.env.WORKBENCH_PROTOCOL_FIXTURE_SUCCEED === '1') {

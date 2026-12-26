@@ -111,7 +111,7 @@ writeFileSync(
   JSON.stringify({
     version: 1,
     pluginsEnabled: true,
-    daemon: { listen: verifyHostReads ? `127.0.0.1:${port}` : `0.0.0.0:${port}`, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false } },
+    daemon: { listen: `127.0.0.1:${port}`, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false } },
     features: { webUi: { enabled: webEnabled,
       ...(webEnabled && process.env.WORKBENCH_LIVE_WEB_DIST ? {distDir:resolve(process.env.WORKBENCH_LIVE_WEB_DIST)} : {}) } },
     ...(process.env.WORKBENCH_LIVE_CODEX_RETRY === "1" || fixtureSuccess ? { agents: { metadataGeneration:{providers:[{provider:'workbench-isolated-unavailable'}]}, providers: { codex: {
@@ -146,15 +146,25 @@ if(process.env.WORKBENCH_LIVE_USAGE==='1'){
   store.commit(id,{format:2},true);
   const secondary='codex:unrelated';
   store.sessions([{id:secondary,project:configs[1],workspace:'main',wid:'main',name:'Main workspace',agents:[],provider:'codex'}]);
-  store.stage(secondary,[{at:Date.now()-60000,model:'gpt-other',vendor:'OpenAI',input:950000,output:50000,read:null,write:null,reason:null}]);
+  store.stage(secondary,[{at:Date.now()-3600000,model:'gpt-other',vendor:'OpenAI',input:950000,output:50000,read:null,write:null,reason:null}]);
   store.commit(secondary,{format:2},true);
+  // Seed one old overcount in the isolated home. The host worker must repair
+  // it from the event ledger even without an accessible source log.
+  store.db.prepare('UPDATE usage_hourly SET input=input+500 WHERE sid=?').run(secondary);
   const cli='12345678-1234-4321-1234-123456789abc',folder=join(root,'codex-home','sessions','2026','12','15');
   mkdirSync(folder,{recursive:true});
   const timestamp=new Date(Date.now()-60000).toISOString();
-  writeFileSync(join(folder,'rollout-'+cli+'.jsonl'),[
-    {type:'session_meta',payload:{id:cli}},
-    {type:'token_usage_record',payload:{thread_id:cli,response_id:'cli',model:'gpt-cli',usage:{input_tokens:200000,output_tokens:50000}}},
-  ].map(v=>JSON.stringify({timestamp,...v})).join('\n')+'\n');
+  const { zstdCompressSync } = await import('node:zlib');
+  const forkLog = [
+    {type:'session_meta',payload:{id:cli,session_id:'parent',forked_from_id:'parent',timestamp}},
+    {type:'session_meta',payload:{id:'parent',timestamp:new Date(Date.now()-120000).toISOString()}},
+    {type:'token_usage_record',payload:{thread_id:'parent',response_id:'inherited',model:'gpt-cli',usage:{input_tokens:999,output_tokens:1}}},
+    {type:'token_usage_record',payload:{thread_id:cli,session_id:'parent',response_id:'cli',model:'gpt-cli',usage:{input_tokens:200000,output_tokens:50000}}},
+  ].map(v=>JSON.stringify({timestamp,...v})).join('\n')+'\n';
+  writeFileSync(join(folder, 'rollout-' + cli + '.jsonl.zst'), zstdCompressSync(forkLog));
+  const mismatch='12345678-1234-4321-1234-123456789abd';
+  writeFileSync(join(folder,'rollout-'+mismatch+'.jsonl'),
+    JSON.stringify({timestamp,type:'session_meta',payload:{id:'different-session'}})+'\n');
   const reset=Date.now()+2*86400000;
   for(let i=5;i>=0;i--)store.saveQuotas([{key:'test:five_hour',provider:'codex',account:'示例账号',plan:'示例套餐',label:'5 小时',status:'available',stable:true,remaining:82,unit:'%',at:Date.now()-i*86400000,reset:Date.now()+3600000},{key:'test:extra',provider:'示例来源',account:'示例账号',plan:'',label:'额度',status:'available',stable:false,remaining:18,unit:'credits',at:Date.now(),reset:null},{key:'test:weekly',provider:'codex',account:'示例账号',plan:'示例套餐',label:'每周',status:'available',stable:true,remaining:64+i*5,unit:'%',at:Date.now()-i*86400000,reset}],'ready');
   store.db.close();
@@ -248,6 +258,24 @@ async function wait(check, timeout = 60000) {
   throw last || new Error("live verification timed out");
 }
 const report = { kind: "actual-paseo-plugin", projects: 2, checks: [], root };
+async function verifyUsage() {
+  const query = (model, scope) => client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.usage',{
+    action:'query', projectConfig:configs[0], zone:'Asia/Shanghai', scope, filters:{model}, interval:'hour',
+    from:Math.floor(Date.now()/3600000)*3600000-7200000, to:Date.now(),
+  });
+  await wait(async () => {
+    const cli = await query('gpt-cli','host');
+    const other = await query('gpt-other','host');
+    return cli.total.input === 200000 && cli.total.output === 50000 &&
+      cli.issues?.some((issue)=>issue.provider === 'codex' && issue.code === 'identity' && issue.count === 1) &&
+      other.total.input === 950000 && other.trend.reduce((sum,row)=>sum+row.input,0) === 950000;
+  }, 15000);
+  const project = await query('gpt-cli','project');
+  assert.equal(project.total.input,0);
+  assert.ok(!project.issues?.some((issue)=>issue.code === 'identity'));
+  assert.equal((await query('gpt-other','project')).total.input,0);
+}
+
 try {
   await wait(async () => {
     try {
@@ -321,6 +349,10 @@ try {
     const usage=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.usage',{action:'query',projectConfig:configs[0],zone:'Asia/Shanghai',from:0,to:Date.now()});
     assert.ok(Array.isArray(usage.rows));
     report.checks.push('actual plugin usage worker returned SQLite summary');
+    if (process.env.WORKBENCH_LIVE_USAGE === '1') {
+      await verifyUsage();
+      report.checks.push('actual worker counted only child responses from a compressed fork, repaired a legacy hourly aggregate and isolated projects');
+    }
   }
   if(!process.env.WORKBENCH_LIVE_PLUGIN_ROOT)for (const method of ['workspace.workbench.session','workspace.workbench.coordinator-review','workspace.workbench.delegate','workspace.workbench.orchestrate','workspace.workbench.agent-review.start','workspace.workbench.artifact.register']) await assert.rejects(client.invokePluginRpc('workspace-workbench-paseo',method,{projectConfig:configs[0]}),/not found|not registered|does not contribute|unknown|unsupported/i);
   if(!process.env.WORKBENCH_LIVE_PLUGIN_ROOT)report.checks.push('retired task, review and artifact registration RPCs are absent from the actual host');
@@ -407,31 +439,49 @@ try {
   const connectionBaseline=pluginConnections().at(-1);
   assert.ok(connectionBaseline);
   const connectionCountBaseline=pluginConnections().length;
-  const initialPluginHeap = (await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.test.host-fault", { action: "gc" })).heapUsed;
-  for (let i = 0; i < 100; i++) {
+  const pluginHeap = async () => (await client.invokePluginRpc(
+    "workspace-workbench-paseo", "workspace.workbench.test.host-fault", { action: "gc" }
+  )).heapUsed;
+  const initialPluginHeap = await pluginHeap();
+  const profile = process.env.WORKBENCH_LIVE_RECONNECT_PROFILE === "1";
+  const reconnects = profile ? 200 : 100;
+  const samples = [];
+  if (profile) {
+    // Separate delayed initialization from growth caused by reconnects.
+    const baselineAt = Date.now();
+    for (const delay of [0, 500, 1500]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      samples.push({ reconnects: 0, idleMs: Date.now() - baselineAt, heapDelta: (await pluginHeap()) - initialPluginHeap });
+    }
+  }
+  for (let i = 1; i <= reconnects; i++) {
     const dropped = await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.test.host-fault", { action: "drop" });
     assert.equal(dropped.ok, true);
     const recovered = await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.test.host-fault", { action: "probe" });
     assert.equal(recovered.ok, true);
     assert.equal(recovered.state, "connected");
+    if (profile && (i === 1 || i % 20 === 0)) {
+      samples.push({ reconnects: i, heapDelta: (await pluginHeap()) - initialPluginHeap });
+    }
   }
+  if (profile) report.reconnectProfile = samples;
   const recoveredHost = await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.backend.status", { projectConfig: configs[0] });
   // Newer SDKs can reconnect before HostConnection.api() observes the loss.
   // Its diagnostic counter only counts explicit connect() attempts. Prove all
-  // 100 recoveries using the actual daemon's accepted hello connections.
+  // recoveries using the actual daemon's accepted hello connections.
   assert.equal(recoveredHost.hostTransport.state, "connected");
   assert.equal(recoveredHost.hostTransport.active, 0);
-  const recoveredPluginHeap = (await client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.test.host-fault", { action: "gc" })).heapUsed;
+  const recoveredPluginHeap = await pluginHeap();
   const retainedPluginHeapIncrease = recoveredPluginHeap - initialPluginHeap;
-  assert.ok(retainedPluginHeapIncrease <= 20 * 1024 * 1024, `plugin heap grew by ${retainedPluginHeapIncrease} bytes after 100 reconnects`);
-  const hostConnections = await wait(async()=>{const connections=pluginConnections();return connections.length>=connectionCountBaseline+100?connections:null;});
+  assert.ok(retainedPluginHeapIncrease <= 20 * 1024 * 1024, `plugin heap grew by ${retainedPluginHeapIncrease} bytes after ${reconnects} reconnects`);
+  const hostConnections = await wait(async()=>{const connections=pluginConnections();return connections.length>=connectionCountBaseline+reconnects?connections:null;});
   assert.ok(hostConnections.length > 0 && hostConnections.at(-1).resumed === true, "injected reconnects must reuse the host session");
   assert.ok(hostConnections.at(-1).totalSessions <= connectionBaseline.totalSessions, "injected reconnects accumulated host sessions");
   assert.equal(hostConnections.at(-1).sessionId,connectionBaseline.sessionId,"plugin reconnect changed session identity");
   assert.equal((await rpc(configs[0], "observer.health")).result.process.pid, health[0].result.process.pid);
-  report.hostConnection = { ...recoveredHost.hostTransport, hostSessions: hostConnections.at(-1).totalSessions, warmupReconnects: 5, measuredReconnects: 100, retainedPluginHeapIncrease };
-  report.checks.push("plugin-owned host API connection recovered from 100 injected transport closes without plugin or backend reload");
-  report.checks.push("after connection warmup, 100 plugin-child reconnects retained less than 20 MB after GC");
+  report.hostConnection = { ...recoveredHost.hostTransport, hostSessions: hostConnections.at(-1).totalSessions, warmupReconnects: 5, measuredReconnects: reconnects, retainedPluginHeapIncrease };
+  report.checks.push(`plugin-owned host API connection recovered from ${reconnects} injected transport closes without plugin or backend reload`);
+  report.checks.push(`after connection warmup, ${reconnects} plugin-child reconnects retained less than 20 MiB after GC`);
   report.checks.push(
     "actual plugin loaded; separate Node backend PIDs for two projects",
   );
@@ -709,6 +759,10 @@ fs.writeFileSync(${JSON.stringify(proof)},JSON.stringify({first:collect(process.
   report.checks.push(
     "actual plugin reload retired both old workers, started replacements, and retained workspace records",
   );
+  if (process.env.WORKBENCH_LIVE_USAGE === '1' && !process.env.WORKBENCH_LIVE_PLUGIN_ROOT) {
+    await verifyUsage();
+    report.checks.push('usage totals and project isolation survived actual plugin reload');
+  }
   process.kill(next[1].result.process.pid, "SIGKILL");
   await delay(200);
   const recovered = await wait(async () => {

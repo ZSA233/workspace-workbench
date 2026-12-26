@@ -1,6 +1,6 @@
 import { withIo, type IoSink } from "../io/context.ts";
 import { htmlOperation } from '../../shared/html-preview-rpc.ts';
-import {locateHtmlWorkspace} from './html-preview-location.ts';
+import {locateHtmlWorkspace,managedHtmlOwner} from './html-preview-location.ts';
 import { WorkspaceIntegration } from './workspace-integration.ts';
 import { integrationExperimentEnabled } from '../integration-experiment.mjs';
 import { existsSync } from '../io/fs.ts';
@@ -141,6 +141,7 @@ export class Service {
     return withIo(this.io,{project:this.config.configPath,projectName:this.config.displayName,workspace:params.workspaceId},()=>this.dispatch(method,params,signal));
   }
   private async dispatch(method:string,params:Json,signal?:AbortSignal):Promise<Json>{
+    if(method==='html.locate'&&params.owner===true)return {owner:await managedHtmlOwner(this.files.roots,String(params.path||''))};
     if(method==='html.locate')return locateHtmlWorkspace(this.files.roots,String(params.directory||''),String(params.path||''));
     if (method === 'integration.request') {
       this.integrations ||= new WorkspaceIntegration(this.workspaces, integrationExperimentEnabled, id => {

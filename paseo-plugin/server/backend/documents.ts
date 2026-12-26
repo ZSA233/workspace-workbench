@@ -18,6 +18,14 @@ function decode(data:Buffer,name:string,eof:boolean){
   if(!eof&&length){const tail=name==='utf-16le'?data.readUInt16LE(length-2):name==='utf-16be'?data.readUInt16BE(length-2):data[length-1];if(tail===13)length-=name.startsWith('utf-16')?2:1;}
   return {text:new TextDecoder(name,{ignoreBOM:true}).decode(data.subarray(0,length)),length};
 }
+export async function readImageAsset(handle:FileHandle,size:number,identity:string,path:string,offset:number){
+  if(size>previewBytes.inlineImage)throw new WorkbenchError('image_preview_limit',`Image exceeds the ${previewBytes.inlineImage/1024/1024} MiB inline preview budget; use Download`);
+  if(offset>size)throw new WorkbenchError('file_offset_invalid','Invalid image offset');
+  const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path),mime=media?.kind==='image'?media.mime:undefined;
+  if(!mime)throw new WorkbenchError('image_preview_unsupported','File is not a supported image');
+  const data=await bytes(handle,offset,Math.min(PAGE_BYTES,size-offset));
+  return {version:identity,mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};
+}
 export abstract class DocumentReads<C extends Pick<FileRoot,'workspace'|'instance'>> {
   private reads=new Map<string,AbortController>();private cancelled=new Set<string>();
   readonly syntax:SyntaxService;
@@ -71,14 +79,7 @@ export abstract class DocumentReads<C extends Pick<FileRoot,'workspace'|'instanc
     });}finally{signal?.removeEventListener('abort',abort);if(this.reads.get(key)===controller)this.reads.delete(key);}
   }
   asset(context:C,path:string,offset:number,version?:string){
-    return this.opened(context,path,version,async(handle,size,identity)=>{
-      if(size>previewBytes.inlineImage)throw new WorkbenchError('image_preview_limit',`Image exceeds the ${previewBytes.inlineImage/1024/1024} MiB inline preview budget; use Download`);
-      if(offset>size)throw new WorkbenchError('file_offset_invalid','Invalid image offset');
-      const media=documentMedia(await bytes(handle,0,Math.min(size,4096)),path),mime=media?.kind==='image'?media.mime:undefined;
-      if(!mime)throw new WorkbenchError('image_preview_unsupported','File is not a supported image');
-      const data=await bytes(handle,offset,Math.min(PAGE_BYTES,size-offset));
-      return {version:identity,mime,size,data:data.toString('base64'),offset,nextOffset:offset+data.length,eof:offset+data.length===size};
-    });
+    return this.opened(context,path,version,(handle,size,identity)=>readImageAsset(handle,size,identity,path,offset));
   }
   media(context:C,path:string,offset:number,version:string,stream=false){
     return this.opened(context,path,version,async(handle,size,identity)=>{

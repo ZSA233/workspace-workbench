@@ -7,6 +7,7 @@ import type { HtmlSource, HtmlOperation } from '../shared/html-preview.ts';
 import type { HtmlFiles } from './backend/html-preview-builder.ts';
 import { checkHtmlSize } from './backend/html-preview-limits.ts';
 import { HtmlPreviews } from './backend/html-preview.ts';
+import {readImageAsset} from './backend/documents.ts';
 import { fileVersion } from './backend/file-roots.ts';
 import { WorkbenchError } from './backend/storage.ts';
 import {htmlPreviewPathProtected} from './backend/html-preview-paths.ts';
@@ -51,7 +52,11 @@ export async function nativeHtmlFiles(host:HostConnection,workspaceId:string,req
       const bytes=Buffer.alloc(limit===undefined?0:size);let offset=0;while(offset<bytes.length){const part=await handle.read(bytes,offset,bytes.length-offset,offset);if(!part.bytesRead)throw new WorkbenchError('file_source_changed','File changed while reading');offset+=part.bytesRead;}
     return {bytes,version};
   });
-  const files:HtmlFiles={key:JSON.stringify([workspaceId,hostRoot,root,location?.instance,protectedPaths,external?path:null]),read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version};
+  const files:HtmlFiles={key:JSON.stringify([workspaceId,hostRoot,root,location?.instance,protectedPaths,external?path:null]),read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version,
+    image:external?undefined:(p,offset,version)=>opened(p,(handle,size,identity)=>{
+      if(version&&version!==identity)throw new WorkbenchError('file_source_changed','Image changed during preview');
+      return readImageAsset(handle,size,identity,p,offset);
+    })};
   return {path,files,opened,external,prefix:external?'':relative(hostRoot,root).split(sep).join('/')};
 }
 export function createHtmlPreviewHandler(host:HostConnection){

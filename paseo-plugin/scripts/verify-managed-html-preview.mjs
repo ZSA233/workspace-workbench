@@ -85,4 +85,36 @@ export async function verifyManagedHtmlPreview({page,browser,client,ui,native,ou
  assert.equal(rootRead.ok,true,JSON.stringify(rootRead));
  await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.html-preview',{source:{kind:'native',workspaceId:rootNative.workspace.id,path:'.workspace/design/dingtalk-card-proposals.html'},operation:{action:'release',snapshotId:rootRead.result.snapshotId}});
  check('A native session already rooted at the registered worktree reads the same design with the same scope rules');
+
+ // Open a managed gallery from a different project. The original native
+ // session must remain denied even when the user can choose its owner.
+ const gallery=join(workspace.treePath,'one','.local','review'),galleryFile=join(gallery,'output','review.html');
+ for(const folder of ['before','after','output'])mkdirSync(join(gallery,folder),{recursive:true});
+ for(const folder of ['before','after'])writeFileSync(join(gallery,folder,'phone.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=','base64'));
+ writeFileSync(galleryFile,`<button>Compare</button><main></main><script>
+   const show=folder=>{const img=new Image();img.src='../'+folder+'/phone.png';document.querySelector('main').append(img)};
+   show('after');document.querySelector('button').onclick=()=>show('before');
+ </script>`);
+ const other=await client.createWorkspace({source:{kind:'directory',path:join(dirname(ui.project),'b')},title:'Other project',idempotencyKey:'preview-other'});
+ const otherId=other.workspace.id;
+ const direct=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.html-preview',{source:{kind:'native',workspaceId:otherId,path:galleryFile},operation:{action:'create',requestId:'outside-managed'}});
+ assert.equal(direct.error?.code,'path_outside_root');
+ const destination=new URL(report.nativeURL);destination.pathname=destination.pathname.replace(native.workspace.id,otherId);
+ await page.goto(destination.href);await page.getByText('Other project',{exact:true}).first().waitFor();
+ const otherOpen=await nativeFileTabOpener(page);await otherOpen(galleryFile);
+ const choice=await chooseWorkbench(page,galleryFile);
+ await choice.getByTestId('html-preview-owner').waitFor();
+ assert.equal(await choice.locator('iframe').count(),0);
+ await choice.getByTestId('html-preview-owner').click();
+ await frame().locator('main img').first().waitFor({state:'attached'});
+ await frame().getByRole('button',{name:'Compare'}).click();
+ await frame().locator('main img[src^="data:image/png"]').nth(1).waitFor({state:'attached',timeout:10000});
+ for(const img of await frame().locator('main img').all()){
+   await img.evaluate(el=>el.decode());
+   assert.equal(await img.evaluate(el=>el.naturalWidth),1);
+ }
+ await page.getByTestId('native-html-panel').filter({visible:true}).getByRole('button',{name:'Back',exact:true}).click();
+ await choice.getByTestId('html-preview-owner').waitFor();
+ assert.equal(await choice.locator('iframe').count(),0);
+ check('An explicit owner preview renders dynamically selected sibling images without expanding the native session');
 }

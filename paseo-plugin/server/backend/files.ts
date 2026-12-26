@@ -63,7 +63,11 @@ export class WorkspaceFiles {
         return {bytes,version};
       }finally{await handle.close();}
     };
-    return this.html.request({key:workspaceId+':'+context.instance,read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version},path,operation);
+    return this.html.request({key:workspaceId+':'+context.instance,read:(p,limit)=>access(p,limit),stat:async p=>(await access(p)).version,
+      image:async(p,offset,version)=>{
+        if(this.roots.previewMetadata(context,p))throw new WorkbenchError('path_protected','Internal files are unavailable in page previews');
+        return this.documents.asset(context,p,offset,version);
+      }},path,operation);
   }
   private changed(id: string, paths: string[]) {
     if (this.closed) return;

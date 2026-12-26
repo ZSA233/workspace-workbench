@@ -25,8 +25,16 @@ export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRe
   const [state,setState]=useState<{uri?:string;srcDoc?:string;warnings?:string[];links?:string[];error?:string;changed?:boolean;progress?:number}>({}),[retry,setRetry]=useState(0),[details,setDetails]=useState(false);
   const notices=htmlPreviewNotices(state.warnings??[],zh);
   const handle=useRef<ReturnType<typeof readHtmlPreview>|undefined>(undefined);
+  const frame=useRef<any>(null);
   useEffect(()=>{
-    if(Platform.OS!=='web')return;let live=true;setState({});setDetails(false);const reading=readHtmlPreview(call,progress=>{if(live)setState({progress});},globalThis,version);handle.current=reading;
+    if(Platform.OS!=='web')return;let live=true;setState({});setDetails(false);
+    const reading=readHtmlPreview(call,progress=>{if(live)setState({progress});},globalThis,version,{
+      frame:()=>frame.current,
+      failed:url=>{if(live)setState(old=>{
+        const warning='Unavailable resource: '+url,warnings=old.warnings??[];
+        return !old.uri||warnings.length>=100||warnings.includes(warning)?old:{...old,warnings:[...warnings,warning]};
+      });},
+    });handle.current=reading;
     void reading.result.then(value=>{if(live)setState(value);}).catch(error=>{if(live&&error.name!=='AbortError')setState({error:String(error.message),changed:['file_source_changed','workspace_instance_changed'].includes(error.code)});});
     const hide=()=>{reading.release();if(live)setState({error:zh?'页面已暂停，请刷新预览。':'Preview stopped. Refresh to resume.'});};
     const restore=(event:any)=>{if(event.persisted&&live)setRetry(v=>v+1);};
@@ -55,7 +63,7 @@ export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRe
           </View>:null}
         </ScrollView>:null}
       </View>:null}
-      {createElement('iframe',{'data-testid':'html-preview-frame',title:zh?'HTML 页面预览':'HTML page preview',src:state.srcDoc?undefined:state.uri,srcDoc:state.srcDoc,sandbox:'allow-scripts',referrerPolicy:'no-referrer',style:{flex:'1 1 0%',width:'100%',height:'100%',minHeight:0,border:0,background:'#fff'}},null)}
+      {createElement('iframe',{ref:frame,'data-testid':'html-preview-frame',title:zh?'HTML 页面预览':'HTML page preview',src:state.srcDoc?undefined:state.uri,srcDoc:state.srcDoc,sandbox:'allow-scripts',referrerPolicy:'no-referrer',style:{flex:'1 1 0%',width:'100%',height:'100%',minHeight:0,border:0,background:'#fff'}},null)}
     </>}
   </View>;
 }

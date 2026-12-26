@@ -35,6 +35,7 @@ test('external session previews are restricted to an explicitly opened regular f
     }
     process.env.WORKBENCH_PREVIEW_DIRECTORIES = downloads;
     const file = await nativeHtmlFiles(host, 'chat', page);
+    assert.equal(file.files.image,undefined,'an external preview cannot request even a valid sibling image at runtime');
     const result = await buildHtml(file.files, file.path, new AbortController().signal);
     assert.equal(result.warnings.length, 2);
     assert.match(result.bytes.toString(), /window.ok/);

@@ -15,6 +15,7 @@ import { configureIo,withIo,withoutIo } from './server/io/context';
 import {htmlPreviewRpc} from './shared/html-preview-rpc';
 import { registerWorkspaceIntegration } from './server/workspace-integration';
 import {createHtmlPreviewHandler} from './server/html-preview';
+import {htmlPreviewOwner} from './server/html-preview-location';
 import { OrganizerService, registerOrganizer } from './server/organizer/service';
 import {changeNotesRpc} from './shared/change-notes-rpc';
 import { filesRpc } from './shared/file-rpc';
@@ -144,7 +145,11 @@ export default function contribute(server: PluginServerContext) {
       }
       return {ok:true,result:await documents.handle(input)};
     }
-    catch(error){return {ok:false,error:{code:String((error as any)?.code||'document_read_failed'),message:error instanceof Error?error.message:String(error)}};}
+    catch(error){
+      const code=String((error as any)?.code||'document_read_failed');
+      const owner=code==='path_outside_root'&&!input.request?await htmlPreviewOwner(input.path).catch(()=>undefined):undefined;
+      return {ok:false,error:{code,message:error instanceof Error?error.message:String(error),...(owner?{owner}:{})}};
+    }
   });
   measured.handle(htmlPreviewRpc,async input=>{
     try{

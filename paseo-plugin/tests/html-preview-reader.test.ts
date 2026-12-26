@@ -46,3 +46,45 @@ test('preview limitations are localized separately from actual resource failures
  assert.equal(htmlPreviewNotices(['Blocked resource: bad.png'],false).title,'Some resources unavailable (1)');
  assert.equal(htmlPreviewNotices([],true).title,'');
 });
+
+test('only the current opaque frame can bind its single-use image channel; closing stops late delivery',async()=>{
+ const {bindPreviewImages}=await import('../client/html-preview-images.ts');
+ const frame={contentWindow:{}},listeners=new Set<(e:any)=>void>();
+ const web={addEventListener:(_:string,l:any)=>listeners.add(l),removeEventListener:(_:string,l:any)=>listeners.delete(l)};
+ let reads=0,closed=false,finish!:()=>void;
+ const sent:any[]=[],failures:string[]=[];
+ const port:any={postMessage:(reply:unknown)=>sent.push(reply),close:()=>{closed=true;}};
+ const event={source:frame.contentWindow,origin:'null',data:{type:'workbench-preview-images',channel:'one'},ports:[port]};
+ const send=(options:object)=>listeners.forEach(l=>l({...event,...options}));
+ const png=Buffer.from('89504e470d0a1a0a','hex');
+ const stop=bindPreviewImages(web,()=>frame,'one',async(url,offset)=>{
+   reads++;
+   if(url==='late.png')await new Promise<void>(resolve=>{finish=resolve;});
+   return {size:png.length,mime:'image/png',version:'v',offset,nextOffset:png.length,eof:true,data:png.toString('base64')};
+ },url=>failures.push(url));
+ send({source:{}});send({origin:'https://example.invalid'});send({data:{...event.data,channel:'previous'}});send({ports:[]});
+ assert.equal(port.onmessage,undefined);
+ send({});assert.equal(listeners.size,0);
+ port.onmessage({data:{id:1,url:'image.png'}});
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(sent,[{id:1,data:'data:image/png;base64,'+png.toString('base64')}]);
+ port.onmessage({data:{id:2,url:'late.png'}});stop();finish();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(closed,true);assert.equal(sent.length,1);assert.equal(reads,2);assert.deepEqual(failures,[]);
+});
+test('runtime image reader rejects malformed chunks, wrong signatures and changed versions',async()=>{
+ const {readPreviewImage}=await import('../client/html-preview-images.ts');
+ const data=Buffer.alloc(HTML_CHUNK_BYTES+1);
+ data.set(Buffer.from('89504e470d0a1a0a','hex'));
+ const part=(offset:number)=>{
+   const end=Math.min(offset+HTML_CHUNK_BYTES,data.length);
+   return {size:data.length,mime:'image/png',version:'v',offset,nextOffset:end,eof:end===data.length,data:data.subarray(offset,end).toString('base64')};
+ };
+ const image=await readPreviewImage(async(_,offset,version)=>{
+   assert.equal(version,offset?'v':undefined);return part(offset);
+ },'one.png',()=>false);
+ assert.equal(image,'data:image/png;base64,'+data.toString('base64'));
+ await assert.rejects(readPreviewImage(async(_,n)=>({...part(n),version:n?'changed':'v'}),'one.png',()=>false),/chunk/);
+ await assert.rejects(readPreviewImage(async(_,n)=>({...part(n),mime:'image/jpeg'}),'one.png',()=>false),/signature/);
+ await assert.rejects(readPreviewImage(async(_,n)=>({...part(n),nextOffset:0}),'one.png',()=>false),/chunk/);
+});

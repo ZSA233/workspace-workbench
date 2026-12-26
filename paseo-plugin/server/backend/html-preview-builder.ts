@@ -8,9 +8,11 @@ import { posix } from 'node:path';
 import { HTML_SOURCE_BYTES, HTML_RESOURCE_BYTES, HTML_SNAPSHOT_BYTES, HTML_MAX_DEPTH, HTML_MAX_RESOURCES, HTML_MAX_LINKS, isHtmlSibling, htmlSourceText } from '../../shared/html-preview.ts';
 import { checkHtmlSize } from './html-preview-limits.ts';
 import { WorkbenchError } from './storage.ts';
+import type {DocumentAsset} from '../../shared/document.ts';
+import {imageLoaderScript} from './html-preview-images.ts';
 type Node=DefaultTreeAdapterMap['node'];
 type Element=DefaultTreeAdapterMap['element'];
-export type HtmlFiles={key:string;read(path:string,limit:number):Promise<{bytes:Buffer;version:string}>;stat(path:string):Promise<string>};
+export type HtmlFiles={key:string;read(path:string,limit:number):Promise<{bytes:Buffer;version:string}>;stat(path:string):Promise<string>;image?(path:string,offset:number,version?:string):Promise<DocumentAsset>};
 export const HTML_POLICY="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const mime=new Map(Object.entries({css:'text/css',js:'text/javascript',cjs:'text/javascript',...imageTypes,...videoTypes,woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',otf:'font/otf'}));
 const dataUrl=(data:Buffer,type:string)=>`data:${type};base64,${data.toString('base64')}`;
@@ -53,7 +55,7 @@ function compactInlineMedia(source:string){
 }
 
 /** Pure packaging engine; both source adapters authorize every file independently. */
-export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
+export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal,imageChannel?:string){
   const versions=new Map<string,string|null>(),warnings=new Set<string>(),cache=new Map<string,string>();let inputBytes=0,outputBytes=0;
   const links=new Set<string>();
   // Page links are not dependencies. Only offer a separate, explicit host
@@ -171,6 +173,11 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const html=document.childNodes.find((n):n is Element=>tree.isElementNode(n)&&n.tagName==='html')!;
   const head=html.childNodes.find((n):n is Element=>tree.isElementNode(n)&&n.tagName==='head')!;
   const meta=tree.createElement('meta','http://www.w3.org/1999/xhtml' as any,[{name:'http-equiv',value:'Content-Security-Policy'},{name:'content',value:HTML_POLICY}]);
+  if(imageChannel){
+    const loader=tree.createElement('script','http://www.w3.org/1999/xhtml' as any,[]);
+    tree.insertText(loader,imageLoaderScript(imageChannel));
+    if(head.childNodes[0])tree.insertBefore(head,loader,head.childNodes[0]);else tree.appendChild(head,loader);
+  }
   // Keep both declarations ahead of potentially large embedded icons and CSS.
   const encoding=tree.createElement('meta','http://www.w3.org/1999/xhtml' as any,[{name:'charset',value:'utf-8'}]);
   for(const declaration of [encoding,meta]){
@@ -187,15 +194,30 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
     document.addEventListener('pointerdown',e=>{
       const button=e.target.closest?.('button');
       tap=e.isTrusted&&e.pointerType==='touch'&&e.isPrimary&&button
-        ?{button,x:e.clientX,y:e.clientY,id:e.pointerId}:null;
+        ?{button,x:e.clientX,y:e.clientY,id:e.pointerId,down:e}:null;
     },true);
     document.addEventListener('pointercancel',()=>{tap=null},true);
+    document.addEventListener('contextmenu',()=>{tap=null},true);
+    document.addEventListener('scroll',()=>{tap=null},true);
     document.addEventListener('pointerup',e=>{
       if(!tap||tap.id!==e.pointerId||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>8){tap=null;return}
       tap.time=e.timeStamp;
+      tap.up=e;
+    },true);
+    // A displaced click above the top of the frame never reaches this
+    // document. Only recover a short uncancelled tap on a non-form button.
+    document.addEventListener('touchend',e=>{
+      const t=tap;
+      if(!e.isTrusted||!t?.time||e.touches.length||t.button.form||t.time-t.down.timeStamp>400)return;
+      setTimeout(()=>{
+        if(tap!==t||document.hidden||e.defaultPrevented||t.down.defaultPrevented||t.up.defaultPrevented||
+           !t.button.contains(document.elementFromPoint(t.x,t.y)))return;
+        tap=null;t.button.click();
+      },500);
     },true);
     document.addEventListener('click',e=>{
-      if(!e.isTrusted||!tap)return;
+      if(!tap)return;
+      if(!e.isTrusted){if(tap.button.contains(e.target))tap=null;return}
       const t=tap;tap=null;
       if(!t.time||e.timeStamp-t.time>500||e.detail!==1||t.button.contains(e.target)||
          Math.hypot(e.clientX-t.x,e.clientY-t.y)<24||

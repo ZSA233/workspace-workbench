@@ -1,21 +1,24 @@
 import { decode, newFileId } from './file-bytes.ts';
+import type {DocumentAsset} from '../shared/document.ts';
+import {bindPreviewImages} from './html-preview-images.ts';
 import { HTML_CACHE_BYTES, HTML_CHUNK_BYTES, HTML_SNAPSHOT_BYTES, HTML_MAX_LINKS, isHtmlSibling, type HtmlChunk, type HtmlOperation, type HtmlSnapshot } from '../shared/html-preview.ts';
 export type HtmlCall=(operation:HtmlOperation)=>Promise<unknown>;
 const aborted=()=>Object.assign(Error('HTML preview cancelled'),{name:'AbortError'});
 const active=new Set<()=>void>();let reserved=0;
 /** Each view owns its snapshot and URI. Late creates are released even after cancellation. */
-export function readHtmlPreview(call:HtmlCall,progress:(bytes:number)=>void,platform:any=globalThis,version?:string){
+export function readHtmlPreview(call:HtmlCall,progress:(bytes:number)=>void,platform:any=globalThis,version?:string,images?:{frame():any;failed(url:string):void}){
   const requestId=newFileId();let closed=false,snapshot:HtmlSnapshot|undefined,uri='',bytes=0;
+  let closeImages:(()=>void)|undefined;
   const check=()=>{if(closed)throw aborted();};
   const releaseSnapshot=()=>{if(snapshot){const id=snapshot.snapshotId;snapshot=undefined;void call({action:'release',snapshotId:id}).catch(()=>{});}};
-  const release=()=>{if(closed)return;closed=true;active.delete(release);void call({action:'cancel',requestId}).catch(()=>{});releaseSnapshot();if(uri){platform.URL.revokeObjectURL(uri);uri='';}reserved-=bytes;bytes=0;};
+  const release=()=>{if(closed)return;closed=true;closeImages?.();active.delete(release);void call({action:'cancel',requestId}).catch(()=>{});releaseSnapshot();if(uri){platform.URL.revokeObjectURL(uri);uri='';}reserved-=bytes;bytes=0;};
   active.add(release);
   const result=(async()=>{
     try{
       const {sha256}=await import('@noble/hashes/sha2.js');
       const digest=(value:Uint8Array)=>Array.from(sha256(value),n=>n.toString(16).padStart(2,'0')).join('');
       check();
-      const value=await call({action:'create',requestId,version}) as HtmlSnapshot;
+      const value=await call({action:'create',requestId,version,...(images?{images:true}:{})}) as HtmlSnapshot;
       snapshot=value;
       check();
       if(value.protocol!==1||!value.snapshotId||!Number.isSafeInteger(value.size)||value.size<=0||value.size>HTML_SNAPSHOT_BYTES||!/^[a-f0-9]{64}$/.test(value.sha256)||!Array.isArray(value.warnings))throw Error('Invalid HTML snapshot');
@@ -31,6 +34,8 @@ export function readHtmlPreview(call:HtmlCall,progress:(bytes:number)=>void,plat
       // URL navigation, while the same sandbox/CSP and packaged resources still apply.
       const srcDoc=platform.location?.origin==='https://appassets.androidplatform.net'?new TextDecoder().decode(buffer):undefined;
       const links=Array.isArray(value.links)?value.links.slice(0,HTML_MAX_LINKS).filter(isHtmlSibling):[];
+      if(images&&value.imageChannel)closeImages=bindPreviewImages(platform,images.frame,value.imageChannel,
+        (url,offset,version)=>call({action:'image',snapshotId:value.snapshotId,url,offset,version}) as Promise<DocumentAsset>,images.failed);
       return {uri,warnings:value.warnings,srcDoc,links};
     }catch(error){releaseSnapshot();release();throw error;}
   })();

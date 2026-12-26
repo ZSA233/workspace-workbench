@@ -277,3 +277,61 @@ test('idle snapshot expiry releases ownership and closing cancels an in-flight c
   let release!:(value:{bytes:Buffer;version:string})=>void;const pending=previews.request({...files,read:()=>new Promise(r=>{release=r;})},'page.html',{action:'create',requestId:'pending'});previews.close();release({bytes:Buffer.from('<p>late</p>'),version:'v1'});await assert.rejects(pending,/cancelled/);
  }finally{Date.now=original;previews.close();}
 });
+
+test('dynamic raster images are authorized against the snapshot, checked by signature and revalidated',async()=>{
+ const f=await fixture();
+ try{
+  const path='output/review.html';
+  await mkdir(join(f.root,'output'));
+  await mkdir(join(f.root,'after'));
+  await writeFile(join(f.root,path),'<script>new Image().src="../after/"+location.hash+".png"</script>');
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=','base64');
+  const original=join(f.root,'after','screen.png');
+  await writeFile(original,png);
+  await writeFile(join(f.root,'after','fake.png'),'not an image');
+  await writeFile(join(f.root,'after','other.jpg'),png);
+  await symlink(original,join(f.root,'after','alias.png'));
+  const url='../after/screen.png?v=1';
+  const noImages=await f.create(path);
+  assert.equal(noImages.imageChannel,undefined);
+  await assert.rejects(f.call(path,{action:'image',snapshotId:noImages.snapshotId,url,offset:0}),{code:'html_image_unavailable'});
+  await f.call(path,{action:'release',snapshotId:noImages.snapshotId});
+  const snapshot=await f.call(path,{action:'create',requestId:'runtime',images:true}) as HtmlSnapshot;
+  const image=(url:string,offset=0,version?:string)=>f.call(path,{action:'image',url,offset,version,snapshotId:snapshot.snapshotId});
+  assert.ok(snapshot.imageChannel);
+  const html=await f.content(path,snapshot);
+  assert.ok(html.includes(snapshot.imageChannel)&&!html.includes(snapshot.snapshotId));
+  assert.ok(html.indexOf('Content-Security-Policy')<html.indexOf('new MessageChannel()'));
+  const data=await image(url);
+  assert.deepEqual(Buffer.from(data.data,'base64'),png);
+  for(const blocked of ['../after/fake.png','../after/other.jpg','../after/alias.png','../.git/internal.png','../.paseo/config.png','../../escape.png','..%2f..%2fsecret.png','file:///etc/pic.png','https://example.com/pic.png','//site/image.png','%2Ffile.png','../after/file.svg','../after/file.js']){
+    await assert.rejects(image(blocked),blocked);
+  }
+  await assert.rejects(image(url,1));
+  await assert.rejects(f.call('elsewhere.html',{action:'image',url,offset:0,snapshotId:snapshot.snapshotId}),{code:'html_preview_expired'});
+  await writeFile(original,Buffer.concat([png,png]));
+  await assert.rejects(f.call(path,{action:'validate',snapshotId:snapshot.snapshotId}),{code:'file_source_changed'});
+  await assert.rejects(image(url),{code:'html_preview_expired'});
+ }finally{await f.close();}
+});
+
+test('an owner hint binds the active managed HTML to its own instance and never broadens a native session',async()=>{
+ const f=await managedFixture();
+ try{
+  const file=join(f.design,'dingtalk-card-proposals.html');
+  const locate=(path:string)=>f.service.handle('html.locate',{owner:true,path});
+  const {owner}=await locate(file);
+  assert.equal(owner.workspaceId,f.workspace.id);
+  assert.equal(owner.path,'.workspace/design/dingtalk-card-proposals.html');
+  assert.equal(owner.instance,(await f.service.files.roots.context(f.workspace.id)).instance);
+  await assert.rejects(f.locate(f.repo,file),{code:'path_outside_root'});
+  await symlink(file,join(f.design,'alias.html'));
+  for(const path of [join(f.root,'page.html'),join(f.design,'alias.html'),join(f.managedRoot,'.workspace/private/test.html'),join(f.managedRoot,'repo/.git/page.html'),join(f.design,'page.js')]){
+   assert.equal((await locate(path)).owner,null);
+  }
+  const host:any={run:(fn:any)=>fn({workspaces:{ref:()=>({refresh:async()=>({workspaceDirectory:f.repo})})}})};
+  await assert.rejects(nativeHtmlFiles(host,'other',file,f.locate),{code:'path_outside_root'});
+  const next={...f.workspace,instanceId:'new-owner-instance'};f.service.workspaces.records.save(next);
+  await assert.rejects(f.service.handle('html.preview',{...owner,operation:{action:'create',requestId:'stale-owner'}}),{code:'workspace_instance_changed'});
+ }finally{await f.close();}
+});

@@ -2,6 +2,7 @@ import { mapBounded } from '../bounded-map.ts';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import type { Observation } from './observation.ts';
 import { repositoryScope, workspaceFactsReader } from './organizer-facts.ts';
+import { retainedFacts } from './retained-commits.ts';
 import { checkReadActive } from './read-cancellation.ts';
 import { hash, issue, stable, type Json } from './storage.ts';
 
@@ -12,7 +13,29 @@ export async function organizerVersions(observation: Observation, params: Json, 
   if (params.factsOnly === true) {
     const branches = params.productionBranches || {};
     if (params.demand === true) {
-      const { facts, issues } = await observation.demand.readSources(ids, signal, { branches, refs: false });
+      const retained = new Map<string, Json>();
+      if (Array.isArray(params.retained))
+        for (const row of params.retained) {
+          if (row?.instance && ids.includes(row.id)) retained.set(row.id, row);
+        }
+      const live = ids.filter((id) => !retained.has(id));
+      const { facts, issues } = live.length
+        ? await observation.demand.readSources(live, signal, {
+            branches,
+            refs: false,
+            force: params.forceDemand === true,
+          })
+        : { facts: {} as Record<string, Json>, issues: [] as Json[] };
+      await mapBounded([...retained], 4, async ([id, saved]) => {
+        try {
+          facts[id] = await retainedFacts(observation, id, saved, branches, signal);
+        } catch (error) {
+          checkReadActive(signal);
+          const failure = { workspaceId: id, ...issue(error) };
+          issues.push(failure);
+          facts[id] = { ready: false, error: failure };
+        }
+      });
       return { facts, issues, notesRevision: undefined };
     }
     const issues: Json[] = [],

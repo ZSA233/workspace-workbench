@@ -22,6 +22,7 @@ async function fixture(count=3){
  const route={configPath:config,sourceRoot:root,stateRoot:join(root,'state'),workspaceRoot:join(root,'workspaces'),treesRoot:join(root,'trees'),recordsRoot:join(root,'records'),socketPath:join(root,'s.sock'),displayName:'session'};
  settings.save('project',1,{profileId:'local',analysisIntervalSeconds:0,debounceSeconds:0},[],route);
  const natives=new Map<string,{id:string;title:string}>(),agent={id:'agent',workspaceId:'native',cwd:root,archivedAt:null as string|null};let agentVisible=true;const api={agents:{list:async()=>({entries:agentVisible?[{agent}]:[],pageInfo:{hasMore:false}}),ref:()=>({timeline:{refetch:async(options:any)=>{let entries:any[]=options?.cursor?.seq>=head?[]:[{seqStart:head,seqEnd:head,item:{type:'user_message',text:messageText}}];if(toolHead>head&&(!options?.cursor||options.cursor.seq<toolHead))entries.push({seqStart:toolHead,seqEnd:toolHead,item:{type:'tool_call',name:'read'}});if(options.direction==='before'&&options.limit===1)entries=entries.slice(-1);return{epoch:'epoch',hasOlder:false,hasNewer:options.direction==='after'&&hasNewer,entries};}}})},workspaces:{list:async()=>({entries:[{id:'native',title},...natives.values()],pageInfo:{hasMore:false}}),ref:(id:string)=>({refresh:async()=>id==='native'?{id,title}:natives.get(id)||null,setTitle:async(value:string)=>{writes++;if(failWrite)throw Error('closed');if(id==='native')title=value;else natives.get(id)!.title=value;}})}} as unknown as PaseoApi;
+ const retired=new Set<string>();
  const associationReads:any[]=[],failures:string[]=[];
  const query=async({method,params}:any)=>{
   if(method==='workspace.list'){
@@ -29,10 +30,13 @@ async function fixture(count=3){
     const code=failures.shift();
     if(code)return {ok:false,error:{code,message:code}};
   }
-  if(method==='organizer.versions'&&factsMode&&params.factsOnly){factsCount++;factsGroups.push([...params.workspaceIds]);if(params.workspaceIds.length>factsBatchLimit)return{ok:false,error:{code:'observer_timeout',message:'facts batch deadline exceeded'}};if(factsDelay)await new Promise(r=>setTimeout(r,factsDelay));return{ok:true,result:{facts:Object.fromEntries(materials.filter(m=>params.workspaceIds.includes(m.workspaceId)).map(m=>[m.workspaceId,{ready:true,commitKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.baseSha,r.head])),productionKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha])),repositories:m.repositories.map(r=>({...r}))}]))}};}if(method==='organizer.versions'&&versionCache)return{ok:true,result:{instanceId:'backend-generation',notesRevision:'notes-generation',materialTokens:Object.fromEntries(materials.map(m=>[m.workspaceId,JSON.stringify(m)]))}};if(method==='repository.compare')return{ok:true,result:{refs:remoteEnabled?[{kind:'remote',name:'origin/main'}]:[]}};if(method==='repository.fetch'){fetchCount++;if(remotePublished)for(const m of materials){m.state='deployed';Object.assign(m.repositories[0],{productionSha:'published',state:'deployed',committedState:'deployed',covered:1,pending:0});}return{ok:true,result:{state:'ready'}};}if(method==='workspace.list')return {ok:true,result:{workspaces:materials.map((m,i)=>({id:m.workspaceId,instanceKey:m.instance,displayName:m.name,usage:m.usage,creator:{agentId:m.creatorAgentId},createdAt:m.createdAt,managed:true,state:'active',latestCommitAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}))}};if(method==='notes.read')return{ok:true,result:{notes:[]}};if(method==='organizer.materials'){reads.push(params.workspaceId);if(failedRead===params.workspaceId){failedRead=undefined;return{ok:false,error:{code:'observer_timeout',message:'material read timed out'}};}if(readDelay)await new Promise(r=>setTimeout(r,readDelay));const material=structuredClone(materials.find(m=>m.workspaceId===params.workspaceId))!;if(factsMode&&params.committedOnly)material.fingerprint=material.committedFingerprint!;return {ok:true,result:material};}throw Error(method);};
+  if(method==='organizer.versions'&&params.retained?.length&&params.retained.every((r:any)=>r.historyOnly)){
+    return {ok:true,result:{facts:Object.fromEntries(params.retained.map((row:any)=>[row.id,{ready:true,snapshotOnly:true,scopeKey:'history:'+row.instance,commitKey:'old',productionKey:'unavailable',repositories:[]}]))}};
+  }
+  if(method==='organizer.versions'&&factsMode&&params.factsOnly){factsCount++;factsGroups.push([...params.workspaceIds]);if(params.workspaceIds.length>factsBatchLimit)return{ok:false,error:{code:'observer_timeout',message:'facts batch deadline exceeded'}};if(factsDelay)await new Promise(r=>setTimeout(r,factsDelay));return{ok:true,result:{facts:Object.fromEntries(materials.filter(m=>params.workspaceIds.includes(m.workspaceId)).map(m=>[m.workspaceId,{ready:true,commitKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.baseSha,r.head])),productionKey:organizerHash(m.repositories.map(r=>[r.repositoryId,r.productionRef,r.productionSha])),repositories:m.repositories.map(r=>({...r}))}]))}};}if(method==='organizer.versions'&&versionCache)return{ok:true,result:{instanceId:'backend-generation',notesRevision:'notes-generation',materialTokens:Object.fromEntries(materials.map(m=>[m.workspaceId,JSON.stringify(m)]))}};if(method==='repository.compare')return{ok:true,result:{refs:remoteEnabled?[{kind:'remote',name:'origin/main'}]:[]}};if(method==='repository.fetch'){fetchCount++;if(remotePublished)for(const m of materials){m.state='deployed';Object.assign(m.repositories[0],{productionSha:'published',state:'deployed',committedState:'deployed',covered:1,pending:0});}return{ok:true,result:{state:'ready'}};}if(method==='workspace.list')return {ok:true,result:{missingHistoryIds:params.titleAssociations?.historyIds?.filter((id:string)=>!materials.some(m=>m.workspaceId===id)),workspaces:materials.map((m,i)=>({id:m.workspaceId,instanceKey:m.instance,displayName:m.name,usage:m.usage,creator:{agentId:m.creatorAgentId},createdAt:m.createdAt,managed:true,state:retired.has(m.instance)?'removed':'active',updatedAt:'2026-12-26',latestCommitAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}))}};if(method==='notes.read')return{ok:true,result:{notes:[]}};if(method==='organizer.materials'){reads.push(params.workspaceId);if(failedRead===params.workspaceId){failedRead=undefined;return{ok:false,error:{code:'observer_timeout',message:'material read timed out'}};}if(readDelay)await new Promise(r=>setTimeout(r,readDelay));const material=structuredClone(materials.find(m=>m.workspaceId===params.workspaceId))!;if(factsMode&&params.committedOnly)material.fingerprint=material.committedFingerprint!;return {ok:true,result:material};}throw Error(method);};
  let service=new OrganizerService({settings,api:async()=>api,query:query as any});const request=async(request:any)=>{const value=await service.request({projectConfig:config,request});if(!value.ok)throw Error(value.error);return value.result as any;};
  const done=async(j:any)=>{if(!['queued','running'].includes(j.state))return j;for(let i=0;i<1000;i++){const state=await request({action:'job',jobId:j.id});if(!['running','queued'].includes(state.state))return state;await pause();}throw Error('timeout');};
- return{root,route,settings,service,agent,natives,associationReads,failures,remote:()=>{remoteEnabled=true;for(const m of materials)m.repositories[0].productionRef='origin/main';},publish:()=>{remotePublished=true;},fetchCount:()=>fetchCount,factsCount:()=>factsCount,factsGroups,limitFacts:(value:number)=>{factsBatchLimit=value;},delayFacts:(value:number)=>{factsDelay=value;},resume:()=>service.resumeObservers(),afterModel:(fn:()=>void)=>afterModel=fn,failReadOnce:(id:string)=>failedRead=id,checkSources:async()=>{for(const t of Object.values(service.store(route).read().targets))if(t.session?.enabled)await request({action:'session.observe',targetId:t.id});},enableCache:(value=true)=>versionCache=value,enableFacts:()=>{factsMode=true;versionCache=true;for(const m of materials){m.committedFingerprint=m.fingerprint;for(const r of m.repositories){r.head='head-'+m.workspaceId;r.baseSha='base';r.productionSha='production';r.committedState='pending';}}},commit:(index:number)=>{const m=materials[index];m.fingerprint+='-commit';m.committedFingerprint=m.fingerprint;m.repositories[0].head+='-commit';m.evidence.push({id:'commit:'+m.fingerprint,kind:'commit',text:'fix: repair committed business behavior'});},echoCache:(unknown=false)=>{echoCached=true;unknownWorkspace=unknown;},echoTitle:()=>extraTitle=true,citeSummary:(value:boolean)=>summaryCitation=value,hideAgent:()=>agentVisible=false,watchState:()=>({watches:((service as any).sessions.sourceWatches?.size||0),timers:((service as any).sessions.timers?.size||0)}),changed:()=>service.changed(route,agent.id),restart:async(productionDefaults=false)=>{await service.close();service=new OrganizerService({settings,api:async()=>api,query:query as any});},request,done,materials,inputs,reads,counts:()=>({writes,calls:inputs.length}),title:(value?:string)=>{if(value)title=value;return title;},modelTitle:(value:string)=>{modelTitle=value;},delay:(value:number)=>{delay=value;},delayRead:(value:number)=>{readDelay=value;},longHistory:()=>{messageText="讨论统计查询与后续实现。".repeat(400);hasNewer=true;},toolActivity:()=>toolHead=Math.max(head,toolHead)+1,advance:()=>head=Math.max(head,toolHead)+1,bad:()=>badSource=true,failWrite:()=>failWrite=true,recoverWrite:()=>failWrite=false,close:async()=>{await service.close();await new Promise<void>(r=>server.close(()=>r()));if(oldRegistry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=oldRegistry;rmSync(root,{recursive:true,force:true});}};
+ return{root,route,settings,service,agent,natives,retired,associationReads,failures,remote:()=>{remoteEnabled=true;for(const m of materials)m.repositories[0].productionRef='origin/main';},publish:()=>{remotePublished=true;},fetchCount:()=>fetchCount,factsCount:()=>factsCount,factsGroups,limitFacts:(value:number)=>{factsBatchLimit=value;},delayFacts:(value:number)=>{factsDelay=value;},resume:()=>service.resumeObservers(),afterModel:(fn:()=>void)=>afterModel=fn,failReadOnce:(id:string)=>failedRead=id,checkSources:async()=>{for(const t of Object.values(service.store(route).read().targets))if(t.session?.enabled)await request({action:'session.observe',targetId:t.id});},enableCache:(value=true)=>versionCache=value,enableFacts:()=>{factsMode=true;versionCache=true;for(const m of materials){m.committedFingerprint=m.fingerprint;for(const r of m.repositories){r.head='head-'+m.workspaceId;r.baseSha='base';r.productionSha='production';r.committedState='pending';}}},commit:(index:number)=>{const m=materials[index];m.fingerprint+='-commit';m.committedFingerprint=m.fingerprint;m.repositories[0].head+='-commit';m.evidence.push({id:'commit:'+m.fingerprint,kind:'commit',text:'fix: repair committed business behavior'});},echoCache:(unknown=false)=>{echoCached=true;unknownWorkspace=unknown;},echoTitle:()=>extraTitle=true,citeSummary:(value:boolean)=>summaryCitation=value,hideAgent:()=>agentVisible=false,watchState:()=>({watches:((service as any).sessions.sourceWatches?.size||0),timers:((service as any).sessions.timers?.size||0)}),changed:()=>service.changed(route,agent.id),restart:async(productionDefaults=false)=>{await service.close();service=new OrganizerService({settings,api:async()=>api,query:query as any});},request,done,materials,inputs,reads,counts:()=>({writes,calls:inputs.length}),title:(value?:string)=>{if(value)title=value;return title;},modelTitle:(value:string)=>{modelTitle=value;},delay:(value:number)=>{delay=value;},delayRead:(value:number)=>{readDelay=value;},longHistory:()=>{messageText="讨论统计查询与后续实现。".repeat(400);hasNewer=true;},toolActivity:()=>toolHead=Math.max(head,toolHead)+1,advance:()=>head=Math.max(head,toolHead)+1,bad:()=>badSource=true,failWrite:()=>failWrite=true,recoverWrite:()=>failWrite=false,close:async()=>{await service.close();await new Promise<void>(r=>server.close(()=>r()));if(oldRegistry===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=oldRegistry;rmSync(root,{recursive:true,force:true});}};
 }
 test('session view batches its own workspaces, leaves native titles alone, and caches unchanged summaries',async()=>{
  const f=await fixture();try{const job=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));assert.equal(job.state,'complete',job.error);assert.equal(f.counts().calls,1);assert.equal(f.counts().writes,0);assert.equal(f.inputs[0].workspaces.find((w:any)=>w.key===f.inputs[0].latestWorkspace).name,'task-2');assert.equal(f.inputs[0].workspaces.length,3);assert.equal(f.inputs[0].wantTitle,true);
@@ -672,4 +676,179 @@ test('permanent roster errors and cancelled retries never repeat a lookup',async
   await new Promise(r=>setTimeout(r,300));assert.equal(f.associationReads.length,2);
   assert.deepEqual(f.counts(),{writes:0,calls:0});
  }finally{await f.close();}
+});
+
+test('retired workspaces recover pre-upgrade links, keep explicit exclusions and never auto-enable', async()=>{
+  const f=await fixture(2);
+  try{
+    f.enableFacts();
+    const first=f.materials[0].instance, other=f.materials[1].instance;
+    f.retired.add(other);
+    await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));
+    const store=f.service.store(f.route);
+    store.update(l=>{
+      const t=l.targets.native;
+      t.workspaceKeys=[];
+      t.session!.paused='当前会话暂无关联工作区';
+    });
+    f.retired.add(first);
+    await f.restart();
+    const view=await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    assert.deepEqual(f.associationReads.at(-1).titleAssociations.instanceKeys,[first]);
+    assert.deepEqual(view.workspaces.map((row:any)=>[row.key,row.linked,row.retired]),[[first,true,true]]);
+    const snapshot=await f.request({action:'snapshot',hostWorkspaceId:'native'});
+    assert.equal(snapshot.targets[0].session.enabled,false);
+    assert.equal(snapshot.targets[0].session.paused,undefined);
+    assert.equal(snapshot.previewStates.native,'ready');
+    assert.equal(snapshot.workspaces[0].retired.at,'2026-12-26');
+    const job=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));
+    assert.equal(job.result.previewReady,true,job.error);
+    assert.equal(f.counts().writes,0);
+    await f.done(await f.request({action:'refresh'}));
+    const full=await f.request({action:'session.associations',targetId:'native'});
+    assert.deepEqual(full.workspaces.map((row:any)=>row.key),[first]);
+    await f.request({action:'session.associations.save',targetId:'native',revision:full.revision,workspaceKeys:[]});
+    await f.restart();
+    const excluded=await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    assert.equal(excluded.workspaces[0].linked,false);
+    assert.equal(excluded.workspaces[0].source,'manual');
+    await assert.rejects(f.request({action:'session.associations.save',targetId:'native',revision:excluded.revision,workspaceKeys:[other]}),/workspace_unavailable/);
+  } finally {await f.close();}
+});
+
+test('retired sessions refresh committed production status without a new model call or a fetch on a missing tree',async()=>{
+  const f=await fixture(1);
+  try {
+    f.enableFacts();f.remote();
+    await f.request({action:'session.associations',targetId:'native'});
+    await f.request({action:'session.automatic',targetId:'native',enabled:true});
+    const before=await f.request({action:'snapshot'});
+    await f.done(before.jobs[0]);
+    const calls=f.counts().calls,fetches=f.fetchCount(),m=f.materials[0];
+    f.retired.add(m.instance);
+    m.state='deployed';
+    Object.assign(m.repositories[0],{state:'deployed',committedState:'deployed',productionSha:'published',covered:1,pending:0});
+    const job=await f.done(await f.request({action:'session.refresh',targetId:'native'}));
+    assert.equal(job.state,'complete',job.error);
+    assert.equal(f.title(),'✓ 小时统计查询优化');
+    assert.equal(f.fetchCount(),fetches);
+    assert.equal(f.counts().calls,calls);
+    f.title('用户自行改名');
+    await f.request({action:'session.associations',targetId:'native'});
+    assert.equal((await f.request({action:'snapshot'})).targets[0].session.enabled,false);
+    assert.equal(f.title(),'用户自行改名');
+  }finally{await f.close();}
+});
+
+test('manual history checks publish only stable Git evidence and keep a disabled native session untouched',async()=>{
+  const f=await fixture(2);
+  try{
+    f.enableFacts();
+    await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));
+    const m=f.materials[0];
+    f.retired.add(m.instance);
+    await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    const before=f.counts(),calls=f.factsCount(),reads=f.reads.length,title=f.title();
+    await f.request({action:'session.observe',targetId:'native',requestId:'passive'});
+    assert.equal(f.factsCount(),calls);
+    await assert.rejects(f.request({action:'session.coverage',targetId:'native',workspaceKey:f.materials[1].instance}),/workspace_unavailable/);
+    await assert.rejects(f.request({action:'session.coverage',targetId:'native',workspaceKey:'foreign'}),/workspace_unavailable/);
+    m.state='deployed';Object.assign(m.repositories[0],{committedState:'deployed',state:'deployed',productionSha:'release'});
+    await f.request({action:'session.coverage',targetId:'native',workspaceKey:m.instance});
+    assert.equal(f.service.store(f.route).read().workspaces[m.instance].material.state,'deployed');
+    assert.deepEqual(f.reads.slice(reads),[m.workspaceId]);
+    m.state='pending';Object.assign(m.repositories[0],{committedState:'pending',state:'pending',productionSha:'rollback'});
+    await f.request({action:'session.observe',targetId:'native',requestId:'manual',manual:true});
+    const ledger=f.service.store(f.route).read();
+    assert.equal(ledger.workspaces[m.instance].material.state,'pending');
+    assert.equal(ledger.targets.native.session?.enabled,false);
+    assert.deepEqual(f.counts(),before);
+    assert.equal(f.title(),title);
+  }finally{await f.close();}
+});
+
+test('after permanent deletion only previously associated committed history is available and old working data is excluded',async()=>{
+  const f=await fixture(1);
+  try{
+    f.enableFacts();
+    const m=f.materials[0];
+    m.repositories[0].dirty=true;
+    m.evidence.push({id:'draft',kind:'diff',text:'never replay this working diff',working:true});
+    await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));
+    const reads=f.reads.length,oldTitle=f.title();
+    f.materials.pop();
+    const view=await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    assert.deepEqual(view.workspaces.map((w:any)=>[w.key,w.linked,w.retired]),[[m.instance,true,true]]);
+    const result=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));
+    assert.equal(result.state,'complete',result.error);
+    assert.equal(result.result.previewReady,true);
+    const snapshot=await f.request({action:'snapshot',hostWorkspaceId:'native'});
+    const row=snapshot.workspaces[0];
+    assert.equal(row.retired.historyOnly,true);
+    assert.equal(row.material.state,'unknown');
+    assert.equal(row.material.repositories[0].dirty,false);
+    assert.equal(row.material.evidence.some((e:any)=>e.working),false);
+    assert.equal(JSON.stringify(f.inputs.at(-1)).includes('never replay this working diff'),false);
+    assert.equal(snapshot.targets[0].hasUncommittedChanges,false);
+    assert.equal(f.reads.length,reads);
+    assert.equal(f.title(),oldTitle);
+    f.materials.push({...m,instance:'w0:replacement',creatorAgentId:undefined});
+    const replaced=await f.request({action:'session.associations',targetId:'native'});
+    assert.deepEqual(replaced.workspaces.map((w:any)=>[w.key,w.linked]),[['w0:replacement',false]]);
+  }finally{await f.close();}
+});
+
+test('an evidence-only check of a retired source does not write through an enabled switch or starve its next demand',async()=>{
+  const f=await fixture(1);
+  try {
+    f.enableFacts();
+    await f.request({action:'session.associations',targetId:'native'});
+    await f.request({action:'session.automatic',targetId:'native',enabled:true});
+    await f.done((await f.request({action:'snapshot'})).jobs[0]);
+    const m=f.materials[0],title=f.title(),counts=f.counts();
+    f.retired.add(m.instance);
+    await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    m.state='deployed';Object.assign(m.repositories[0],{state:'deployed',committedState:'deployed',productionSha:'publish'});
+    await f.request({action:'session.coverage',targetId:'native',workspaceKey:m.instance});
+    assert.equal(f.title(),title);assert.deepEqual(f.counts(),counts);
+    const job=await f.done(await f.request({action:'session.observe',targetId:'native',requestId:'focus'}));
+    assert.equal(job.state,'complete',job.error);
+    assert.equal(f.title(),'✓ 小时统计查询优化');
+    assert.equal(f.counts().calls,counts.calls);
+    assert.equal(f.counts().writes,counts.writes+1);
+    const unchanged=await f.request({action:'session.observe',targetId:'native',requestId:'next'});
+    assert.equal(unchanged.model.reason,'cached');
+    f.retired.clear();
+    await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    const restored=(await f.request({action:'snapshot'})).workspaces[0];
+    assert.equal(restored.retired,undefined);assert.equal(restored.key,m.instance);
+  }finally{await f.close();}
+});
+
+test('losing a deployed record keeps the verified marker as history, without asserting fresh coverage or restarting the model',async()=>{
+  const f=await fixture(1);
+  try{
+    f.enableFacts();
+    const m=f.materials[0];
+    m.state='deployed';
+    Object.assign(m.repositories[0],{state:'deployed',committedState:'deployed',productionSha:'published',covered:1,pending:0});
+    await f.request({action:'session.associations',targetId:'native'});
+    await f.request({action:'session.automatic',targetId:'native',enabled:true});
+    await f.done((await f.request({action:'snapshot'})).jobs[0]);
+    const counts=f.counts();
+    assert.equal(f.title(),'✓ 小时统计查询优化');
+    f.materials.pop();
+    await f.request({action:'session.associations',targetId:'native',linkedOnly:true});
+    const result=await f.done(await f.request({action:'session.observe',targetId:'native',requestId:'return'}));
+    assert.equal(result.state,'complete',result.error);
+    assert.deepEqual(f.counts(),counts);
+    await f.request({action:'session.automatic',targetId:'native',enabled:false});
+    const preview=await f.done(await f.request({action:'session.refresh',targetId:'native',preview:true}));
+    assert.equal(preview.result.previewReady,true,preview.error);
+    const view=await f.request({action:'snapshot',hostWorkspaceId:'native'});
+    assert.equal(view.workspaces[0].material.state,'unknown');
+    assert.equal(view.workspaces[0].material.priorDeployment.revisions.one,'published');
+    assert.equal(view.targets[0].session.preview.title,'✓ 小时统计查询优化');
+    assert.deepEqual(f.counts(),counts);
+  }finally{await f.close();}
 });

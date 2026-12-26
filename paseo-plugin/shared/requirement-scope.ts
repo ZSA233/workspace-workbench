@@ -20,7 +20,7 @@ export function requirementScope(all: Record<string, WorkspaceAnalysis>, linkedK
     if (usage?.purpose === 'test-integration' && !usage.requirements.length) issues.push(`${row.material.name}：未指定需求来源`);
     for (const source of usage?.requirements||[]) {
       const requirement = all[source.instanceKey];
-      if (!requirement || requirement.material.sourceAvailable===false || requirement.material.instance !== source.instanceKey || requirement.material.workspaceId !== source.id
+      if (!requirement || requirement.retired || requirement.material.sourceAvailable===false || requirement.material.instance !== source.instanceKey || requirement.material.workspaceId !== source.id
         || isIntegrationCarrier(readWorkspaceUsage(requirement.material.usage))) { issues.push(`需求来源不可用：${source.displayName}`); continue; }
       visit(requirement.key);
     }
@@ -37,7 +37,8 @@ export function requirementScope(all: Record<string, WorkspaceAnalysis>, linkedK
 }
 export function sessionRequirementState(all: Record<string, WorkspaceAnalysis>, target: Pick<OrganizerTarget, 'workspaceKeys'>): ProductionState {
   const scope = requirementScope(all, target.workspaceKeys);
-  const states = scope.modelRows.filter(w => w.material.state !== 'discussion' || w.material.taskBrief || w.material.evidence.some(e => e.kind === 'goal')).map(w => w.material.state);
+  const states = scope.modelRows.filter(w => w.material.state !== 'discussion' || w.material.taskBrief || w.material.evidence.some(e => e.kind === 'goal')).map(w =>
+    w.retired?.snapshotOnly && w.material.state==='unknown' && w.material.priorDeployment ? 'deployed' : w.material.state);
   if (scope.issues.length) return states.length ? 'pending' : 'unknown';
   return aggregateProduction(states);
 }

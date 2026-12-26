@@ -166,7 +166,7 @@ export class WorkspaceWorkflow {
     for (const repo of row.repositories as Json[]) {
       const own = evidence.filter(e => e.kind === 'commit' && e.sha && e.repository === repo.id).map(e => e.sha!);
       if (!own.length) continue;
-      const remaining = new Set(own), git = new Git(repo.worktreePath, this.deps.config().gitTimeout, Date.now() + 8000, signal);
+      const remaining = new Set(own), git = new Git(row.state === 'removed' ? repo.sourcePath : repo.worktreePath, this.deps.config().gitTimeout, Date.now() + 8000, signal);
       for (const source of sources) {
         const sourceRepo = source.repositories.find((r: Json) => r.id === repo.id && canonical(r.sourcePath) === canonical(repo.sourcePath));
         if (!sourceRepo) continue;
@@ -176,7 +176,7 @@ export class WorkspaceWorkflow {
           if ((await sourceGit.run(['rev-parse','--path-format=absolute','--git-common-dir'])).stdout.trim() !== (await git.run(['rev-parse','--path-format=absolute','--git-common-dir'])).stdout.trim()) throw Error();
           const sourceHead = await sourceGit.commit('HEAD');
           // '-' denotes an equivalent patch, including cherry-picked recovery.
-          const cherry = (await git.run(['cherry', sourceHead, 'HEAD', repo.baseSha])).stdout.trim().split('\n');
+          const cherry = (await git.run(['cherry', sourceHead, row.state === 'removed' ? repo.retainedHead : 'HEAD', repo.baseSha])).stdout.trim().split('\n');
           const different = new Set(cherry.filter(s => s.startsWith('+ ')).map(s => s.slice(2)));
           for (const sha of remaining) if (!different.has(sha)) remaining.delete(sha);
         } catch(error) { if(signal?.aborted)throw error;result.issues.push(`无法核对需求来源：${source.displayName || source.id}/${repo.id}`); }

@@ -1399,3 +1399,80 @@ test('title lookup validates linked instances, new creators and requirement sour
     assert.ok((await service.handle('workspace.list',{})).workspaces.some((r:Json)=>r.id==='other'));
   }finally{await service.close();rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('retired title evidence uses the protected cleanup head and production ref, never a new branch tip or source files',async()=>{
+  const f=fixture(), service=new Service(f.config);
+  try {
+    const created=await service.handle('workspace.create',{name:'retained-source',repositories:['one']});
+    const id=created.id, checkout=join(created.treePath,'one'),source=join(f.root,'one');
+    const baseSha=git(checkout,['rev-parse','HEAD']);
+    git(checkout,['branch','production']);
+    writeFileSync(join(checkout,'README.md'),'linked change\n');
+    git(checkout,['commit','-am','improve collection']);
+    const head=git(checkout,['rev-parse','HEAD']);
+    const instance=(await service.handle('workspace.list',{})).workspaces.find((w:Json)=>w.id===id).instanceKey;
+    const retained={id,instance,repositories:[{repositoryId:'one',baseSha,head}]};
+    const facts=async()=> (await service.handle('organizer.versions',{workspaceIds:[id],productionBranches:{one:'production'},factsOnly:true,demand:true,retained:[retained]})).facts[id];
+    const read=()=>service.handle('organizer.materials',{workspaceId:id,instance,retained,productionBranches:{one:'production'}});
+    assert.equal((await facts()).ready,false);
+    await service.handle('workspace.remove',{workspaceId:id});
+    await service.handle('workspace.cleanup',{workspaceId:id,confirm:true});
+    assert.equal(existsSync(checkout),false);
+    const path=join(f.config.recordsRoot,id+'.json'),record=JSON.parse(readFileSync(path,'utf8'));
+    assert.equal(record.repositories[0].retainedHead,head);
+    assert.deepEqual((await service.handle('workspace.list',{titleAssociations:{instanceKeys:[instance]}})).workspaces.map((w:Json)=>[w.instanceKey,w.state]),[[instance,'removed']]);
+    assert.equal((await service.handle('workspace.list',{titleAssociations:{workspaceIds:[id]}})).workspaces.length,0);
+    const stale=await facts();
+    assert.equal(stale.repositories[0].head,head);
+    assert.equal((await read()).state,'pending');
+    git(source,['update-ref','refs/heads/production',head]);
+    git(source,['update-ref','refs/heads/'+record.repositories[0].branch,baseSha]);
+    writeFileSync(join(source,'README.md'),'unrelated draft\n');
+    const current=await facts();
+    assert.notEqual(stale.productionKey,current.productionKey);
+    assert.equal(stale.commitKey,current.commitKey);
+    const result=await read();
+    assert.equal(result.state,'deployed');
+    assert.equal(result.repositories[0].dirty,false);
+    assert.equal(result.repositories[0].head,head);
+    assert.ok(!JSON.stringify(result).includes('unrelated draft'));
+    const checkoutRelative=await service.handle('organizer.materials',{workspaceId:id,instance,retained,productionBranches:{one:'HEAD'}});
+    assert.equal(checkoutRelative.repositories[0].productionSha,undefined);
+    assert.equal(checkoutRelative.repositories[0].referenceUnavailable,true);
+    assert.equal(checkoutRelative.repositories[0].head,head);
+    delete record.repositories[0].retainedHead;
+    writeFileSync(path,JSON.stringify(record));
+    assert.equal((await facts()).snapshotOnly,true);
+    await assert.rejects(read(),/organizer_source_changed/);
+    git(source,['update-ref','refs/heads/'+record.repositories[0].branch,head]);
+    assert.equal((await read()).state,'deployed');
+    record.instanceId='new-owner';
+    writeFileSync(path,JSON.stringify(record));
+    assert.equal((await facts()).ready,false);
+    await assert.rejects(read(),/workspace_instance_changed/);
+  }finally{await service.close();rmSync(f.root,{recursive:true,force:true});}
+});
+
+test('missing history is distinguished from replaced, pending and invalid records with no Git commands',async()=>{
+  const f=fixture(),service=new Service(f.config);
+  try{
+    const path=join(f.config.recordsRoot,'former.json'),historyIds=['former'];
+    const roster=()=>service.handle('workspace.list',{titleAssociations:{instanceKeys:['former:original'],historyIds}});
+    const facts=async()=> (await service.handle('organizer.versions',{workspaceIds:historyIds,retained:[{
+      id:'former',instance:'former:original',historyOnly:true,
+    }],factsOnly:true,demand:true})).facts.former;
+    const before=gitDiagnostics().commands;
+    assert.deepEqual((await roster()).missingHistoryIds,historyIds);
+    assert.equal((await facts()).snapshotOnly,true);
+    writeFileSync(path,'invalid');
+    assert.deepEqual((await roster()).missingHistoryIds,[]);
+    assert.equal((await facts()).ready,false);
+    for(const state of ['deletion_pending','active']){
+      writeFileSync(path,JSON.stringify({schemaVersion:1,id:'former',instanceId:'replacement',
+        treePath:join(f.config.treesRoot,'former'),repositories:[],state}));
+      assert.deepEqual((await roster()).missingHistoryIds,[]);
+      assert.equal((await facts()).ready,false);
+    }
+    assert.equal(gitDiagnostics().commands,before);
+  }finally{await service.close();rmSync(f.root,{recursive:true,force:true});}
+});

@@ -316,6 +316,9 @@ export class WorkspaceDeletion {
                     if ((await target.status(repo.role === "gitlink-root", true)).length)
                         throw new WorkbenchError("workspace_dirty", "worktree has user changes");
                     const head = await target.head();
+                    // Persisted with the removed record only after cleanup succeeds.
+                    // A preserved branch can move after this checkout is gone.
+                    repo.retainedHead = head;
                     if (head !== (w.origin === "adopted" ? repo.adoptionHead : repo.baseSha)) {
                         const retainedBranch = repo.branch
                             ? await source.run(["show-ref", "--verify", "--hash", `refs/heads/${repo.branch}`], false)
@@ -439,6 +442,9 @@ export class WorkspaceDeletion {
                     if ((await target.status(repo.role === "gitlink-root" ? "all" : false, true)).length)
                         throw new WorkbenchError("workspace_dirty", "Gitlink worktree has user changes");
                     const head = await target.head();
+                    // Persisted with the removed record only after cleanup succeeds.
+                    // A preserved branch can move after this checkout is gone.
+                    repo.retainedHead = head;
                     if (head !== repo.baseSha) {
                         const retainedBranch = repo.branch
                             ? await source.run(["show-ref", "--verify", "--hash", `refs/heads/${repo.branch}`], false)

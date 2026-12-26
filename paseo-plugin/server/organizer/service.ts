@@ -12,8 +12,9 @@ import { organizerFailure as failure, OrganizerSettings, OrganizerStore, Organiz
 import { callOrganizerModel, checkOrganizerModel, mergeOrganizerItems, probeOrganizerModel, retainOrganizerSources } from './model.ts';
 import { conversationBatch } from './conversation.ts';
 import {organizerProgress,type OrganizerProgress} from './jobs.ts';
+import {retainedSource} from './retained-material.ts';
 import {SessionOrganizer} from './session-service.ts';
-import {eligibleAssociationWorkspaces,syncSessionAssociations} from './session-associations.ts';
+import {eligibleAssociationWorkspaces,savedHistory,syncSessionAssociations,withMissingHistory} from './session-associations.ts';
 
 type Dependencies = { api(): Promise<PaseoApi>; query?: typeof queryObserver; settings?: OrganizerSettings;legacyBranches?():Promise<Record<string,string>> };
 type JobOptions = OrganizerJobOptions;
@@ -34,7 +35,7 @@ export class OrganizerService {
   private tests = new Map<string,AbortController>();
   private closed = false;
   private sessions:SessionOrganizer;
-  constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,id,key,policy,committed)=>this.materials(route,id,key,policy,committed),model:(work,context)=>this.model(work,context)}); }
+  constructor(deps: Dependencies) { this.deps = deps; this.query = deps.query || queryObserver; this.settings = deps.settings || new OrganizerSettings();this.gateway=new ModelGateway(this.settings.root,()=>this.settings.response().effective.modelConcurrency);this.testStore=new OrganizerTestStore(this.settings.root);this.testStore.recover();this.sessions=new SessionOrganizer({settings:this.settings,api:deps.api,store:route=>this.store(route),read:(route,method,params)=>this.read(route,method,params),materials:(route,row,policy,committed)=>this.materials(route,row.material.workspaceId,row.key,policy,committed,row),model:(work,context)=>this.model(work,context)}); }
   store(route: ProjectRoute) {
     let value = this.stores.get(route.configPath);
     if (!value) { value = new OrganizerStore(route, this.settings.root); try{value.recover();}catch(error){value.close();throw error;} this.stores.set(route.configPath, value); }
@@ -90,7 +91,7 @@ export class OrganizerService {
       }
       if (!route) throw Error('project_context_required');
       const store = this.store(route);
-      if(request.action==='session.observe'||request.action==='session.history'||request.action==='session.refresh'||request.action==='session.apply'||request.action==='session.automatic'||request.action==='session.associations'||request.action==='session.associations.save')return{ok:true,result:await this.sessions.request(route,request)};
+      if(request.action==='session.observe'||request.action==='session.coverage'||request.action==='session.history'||request.action==='session.refresh'||request.action==='session.apply'||request.action==='session.automatic'||request.action==='session.associations'||request.action==='session.associations.save')return{ok:true,result:await this.sessions.request(route,request)};
       if (request.action === 'snapshot') return { ok: true, result: this.snapshot(route, request.hostWorkspaceId) };
       if(request.action==='status'){const ledger=store.read();return{ok:true,result:{revision:ledger.revision,active:ledger.jobs.some(job=>job.state==='running'||job.state==='queued')}};}
       if (request.action === 'run') return { ok: true, result: store.run(request.runId) };
@@ -197,14 +198,22 @@ export class OrganizerService {
       if (body) target.previewTitle = formatOrganizerTitle(body, target.state, policy,target.policy==='symbols',target.hasUncommittedChanges);
     }
   }
-  private async materials(route: ProjectRoute, workspaceId: string, instance: string, policy: OrganizerPolicy,committedOnly=false): Promise<WorkspaceMaterial> {
-    const material = await this.read(route, 'organizer.materials', { workspaceId, instance, productionBranches: policy.productionBranches,committedOnly }) as WorkspaceMaterial;
-    const binding = withProject({ projectConfig: route.configPath }, () => allAgentBindings().find(b => b.workspaceId === workspaceId));
-    if (binding?.handoff) material.evidence.unshift({ id: 'goal:handoff:' + (binding.handoffHash || organizerHash(binding.handoff)), kind: 'goal', text: [binding.handoff.goal, binding.handoff.reviewPacket?.requirementUnderstanding].filter(Boolean).join('\n').slice(0,8000) });
-    for (const repo of material.repositories) {
-      const notes = await this.read(route, 'notes.read', { workspaceId, repoPath: repo.repoPath, action: 'list' }).catch(() => null);
-      for (const note of notes?.notes || []) material.evidence.push({ id: `note:${repo.repositoryId}:${note.id}:${note.revision}`, kind: 'note', text: [note.content.title, note.content.requirement, note.content.reason, note.content.behavior].filter(Boolean).join('\n').slice(0,8000), repository: repo.repositoryId });
-      if (notes?.nextOffset) material.complete = false;
+  private async materials(route: ProjectRoute, workspaceId: string, instance: string, policy: OrganizerPolicy,committedOnly=false,previous?:WorkspaceAnalysis): Promise<WorkspaceMaterial> {
+    const retained = retainedSource(previous);
+    const material = await this.read(route, 'organizer.materials', { workspaceId, instance, productionBranches: policy.productionBranches, committedOnly: committedOnly || !!retained, ...(retained ? {retained} : {}) }) as WorkspaceMaterial;
+    if (retained && previous) {
+      if (material.instance !== instance || material.workspaceId !== workspaceId) throw Error('organizer_source_changed');
+      // Notes and handoffs belong to the original instance, never to a reused ID.
+      const saved = previous.material.evidence.filter(e => e.kind === 'note' || e.id.startsWith('goal:handoff:'));
+      material.evidence.unshift(...saved);
+    } else {
+      const binding = withProject({ projectConfig: route.configPath }, () => allAgentBindings().find(b => b.workspaceId === workspaceId));
+      if (binding?.handoff) material.evidence.unshift({ id: 'goal:handoff:' + (binding.handoffHash || organizerHash(binding.handoff)), kind: 'goal', text: [binding.handoff.goal, binding.handoff.reviewPacket?.requirementUnderstanding].filter(Boolean).join('\n').slice(0,8000) });
+      for (const repo of material.repositories) {
+        const notes = await this.read(route, 'notes.read', { workspaceId, repoPath: repo.repoPath, action: 'list' }).catch(() => null);
+        for (const note of notes?.notes || []) material.evidence.push({ id: `note:${repo.repositoryId}:${note.id}:${note.revision}`, kind: 'note', text: [note.content.title, note.content.requirement, note.content.reason, note.content.behavior].filter(Boolean).join('\n').slice(0,8000), repository: repo.repositoryId });
+        if (notes?.nextOffset) material.complete = false;
+      }
     }
     const priority={goal:0,note:1,commit:2,diff:3,message:4,hint:5};material.evidence.sort((a,b)=>priority[a.kind]-priority[b.kind]);
     material.fingerprint = organizerHash([material.fingerprint, material.evidence]);if((committedOnly||!material.repositories.some(r=>r.dirty))&&material.committedFingerprint)material.fingerprint=organizerHash([material.committedFingerprint,material.taskBrief,material.taskKind,material.evidence.filter(e=>e.kind==='note'||e.kind==='goal')]);
@@ -218,7 +227,7 @@ export class OrganizerService {
     const progress=organizerProgress(store,jobId);
     updateJob({ state: 'running',startedAt:now() });progress.stage('discovering');
     if(!options.automatic&&options.analyze&&!policy.profileId)throw Error('organizer_model_required');
-    const roster = await this.read(route, 'workspace.list', { includeRemoved: false }); assertCurrent();
+    const roster = await this.read(route, 'workspace.list', { includeRemoved: true }); assertCurrent();
     const rows = eligibleAssociationWorkspaces(roster.workspaces);
     const bindings = withProject({ projectConfig: route.configPath }, () => allAgentBindings());
     const api = await this.deps.api(), [agents, directory] = await Promise.all([this.agents(api), this.directory(api)]); assertCurrent();
@@ -234,7 +243,7 @@ export class OrganizerService {
         if(!native||(native as {archivedAt?:string}).archivedAt){if(previous){previous.workspaceKeys=[];previous.policy='paused';previous.reason='当前宿主对象不可用';}continue;}
         const currentTitle = native.title || null;
         const target: OrganizerTarget = previous || { id, agentIds: [], workspaceKeys: [], currentTitle, state: 'unknown', policy: 'preview', history: [] };
-        syncSessionAssociations(l,target,rows,agents,bindings);target.currentTitle = currentTitle;
+        syncSessionAssociations(l,target,withMissingHistory(roster.workspaces,savedHistory(l,target)),agents,bindings);target.currentTitle = currentTitle;
         if (target.pendingWrite) {
           if (currentTitle === target.pendingWrite.to) { target.lastWritten = currentTitle; delete target.pendingWrite; }
           else { target.policy = 'paused'; target.reason = '此前标题写入结果未确认，请核对后恢复自动维护'; }
@@ -360,7 +369,7 @@ export class OrganizerService {
     const verified:WorkspaceMaterial[]=[];
     for(const key of target.workspaceKeys) {
       const w=ledger.workspaces[key];if(!w)throw Error('organizer_source_changed');
-      const material=await this.materials(route,w.material.workspaceId,key,policy);
+      const material=await this.materials(route,w.material.workspaceId,key,policy,!!w.retired,w);
       for(const repo of material.repositories)if(this.fetches.get(route.configPath+':'+(repo.sourcePath||repo.repositoryId)+':'+repo.productionRef)?.state==='unknown')referenceRefreshFailed(repo);
       material.state=aggregateRepositoryCoverage(material.repositories);
       changed ||= material.fingerprint!==w.material.fingerprint;verified.push(material);

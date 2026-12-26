@@ -1,7 +1,7 @@
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { workspaceCreator } from '../../shared/workspace-creator.ts';
 import { readWorkspaceUsage } from '../../shared/workspace-usage.ts';
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { type Config } from "./config.ts";
 import { childPath, commitGitlinks } from "./gitlinks.ts";
 import { RecordCatalog } from './record-catalog.ts';
@@ -75,9 +75,13 @@ export class WorkspaceDirectory {
         const ids = new Set<string>(input.workspaceIds), keys = new Set<string>(input.instanceKeys);
         const agents = new Set<string>(input.agentIds);
         const entries = await this.recordCatalog.read(this.deps.config().recordsRoot);
+        // File identity matters even for a malformed, pending, or replacement
+        // record. None of those is positive evidence of a missing record.
+        const missing = new Set<string>(Array.isArray(input.historyIds) ? input.historyIds : []);
         const candidates = new Map<string, typeof entries[number]>();
         const pending = new Set<string>();
         for (const entry of entries) {
+            if (missing.size) missing.delete(basename(entry.path, '.json'));
             const row = entry.value;
             if (!row || typeof row.id !== 'string' || entry.path !== join(this.deps.config().recordsRoot, row.id + '.json')) continue;
             const key = workspaceInstanceKey(row as any);
@@ -90,18 +94,21 @@ export class WorkspaceDirectory {
             const entry = candidates.get(key);
             if (!entry?.value) continue;
             const row = this.deps.records.validateRecord(entry.path, entry.value, displayRecordPaths);
-            if (!row || row.managed === false || ['removed','record_invalid','deletion_pending'].includes(row.state)) continue;
+            if (!row || row.managed === false || ['record_invalid','deletion_pending'].includes(row.state)) continue;
+            // A retired record is history for an already verified instance only.
+            if (row.state === 'removed' && !keys.has(key)) continue;
             rows.push(row);
             for (const ref of readWorkspaceUsage(row.usage)?.requirements || []) {
                 if (candidates.get(ref.instanceKey)?.value?.id === ref.id) pending.add(ref.instanceKey);
             }
         }
         rows.sort((a,b)=>String(b.updatedAt||b.createdAt||'').localeCompare(String(a.updatedAt||a.createdAt||'')));
-        return rows.map(row=>({
+        const workspaces=rows.map(row=>({
             id:row.id, instanceKey:workspaceInstanceKey(row as any), managed:true, state:row.state||'active',
-            displayName:row.displayName||row.id, createdAt:row.createdAt, creator:workspaceCreator(row.creator),
+            displayName:row.displayName||row.id, createdAt:row.createdAt, updatedAt:row.updatedAt, creator:workspaceCreator(row.creator),
             usage:row.usage, taskBrief:row.taskBrief, repositoryCount:row.repositories.length,
         }));
+        return {workspaces,missingHistoryIds:[...missing]};
     }
     async roster(): Promise<Json[]> {
         const browserSettingsPath = fileBrowserSettingsPath(this.deps.config());

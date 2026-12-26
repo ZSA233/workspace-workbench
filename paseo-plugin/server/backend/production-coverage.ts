@@ -9,8 +9,8 @@ import {
   type RepositoryCoverage,
   type WorkspaceMaterial,
 } from '../../shared/organizer.ts';
-import type { Git } from './git.ts';
-import { withBackgroundGit } from './git.ts';
+import { Git, withBackgroundGit } from './git.ts';
+import { retainedProductionRef, retainedScope } from './retained-commits.ts';
 import { readWorkspaceUsage } from '../../shared/workspace-usage.ts';
 import { hash, stable, type Json } from './storage.ts';
 import type { Observation } from './observation.ts';
@@ -122,7 +122,7 @@ async function compareContent(
 
 export async function inspectRepository(
   git: Git,
-  input: { repositoryId: string; repoPath: string; baseSha?: string; productionRef?: string; committedOnly?: boolean },
+  input: { repositoryId: string; repoPath: string; baseSha?: string; productionRef?: string; committedOnly?: boolean; retainedHead?: string },
   sharedStatus?: Array<[string, string]>,
 ): Promise<{
   coverage: RepositoryCoverage;
@@ -150,7 +150,7 @@ export async function inspectRepository(
     coverageComplete = true,
     sourceFingerprint: string | undefined;
   try {
-    const head = (coverage.head = await git.commit('HEAD'));
+    const head = (coverage.head = await git.commit(input.retainedHead || 'HEAD'));
     if (!input.baseSha) throw Error('创建基线缺失');
     const base = (coverage.baseSha = await git.commit(input.baseSha));
     let defaultProduction: string | undefined;
@@ -163,7 +163,7 @@ export async function inspectRepository(
         } catch {}
       }
     }
-    const status = input.committedOnly ? [] : sharedStatus || (await git.status(false, false, true));
+    const status = input.committedOnly || input.retainedHead ? [] : sharedStatus || (await git.status(false, false, true));
     coverage.dirty = status.length > 0;
     if (coverage.dirty) coverage.pending++;
     const own = await git.run(
@@ -226,7 +226,7 @@ export async function inspectRepository(
     }
     if (status.length > 80) complete = false;
     const committedFingerprint = hash(stable([base, commits.map((row) => row.split('\0')[0]), [...ownPaths].sort()]));
-    sourceFingerprint = input.committedOnly
+    sourceFingerprint = input.committedOnly || input.retainedHead
       ? committedFingerprint
       : hash(stable([base, head, working?.stdout, dirtyRevisions]));
     const net = await netChanges(git, base, head, ownPaths);
@@ -264,6 +264,7 @@ export async function inspectRepository(
       return { coverage, evidence, fingerprint: sourceFingerprint, committedFingerprint, activityAt, complete };
     }
     if (!coverage.productionRef) throw Error('请配置生产分支');
+    if (input.retainedHead && !retainedProductionRef(coverage.productionRef)) throw Error('请指定独立的生产分支');
     coverage.productionSha = defaultProduction || (await git.commit(coverage.productionRef));
     const publication = await publishedRequirement(git, {
       base,
@@ -318,7 +319,11 @@ export async function workspaceMaterials(
   params: Json,
   signal?: AbortSignal,
 ): Promise<WorkspaceMaterial> {
-  const { workspace, paths } = await repositoryScope(observation, String(params.workspaceId || ''), signal, false);
+  const id = String(params.workspaceId || '');
+  const retained = params.retained ? await retainedScope(observation, id, params.retained, signal) : undefined;
+  if (retained?.snapshotOnly) throw Error('organizer_source_changed');
+  const { workspace, paths } = retained || await repositoryScope(observation, id, signal, false);
+  if (workspace.state === 'removed' && !retained) throw Error('organizer_source_changed');
   const instance = workspaceInstanceKey(workspace);
   if (params.instance && params.instance !== instance) throw Error('workspace_instance_changed');
   const evidence: OrganizerEvidence[] = [],
@@ -336,9 +341,16 @@ export async function workspaceMaterials(
   const results = await mapBounded(paths, 4, async (path, index) => {
     checkReadActive(signal);
     const repo = workspace.repositories[index];
+    const ref = productionBranch(observation, repo, params.productionBranches || {});
+    if (retained) {
+      const git = new Git(path, observation.workspaces.config.gitTimeout, Date.now() + 20_000, signal);
+      return withBackgroundGit(() => inspectRepository(git, {
+        repositoryId: repo.id, repoPath: repo.repoPath || repo.id, baseSha: repo.baseSha,
+        productionRef: ref, committedOnly: true, retainedHead: repo.retainedHead,
+      }));
+    }
     await observation.scheduler.track(workspace.id, path);
     checkReadActive(signal);
-    const ref = productionBranch(observation, repo, params.productionBranches || {});
     return observation.production.read({ workspace, path, repo }, ref, signal, params.committedOnly === true);
   });
   for (const [index, repo] of workspace.repositories.entries()) {

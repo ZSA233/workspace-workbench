@@ -126,15 +126,19 @@ export function workspaceFactsReader(
         });
       }
     }
-    const ready = repositories.length > 0 && repositories.every((r) => r.head && r.baseSha && !r.error);
-    return {
-      ready,
-      repositories,
-      scopeKey: await awaitSharedRead(() => o.workspaces.workflow.scopeKey(w), signal),
-      workingKey: hash(stable(repositories.map((r) => [r.repositoryId, r.working]))),
-      commitKey: ready ? hash(stable(repositories.map((r) => [r.repositoryId, r.baseSha, r.head]))) : undefined,
-      productionKey: hash(stable(repositories.map((r) => [r.repositoryId, r.productionRef, r.productionSha]))),
-      observedAt: new Date().toISOString(),
-    };
+    return factsForRepositories(repositories, await awaitSharedRead(() => o.workspaces.workflow.scopeKey(w), signal));
+  };
+}
+
+export function factsForRepositories(repositories: Json[], scopeKey: string) {
+  const ready = repositories.length > 0 && repositories.every((r) => r.head && r.baseSha && !r.error);
+  return {
+    ready,
+    repositories,
+    scopeKey,
+    workingKey: hash(stable(repositories.map((r) => [r.repositoryId, r.working]))),
+    commitKey: ready ? hash(stable(repositories.map((r) => [r.repositoryId, r.baseSha, r.head]))) : undefined,
+    productionKey: hash(stable(repositories.map((r) => [r.repositoryId, r.productionRef, r.productionSha]))),
+    observedAt: new Date().toISOString(),
   };
 }

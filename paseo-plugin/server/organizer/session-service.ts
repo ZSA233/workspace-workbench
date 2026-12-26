@@ -1,3 +1,4 @@
+import {historicalMaterial,retainedActivity,retainedSource} from './retained-material.ts';
 import {updateWorkingActivity} from './working-activity.ts';
 import {associationTimeout} from '../../shared/session-progress.ts';
 import {randomUUID} from 'node:crypto';
@@ -13,13 +14,13 @@ import {callSessionModel,sessionModelPrompt,type SessionMessages} from './sessio
 import {organizerFailure as errorText,organizerHash,type OrganizerSettings,type OrganizerStore,type OrganizerLedger} from './storage.ts';
 import {SessionProduction} from './session-production.ts';
 import {SessionDemand} from './session-demand.ts';
-import {eligibleAssociationWorkspaces,sessionAssociations,syncSessionAssociations} from './session-associations.ts';
+import {associationRoster,savedHistory,sessionAssociations,syncSessionAssociations,withMissingHistory} from './session-associations.ts';
 import {materialStamp,reuseMaterial,productionRefreshDue} from './material-cache.ts';
 import {samePublicConversation} from './conversation-head.ts';
 import type {ModelContext} from './model-gateway.ts';
 
-type Request=Extract<OrganizerInput['request'],{action:'session.observe'|'session.refresh'|'session.history'|'session.apply'|'session.automatic'|'session.associations'|'session.associations.save'}>;
-type Dependencies={settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,committedOnly?:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
+type Request=Extract<OrganizerInput['request'],{action:'session.observe'|'session.coverage'|'session.refresh'|'session.history'|'session.apply'|'session.automatic'|'session.associations'|'session.associations.save'}>;
+type Dependencies={settings:OrganizerSettings;api():Promise<PaseoApi>;store(route:ProjectRoute):OrganizerStore;read(route:ProjectRoute,method:'workspace.list'|'repository.compare'|'repository.fetch'|'organizer.versions',params?:Record<string,unknown>):Promise<Record<string,any>>;materials(route:ProjectRoute,row:WorkspaceAnalysis,policy:OrganizerPolicy,committedOnly:boolean):Promise<WorkspaceMaterial>;model<T>(work:()=>Promise<T>,context?:Omit<ModelContext,'gateway'>):Promise<T>};
 async function cancellableRead<T>(read:Promise<T>,signal?:AbortSignal){
   if(!signal)return read;
   let cancel=()=>{};
@@ -53,7 +54,10 @@ export class SessionOrganizer {
   private async readDemand(route:ProjectRoute,targetId:string,signal:AbortSignal,manual:boolean){
     const store=this.deps.store(route);let ledger=store.read(),target=ledger.targets[targetId];
     if(this.closed||signal.aborted)throw Error('organizer_cancelled');
-    if(!target?.session?.enabled||!target.workspaceKeys.length||target.pendingWrite)return this.skippedJob(targetId,'automatic-off');
+    if(!target?.session?.enabled||!target.workspaceKeys.length||target.pendingWrite){
+      if(manual&&target?.workspaceKeys.length&&!target.pendingWrite)await this.checkRetired(route,targetId,undefined,signal);
+      return this.skippedJob(targetId,'automatic-off');
+    }
     if(!manual && organizerStorageBlocked(target.session.error))return this.skippedJob(targetId,'backoff');
     const running=[...this.active.entries()].find(([,r])=>r.project===route.configPath&&r.targetId===targetId&&!r.preview&&!r.history&&!r.abort.signal.aborted);
     if(running)return ledger.jobs.find(j=>j.id===running[0])!;
@@ -61,13 +65,18 @@ export class SessionOrganizer {
     if(!native||(native as {archivedAt?:string}).archivedAt){if(target.session.error!=='organizer_host_workspace_unavailable')store.update(l=>{l.targets[targetId].session!.error='organizer_host_workspace_unavailable';delete l.targets[targetId].session!.retryAt;});return this.skippedJob(targetId,'scope');}
     if(managedTitle(target)!==undefined&&native.title!==managedTitle(target)){store.update(l=>{const t=l.targets[targetId];t.currentTitle=native.title||null;t.session!.enabled=false;t.session!.autoStart=undefined;t.session!.paused='标题已在外部修改';});return this.skippedJob(targetId,'automatic-off');}
     const revision=target.session.controlRevision||0;
-    const rows=scopeRows(ledger,target),policy=this.deps.settings.response(route).effective,versions=await this.versions(route,rows.map(w=>w.material.workspaceId),policy,true,signal);
+    const rows=scopeRows(ledger,target),policy=this.deps.settings.response(route).effective,versions=await this.versions(route,rows,policy,signal,manual);
     if(signal.aborted||this.closed)throw Error('organizer_cancelled');
     ledger=store.read();target=ledger.targets[targetId];if(!target?.session?.enabled||(target.session.controlRevision||0)!==revision)return this.skippedJob(targetId,'automatic-off');
     if(versions.facts&&rows.some(w=>!versions.facts![w.material.workspaceId]?.ready))return this.skippedJob(targetId,'git-pending');
     const stamps=rows.map(w=>versions.get(w.material.workspaceId)),behind=!!target.session.analyzedCommits&&target.session.analyzedCommits!==sessionCommitIdentity(ledger,target);
     const same=stamps.every((s,i)=>!!s&&s===rows[i].materialCache?.stamp);
-    if(!manual&&same&&!target.session.autoStart&&!target.session.error&&!behind&&!rows.some(w=>productionRefreshDue(w,policy)))return this.skippedJob(targetId,'cached');
+    // Another session or an explicit coverage-only read may have refreshed
+    // shared Git facts without updating this native title.
+    const body=target.session.acceptedBody;
+    const markerChanged=body&&target.session.preview&&target.currentTitle!==
+      formatOrganizerTitle(body,productionState(ledger,target),policy,false,workingChanges(ledger,target));
+    if(!manual&&same&&!markerChanged&&!target.session.autoStart&&!target.session.error&&!behind&&!rows.some(w=>productionRefreshDue(w,policy)))return this.skippedJob(targetId,'cached');
     return this.enqueue(route,targetId,false,false,false,!manual);
   }
   private config(route:ProjectRoute,contentOnly=false){const settings=this.deps.settings.response(route),profile=settings.profiles.find(p=>p.id===settings.effective.profileId);return organizerHash(contentOnly?[profile,sessionModelPrompt(settings.effective)]:[profile,sessionModelPrompt(settings.effective),settings.effective.markers]);}
@@ -76,6 +85,7 @@ export class SessionOrganizer {
     return Object.fromEntries(targets.map(t=>{const p=t.session?.preview;return[t.id,!p?'missing':p.needsReview?'source':p.configurationFingerprint!==configuration?'configuration':p.sourceFingerprint!==sessionFingerprint(ledger,t)?'source':t.pendingWrite&&p.reviewedWriteId!==t.pendingWrite.id?'write':'ready'];})) as Record<string,'ready'|'configuration'|'source'|'missing'|'write'>;
   }
   async request(route:ProjectRoute,request:Request){
+    if(request.action==='session.coverage')return this.checkRetired(route,request.targetId,request.workspaceKey);
     if(request.action==='session.observe')return this.observe(route,request.targetId,request.requestId,request.active!==false,request.manual===true);
     if(request.action==='session.associations'||request.action==='session.associations.save')return this.associations(route,request);
     if(request.action==='session.apply'){await this.apply(route,request.targetId,request.previewId);return this.deps.store(route).read().targets[request.targetId];}
@@ -118,10 +128,15 @@ export class SessionOrganizer {
     const bindings=withProject({projectConfig:route.configPath},allAgentBindings),agents=new Map<string,PaseoAgent>();let cursor:string|undefined;
     for(let page=0;page<20;page++){const result=await api.agents.list({filter:{includeArchived:true},sort:[{key:'created_at',direction:'desc'}],page:{limit:200,...(cursor?{cursor}:{})}});for(const row of result.entries)agents.set(row.agent.id,row.agent);if(!result.pageInfo.hasMore)break;const next=result.pageInfo.nextCursor||undefined;if(!next||next===cursor||page===19)throw Error('organizer_agents_incomplete');cursor=next;}
     assertCurrent();
-    const store=this.deps.store(route),previous=store.read().targets[targetId];
+    const store=this.deps.store(route),prior=store.read(),previous=prior.targets[targetId];
+    const history=savedHistory(prior,previous);
     const agentIds=[...agents.values()].filter(a=>a.workspaceId===targetId).map(a=>a.id);
     const workspaceIds=bindings.filter(b=>b.paseoWorkspaceId===targetId).map(b=>b.workspaceId);
-    const params=all?{}:{titleAssociations:{agentIds,workspaceIds,instanceKeys:previous?.workspaceKeys||[]}};
+    // Older releases dropped retired keys from the visible roster, but kept
+    // their exact associations and manual exclusions in the ledger.
+    const instanceKeys=[...new Set([...(previous?.workspaceKeys||[]),...Object.keys(previous?.workspaceLinks||{})])];
+    const params=all?{includeRemoved:instanceKeys.length>0}:{titleAssociations:{agentIds,workspaceIds,instanceKeys,
+      ...(history.length?{historyIds:history.map(row=>row.id)}:{})}};
     // Only repeat this idempotent read. Never replay model work or a native write.
     let roster;
     for(let attempt=0;;attempt++){
@@ -147,7 +162,8 @@ export class SessionOrganizer {
     }
     assertCurrent();
     if(!Array.isArray(roster.workspaces))throw Error('organizer_associations_changed');
-    const rows=eligibleAssociationWorkspaces(roster.workspaces);
+    const candidates=withMissingHistory(roster.workspaces,history,all?undefined:roster.missingHistoryIds||[]);
+    const rows=associationRoster(candidates,previous);
     store.update(l=>{
       const t=l.targets[targetId]||{id:targetId,agentIds:[],workspaceKeys:[],currentTitle:native.title||null,state:'unknown',policy:'preview',history:[]};
       // An association dialog may have saved another selection during the read.
@@ -190,18 +206,64 @@ export class SessionOrganizer {
     const x=Date.parse(a.material.activityAt||a.material.latestCommitAt||''),y=Date.parse(b.material.activityAt||b.material.latestCommitAt||'');if(Number.isFinite(x)&&Number.isFinite(y)&&x!==y)return y-x;if(Number.isFinite(x)!==Number.isFinite(y))return Number.isFinite(x)?-1:1;return a.material.workspaceId.localeCompare(b.material.workspaceId);
   });}
   private fingerprint(store:OrganizerStore,targetId:string){const l=store.read();return sessionFingerprint(l,l.targets[targetId]);}
-  private async material(route:ProjectRoute,id:string,key:string,policy:OrganizerPolicy,signal?:AbortSignal,committedOnly=false){
+  private async material(route:ProjectRoute,row:WorkspaceAnalysis,policy:OrganizerPolicy,signal?:AbortSignal,committedOnly=false){
     if(signal?.aborted||this.closed)throw Error('organizer_cancelled');
-    return cancellableRead(this.deps.materials(route,id,key,policy,committedOnly),signal);
+    return cancellableRead(this.deps.materials(route,row,policy,committedOnly),signal);
   }
-  private async versions(route:ProjectRoute,ids:string[],policy:OrganizerPolicy,semantic=false,signal?:AbortSignal){
+  /** Explicit evidence checks never opt into title maintenance, read messages,
+   * contact a model, or fetch from a remote. Publish only a stable observation. */
+  private async checkRetired(route:ProjectRoute,targetId:string,key?:string,signal?:AbortSignal){
+    const store=this.deps.store(route),ledger=store.read(),target=ledger.targets[targetId];
+    const rows=(target?.workspaceKeys||[]).map(k=>ledger.workspaces[k])
+      .filter(w=>w?.retired&&(!key||w.key===key));
+    if(key&&!rows.length)throw Error('organizer_association_workspace_unavailable');
+    if(!rows.length)return;
+    const settings=this.deps.settings,policy=settings.response(route).effective,token=settings.fingerprint(route);
+    const before=await this.versions(route,rows,policy,signal);
+    const changes:Array<{row:WorkspaceAnalysis;material:WorkspaceMaterial;stamp:string;snapshotOnly:boolean}>=[];
+    for(const row of rows){
+      const id=row.material.workspaceId,stamp=before.get(id),fact=before.facts?.[id];
+      if(!stamp||!fact?.ready)throw Error('organizer_source_changed');
+      const material=fact.snapshotOnly?historicalMaterial(row,fact.scopeKey)
+        :reuseMaterial(row,stamp,policy)?structuredClone(row.material)
+        :await this.material(route,row,policy,signal,true);
+      material.latestCommitAt=retainedActivity(row,material);
+      changes.push({row,material,stamp,snapshotOnly:!!fact.snapshotOnly});
+    }
+    const after=await this.versions(route,rows,policy,signal);
+    if(this.closed||signal?.aborted)throw Error('organizer_cancelled');
+    if(settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');
+    store.update(l=>{
+      const t=l.targets[targetId],checkedAt=at();
+      if(!t||t.session?.controlRevision!==target.session?.controlRevision)throw Error('organizer_source_changed');
+      for(const {row,material,stamp,snapshotOnly} of changes){
+        const w=l.workspaces[row.key];
+        if(!w?.retired||!t.workspaceKeys.includes(row.key)||w.material.fingerprint!==row.material.fingerprint||
+           w.materialCache?.stamp!==row.materialCache?.stamp||stamp!==after.get(material.workspaceId))throw Error('organizer_source_changed');
+        w.retired={...w.retired,checkedAt,snapshotOnly};
+        w.material=material;
+        w.committedMaterial=structuredClone(material);
+        w.materialCache={stamp,fingerprint:material.fingerprint,at:checkedAt};
+        w.productionCheckedAt=checkedAt;
+        delete w.workingActivityAt;
+      }
+      t.state=productionState(l,t);
+      t.hasUncommittedChanges=workingChanges(l,t);
+      const preview=t.session?.preview;
+      if(preview&&preview.title!==formatOrganizerTitle(preview.body,t.state,policy,false,t.hasUncommittedChanges))preview.needsReview=true;
+    });
+  }
+  private async versions(route:ProjectRoute,rows:WorkspaceAnalysis[],policy:OrganizerPolicy,signal?:AbortSignal,force=false){
+    const ids=rows.map(w=>w.material.workspaceId);
     const stamps:Versions=new Map(),bindings=withProject({projectConfig:route.configPath},allAgentBindings);
     // Each bridge read has a foreground deadline. Keep one batch to the facts
     // worker width so a large/cold project can finish incrementally without
     // abandoning an entire roster and repeating its still-running work.
     for(let i=0;i<ids.length;i+=4){if(signal?.aborted)throw Error('organizer_cancelled');if(this.closed)break;const group=ids.slice(i,i+4);let result:Record<string,any>|undefined;
-      try{result=await this.deps.read(route,'organizer.versions',{workspaceIds:group,factsOnly:true,demand:true,productionBranches:policy.productionBranches});}catch{/* Older or degraded backends retain the full verification path. */}
+      const retained=rows.slice(i,i+4).map(retainedSource).filter(item=>item!==undefined);
+      try{result=await this.deps.read(route,'organizer.versions',{workspaceIds:group,factsOnly:true,demand:true,forceDemand:force,productionBranches:policy.productionBranches,...(retained.length?{retained}:{})});}catch{/* Older or degraded backends retain the full verification path. */}
       if(signal?.aborted)throw Error('organizer_cancelled');
+      if(retained.some(item=>!result?.facts?.[item.id]?.ready))throw Error('organizer_source_changed');
       if(result?.facts)stamps.facts={...stamps.facts,...result.facts};
       for(const id of group)stamps.set(id,result?.facts?.[id]?.ready?organizerHash([result.facts[id].scopeKey,result.facts[id].commitKey,result.facts[id].productionKey,result.facts[id].workingKey||result.facts[id].repositories.map((r:any)=>r.dirty)]):materialStamp(result,id,policy,bindings.filter(b=>b.workspaceId===id).map(b=>[b.handoffHash,b.handoff])));
     }return stamps;
@@ -210,18 +272,25 @@ export class SessionOrganizer {
    * the full material path; a stable proof never repeats a Git scan. */
   private async verifyMaterials(route:ProjectRoute,keys:string[],policy:OrganizerPolicy,assertCurrent:()=>void,progress?:OrganizerProgress,expected?:WorkspaceAnalysis[],signal?:AbortSignal,committedOnly=false){
     if(!keys.length)return;
-    const store=this.deps.store(route),snapshot=store.read(),rows=keys.map(key=>snapshot.workspaces[key]),ids=rows.map(w=>w.material.workspaceId),before=await this.versions(route,ids,policy,committedOnly,signal);assertCurrent();
+    const store=this.deps.store(route),snapshot=store.read(),rows=keys.map(key=>snapshot.workspaces[key]),ids=rows.map(w=>w.material.workspaceId),before=await this.versions(route,rows,policy,signal);assertCurrent();
     if(expected&&rows.some(w=>w.material.fingerprint!==expected.find(row=>row.key===w.key)?.material.fingerprint))throw Error('organizer_source_changed');
     for(const prior of rows){
-      const stamp=before.get(prior.material.workspaceId),fact=before.facts?.[prior.material.workspaceId];if(prior.material.scopeKey&&fact?.scopeKey&&prior.material.scopeKey!==fact.scopeKey)throw Error('organizer_source_changed');if(committedOnly&&fact?.ready&&!prior.material.fingerprint&&prior.factsKey===fact.commitKey)continue;if(committedOnly&&fact?.ready&&prior.material.repositories.length===fact.repositories.length&&prior.material.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha)))){
+      const stamp=before.get(prior.material.workspaceId),fact=before.facts?.[prior.material.workspaceId];if(prior.material.scopeKey&&fact?.scopeKey&&prior.material.scopeKey!==fact.scopeKey)throw Error('organizer_source_changed');
+      if(prior.retired&&fact?.snapshotOnly){
+        if(!stamp||stamp!==prior.materialCache?.stamp||prior.material.state!=='unknown')throw Error('organizer_source_changed');
+        continue;
+      }
+      if(committedOnly&&fact?.ready&&!prior.material.fingerprint&&prior.factsKey===fact.commitKey)continue;if(committedOnly&&fact?.ready&&prior.material.repositories.length===fact.repositories.length&&prior.material.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha)))){
         store.update(l=>{const w=l.workspaces[prior.key];for(const repo of w.material.repositories)repo.dirty=!!fact.repositories.find((r:any)=>r.repositoryId===repo.repositoryId)?.dirty;updateWorkingActivity(w,fact);w.materialCache=stamp?{stamp,fingerprint:w.material.fingerprint,at:at()}:undefined;});continue;
       }if(reuseMaterial(prior,stamp,policy))continue;
       progress?.stage('verifying',{workspaceId:prior.material.workspaceId,name:prior.material.name});
-      const material=this.production.applyCached(route.configPath,await this.material(route,prior.material.workspaceId,prior.key,policy,signal,committedOnly));assertCurrent();
+      const fresh=await this.material(route,prior,policy,signal,committedOnly);
+      const material=prior.retired?fresh:this.production.applyCached(route.configPath,fresh);
+      assertCurrent();
       if(material.fingerprint!==prior.material.fingerprint)throw Error('organizer_source_changed');if(committedOnly&&fact?.ready)for(const repo of material.repositories)repo.dirty=!!fact.repositories.find((r:any)=>r.repositoryId===repo.repositoryId)?.dirty;
       store.update(l=>{const w=l.workspaces[prior.key];if(w.material.fingerprint!==prior.material.fingerprint)throw Error('organizer_source_changed');material.latestCommitAt=w.material.latestCommitAt;w.material=material;updateWorkingActivity(w,fact);w.materialCache=stamp?{stamp,fingerprint:material.fingerprint,at:at()}:undefined;});
     }
-    const after=await this.versions(route,ids,policy,committedOnly,signal);assertCurrent();
+    const after=await this.versions(route,rows,policy,signal);assertCurrent();
     for(const id of ids)if(committedOnly&&before.facts?.[id]?.ready&&after.facts?.[id]?.ready?before.facts[id].commitKey!==after.facts[id].commitKey:before.get(id)!==after.get(id))throw Error('organizer_source_changed');
   }
   private async messages(store:OrganizerStore,target:OrganizerTarget,api:PaseoApi,assertCurrent:()=>void,reusePreview=false,progress?:OrganizerProgress){
@@ -257,15 +326,18 @@ export class SessionOrganizer {
     const store=this.deps.store(route),settings=this.deps.settings,policy=settings.response(route).effective,token=settings.fingerprint(route),configuration=this.config(route),contentConfiguration=this.config(route,true),api=await this.deps.api();
     const assertCurrent=()=>{if(signal.aborted||this.closed)throw Error('organizer_cancelled');if(settings.fingerprint(route)!==token)throw Error('organizer_settings_changed');};
     const progress=organizerProgress(store,id);assertCurrent();progress.update(j=>{j.state='running';j.startedAt||=at();});progress.stage('discovering');
-    const context=await this.discover(route,targetId,api,assertCurrent,false,signal,progress),needed=new Set(scopeRows(store.read(),store.read().targets[targetId]).map(w=>w.key)),roster=context.rows.filter(row=>needed.has(row.instanceKey));progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
+    const context=await this.discover(route,targetId,api,assertCurrent,false,signal,progress);
+    const ledger=store.read(),needed=new Set(scopeRows(ledger,ledger.targets[targetId]).map(w=>w.key));
+    const roster=context.rows.filter(row=>needed.has(row.instanceKey)),sources=roster.map(row=>ledger.workspaces[row.instanceKey]);
+    progress.update(j=>{j.total=roster.length;j.workspaceIds=roster.map(r=>r.id);});
     let target=store.read().targets[targetId];
     if(!preview&&!target.session?.enabled){
-      const facts=await this.versions(route,roster.map(row=>row.id),policy,true,signal);assertCurrent();const fingerprint=organizerHash([...facts]);
+      const facts=await this.versions(route,sources,policy,signal);assertCurrent();const fingerprint=organizerHash([...facts]);
       store.update(l=>{const t=l.targets[targetId];if(t.session?.preview?.factsFingerprint&&t.session.preview.factsFingerprint!==fingerprint)t.session.preview.needsReview=true;});
       progress.skip('automatic-off');progress.stage('finished');progress.update(j=>{j.state='complete';if(j.result){j.result.previewReady=!!target.session?.preview&&!store.read().targets[targetId].session?.preview?.needsReview;j.result.previewStale=store.read().targets[targetId].session?.preview?.needsReview;}});return;
     }
     if(history){await this.history(route,id,target,api,assertCurrent,progress,signal);return;}
-    const factsStarted=Date.now(),versions=await this.versions(route,roster.map(row=>row.id),policy,!preview,signal);assertCurrent();
+    const factsStarted=Date.now(),versions=await this.versions(route,sources,policy,signal);assertCurrent();
     progress.update(j=>{j.diagnostic={trigger:preview?'preview':target.session?.autoStart?'enable':force?'retry':'automatic',factsMs:Date.now()-factsStarted,cacheMisses:{}};});
     if(!preview&&versions.facts&&roster.some(row=>!versions.facts![row.id]?.ready)){progress.skip('git-pending');progress.stage('finished');progress.update(j=>{j.state='complete';j.current=undefined;});return;}
     const ordered=[...roster].sort((a,b)=>(Date.parse(b.latestCommitAt||'')||0)-(Date.parse(a.latestCommitAt||'')||0));
@@ -273,25 +345,39 @@ export class SessionOrganizer {
     const loadOne=async(row:typeof roster[number])=>{
       const materialStarted=Date.now();assertCurrent();const previous=store.read().workspaces[row.instanceKey],name=previous.digest?.title||row.displayName||row.id;
       let proof=previous.materialCache;
+      const fact=versions.facts?.[row.id],retired=!!previous.retired;
+      if(retired!==(row.state==='removed'))throw Error('organizer_source_changed');
       const load=async()=>{progress.stage('materials',{workspaceId:row.id,name,repositoryCount:row.repositoryCount});
+        if(retired&&fact?.snapshotOnly){
+          const material=historicalMaterial(previous,fact.scopeKey);
+          proof={stamp:versions.get(row.id)!,fingerprint:material.fingerprint,at:at()};
+          return material;
+        }
         // A preceding fetch can update the shared refs of every linked
         // worktree. Capture this read's stamp, not the old roster-wide stamp.
-        const before=(await this.versions(route,[row.id],policy,!preview,signal)).get(row.id),material=await this.material(route,row.id,row.instanceKey,policy,signal,!preview),after=(await this.versions(route,[row.id],policy,!preview,signal)).get(row.id);assertCurrent();
+        const before=(retired?versions:await this.versions(route,[previous],policy,signal)).get(row.id);
+        const material=await this.material(route,previous,policy,signal,!preview||retired);
+        const after=(await this.versions(route,[previous],policy,signal)).get(row.id);
+        assertCurrent();
+        if(retired&&before!==after)throw Error('organizer_source_changed');
         proof=before&&before===after?{stamp:before,fingerprint:material.fingerprint,at:at()}:undefined;return material;
       };
-      const fact=versions.facts?.[row.id],prior=structuredClone(!preview?previous.committedMaterial||previous.material:previous.material);
+      const prior=structuredClone(!preview&&!retired?previous.committedMaterial||previous.material:previous.material);
       if(!preview&&prior.committedFingerprint){prior.evidence=prior.evidence.filter(e=>!e.working);prior.fingerprint=organizerHash([prior.committedFingerprint,prior.taskBrief,prior.taskKind,prior.evidence.filter(e=>e.kind==='note'||e.kind==='goal')]);}
       const sameFacts=!!fact?.ready&&prior.scopeKey===fact.scopeKey&&!!prior.fingerprint&&(!prior.repositories.some(r=>r.dirty)||!!prior.committedFingerprint)&&prior.repositories.length===fact.repositories.length&&prior.repositories.every(r=>fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head&&f.baseSha===r.baseSha&&(r.committedState==='discussion'||f.productionSha===r.productionSha&&f.productionRef===r.productionRef)));
-      const reused=!force&&!(preview&&prior.repositories.some(r=>r.dirty)&&prior.fingerprint===previous.committedMaterial?.fingerprint)&&(preview?reuseMaterial(previous,versions.get(row.id),policy):sameFacts||!versions.facts&&reuseMaterial(previous,versions.get(row.id),policy)),initial=reused?structuredClone(prior):await load();
+      const reused=!force&&(!retired||previous.materialCache?.stamp===versions.get(row.id))&&!(preview&&prior.repositories.some(r=>r.dirty)&&prior.fingerprint===previous.committedMaterial?.fingerprint)&&(preview?reuseMaterial(previous,versions.get(row.id),policy):sameFacts||!versions.facts&&reuseMaterial(previous,versions.get(row.id),policy)),initial=reused?structuredClone(prior):await load();
       if(!reused)progress.update(j=>{j.diagnostic!.cacheMisses![row.id]=force?'explicit-retry':!fact?.ready?'facts-unavailable':prior.repositories.some(r=>!fact.repositories.some((f:any)=>f.repositoryId===r.repositoryId&&f.head===r.head))?'commit-changed':'production-or-first-read';});
       progress.update(j=>{j.input!.workspaces.push({id:row.id,name:row.displayName||row.id,repositories:initial.repositories.length,commits:initial.evidence.filter(e=>e.kind==='commit').length,notes:initial.evidence.filter(e=>e.kind==='note').length,diffs:initial.evidence.filter(e=>e.kind==='diff').length,materialCached:reused,cached:!!previous.manual||previous.digest?.fingerprint===initial.fingerprint});});
-      const referenceDue=productionRefreshDue(previous,policy),checkingProduction=!reused||referenceDue||initial.repositories.some(r=>r.referenceUnavailable||r.refreshError);const material=!checkingProduction?initial:await this.production.refresh(route.configPath,initial,policy,id,(method,params)=>this.deps.read(route,method,params),load,signal,(repository,ref,fetching)=>progress.stage(fetching?'fetching':'production',{workspaceId:row.id,name,repository,ref}));
-      material.latestCommitAt=row.latestCommitAt||null;
+      const referenceDue=productionRefreshDue(previous,policy),checkingProduction=!reused||referenceDue||initial.repositories.some(r=>r.referenceUnavailable||r.refreshError);const material=retired||!checkingProduction?initial:await this.production.refresh(route.configPath,initial,policy,id,(method,params)=>this.deps.read(route,method,params),load,signal,(repository,ref,fetching)=>progress.stage(fetching?'fetching':'production',{workspaceId:row.id,name,repository,ref}));
+      material.latestCommitAt=retired?retainedActivity(previous,material):row.latestCommitAt||null;
       if(!preview&&fact?.ready)for(const repo of material.repositories){const f=fact.repositories.find((r:any)=>r.repositoryId===repo.repositoryId);if(f)repo.dirty=f.dirty;}
-      assertCurrent();store.update(l=>{const w=l.workspaces[row.instanceKey];w.material=material;updateWorkingActivity(w,fact);if(checkingProduction)w.productionCheckedAt=new Date(this.production.checkedAt(route.configPath,material)).toISOString();w.materialCache=reused&&versions.get(row.id)?{stamp:versions.get(row.id)!,fingerprint:material.fingerprint,at:at()}:proof;if(!preview){w.committedMaterial=structuredClone(material);if(!previous.material.committedFingerprint&&material.committedFingerprint&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))){w.autoObservedCommits=material.committedFingerprint;if(w.digest?.fingerprint===previous.material.fingerprint&&!previous.material.repositories.some(r=>r.dirty))w.committedDigest={...w.digest,fingerprint:material.fingerprint};}if(!w.autoObservedCommits&&target.session?.acceptedBody&&!target.session.autoStart&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id)))w.autoObservedCommits=material.committedFingerprint||material.fingerprint;w.factsKey=fact?.commitKey;if(w.committedDigest?.fingerprint===material.fingerprint)w.digest=w.committedDigest;}});progress.update(j=>{j.completed++;j.diagnostic!.materialsMs=(j.diagnostic!.materialsMs||0)+Date.now()-materialStarted;});
+      assertCurrent();store.update(l=>{const w=l.workspaces[row.instanceKey];
+        if(retired!==!!w.retired)throw Error('organizer_source_changed');
+        if(w.retired)w.retired={...w.retired,checkedAt:at(),snapshotOnly:!!fact?.snapshotOnly};
+        w.material=material;updateWorkingActivity(w,fact);if(checkingProduction)w.productionCheckedAt=retired?at():new Date(this.production.checkedAt(route.configPath,material)).toISOString();w.materialCache=reused&&versions.get(row.id)?{stamp:versions.get(row.id)!,fingerprint:material.fingerprint,at:at()}:proof;if(!preview){w.committedMaterial=structuredClone(material);if(!previous.material.committedFingerprint&&material.committedFingerprint&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))){w.autoObservedCommits=material.committedFingerprint;if(w.digest?.fingerprint===previous.material.fingerprint&&!previous.material.repositories.some(r=>r.dirty))w.committedDigest={...w.digest,fingerprint:material.fingerprint};}if(!w.autoObservedCommits&&target.session?.acceptedBody&&!target.session.autoStart&&organizerHash(previous.material.evidence.filter(e=>e.kind==='commit').map(e=>e.id))===organizerHash(material.evidence.filter(e=>e.kind==='commit').map(e=>e.id)))w.autoObservedCommits=material.committedFingerprint||material.fingerprint;w.factsKey=fact?.commitKey;if(w.committedDigest?.fingerprint===material.fingerprint)w.digest=w.committedDigest;}});progress.update(j=>{j.completed++;j.diagnostic!.materialsMs=(j.diagnostic!.materialsMs||0)+Date.now()-materialStarted;});
     };
     for(const [index,row]of ordered.entries()){
-      if(!isIntegrationCarrier(readWorkspaceUsage(row.usage))&&!preview&&target.session?.autoStart&&!target.session.preview&&policy.namingMode==='latest'&&index>=1&&this.rows(store,targetId).some(w=>w.material.evidence.some(e=>e.kind==='commit'))&&!store.read().workspaces[row.instanceKey].material.fingerprint&&versions.facts?.[row.id]?.ready){
+      if(row.state!=='removed'&&!isIntegrationCarrier(readWorkspaceUsage(row.usage))&&!preview&&target.session?.autoStart&&!target.session.preview&&policy.namingMode==='latest'&&index>=1&&this.rows(store,targetId).some(w=>w.material.evidence.some(e=>e.kind==='commit'))&&!store.read().workspaces[row.instanceKey].material.fingerprint&&versions.facts?.[row.id]?.ready){
         deferred.push(row);store.update(l=>{l.workspaces[row.instanceKey].factsKey=versions.facts![row.id].commitKey;});
       }else await loadOne(row);
     }

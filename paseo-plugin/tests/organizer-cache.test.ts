@@ -53,3 +53,101 @@ test('confirmed Git facts share status and committed materials ignore edits and 
   f.service.observation.scheduler.force('task');const merged=await read();assert.equal(merged.committedFingerprint,committed.committedFingerprint);assert.ok(!merged.evidence.some((e:any)=>e.text==='upstream change'));
  }finally{Git.prototype.run=original;await f.close();}
 });
+
+test('committed-only reads skip status, share pinned work and see a ref change without initial focus', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const calls: string[][] = [];
+  const original = Git.prototype.run;
+  ctx.mock.method(Git.prototype, 'run', function (this: Git, ...args: Parameters<Git['run']>) {
+    calls.push(args[0]);
+    return original.apply(this, args);
+  });
+  const read = () => f.service.handle('organizer.materials', { workspaceId: 'task', committedOnly: true });
+  f.service.observation.cache.clear();
+  const [a, b] = await Promise.all([read(), read()]);
+  assert.equal(a.fingerprint, b.fingerprint);
+  assert.equal(a.state, 'pending');
+  assert.equal(calls.filter((args) => args[0] === 'log').length, 1);
+  assert.equal(calls.filter((args) => args[0] === 'status').length, 0);
+  const total = calls.length;
+  writeFileSync(join(f.path, 'file'), 'yet another edit\n');
+  assert.equal((await read()).state, 'pending');
+  assert.equal(calls.length, total);
+  f.git(f.path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.equal((await read()).state, 'deployed');
+  assert.equal(calls.filter((args) => args[0] === 'status').length, 0);
+});
+
+test('one organizer demand checks its workspace once, keeps private status out, and rechecks current refs', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const records = f.service.workspaces.observationRecords;
+  const request = ctx.mock.method(records, 'request');
+  const read = (branch = 'origin/main') => f.service.handle('organizer.versions', {
+    workspaceIds: ['task'], factsOnly: true, demand: true, productionBranches: { repo: branch },
+  });
+  const first = await read();
+  assert.equal(first.facts.task.ready, true);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(first.facts.task.repositories[0].path, undefined);
+  assert.equal(first.facts.task.repositories[0].commonDir, undefined);
+  assert.equal(first.facts.task.repositories[0].statusRows, undefined);
+  f.git(f.path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const next = await read();
+  assert.equal(next.facts.task.repositories[0].productionSha, next.facts.task.repositories[0].head);
+  assert.notEqual(first.facts.task.productionKey, next.facts.task.productionKey);
+  const custom = await read('origin/missing');
+  assert.equal(custom.facts.task.repositories[0].productionRef, 'origin/missing');
+  assert.equal(custom.facts.task.repositories[0].productionSha, undefined);
+  assert.equal(request.mock.callCount(), 3);
+});
+
+test('all organizer version modes use one validated scope, and a failed source cannot publish a token', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const records = f.service.workspaces.observationRecords;
+  const request = ctx.mock.method(records, 'request');
+  const both = await f.service.handle('organizer.versions', { workspaceIds: ['task', 'task', 'missing'] });
+  assert.ok(both.materialTokens.task);
+  assert.equal(both.materialTokens.missing, '');
+  assert.equal(both.issues.length, 1);
+  assert.equal(both.issues[0].workspaceId, 'missing');
+  const read = await f.service.handle('organizer.versions', { workspaceIds: ['task'], factsOnly: true });
+  assert.equal(read.facts.task.ready, true);
+  assert.equal(read.facts.task.repositories[0].path, undefined);
+  assert.equal(read.facts.task.repositories[0].statusRows, undefined);
+  assert.deepEqual(request.mock.calls.map(c => c.arguments[0]), ['contexts', 'contexts', 'contexts']);
+  assert.equal('sources' in both, false);
+});
+
+test('a production update mid-comparison cannot publish an old result to its callers', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const original = Git.prototype.run;
+  let changed = false;
+  ctx.mock.method(Git.prototype, 'run', async function (this: Git, ...args: Parameters<Git['run']>) {
+    const response = await original.apply(this, args);
+    if (!changed && this.path === f.path && args[0][0] === 'ls-tree') {
+      changed = true;
+      f.git(f.path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    }
+    return response;
+  });
+  const read = () => f.service.handle('organizer.materials', { workspaceId: 'task', committedOnly: true });
+  await assert.rejects(read(), { code: 'observation_superseded' });
+  assert.ok(changed);
+  assert.equal((await read()).state, 'deployed');
+});
+
+test('a repository material read checks only its own source without rebuilding the complete workspace version map', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const versions = ctx.mock.method(f.service.observation.scheduler, 'versions');
+  const git = ctx.mock.method(Git.prototype, 'run');
+  const first = await f.read();
+  const commands = git.mock.callCount();
+  assert.equal((await f.read()).fingerprint, first.fingerprint);
+  assert.equal(git.mock.callCount(), commands);
+  assert.equal(versions.mock.callCount(), 0);
+});

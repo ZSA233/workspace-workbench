@@ -33,3 +33,18 @@ test('binary, invalid text, missing newline markers and truncated patches cannot
  assert.equal(proof(base,head,head.trimEnd()),false);
  assert.equal(retainedRequirementEdits('@@ -1,2 +1,2 @@\n-before\n+after\n','',head,head),false);
 });
+
+test('text verification counts overlapping lines, blank lines, literal whitespace and Unicode without matching substrings', async () => {
+  const { textPatchCoverage } = await import('../server/backend/production-text.ts');
+  const check = (after: string[], body: string) =>
+    textPatchCoverage('@@ -1 +1,' + after.length + ' @@\n-old\n' + after.map(line => '+' + line).join('\n') + '\n', body);
+  assert.equal(check(['x', 'x'], 'x\nx\nx\n'), 'unknown');
+  assert.equal(check(['y', ''], 'y\n\nnext\n'), 'covered');
+  assert.equal(check(['', ''], '\n\n\n'), 'unknown');
+  assert.equal(check(['新', 'a\r'], '前\n新\na\r\n后\n'), 'covered');
+  assert.equal(check(['test'], 'a test\n'), 'unknown');
+  assert.equal(check(['test'], 'test b\n'), 'unknown');
+  assert.equal(check(['test'], 'old\n'), 'pending');
+  const many = Array(2048).fill('line');
+  assert.equal(check([...many, 'last'], 'line\n'.repeat(16384) + 'last\n'), 'covered');
+});

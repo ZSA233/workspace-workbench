@@ -25,7 +25,7 @@ export async function materialFile(root:string,name:string,signal?:AbortSignal,d
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
    const before=await file.stat();if(signature(before)!==signature(stat)||!before.isFile())return unavailable();
-   const buffer=Buffer.alloc(limit+1);let offset=0;
+   const buffer=Buffer.alloc(stat.size+1);let offset=0;
    while(offset<buffer.length){check();const read=await file.read(buffer,offset,buffer.length-offset,offset);if(!read.bytesRead)break;offset+=read.bytesRead;}
    check();const after=await file.stat(),current=await lstat(path);
    if(offset!==stat.size||signature(after)!==signature(stat)||signature(current)!==signature(stat))return unavailable();

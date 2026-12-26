@@ -76,6 +76,8 @@ test('read jobs have bounded concurrency, cancellation and expiry and are retire
 
 test('bundled caller waits past one SDK deadline by polling and keeps application submission single-call',()=>{
  const helper=new URL('../skill-packages/host-call.mjs',import.meta.url).href;
+ // Node can also write startup warnings to stderr, e.g. for the environment proxy.
+ const marker='workbench-fixture-trace=';
  for(const action of ['read','original','access.submit']){
   const fixture=`
    const calls=[];let now=0,polls=0;Date.now=()=>now;
@@ -88,10 +90,13 @@ test('bundled caller waits past one SDK deadline by polling and keeps applicatio
      call.action==='read.result'&&++polls===2?{ok:true,result:{state:'readable',materialId:'fixture-material'}}:{ok:true,pending:{id:'fixture-job'}};
     return new Response(JSON.stringify({result:{content:[{type:'text',text:JSON.stringify(value)}]}}));
    };
-   process.argv[2]=process.argv[1];await import(${JSON.stringify(helper)});process.stderr.write(JSON.stringify({calls,elapsed:now}));
+   process.argv[2]=process.argv[1];await import(${JSON.stringify(helper)});process.stderr.write('\\n'+${JSON.stringify(marker)}+JSON.stringify({calls,elapsed:now})+'\\n');
   `;
   const child=spawnSync(process.execPath,['--input-type=module','-e',fixture,JSON.stringify({action,input:{url,requestId:'fixture-request'}})],{encoding:'utf8',timeout:10000,env:{...process.env,WORKBENCH_SKILL_GATEWAY:JSON.stringify({url:'http://127.0.0.1:1234/mcp',headers:{Authorization:'Bearer fixture-gateway'}})}});
-  assert.equal(child.status,0,child.stderr);const result=JSON.parse(child.stdout),trace=JSON.parse(child.stderr);
+  assert.equal(child.status,0,child.stderr);
+  const traces=child.stderr.split(/\r?\n/).filter(line=>line.startsWith(marker));
+  assert.equal(traces.length,1,child.stderr);
+  const result=JSON.parse(child.stdout),trace=JSON.parse(traces[0].slice(marker.length));
   if(action==='access.submit'){
    assert.equal(result.result.approvalState,'unknown');assert.deepEqual(trace.calls.map((call:any)=>call.action),['access.submit']);assert.equal(trace.calls[0].input._workbenchReadProtocol,undefined);
   }else{

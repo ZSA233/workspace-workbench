@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sessionWorkspaceRows,sessionRosterStamp} from '../client/session-workspace-order.ts';
+import {associationRosterChanged,sessionWorkspaceRows,sessionRosterStamp} from '../client/session-workspace-order.ts';
 import {sortWorkspacesForAttention,type WorkspaceSummary} from '../client/model.ts';
 import type {WorkspaceAnalysis} from '../shared/organizer.ts';
 
@@ -75,4 +75,21 @@ test('only association membership/instance changes invalidate demand; sorting an
  assert.equal(sessionRosterStamp(roster.map(w=>({...w,latestCommitState:'pending',latestCommitObservedAt:'2026-12-09T12:00:00Z'}))),stamp);
  assert.notEqual(sessionRosterStamp([...roster,summary('c')]),stamp);
  assert.notEqual(sessionRosterStamp([summary('a',{instanceKey:'a:two'}),roster[1]]),stamp);
+});
+
+test('retired associations stay below live work, never adopt a replacement and only a membership change refreshes the selector',()=>{
+  const retired={...analysis('archive'),retired:{at:'2026-12-26T08:00:00Z'}};
+  const active=analysis('active'),keys=[retired.key,active.key];
+  const rows=sessionWorkspaceRows(keys,[retired,active],[]);
+  assert.deepEqual(rows.map(r=>[r.id,r.state]),[['active','active'],['archive','removed']]);
+  assert.equal(sessionWorkspaceRows(keys,[retired,active],[summary('archive',{instanceKey:'archive:replacement'})]).length,1);
+  assert.notEqual(sessionRosterStamp([summary('archive')]),sessionRosterStamp([summary('archive',{state:'removed'})]));
+  const view={targetId:'session',revision:'1',workspaces:rows.map(r=>({
+    id:r.id,name:r.id,key:r.analysis.key,linked:true,retired:r.state==='removed',
+  }))};
+  assert.equal(associationRosterChanged(view,[]),true);
+  assert.equal(associationRosterChanged(view,[summary('active')]),false);
+  assert.equal(associationRosterChanged(view,[summary('active'),summary('archive')]),true);
+  assert.equal(associationRosterChanged(view,[summary('active'),summary('archive',{state:'removed'})]),false);
+  assert.equal(associationRosterChanged(view,[summary('active',{instanceKey:'active:replacement'})]),true);
 });

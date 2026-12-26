@@ -37,20 +37,21 @@ export function Label({ children, muted = false, warning = false, large = false,
   return <Text selectable numberOfLines={lines} style={{ color: warning ? c.statusWarning : muted ? c.foregroundMuted : c.foreground,
     flexShrink: 1, maxWidth: '100%', fontSize: large ? 16 : muted ? 11 : 13, lineHeight: large ? 24 : muted ? 18 : 21, fontWeight: strong || large ? '600' : '400' }}>{children}</Text>;
 }
-export function Button({ children, onPress, disabled = false, active = false, id, variant = 'secondary', icon, label, align = 'center' }: {
+export function Button({ children, onPress, disabled = false, active = false, id, variant = 'secondary', icon, trailingIcon, label, align = 'center' }: {
   children?: ReactNode; onPress: () => void; disabled?: boolean; active?: boolean; id?: string;
-  variant?: 'secondary' | 'primary' | 'ghost' | 'link'; icon?: string; label?: string; align?: 'center' | 'start';
+  variant?: 'secondary' | 'primary' | 'ghost' | 'link' | 'outline'; icon?: string; trailingIcon?: string; label?: string; align?: 'center' | 'start';
 }) {
   const c = useColors(), touch = useTouch(), primary = variant === 'primary', plain = variant === 'link' || variant === 'ghost';
-  const color = primary ? c.accentForeground : active || variant === 'link' ? c.accent : c.foreground;
+  const color = primary ? c.accentForeground : active || variant === 'link' || variant === 'outline' ? c.accent : c.foreground;
   return <Pressable testID={id} accessibilityLabel={label} {...(Platform.OS === 'web' && label ? {title:label} : {})} accessibilityRole="button" accessibilityState={{ disabled, selected: active }} disabled={disabled} onPress={onPress}
     style={({ hovered, pressed }: any) => ({ minHeight: touch ? 44 : 30, minWidth: !children ? touch ? 44 : 30 : undefined,
-      justifyContent: align === 'start' ? 'flex-start' : 'center', alignItems: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: children ? plain ? 5 : 12 : 6, paddingVertical: 4,
-      borderRadius: 5, borderWidth: plain ? 0 : 1, borderColor: primary || active ? c.accent : c.border,
+      justifyContent: align === 'start' ? 'flex-start' : 'center', alignItems: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: children ? plain ? 5 : variant === 'outline' ? 9 : 12 : 6, paddingVertical: 4,
+      borderRadius: 5, borderWidth: plain ? 0 : 1, borderColor: primary || active ? c.accent : variant === 'outline' ? tint(c.accent,'64') : c.border,
       backgroundColor: primary ? c.accent : active ? tint(c.accent) : hovered || pressed ? c.surface2 : plain ? undefined : c.surface1, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 })}>
     {icon ? <Icon name={icon} size={15} color={color} /> : null}
     {children ? <Text style={{ fontSize: 12, fontWeight: primary ? '600' : '400', color,
       ...(align === 'start' ? { flexShrink: 1, minWidth: 0, textAlign: 'left' as const } : {}) }}>{children}</Text> : null}
+    {trailingIcon ? <Icon name={trailingIcon} size={13} color={color}/> : null}
   </Pressable>;
 }
 export function Choice({id,icon,label,disabled,onPress}:{id:string;icon:string;label:string;disabled:boolean;onPress():void}) {
@@ -75,10 +76,10 @@ export function Count({ value }: { value: number }) {
     <Text style={{ color: '#fff', fontSize: 11, lineHeight: 16 }}>{value}</Text>
   </View>;
 }
-export function Toggle({ label, checked, onChange, disabled = false,hideLabel=false }: { label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;hideLabel?:boolean }) {
+export function Toggle({ label, checked, onChange, disabled = false,hideLabel=false,labelFirst=false }: { label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;hideLabel?:boolean;labelFirst?:boolean }) {
   const c = useColors(), touch = useTouch();
   return <Pressable accessibilityRole="switch" accessibilityLabel={label} aria-checked={checked} accessibilityState={{ checked, disabled }} disabled={disabled} onPress={() => onChange(!checked)}
-    style={{ minHeight: touch ? 44 : 32, flexDirection: 'row', alignItems: 'center', gap: 9, alignSelf: 'flex-start', opacity: disabled ? 0.45 : 1 }}>
+    style={{ minHeight: touch ? 44 : 32, flexDirection: labelFirst?'row-reverse':'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', opacity: disabled ? 0.45 : 1 }}>
     <View style={{ width: 35, height: 21, borderRadius: 11, backgroundColor: checked ? c.accent : c.foregroundMuted }}><View style={{ position: 'absolute', left: checked ? 16 : 2, top: 2, width: 17, height: 17, borderRadius: 9, backgroundColor: '#fff' }} /></View>
     {!hideLabel?<Label>{label}</Label>:null}
   </Pressable>;

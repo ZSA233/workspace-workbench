@@ -1,4 +1,4 @@
-import type {WorkspaceAnalysis} from '../shared/organizer.ts';
+import type {SessionAssociations,WorkspaceAnalysis} from '../shared/organizer.ts';
 import {sortWorkspacesForAttention,workspaceChangeTime,type WorkspaceSummary} from './model.ts';
 
 export type SessionWorkspaceRow = WorkspaceSummary & {
@@ -6,9 +6,21 @@ export type SessionWorkspaceRow = WorkspaceSummary & {
   needsVerification: boolean;
   changedAt: string | null;
 };
+/** The scoped organizer lookup can see a new checkout before the selector's
+ * last good project list does. Refresh only for a real membership discrepancy. */
+export function associationRosterChanged(view:SessionAssociations,roster:readonly WorkspaceSummary[]) {
+  const byId=new Map(roster.map(row=>[row.id,row]));
+  return view.workspaces.some(item=>{
+    if(!item.linked)return false;
+    const row=byId.get(item.id);
+    if(!row)return !item.retired;
+    return row.instanceKey!==item.key || (row.state==='removed')!==!!item.retired;
+  });
+}
+
 /** Ordering/progress changes are not association changes and must not renew demand. */
 export function sessionRosterStamp(roster: readonly WorkspaceSummary[]): string {
-  return JSON.stringify(roster.map(row=>[row.id,row.instanceKey||''])
+  return JSON.stringify(roster.map(row=>[row.id,row.instanceKey||'',row.state==='removed'?'removed':''])
     .sort(([a,ak],[b,bk])=>a.localeCompare(b)||ak.localeCompare(bk)));
 }
 
@@ -35,11 +47,14 @@ export function sessionWorkspaceRows(
       ...workspace,id:material.workspaceId,instanceKey:key,displayName:material.name,
       createdAt:workspace?.createdAt||material.createdAt,
       latestCommitAt:workspace?.latestCommitState==='ready' ? workspace.latestCommitAt??null : workspace?.latestCommitAt||material.latestCommitAt||null,
+      ...(analysis.retired?{state:'removed'}:{}),
       analysis,needsVerification,changedAt:null,
     };
     const changed=workspaceChangeTime(row,material.activityAt,dirty?analysis.workingActivityAt:undefined);
     row.changedAt=changed===null?null:new Date(changed).toISOString();
     rows.push(row);
   }
-  return sortWorkspacesForAttention(rows,row=>({unverified:row.needsVerification,activityAt:row.changedAt}));
+  const live=rows.filter(row=>row.state!=='removed'),history=rows.filter(row=>row.state==='removed');
+  history.sort((a,b)=>(Date.parse(b.analysis.retired?.at||'')||0)-(Date.parse(a.analysis.retired?.at||'')||0));
+  return [...sortWorkspacesForAttention(live,row=>({unverified:row.needsVerification,activityAt:row.changedAt})),...history];
 }

@@ -19,8 +19,10 @@ async function fixture(repositories=1){
  }
  const config=join(root,'project.json');writeFileSync(config,JSON.stringify({schemaVersion:1,project:{id:'demand'},sourceRoot:root,stateRoot:join(root,'state'),workspaceRoot:join(root,'workspaces'),repositories:repos,discovery:{mode:'manual'},management:{enabled:true}}));
  const service=new Service(loadConfig(config)),workspace=await service.handle('workspace.create',{name:'task',repositories:repos.map(r=>r.id)});
+ assert.equal(workspace.id, 'task');
+ const instance = workspaceInstanceKey({ ...workspace, id: 'task' });
  const demand=(signal?:AbortSignal)=>service.handle('observer.versions',{workspaceIds:['task'],demand:true},signal);
- return{root,service,workspace,demand,path:join(workspace.treePath,'repo0'),close:async()=>{await service.close();rmSync(root,{recursive:true,force:true});}};
+ return{root,service,workspace,instance,demand,path:join(workspace.treePath,'repo0'),close:async()=>{await service.close();rmSync(root,{recursive:true,force:true});}};
 }
 test('roster and passive version reads start no Git or project warming',async()=>{
  const f=await fixture(),original=Git.prototype.run,calls:string[][]=[];Git.prototype.run=async function(...args){calls.push(args[0]);return original.apply(this,args);};
@@ -61,4 +63,109 @@ test('explicit refresh bypasses recent proof and detects an immediate branch-onl
   const force=()=>f.service.handle('observer.versions',{workspaceIds:['task'],demand:true,forceDemand:true});const before=await force();
   execFileSync('git',['-C',f.path,'branch','new-visible-reference','HEAD'],{stdio:'pipe'});const after=await force();assert.notEqual(after.tokens[f.path+'#refs'],before.tokens[f.path+'#refs']);assert.equal(f.service.observation.scheduler.health().watchedDirectories,0);
  }finally{await f.close();}
+});
+
+test('frequent facts requests cannot keep an old status fresh by republishing its rows', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  let now = Date.now();
+  ctx.mock.method(f.service.observation.status, 'clock', () => now);
+  const calls = ctx.mock.method(Git.prototype, 'run');
+  const read = async () => (await f.service.handle('organizer.versions', {
+    workspaceIds: ['task'], factsOnly: true, demand: true,
+  })).facts.task.repositories[0];
+  const first = await read();
+  assert.equal(first.dirty, false);
+  assert.equal(first.rawStatus, undefined);
+  writeFileSync(join(f.path, 'file'), 'external change without a watcher\n');
+  now += 800;
+  assert.equal((await read()).dirty, false);
+  now += 800;
+  assert.equal((await read()).dirty, true);
+  assert.equal(calls.mock.calls.filter(c => c.arguments[0][0] === 'status').length, 2);
+});
+
+test('a newer change between a status read and a ref read cannot be consumed by stale demand publication', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const o = f.service.observation;
+  await o.scheduler.track('task', f.path);
+  const original = Git.prototype.run;
+  let changed = false;
+  ctx.mock.method(Git.prototype, 'run', async function (this: Git, ...args: Parameters<Git['run']>) {
+    const response = await original.apply(this, args);
+    if (!changed && this.path === f.path && args[0][0] === 'for-each-ref') {
+      changed = true;
+      writeFileSync(join(f.path, 'file'), 'changed while ref read was in flight\n');
+      o.scheduler.filesChanged('task', [join(f.path, 'file')]);
+    }
+    return response;
+  });
+  const stale = await f.demand();
+  assert.ok(changed);
+  assert.equal(stale.observation.state, 'partial');
+  assert.equal(stale.observation.issues[0].code, 'observation_superseded');
+  const fresh = await f.demand();
+  assert.equal(fresh.observation.state, 'ready');
+  const status = await o.status.read('task', f.path, false, f.instance);
+  assert.equal(status.rows.length, 1);
+});
+
+test('a new file event invalidates recent focus reuse without refreshing unrelated repositories', async (ctx) => {
+  const f = await fixture(2);
+  ctx.after(() => f.close());
+  const o = f.service.observation;
+  const calls = ctx.mock.method(Git.prototype, 'run');
+  await f.demand();
+  writeFileSync(join(f.path, 'file'), 'changed right after focus\n');
+  o.scheduler.filesChanged('task', [join(f.path, 'file')]);
+  const after = await f.demand();
+  assert.equal(after.observation.state, 'ready');
+  const statuses = calls.mock.calls.filter(c => c.arguments[0][0] === 'status');
+  assert.equal(statuses.length, 3);
+  assert.equal(statuses.filter(c => (c.this as Git).path === f.path).length, 2);
+});
+
+test('a cancelled read launches no Git and an event during status prevents a stale direct response', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const { status, scheduler } = f.service.observation;
+  await scheduler.track('task', f.path);
+  let calls = 0;
+  const original = Git.prototype.run;
+  const run = ctx.mock.method(Git.prototype, 'run', async function (this: Git, ...args: Parameters<Git['run']>) {
+    const result = await original.apply(this, args);
+    if (this.path === f.path && args[0][0] === 'status' && ++calls === 1) {
+      writeFileSync(join(f.path, 'file'), 'changed while status was in flight\n');
+      scheduler.filesChanged('task', [join(f.path, 'file')]);
+    }
+    return result;
+  });
+  const read = (signal?: AbortSignal) =>
+    status.read('task', f.path, false, f.instance, signal);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(read(cancelled.signal), { code: 'observer_cancelled' });
+  assert.equal(run.mock.callCount(), 0);
+  await assert.rejects(read(), { code: 'observation_superseded' });
+  assert.equal((await read()).rows.length, 1);
+  assert.equal(calls, 2);
+});
+
+test('fresh facts reuse the current status without a second cache read or a redundant publication', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const o = f.service.observation;
+  ctx.mock.method(o.status, 'clock', () => 100000);
+  await f.demand();
+  const read = ctx.mock.method(o.cache, 'read');
+  const publish = ctx.mock.method(o.cache, 'publish');
+  const facts = () => f.service.handle('organizer.versions', {
+    workspaceIds: ['task'], factsOnly: true, demand: true,
+  });
+  const first = await facts(), next = await facts();
+  assert.equal(first.facts.task.ready, true);
+  assert.equal(first.facts.task.commitKey, next.facts.task.commitKey);
+  assert.equal(publish.mock.calls.filter(c => c.arguments[0].startsWith('raw-status:')).length, 0);
+  assert.equal(read.mock.calls.filter(c => c.arguments[0].startsWith('raw-status:')).length, 0);
 });

@@ -51,7 +51,7 @@ export class DiffContent {
     if (cached) return { ...cached, cacheHit: true };
     const git = new Git(path, this.workspaces.config.gitTimeout, deadline, signal, true);
     if (await git.root() !== path) throw new WorkbenchError('repository_root_mismatch', 'Expected the recorded worktree root');
-    const base = scope === 'compare' ? params.comparison.leftSha : scope === 'branch' ? repo.baseSha || (await git.upstream())[1] : null;
+    const base = scope === 'compare' ? params.comparison.leftSha : scope === 'branch' ? repo.baseSha || await git.upstreamSha() : null;
     const value = await this.cache.read(key, fingerprint, async () => {
       const diff = await git.diff(scope, params.path, base, scope === 'compare' ? params.comparison.toSha : params.commitSha, { oldPath: params.oldPath, maxBytes: this.workspaces.config.maxDiffBytes });
       const observedAt = new Date().toISOString();

@@ -1,6 +1,6 @@
 import { refreshRetryable } from '../../shared/refresh-recovery.ts';
 import { BasicReads } from "./basic-reads.ts";
-import { Git, withBackgroundGit } from './git.ts';
+import { Git, withBackgroundGit, type GitOutput } from './git.ts';
 import { now, stable, issue, WorkbenchError, type Json } from './storage.ts';
 import { count, fileJson, protocol, type Observation } from './observation.ts';
 import type { RepositoryStatus } from './repository-status.ts';
@@ -16,9 +16,11 @@ class SnapshotGit extends Git {
   statusReader?: { reader: RepositoryStatus; workspaceId: string; instance: string };
   phase = 'critical';
   constructor(path: string, timeout: number, deadline: number, signal: AbortSignal | undefined, trace: Json[]) { super(path, timeout, deadline, signal, true); this.trace = trace; }
-  override run(args: string[], check = true, output?: { maxBytes: number; truncate?: boolean }) {
-    const key = stable({ args, check, output });
-    const existing = this.reads.get(key);
+  override run(args: string[], check = true, output?: GitOutput) {
+    // Batch contents and their input belong to a single bounded window.
+    const window = output?.input !== undefined || (args[0] === 'diff' && args.includes('--full-index'));
+    const key = window ? undefined : stable({ args, check, output });
+    const existing = key && this.reads.get(key);
     if (existing) return existing;
     const start = Date.now();
     const basic = !output && ['rev-parse','symbolic-ref','status','for-each-ref'].includes(args[0]);
@@ -27,7 +29,7 @@ class SnapshotGit extends Git {
     }, error => {
       this.trace.push({ phase: this.phase, command: args[0], durationMs: Date.now() - start, ok: false, code: issue(error).code }); throw error;
     });
-    this.reads.set(key, promise);
+    if (key) this.reads.set(key, promise);
     return promise;
   }
   override async files(scope: string, base?: string | null, commit?: string | null, ignoreSubmoduleContent = false, namesOnly = false) {
@@ -36,6 +38,15 @@ class SnapshotGit extends Git {
     const paths = scope === 'working' && namesOnly
       ? [...new Set((await this.status(ignoreSubmoduleContent)).filter(([code]) => code !== '??').flatMap(([, path]) => path.split('\0')))] : undefined;
     return super.files(scope, base, commit, ignoreSubmoduleContent, namesOnly, paths && paths.reduce((bytes, path) => bytes + Buffer.byteLength(path) + 1, 0) <= 64_000 ? paths : undefined);
+  }
+  async summaryStatus(gitlinkRoot: boolean) {
+    // A compact summary consumes only the dirty flag. A recently verified
+    // full status for this exact workspace generation proves that too.
+    const shared = this.statusReader;
+    const recent = shared?.reader.recent(shared.workspaceId, this.path, gitlinkRoot, shared.instance);
+    if (!recent) return this.status(gitlinkRoot, false, true);
+    this.trace.push({ phase: this.phase, command: 'status', durationMs: 0, ok: true, shared: true });
+    return recent.rows;
   }
   override async status(ignoreSubmoduleContent: boolean | 'all' = false, includeIgnored = false, compact = false): Promise<Array<[string, string]>> {
     if (!this.statusReader || includeIgnored || compact || ignoreSubmoduleContent === 'all') return super.status(ignoreSubmoduleContent, includeIgnored, compact);
@@ -105,7 +116,7 @@ export class RepositoryRefresh {
     const refsToken = this.observation.scheduler.token(path, 'refs');
     const meta = (scope: string) => ({ state: 'ready', readStartedAt, observedAt: now(), validationKey: `${path}#${scope}`, validationToken: scope === 'working' ? token : refsToken, validationDependencies: { [`${path}#${scope}`]: scope === 'working' ? token : refsToken } });
     // Registration prepares independently; an index scan never gates cached content.
-    const base = async () => repo.baseSha || (await git.upstream())[1];
+    const base = async () => repo.baseSha || await git.upstreamSha();
     const produce = async (area: string, namesOnly = true, partial?: (value: Json) => void): Promise<Json> => {
       const scope = params.scope || 'working';
       const common = { schemaVersion: protocol, workspaceId: workspace.id, repoPath: repo.repoPath };
@@ -113,7 +124,9 @@ export class RepositoryRefresh {
         const cached = this.observation.cache.retained(this.key('repository.summary',workspace,params));
         if (!params.summaryOnly && !params.force && cached?.observation?.state === 'ready' && cached.observation.validationToken === token && cached.repository.registeredBranch === (repo.branch || null) && cached.repository.baseSha === (repo.baseSha || null)) return cached;
         const refsRead = Promise.all([git.head(),git.branch()]);
-        const statusRead = git.status(repo.role === 'gitlink-root', false, params.summaryOnly === true).then(status=>({status,error:null}),error=>({status:null,error}));
+        const gitlink = repo.role === 'gitlink-root';
+        const statusRead = (params.summaryOnly === true ? git.summaryStatus(gitlink) : git.status(gitlink))
+          .then(status => ({ status, error: null }), error => ({ status: null, error }));
         const [head, branch] = await refsRead;
         const baseSha = await base();
         const result = (status: Array<[string,string]> | null): Json => ({ ...common, repository: { ...repo, registeredBranch: repo.branch || null, branch: branch || '', head, headShort: head?.slice(0, 8) || null,

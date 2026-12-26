@@ -11,9 +11,9 @@ import {nativeWatcher} from './native-watcher.ts';
 type Subscription = { unsubscribe(): Promise<void> };
 type Watch = { users: Set<Repo>; promise: Promise<Subscription | null>; close?: () => void };
 type Repo = {
-  path: string; successfulAt?: string; working: number; sourceWorking: number; refs: number; lease: number; verified: number;
-  issue: string | null; retryAt: number; failures: number; ready?: Promise<void>; sourceReady?: boolean;
-  watches: Set<string>; firstEvent: number; timer?: ReturnType<typeof setTimeout>;
+  path: string; successfulAt?: string; sourceChange?: number; working: number; sourceWorking: number; refs: number; lease: number; verified: number;
+  issue: string | null; retryAt: number; failures: number; ready?: Promise<void>; preparing?: boolean; sourceReady?: boolean;
+  owners: Set<string>; watches: Set<string>; firstEvent: number; timer?: ReturnType<typeof setTimeout>;
   pendingWorking: boolean; pendingSource: boolean; pendingRefs: boolean; pendingActivity: boolean;
 };
 export type SchedulerOptions = {
@@ -21,6 +21,23 @@ export type SchedulerOptions = {
   degradedMs?: number; debounceMs?: number; maxWaitMs?: number; subscribeMs?: number; retentionMs?: number;
   internalPaths?: string[];
 };
+// Ignored directories can contain force-added files. Remove their parent
+// prefixes in one pass instead of scanning all tracked files per directory.
+async function ignoredDirectories(git: Git) {
+  const output = (await git.run(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).stdout;
+  const ignored = new Set(output.split('\0').filter(name => name.endsWith('/')));
+  if (ignored.size) {
+    const tracked = (await git.run(['ls-files', '-z'])).stdout;
+    for (const name of tracked.split('\0')) {
+      for (let i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) {
+        ignored.delete(name.slice(0, i + 1));
+      }
+      if (!ignored.size) break;
+    }
+  }
+  return Array.from(ignored, name => resolve(git.path, name));
+}
+
 /** Events invalidate derived data, never claim that a Git observation succeeded. */
 export class ObservationScheduler {
   onActivity?: (workspaceIds: string[]) => void;
@@ -33,9 +50,12 @@ export class ObservationScheduler {
   private repos = new Map<string, Repo>();
   private workspaces = new Map<string, Set<string>>();
   private workspaceDemand = new Map<string, number>();
+  private nextRetention = Infinity;
+  private retiring = new Set<Promise<void>>();
   private workspaceEpochs = new Map<string, number>();
   private retired = new Set<string>();
   private registrationEpoch = 0;
+  private changeSequence = 0;
   private watches = new Map<string, Watch>();
   private closed = false;
   private timer?: ReturnType<typeof setInterval>;
@@ -46,39 +66,70 @@ export class ObservationScheduler {
       degradedMs: 30_000, debounceMs: 300, maxWaitMs: 1_000, subscribeMs: 5_000, retentionMs: 300_000, internalPaths: [], ...options };
     this.options.internalPaths = this.options.internalPaths.map(path => resolve(path));
   }
-  /** Git demand records paths without opening recursive OS watches or warming them. */
-  async track(workspace:string,path:string){
-    path=await canonicalAsync(path);if(this.closed||this.retired.has(workspace))return;
-    if(!this.repos.has(path))this.repos.set(path,{path,working:0,sourceWorking:0,refs:0,lease:0,verified:Date.now(),issue:null,retryAt:0,failures:0,watches:new Set(),firstEvent:0,pendingWorking:false,pendingSource:false,pendingRefs:false,pendingActivity:false});
-    const paths=this.workspaces.get(workspace)||new Set<string>();paths.add(path);this.workspaces.set(workspace,paths);this.workspaceDemand.set(workspace,Date.now());
+  private renew(workspace: string, now = Date.now()) {
+    this.workspaceDemand.set(workspace, now);
+    this.nextRetention = Math.min(this.nextRetention, now + this.options.retentionMs);
   }
-  sourceObserved(path:string,head:string,working:string,refs?:string){
-    const repo=this.repos.get(path);if(this.closed||!repo)return;const old=this.sourceFacts.get(path);
-    clearTimeout(repo.timer);repo.timer=undefined;repo.pendingWorking=repo.pendingSource=repo.pendingRefs=repo.pendingActivity=false;repo.firstEvent=0;
-    if(!old||old.head!==head||refs!==undefined&&old.refs!==refs){repo.refs++;this.revision++;}
-    if(!old||old.head!==head||old.working!==working){repo.working++;repo.sourceWorking++;this.revision++;}
-    this.sourceFacts.delete(path);this.sourceFacts.set(path,{head,working,refs:refs??old?.refs});while(this.sourceFacts.size>1000)this.sourceFacts.delete(this.sourceFacts.keys().next().value!);repo.verified=Date.now();repo.successfulAt=new Date().toISOString();repo.sourceReady=true;repo.issue=null;
+
+  private attach(workspace: string, path: string) {
+    let repo = this.repos.get(path);
+    if (!repo) {
+      repo = { path, working: 0, sourceWorking: 0, refs: 0, lease: 0, verified: Date.now(), issue: null,
+        retryAt: 0, failures: 0, owners: new Set(), watches: new Set(), firstEvent: 0, pendingWorking: false, pendingSource: false, pendingRefs: false, pendingActivity: false };
+      this.repos.set(path, repo);
+    }
+    const paths = this.workspaces.get(workspace) || new Set<string>();
+    paths.add(path);
+    this.workspaces.set(workspace, paths);
+    repo.owners.add(workspace);
+    this.renew(workspace);
+    return repo;
+  }
+
+  /** Git demand records paths without opening recursive OS watches or warming them. */
+  async track(workspace: string, path: string) {
+    const globalEpoch = this.registrationEpoch, epoch = this.workspaceEpochs.get(workspace);
+    path = await canonicalAsync(path);
+    if (this.closed || globalEpoch !== this.registrationEpoch || this.retired.has(workspace) ||
+        epoch !== this.workspaceEpochs.get(workspace)) return;
+    this.attach(workspace, path);
+  }
+  sourceObserved(path: string, head: string, working: string, refs?: string) {
+    const repo = this.repos.get(path);
+    if (this.closed || !repo) return;
+    // A successful foreground read proves its own facts. The native subscriber
+    // still owes pending notifications, and only a successful watch can clear
+    // a subscription failure or cancel its recovery.
+    const old = this.sourceFacts.get(path);
+    if (!old || old.head !== head || (refs !== undefined && old.refs !== refs)) {
+      repo.refs++;
+      this.revision++;
+    }
+    if (!old || old.head !== head || old.working !== working) {
+      repo.working++;
+      repo.sourceWorking++;
+      this.revision++;
+    }
+    this.sourceFacts.delete(path);
+    this.sourceFacts.set(path, { head, working, refs: refs ?? old?.refs });
+    while (this.sourceFacts.size > 1000) this.sourceFacts.delete(this.sourceFacts.keys().next().value!);
+    repo.verified = Date.now();
+    repo.successfulAt = new Date(repo.verified).toISOString();
+    repo.sourceReady = !repo.issue;
   }
   async register(workspace: string, path: string, _refresh?: () => Promise<unknown>, waitForWatch = true) {
     const globalEpoch = this.registrationEpoch, epoch = this.workspaceEpochs.get(workspace) || 0;
     path = await canonicalAsync(path);
     if (this.closed || globalEpoch !== this.registrationEpoch || this.retired.has(workspace) || epoch !== (this.workspaceEpochs.get(workspace) || 0)) return;
-    let repo = this.repos.get(path);
-    if (!repo) {
-      repo = { path, working: 0, sourceWorking: 0, refs: 0, lease: 0, verified: Date.now(), issue: null,
-        retryAt: 0, failures: 0, watches: new Set(), firstEvent: 0, pendingWorking: false, pendingSource: false, pendingRefs: false, pendingActivity: false };
-      this.repos.set(path, repo);
-    }
-    const paths = this.workspaces.get(workspace) || new Set<string>(); paths.add(path); this.workspaces.set(workspace, paths);
-    this.workspaceDemand.set(workspace, Date.now());
+    const repo = this.attach(workspace, path);
     this.touch(repo);
     const preparing = repo.ready || this.prepare(repo);
     const ready=preparing.then(()=>{
       if(this.closed||globalEpoch!==this.registrationEpoch||this.retired.has(workspace)||epoch!==(this.workspaceEpochs.get(workspace)||0)||this.repos.get(path)!==repo)return;
       // Subscription preparation may outlast a short lease. The awaited
       // registration becomes active when it is ready, not while still opening.
-      const current=this.workspaces.get(workspace)||new Set<string>();current.add(path);this.workspaces.set(workspace,current);
-      this.workspaceDemand.set(workspace,Date.now());this.touch(repo);
+      this.renew(workspace);
+      this.touch(repo);
     });
     if (waitForWatch) return ready;
     void ready.catch(() => {});
@@ -90,21 +141,32 @@ export class ObservationScheduler {
   }
   // Called by the lightweight RPC. No filesystem reads or Git processes here.
   versions(workspaceIds: string[]) {
-    this.tick();
+    const now = Date.now();
+    // A passive roster has no subscriptions to reconcile. Visiting a single
+    // workspace should not walk the other tracked repositories on every RPC.
+    if (this.timer || now > this.nextRetention) this.tick();
+    const paths = new Set<string>();
     for (const id of workspaceIds) {
-      if (this.workspaces.has(id)) this.workspaceDemand.set(id, Date.now());
-      for (const path of this.workspaces.get(id) || []) {const repo=this.repos.get(path)!;if(repo.watches.size||repo.ready)this.touch(repo);}
+      const registered = this.workspaces.get(id);
+      if (!registered) continue;
+      this.renew(id, now);
+      for (const path of registered) paths.add(path);
     }
     const tokens: Record<string, string> = { roster: String(this.rosterRevision) };
-    for (const id of workspaceIds) {
-      tokens[`workspace:${id}`] = this.workspaceToken(id);
-      for (const path of this.workspaces.get(id) || []) {for (const scope of ['working', 'refs'] as const) tokens[`${path}#${scope}`] = this.token(path, scope);tokens[`${path}#source`]=this.statusToken(path);}
+    for (const path of paths) {
+      const repo = this.repos.get(path)!;
+      if (repo.watches.size || repo.ready) this.touch(repo);
+      tokens[path + '#working'] = this.token(path);
+      tokens[path + '#refs'] = this.token(path, 'refs');
+      tokens[path + '#source'] = this.statusToken(path);
     }
+    for (const id of workspaceIds) tokens[`workspace:${id}`] = this.workspaceToken(id);
+    const selected = [...paths];
     return { instanceId: this.instanceId, revision: this.revision, rosterRevision: this.rosterRevision,
       workspaceVersions: Object.fromEntries(workspaceIds.map(id => [id, this.workspaceVersions.get(id) || 0])),
-      repositoryVersions: Object.fromEntries([...new Set(workspaceIds.flatMap(id => [...(this.workspaces.get(id) || [])]))].map(path => [path, this.repositoryVersions.get(path) || 0])),
+      repositoryVersions: Object.fromEntries(selected.map(path => [path, this.repositoryVersions.get(path) || 0])),
       tokens,
-      repositories: [...new Set(workspaceIds.flatMap(id => [...(this.workspaces.get(id) || [])]))].map(path => {
+      repositories: selected.map(path => {
         const r = this.repos.get(path)!;
         return { path, revision: `${r.working}:${r.refs}`, refreshing: false, sourceReady:!!r.sourceReady&&!r.issue, sourcePending:r.pendingSource,
           issue: r.issue, lastSuccessfulAt: r.successfulAt || null, lastVerifiedAt: new Date(r.verified).toISOString() };
@@ -114,6 +176,20 @@ export class ObservationScheduler {
     const r = this.repos.get(path) || this.repos.get(resolve(path));
     return `${this.instanceId}:${r?.refs || 0}:${scope === 'working' ? r?.working || 0 : ''}`;
   }
+  // A material request already tracked this path. Avoid allocating the full
+  // workspace version map once for every repository in a multi-root read.
+  canReuseSource(workspace: string, path: string) {
+    const repo = this.repos.get(path);
+    if (this.closed || !repo?.owners.has(workspace)) return false;
+    if (repo.watches.size || repo.ready) {
+      if (repo.lease <= Date.now()) return false;
+      this.touch(repo);
+    }
+    return !!repo.sourceReady && !repo.pendingSource && !repo.issue;
+  }
+  // In-flight readers need to see invalidation before the debounced UI token
+  // changes. Publishing a read (or file statistics) is not a new source event.
+  sourceChange(path: string) { return this.repos.get(path)?.sourceChange ?? 0; }
   /** Statistics publication changes UI observations, but not original index/worktree status. */
   statusToken(path: string) {
     const r = this.repos.get(path) || this.repos.get(resolve(path));
@@ -140,12 +216,24 @@ export class ObservationScheduler {
     if (this.workspaceEpochs.size >= 1000) { this.workspaceEpochs.clear(); this.registrationEpoch++; }
     if (this.retired.size >= 1000) this.retired.delete(this.retired.values().next().value!);
     this.retired.add(id); this.workspaceEpochs.set(id, (this.workspaceEpochs.get(id) || 0)+1);
-    const paths = this.workspaces.get(id) || new Set<string>();
-    this.workspaces.delete(id); this.workspaceDemand.delete(id); this.workspaceVersions.delete(id);
-    for (const path of paths) if (![...this.workspaces.values()].some(set => set.has(path))) {
-      const repo = this.repos.get(path); if (!repo) continue;
-      repo.lease = 0; clearTimeout(repo.timer); repo.timer = undefined;
-      void (repo.ready || Promise.resolve()).then(() => this.release(repo)).then(() => { if (![...this.workspaces.values()].some(set => set.has(path))) { this.repos.delete(path); this.repositoryVersions.delete(path); } });
+    this.detach(id);
+  }
+  private detach(id: string) {
+    const paths = this.workspaces.get(id);
+    this.workspaces.delete(id);
+    this.workspaceDemand.delete(id);
+    this.workspaceVersions.delete(id);
+    if (!paths) return;
+    for (const path of paths) {
+      const repo = this.repos.get(path);
+      if (!repo || !repo.owners.delete(id) || repo.owners.size) continue;
+      // Detach the retired instance before awaiting any native unsubscribe.
+      // A replacement at this path must get its own subscription generation.
+      this.repos.delete(path);
+      this.sourceFacts.delete(path);
+      this.repositoryVersions.delete(path);
+      clearTimeout(repo.timer);
+      this.stopWatching(repo);
     }
   }
   reconcileWorkspaces(workspaces: { id: string; state?: string }[]) {
@@ -162,7 +250,8 @@ export class ObservationScheduler {
     this.revision++;
   }
   private prepare(repo: Repo): Promise<void> {
-    if (this.closed) return Promise.resolve();
+    if (this.closed || this.repos.get(repo.path) !== repo) return Promise.resolve();
+    repo.preparing = true;
     const promise = (async () => {
       try {
         try { await access(repo.path, constants.R_OK | constants.X_OK); }
@@ -172,27 +261,26 @@ export class ObservationScheduler {
           throw new WorkbenchError('repository_root_mismatch', 'Observation requires an exact Git worktree root');
         const gitDir = await canonicalAsync(await git.text(['rev-parse', '--absolute-git-dir']));
         const commonDir = await canonicalAsync(resolve(repo.path, await git.text(['rev-parse', '--git-common-dir'])));
-        const tracked = (await git.text(['ls-files', '-z'])).split('\0').filter(Boolean);
-        const ignored = (await git.text(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']))
-          .split('\0').filter(p => p.endsWith('/') && !tracked.some(t => t.startsWith(p))).map(p => resolve(repo.path, p));
+        const ignored = await ignoredDirectories(git);
         await this.watch(repo, repo.path, [join(repo.path, '.git'), ...ignored, ...this.options.internalPaths.filter(path => this.internal(repo, path))], false);
         await this.watch(repo, gitDir, [join(gitDir, 'objects')], true);
         if (commonDir !== gitDir) await this.watch(repo, commonDir, [join(commonDir, 'objects'), join(commonDir, 'worktrees')], true);
-        if (this.closed) return;
+        if (this.closed || this.repos.get(repo.path) !== repo) return;
         repo.issue = null; repo.failures = 0; repo.retryAt = 0; repo.sourceReady=true;repo.working++;repo.refs++; this.revision++;
       } catch (error) {
+        if (this.closed || this.repos.get(repo.path) !== repo) return;
         repo.sourceReady=false;repo.issue = error instanceof WorkbenchError ? error.code : 'watcher_unavailable';
         repo.retryAt = repo.issue === 'repository_missing' || repo.issue === 'repository_root_mismatch' || repo.issue === 'repository_access_denied'
           ? Date.now() + this.options.degradedMs
           : Date.now() + Math.min(300_000, 5_000 * 2 ** Math.min(6, repo.failures++));
         this.revision++;
-      }
+      } finally { repo.preparing = false; }
     })();
     repo.ready = promise;
     return promise;
   }
   private async watch(repo: Repo, path: string, ignore: string[], metadata: boolean) {
-    if (this.closed) return;
+    if (this.closed || this.repos.get(repo.path) !== repo) return;
     let item = this.watches.get(path);
     if (!item) {
       const users = new Set<Repo>();
@@ -241,6 +329,7 @@ export class ObservationScheduler {
     });
   }
   private event(repo: Repo, working: boolean, refs: boolean, immediate = false, source = true, activity = true) {
+    if (source && (working || refs)) repo.sourceChange = ++this.changeSequence;
     repo.pendingWorking ||= working; repo.pendingRefs ||= refs;
     repo.pendingSource ||= (working || refs) && source;
     repo.pendingActivity ||= (working || refs) && source && activity;
@@ -248,7 +337,7 @@ export class ObservationScheduler {
     clearTimeout(repo.timer);
     const flush = () => {
       repo.timer = undefined; repo.firstEvent = 0;
-      if (repo.pendingActivity) this.onActivity?.([...this.workspaces].filter(([, paths]) => paths.has(repo.path)).map(([id]) => id));
+      if (repo.pendingActivity) this.onActivity?.([...repo.owners]);
       if (repo.pendingWorking) repo.working++;
       if (repo.pendingSource) repo.sourceWorking++;
       if (repo.pendingRefs) repo.refs++;
@@ -258,43 +347,67 @@ export class ObservationScheduler {
     if (immediate) flush();
     else { repo.timer = setTimeout(flush, Math.max(0, Math.min(this.options.debounceMs, this.options.maxWaitMs - (Date.now() - repo.firstEvent)))); repo.timer.unref(); }
   }
+  private stopWatching(repo: Repo) {
+    // A pending unsubscribe is not a ready subscription. Reopening during
+    // cleanup must start a new preparation even before the next timer tick.
+    if (!repo.ready && !repo.watches.size) return;
+    const ready = repo.ready;
+    repo.ready = undefined;
+    const closing = Promise.allSettled([ready, this.release(repo)]).then(() => {});
+    this.retiring.add(closing);
+    void closing.finally(() => this.retiring.delete(closing));
+  }
   private async release(repo: Repo) {
-    repo.sourceReady=false;
+    repo.sourceReady = false;
+    const closing = [];
     for (const path of repo.watches) {
-      const item = this.watches.get(path); if (!item) continue;
-      item.users.delete(repo);
-      if (!item.users.size) { this.watches.delete(path); item.close?.(); await item.promise.then(s => s?.unsubscribe()).catch(() => {}); }
+      const item = this.watches.get(path);
+      if (!item || !item.users.delete(repo) || item.users.size) continue;
+      this.watches.delete(path);
+      item.close?.();
+      closing.push(item.promise.then(s => s?.unsubscribe()));
     }
     repo.watches.clear();
+    await Promise.allSettled(closing);
   }
   private tick() {
     if (this.closed) return;
     const now = Date.now();
-    for (const [id, demandedAt] of this.workspaceDemand) if (now - demandedAt > this.options.retentionMs) {
-      this.workspaceDemand.delete(id);
-      this.workspaces.delete(id);
-      this.workspaceVersions.delete(id);
+    if (now > this.nextRetention) {
+      this.nextRetention = Infinity;
+      for (const [id, demandedAt] of this.workspaceDemand) {
+        const expiry = demandedAt + this.options.retentionMs;
+        if (now <= expiry) this.nextRetention = Math.min(this.nextRetention, expiry);
+        else if ([...(this.workspaces.get(id) || [])].some(path => this.repos.get(path)?.preparing)) this.renew(id, now);
+        else this.detach(id);
+      }
     }
+    let active = false;
     for (const repo of this.repos.values()) {
-      if (repo.lease <= Date.now()) {
-        if (repo.watches.size) repo.ready = this.release(repo).finally(() => { repo.ready = undefined; });
+      if (repo.preparing) { active = true; continue; }
+      if (repo.lease <= now) {
+        this.stopWatching(repo);
         continue;
       }
+      active = true;
       if (!repo.ready) { void this.prepare(repo); continue; }
       if (repo.issue && repo.retryAt <= Date.now()) {
         repo.retryAt = Date.now() + 300_000;
-        repo.ready = this.release(repo).then(() => this.prepare(repo));
+        const retry: Promise<void> = this.release(repo).then(() => {
+          if (repo.ready !== retry) return;
+          if (repo.lease > Date.now()) return this.prepare(repo);
+          repo.ready = undefined;
+        });
+        repo.ready = retry;
       }
       if (Date.now() - repo.verified >= (repo.issue ? this.options.degradedMs : this.options.reconcileMs)) {
         repo.verified = Date.now(); this.event(repo, true, true, true);
       }
     }
-    const referenced = new Set([...this.workspaces.values()].flatMap(paths => [...paths]));
-    for (const [path, repo] of this.repos) if (!referenced.has(path) && repo.lease <= now && !repo.watches.size && !repo.ready) {
-      this.repos.delete(path);
-      this.repositoryVersions.delete(path);
+    if (this.timer && !active) {
+      clearInterval(this.timer);
+      this.timer = undefined;
     }
-    if(this.timer&&![...this.repos.values()].some(repo=>repo.lease>now)){clearInterval(this.timer);this.timer=undefined;}
   }
   health() { return { instanceId: this.instanceId, revision: this.revision, watchedDirectories: this.watches.size,
     repositories: this.repos.size, workspaceRegistrations: this.workspaces.size, activeRepositories: [...this.repos.values()].filter(r => r.lease > Date.now()).length,
@@ -303,6 +416,6 @@ export class ObservationScheduler {
   async close() {
     this.closed = true; clearInterval(this.timer);
     for (const repo of this.repos.values()) { clearTimeout(repo.timer); await this.release(repo); }
-    await Promise.allSettled([...this.repos.values()].map(r => r.ready));
+    await Promise.allSettled([...this.retiring, ...[...this.repos.values()].map(r => r.ready)]);
   }
 }

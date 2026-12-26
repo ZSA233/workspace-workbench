@@ -221,3 +221,37 @@ test('a shared root retains distinct Workspace and repository identities in its 
 test('explicit export includes retained history beyond the dashboard window',()=>{
  const f=fixture();let at=Date.now();const store=new IoStore(f.path,()=>at);try{store.record(event(at));store.flush();at+=2*86400_000;assert.equal(store.snapshot().totals.actual,0);const exported=store.exportRecords('/fixture/project.json');assert.equal(exported.groups.length,1);assert.equal(exported.details.length,1);}finally{store.close();f.close();}
 });
+
+test('metadata worker coalesces a burst of reads, persists its last counters on close and excludes file contents', async () => {
+    const f = fixture();
+    const config = join(f.root, 'project.json');
+    writeFileSync(config, JSON.stringify({ schemaVersion: 1, project: { id: 'telemetry' }, sourceRoot: f.root,
+        stateRoot: join(f.root, 'state'), workspaceRoot: join(f.root, 'workspaces'),
+        discovery: { mode: 'manual' }, repositories: [] }));
+    const { ObservationRecords } = await import('../server/backend/observation-records.ts');
+    const settings = loadConfig(config);
+    const io = new IoStore(f.path);
+    const reader = new ObservationRecords(() => settings);
+    try {
+        mkdirSync(settings.recordsRoot, { recursive: true });
+        writeFileSync(join(settings.recordsRoot, 'item.json'), JSON.stringify({
+            schemaVersion: 1, id: 'item', treePath: join(settings.treesRoot, 'item'),
+            taskBrief: 'DO_NOT_LOG_THE_TASK', repositories: [],
+        }));
+        for (let n = 0; n < 40; n++) {
+            const item = await withIo(io, { id: 'read-' + n, project: config, source: 'sessions', trigger: 'open' },
+                () => reader.request('get', { workspaceId: 'item' }));
+            assert.equal(item.id, 'item');
+        }
+        await reader.close();
+        const result = io.snapshot(config);
+        assert.equal(result.groups.filter((g) => g.operation === 'readFile').reduce((sum, g) => sum + g.actual, 0), 40);
+        assert.ok(result.storage.flushes <= 2, `unexpected transaction count: ${result.storage.flushes}`);
+        assert.equal(result.storage.dropped, 0);
+        assert.doesNotMatch(JSON.stringify(result), /DO_NOT_LOG_THE_TASK/);
+    } finally {
+        await reader.close();
+        io.close();
+        f.close();
+    }
+});

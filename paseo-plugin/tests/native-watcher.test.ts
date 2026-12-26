@@ -56,3 +56,49 @@ test('a growing admitted tree retires only its own native subscription and reser
     await first.unsubscribe();await second.unsubscribe();assert.equal(factory.health().reservedEntries,0);assert.equal(closed.filter(p=>p===root).length,1);
   }finally{await rm(root,{recursive:true,force:true});await rm(other,{recursive:true,force:true});}
 });
+
+test('the verified macOS event backend remains subscribed through the first real registration', async (ctx) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'wb-native-probe-handoff-')));
+  ctx.after(() => rm(root, { recursive: true, force: true }));
+  let probe = false, retired = 0, opened = 0;
+  const factory = createNativeWatcher({
+    platform: 'darwin', probeMs: 250,
+    subscribe: async (path, callback) => {
+      if (path !== root) {
+        probe = true;
+        setImmediate(() => callback(null, [{ type: 'create', path: join(path, 'event') }]));
+        return { unsubscribe: async () => { probe = false; retired++; } };
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(probe || opened, 'last native subscription disappeared before replacement was ready');
+      opened++;
+      return { unsubscribe: async () => { opened--; } };
+    },
+  });
+  const first = await factory.subscribe(root, () => {});
+  await until(() => retired === 1);
+  assert.equal(opened, 1);
+  await first.unsubscribe();
+  assert.equal(opened, 0);
+});
+
+test('a verified watch probe retires once if opening the first real watch fails', async (ctx) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'wb-native-probe-failure-')));
+  ctx.after(() => rm(root, { recursive: true, force: true }));
+  let probe = '', retired = 0;
+  const factory = createNativeWatcher({
+    platform: 'darwin', probeMs: 100,
+    subscribe: async (path, callback) => {
+      if (path === root) throw new Error('watch failed');
+      probe = path;
+      setImmediate(() => callback(null, [{ type: 'create', path: join(path, 'event') }]));
+      return { unsubscribe: async () => { retired++; } };
+    },
+  });
+  await assert.rejects(factory.subscribe(root, () => {}), /watch failed/);
+  assert.equal(factory.health().fallback, false);
+  assert.ok(probe);
+  await until(() => retired === 1 && !existsSync(probe));
+  await assert.rejects(factory.subscribe(root, () => {}), /watch failed/);
+  assert.equal(retired, 1);
+});

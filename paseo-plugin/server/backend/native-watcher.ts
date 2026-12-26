@@ -25,19 +25,42 @@ function descriptorBudget(){
 /** One private, owned canary per backend process. A fulfilled subscribe is not
  * evidence that macOS actually delivers events. Late subscriptions retire only
  * themselves; cleanup never removes a directory with an uncertain live watch. */
-async function delivers(subscribe:Subscribe,timeout:number){
-  const directory=await realpath(await mkdtemp(join(tmpdir(),'workbench-watch-probe-'))),file=join(directory,'event');
-  return new Promise<boolean>(resolveProbe=>{
-    let settled=false,pending:Promise<watcher.AsyncSubscription>;
-    const finish=(ok:boolean)=>{
-      if(settled)return;settled=true;clearTimeout(timer);resolveProbe(ok);
-      void pending.then(s=>s.unsubscribe(),()=>{}).then(()=>rm(directory,{recursive:true})).catch(()=>{});
+async function deliveryProbe(subscribe: Subscribe, timeout: number) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'workbench-watch-probe-')));
+  const file = join(directory, 'event');
+  return new Promise<(() => void) | undefined>((resolveProbe) => {
+    let settled = false, retired = false;
+    let pending: Promise<watcher.AsyncSubscription>;
+    const retire = () => {
+      if (retired) return;
+      retired = true;
+      clearTimeout(timer);
+      void pending.then(s => s.unsubscribe(), () => {}).then(() => rm(directory, { recursive: true })).catch(() => {});
     };
-    const timer=setTimeout(()=>finish(false),timeout);
-    pending=Promise.resolve().then(()=>subscribe(directory,(error,events)=>{
-      if(error)finish(false);else if(events.some(event=>event.path===file))finish(true);
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!ok) {
+        retire();
+        resolveProbe(undefined);
+        return;
+      }
+      // Parcel releases its shared backend when the last subscription closes.
+      // Keep the verified event stream alive until a real watch takes over,
+      // with a bounded fallback if opening that watch stalls or fails.
+      timer = setTimeout(retire, timeout);
+      timer.unref();
+      resolveProbe(retire);
+    };
+    let timer = setTimeout(() => finish(false), timeout);
+    pending = Promise.resolve().then(() => subscribe(directory, (error, events) => {
+      if (error) finish(false);
+      else if (events.some(event => event.path === file)) finish(true);
     }));
-    void pending.then(async()=>{if(!settled)await writeFile(file,'probe',{flag:'wx'});}).catch(()=>finish(false));
+    void pending.then(async () => {
+      if (!settled) await writeFile(file, 'probe', { flag: 'wx' });
+    }).catch(() => finish(false));
   });
 }
 
@@ -58,10 +81,20 @@ export function createNativeWatcher(deps:Dependencies={}){
   const platform=deps.platform||process.platform,subscribe=deps.subscribe||native;
   let backend:'default'|'kqueue'|undefined=platform==='darwin'?undefined:'default',choice:Promise<void>|undefined,used=0;
   let budget:number|undefined=deps.entryBudget;
-  const select=()=>choice||=(async()=>{if(backend)return;backend=await delivers(subscribe,deps.probeMs??1000)?'default':'kqueue';})();
+  let retireProbe: (() => void) | undefined;
+  const select = () => choice ||= (async () => {
+    if (backend) return;
+    retireProbe = await deliveryProbe(subscribe, deps.probeMs ?? 1000);
+    backend = retireProbe ? 'default' : 'kqueue';
+  })();
   const watch:typeof watcher.subscribe=async(path,callback,options)=>{
     await select();
-    if(backend!=='kqueue')return subscribe(path,callback,options);
+    if (backend !== 'kqueue') {
+      const subscription = await subscribe(path, callback, options);
+      retireProbe?.();
+      retireProbe = undefined;
+      return subscription;
+    }
     budget??=descriptorBudget();const count=await entries(path,options?.ignore||[],budget-used);
     if(used+count>budget)throw new WorkbenchError('watcher_resource_budget','Native watcher resource budget exceeded');
     used+=count;

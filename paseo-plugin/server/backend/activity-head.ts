@@ -30,10 +30,12 @@ async function smallFile(path: string, signal?: AbortSignal,limit=metadataLimit)
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size > limit) throw new Error('Invalid Git metadata file');
-    const bytes = Buffer.allocUnsafe(limit + 1);
+    // Allocate for the observed file, not the maximum accepted packed-refs
+    // size. An extra byte detects growth while reading the snapshot.
+    const bytes = Buffer.allocUnsafe(info.size + 1);
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
     if (signal?.aborted) throw new Error('Git HEAD check cancelled');
-    if (bytesRead > limit) throw new Error('Git metadata file is too large');
+    if (bytesRead !== info.size) throw new Error('Git metadata changed while reading');
     return bytes.toString('utf8', 0, bytesRead).trim();
   } finally { await file.close(); }
 }

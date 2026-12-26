@@ -11,9 +11,12 @@ export class HtmlPreviews {
   private active=new Map<string,AbortController>();
   private cancelled=new Set<string>();
   private closed=false;
-  private timer:ReturnType<typeof setInterval>;
-  constructor(){this.timer=setInterval(()=>this.sweep(),30_000);this.timer.unref();}
-  private sweep(){for(const [id,value]of this.snapshots)if(Date.now()-value.used>TTL)this.snapshots.delete(id);}
+  private timer?: ReturnType<typeof setInterval>;
+  private remove(id: string) {
+    this.snapshots.delete(id);
+    if (!this.snapshots.size) { clearInterval(this.timer); this.timer = undefined; }
+  }
+  private sweep(){for(const [id,value]of this.snapshots)if(Date.now()-value.used>TTL)this.remove(id);}
   private used(){return [...this.snapshots.values()].reduce((n,s)=>n+s.bytes.length,0);}
   async request(files:HtmlFiles,path:string,operation:HtmlOperation){
     if(this.closed)throw new WorkbenchError('html_preview_expired','HTML preview is unavailable');
@@ -31,14 +34,15 @@ export class HtmlPreviews {
         await this.validate(files,result.versions);
         if(controller.signal.aborted||this.closed)throw new WorkbenchError('html_cancelled','HTML preview cancelled');
         const snapshotId=randomUUID();this.snapshots.set(snapshotId,{...result,key:files.key,path,used:Date.now()});
+        this.timer ??= setInterval(() => this.sweep(), 30_000).unref();
         return {protocol:HTML_PREVIEW_PROTOCOL,snapshotId,size:result.bytes.length,sha256:digest(result.bytes),version:result.version,warnings:result.warnings} satisfies HtmlSnapshot;
       }finally{this.active.delete(id);}
     }
     const snapshot=this.snapshots.get(operation.snapshotId);
     // Even release rechecks ownership; an opaque ID is not a new read capability.
     if(!snapshot||snapshot.key!==files.key||snapshot.path!==path){if(operation.action==='release')return {released:true};throw new WorkbenchError('html_preview_expired','HTML preview expired; refresh');}
-    if(operation.action==='release'){this.snapshots.delete(operation.snapshotId);return {released:true};}
-    try{await this.validate(files,snapshot.versions);}catch(error){this.snapshots.delete(operation.snapshotId);throw error;}
+    if(operation.action==='release'){this.remove(operation.snapshotId);return {released:true};}
+    try{await this.validate(files,snapshot.versions);}catch(error){this.remove(operation.snapshotId);throw error;}
     snapshot.used=Date.now();
     if(operation.action==='validate')return {valid:true};
     if(operation.action!=='read')throw new WorkbenchError('html_operation_invalid','Invalid HTML operation');
@@ -51,6 +55,6 @@ export class HtmlPreviews {
     for(const [path,version]of versions){let current:string|null;try{current=await files.stat(path);}catch(error){if((error as any).code==='ENOENT')current=null;else throw error;}
       if(current!==version)throw new WorkbenchError('file_source_changed','HTML or a linked resource changed; refresh to read a consistent version');}
   }
-  retire(keyPrefix:string){for(const [id,s]of this.snapshots)if(s.key.startsWith(keyPrefix))this.snapshots.delete(id);for(const [id,controller]of this.active)if(id.startsWith(keyPrefix))controller.abort();}
-  close(){this.closed=true;clearInterval(this.timer);for(const c of this.active.values())c.abort();this.active.clear();this.snapshots.clear();this.cancelled.clear();}
+  retire(keyPrefix:string){for(const [id,s]of this.snapshots)if(s.key.startsWith(keyPrefix))this.remove(id);for(const [id,controller]of this.active)if(id.startsWith(keyPrefix))controller.abort();}
+  close(){this.closed=true;clearInterval(this.timer);this.timer=undefined;for(const c of this.active.values())c.abort();this.active.clear();this.snapshots.clear();this.cancelled.clear();}
 }

@@ -8,6 +8,7 @@ const emptySupplement = () => ({ orphanScan: {state:'scanning',candidates:[],sca
 /** Bounded metadata reader; optional directory scans use a separate worker. */
 export class ObservationRecords {
   private worker?: Worker;
+  private recording = false;
   private active?: Pending;
   private queue: Pending[] = [];
   private flights = new Map<string, Pending>();
@@ -42,7 +43,7 @@ export class ObservationRecords {
       if (stable(value) !== stable(this.supplementValue)) { this.supplementValue = value; this.changed(); }
     });
   }
-  request(operation: 'titleAssociations' | 'list' | 'get' | 'context' | 'roster' | 'identify' | 'supplements', input: Json = {}, background = false): Promise<any> {
+  request(operation: 'titleAssociations' | 'list' | 'get' | 'context' | 'contexts' | 'roster' | 'identify' | 'supplements', input: Json = {}, background = false): Promise<any> {
     if (this.closed) return Promise.reject(new WorkbenchError('observer_closed', 'Metadata reader closed'));
     const config = this.config(), key = stable({ operation, input, config });
     const existing = this.flights.get(key);
@@ -69,6 +70,7 @@ export class ObservationRecords {
       try { worker = this.workerFactory(); }
       catch (error) { this.fail(error); return; }
       this.worker = worker;
+      this.recording = false;
       worker.on('message', message => {
         if (this.worker === worker && message.event === 'roster-changed') { this.changed(); return; }
         if (this.worker !== worker || message.id !== this.active?.id) return;
@@ -90,6 +92,7 @@ export class ObservationRecords {
     this.active = this.queue.shift(); this.worker.ref();
     this.active!.startedAt = Date.now();
     const { id, operation, input, config } = this.active!;
+    this.recording ||= !!this.active!.io?.recordingPath;
     try { this.worker.postMessage({ id, operation, input, config, ...(this.active!.io?{io:this.active!.io}:{}) }); }
     catch (error) { const worker = this.worker; this.worker = undefined; this.fail(error); void worker.terminate(); }
   }
@@ -103,8 +106,27 @@ export class ObservationRecords {
     this.supplementValue = {orphanScan:{...this.supplementValue.orphanScan,state:'stale'},discovered:{...this.supplementValue.discovered,state:'stale'}};
     this.worker?.postMessage({ event: 'invalidate' }); this.supplement?.invalidate();
   }
+  private async stop(worker: Worker) {
+    // A stalled filesystem or a failed diagnostics store must not block unload.
+    if (this.recording) await new Promise<void>(resolve => {
+      const received = (message: { event?: string }) => { if (message.event === 'io-drained') finish(); };
+      const finish = () => {
+        clearTimeout(timer);
+        worker.off('message', received);
+        worker.off('exit', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 250);
+      worker.on('message', received);
+      worker.once('exit', finish);
+      try { worker.postMessage({ event: 'drain-io' }); } catch { finish(); }
+    });
+    await worker.terminate();
+  }
   async close() {
     this.closed = true; this.fail(new Error('Metadata reader closed'));
-    const worker = this.worker; this.worker = undefined; await Promise.all([worker?.terminate(),this.supplement?.close()]);
+    const worker = this.worker;
+    this.worker = undefined;
+    await Promise.all([worker && this.stop(worker), this.supplement?.close()]);
   }
 }

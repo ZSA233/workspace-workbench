@@ -161,3 +161,45 @@ test('different request deadlines share dynamic observation cache entries', asyn
     assert.equal(commands, before);
   } finally { Git.prototype.run = original; await service.close(); rmSync(f.root, { recursive: true, force: true }); }
 });
+
+test('a demand inside the debounce interval cannot consume a pending native activity or reference notification', async (ctx) => {
+  const f = fixture();
+  const events: string[][] = [];
+  let changeRef!: () => void;
+  const scheduler = new ObservationScheduler({
+    debounceMs: 40,
+    subscribe: async (path, callback) => {
+      if (path === join(f.repo, '.git'))
+        changeRef = () => callback(null, [{ type: 'create', path: join(path, 'refs/heads/new') }]);
+      return { unsubscribe: async () => {} };
+    },
+  });
+  ctx.after(async () => { await scheduler.close(); rmSync(f.root, { recursive: true, force: true }); });
+  scheduler.onActivity = ids => events.push(ids);
+  await scheduler.register('w', f.repo);
+  scheduler.sourceObserved(f.repo, 'head', 'working', 'refs');
+  const before = scheduler.token(f.repo, 'refs');
+  changeRef();
+  changeRef();
+  scheduler.sourceObserved(f.repo, 'head', 'working');
+  assert.equal(scheduler.versions(['w']).repositories[0].sourcePending, true);
+  await until(() => events.length === 1);
+  assert.deepEqual(events, [['w']]);
+  assert.notEqual(scheduler.token(f.repo, 'refs'), before);
+  assert.equal(scheduler.versions(['w']).repositories[0].sourcePending, false);
+});
+
+test('a successful status demand does not mark a failed watcher as repaired', async (ctx) => {
+  const f = fixture();
+  const scheduler = new ObservationScheduler({
+    subscribe: async () => { throw Error('native watcher unavailable'); },
+  });
+  ctx.after(async () => { await scheduler.close(); rmSync(f.root, { recursive: true, force: true }); });
+  await scheduler.register('w', f.repo);
+  assert.equal(scheduler.versions(['w']).repositories[0].issue, 'watcher_unavailable');
+  scheduler.sourceObserved(f.repo, 'head', 'working');
+  const view = scheduler.versions(['w']).repositories[0];
+  assert.equal(view.issue, 'watcher_unavailable');
+  assert.equal(view.sourceReady, false);
+  assert.ok(view.lastSuccessfulAt);
+});

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { canonical, canonicalAsync, WorkbenchError, type Json } from "./storage.ts";
 import { command } from "./process.ts";
 
+export type GitOutput = { maxBytes: number; truncate?: boolean; input?: string; encoding?: 'utf8' | 'latin1' };
 export type GitFile = {
   path: string;
   status: string;
@@ -35,7 +36,7 @@ export class Git {
     this.deadline = deadline;
     this.signal = signal;
   }
-  async run(args: string[], check = true, output?: { maxBytes: number; truncate?: boolean; input?: string }) {
+  async run(args: string[], check = true, output?: GitOutput) {
     if (this.signal?.aborted) throw new WorkbenchError("observer_cancelled", "Git request cancelled");
     let result;
     try {
@@ -139,16 +140,16 @@ export class Git {
     if (result.code !== 0) return [];
     return [...new Set(result.stdout.split(/\r?\n/).map((value) => value.trim()).filter(Boolean))];
   }
+  private async upstreamName() {
+    const result = await this.run(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], false);
+    return result.code === 0 ? result.stdout.trim() : null;
+  }
+  async upstreamSha() {
+    const result = await this.run(["rev-parse", "--verify", "@{upstream}"], false);
+    return result.code === 0 ? result.stdout.trim() : null;
+  }
   async upstream(): Promise<[string | null, string | null]> {
-    const name = await this.run(
-        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-        false,
-      ),
-      sha = await this.run(["rev-parse", "--verify", "@{upstream}"], false);
-    return [
-      name.code === 0 ? name.stdout.trim() : null,
-      sha.code === 0 ? sha.stdout.trim() : null,
-    ];
+    return [await this.upstreamName(), await this.upstreamSha()];
   }
   async commit(value: string) {
     const r = await this.run(
@@ -426,19 +427,17 @@ export class Git {
         authoredAt: "",
         isBase: true,
       });
-    const refs = (await this.refs()).filter((ref) =>
-      nodes.some((node) => node.sha === ref.sha),
-    );
-    const branch = await this.branch(),
-      [upstream] = await this.upstream();
-    refs.forEach((ref) =>
-      Object.assign(ref, {
-        isHead: ref.kind === "local" && ref.shortName === branch,
-        isUpstream: ref.shortName === upstream,
-      }),
-    );
+    // Preserve Git display order while indexing visible references once.
+    const bySha = new Map<string, Json[]>(nodes.map(node => [node.sha, []]));
+    const refs = (await this.refs()).filter(ref => bySha.has(ref.sha));
+    const branch = await this.branch(), upstream = await this.upstreamName();
+    for (const ref of refs) {
+      ref.isHead = ref.kind === "local" && ref.shortName === branch;
+      ref.isUpstream = ref.shortName === upstream;
+      bySha.get(ref.sha)!.push(ref);
+    }
     nodes.forEach((node) => {
-      node.refs = refs.filter((ref) => ref.sha === node.sha);
+      node.refs = bySha.get(node.sha)!;
       node.decorations = [
         ...(node.sha === head ? ["HEAD"] : []),
         ...node.refs.map((ref: Json) => ref.shortName),
@@ -448,7 +447,7 @@ export class Git {
           .slice(1)
           .map((parentSha: string) => ({
             parentSha,
-            refs: refs.filter((ref) => ref.sha === parentSha),
+            refs: bySha.get(parentSha) || [],
           }));
     });
     return {

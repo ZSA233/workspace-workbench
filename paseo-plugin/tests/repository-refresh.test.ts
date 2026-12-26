@@ -349,3 +349,30 @@ test('task failure during metadata does not leave queued regions loading forever
   assert.deepEqual(refreshRegionFeedback(response,'graph',false),{failed:true,loading:false});
   assert.deepEqual(refreshRegionFeedback(response,'changes',true),{failed:false,loading:false});
 });
+
+test('compact summaries reuse a recent full demand, read only the upstream SHA and never reuse it across a force', async (ctx) => {
+  const f = fixture();
+  ctx.after(async () => { await f.service.close(); rmSync(f.root, { recursive: true, force: true }); });
+  const repo = join(f.root, 'one'), sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'branch', 'tracked', sha);
+  git(repo, 'branch', '--set-upstream-to=tracked');
+  mkdirSync(join(repo, 'untracked'));
+  writeFileSync(join(repo, 'untracked/file'), 'untracked');
+  const workspaceId = (await f.service.handle('workspace.list', {})).workspaces[0].id;
+  const mock = ctx.mock.method(Git.prototype, 'run');
+  await f.service.handle('observer.versions', { workspaceIds: [workspaceId], demand: true });
+  const args = { workspaceId, repoPath: 'one', summaryOnly: true };
+  const initial = await finish(f.service, { ...args, requestId: 'after-focus' });
+  const summary = initial.result.regions.summary.result.repository;
+  assert.equal(summary.baseSha, sha);
+  assert.equal(summary.dirty, true);
+  assert.deepEqual(summary.dirtyPaths, []);
+  const commands = () => mock.mock.calls.filter(call => (call.this as Git).path === repo).map(c => c.arguments[0]);
+  assert.equal(commands().filter(a => a[0] === 'status').length, 1);
+  assert.ok(!commands().some(a => a.includes('--abbrev-ref')));
+  assert.ok(commands().some(a => a.includes('--show-toplevel')));
+  rmSync(join(repo, 'untracked'), { recursive: true });
+  const forced = await finish(f.service, { ...args, requestId: 'explicit', force: true });
+  assert.equal(forced.result.regions.summary.result.repository.dirty, false);
+  assert.equal(commands().filter(a => a[0] === 'status').length, 2);
+});

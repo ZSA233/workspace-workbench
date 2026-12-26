@@ -218,13 +218,14 @@ CREATE TABLE IF NOT EXISTS overhead(id INTEGER PRIMARY KEY CHECK(id=1), dropped 
                 for (const g of groups)
                     stmt.run(g.minute, g.project, g.kind, g.operation, g.source, g.trigger, ...counts.map(k => g[k]));
                 // Representative details are bounded; detailed mode retains more roots, never contents/argv.
+                const existingDetail = db.prepare('SELECT value FROM details WHERE id=?');
                 const detailStmt = db.prepare('INSERT OR REPLACE INTO details VALUES(?,?,?,?)');
                 for (const d of details) {
                     const key = JSON.stringify([d.id,d.workspace,d.repository, d.kind, d.operation, d.sampleId]);
-                    const old = db.prepare('SELECT value FROM details WHERE id=?').get(key) as any;
+                    const old = existingDetail.get(key);
                     if (old) {
                         try {
-                            const previous = JSON.parse(old.value) as IoDetail;
+                            const previous = JSON.parse(String(old.value)) as IoDetail;
                             add(d, previous);
                             d.consumers = [...new Set([...previous.consumers, ...d.consumers])].slice(0, 8);
                         }

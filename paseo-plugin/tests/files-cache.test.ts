@@ -8,6 +8,7 @@ import { ObservationCache } from '../server/backend/cache.ts';
 import { FilesTreeState } from '../client/files-tree-store.ts';
 import { WorkspaceActivityIndex } from '../server/backend/workspace-activity.ts';
 import { Git } from '../server/backend/git.ts';
+import { WorkbenchError } from '../server/backend/storage.ts';
 import { execFileSync } from 'node:child_process';
 
 test('cache cleanup preserves shared owners, fences late results and survives reopening', async () => {
@@ -122,4 +123,78 @@ test('fresh reads wait past an older producer and use the post-mutation fingerpr
     release({ version: 'before', entries: ['removed'] }); await old;
     assert.equal((await fresh).version, 'after'); assert.equal(produced, 1); assert.equal(cache.retained('directory')?.version, 'after');
   } finally { await cache.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('cache byte accounting survives replacement, sharing, eviction, transient indexes and restart', async (ctx) => {
+  const root = await mkdtemp(join(tmpdir(), 'wb-account-')), configFile = join(root, 'project.json');
+  await writeFile(configFile, JSON.stringify({ sourceRoot: root, stateRoot: join(root, 'state') }));
+  const config = loadConfig(configFile);
+  config.cacheEntries = 3;
+  config.cacheBytes = 1024;
+  let cache = new ObservationCache(config);
+  ctx.after(async () => { await cache.close(); await rm(root, { recursive: true, force: true }); });
+  const a = { workspaceId: 'a', repoPath: '/repo' };
+  const b = { workspaceId: 'b', repoPath: '/repo' };
+  const value = { observation: { state: 'ready' }, text: 'small' };
+  cache.publish('shared', 'v', value, a);
+  const initial = cache.status().memory.bytes;
+  const miss = async () => { throw Error('unexpected miss'); };
+  for (let i = 0; i < 30; i++) await cache.read('shared', 'v', miss, true, true, a);
+  assert.equal(cache.status().memory.bytes, initial);
+  await cache.read('shared', 'v', miss, true, true, b);
+  assert.ok(cache.status().memory.bytes > initial);
+  cache.evictWorkspace('b');
+  assert.equal(cache.status().memory.bytes, initial);
+  cache.publish('shared', 'new', { ...value, text: '😀' }, a);
+  assert.equal(cache.status().memory.bytes, initial - 1);
+  cache.publishTransient('names', 'v', { names: [] }, a, 50);
+  cache.publish('other', 'v', value, a);
+  cache.peek('shared', 'new');
+  cache.publish('last', 'v', value, a);
+  assert.equal(cache.transient('names', 'v'), undefined);
+  assert.equal(cache.status().memory.bytes, 3 * initial - 1);
+  await cache.close();
+  assert.equal(cache.status().memory.bytes, 0);
+  cache = new ObservationCache(config);
+  assert.equal(cache.status().memory.bytes, 3 * initial - 1);
+  cache.publish('too-large', 'v', { text: 'X'.repeat(1200) }, a);
+  assert.equal(cache.retained('too-large'), undefined);
+  assert.equal(cache.status().memory.entries, 3);
+  assert.equal(cache.status().memory.bytes, 3 * initial - 1);
+  assert.ok(cache.peek('shared', 'new'));
+  cache.publish('reload', 'v', value, a);
+  cache.clear();
+  assert.equal(cache.status().memory.bytes, 0);
+});
+
+test('a new owner cannot resurrect an entry evicted while its size grows', async (ctx) => {
+  const root = await mkdtemp(join(tmpdir(), 'wb-growth-'));
+  const file = join(root, 'project.json');
+  await writeFile(file, JSON.stringify({ sourceRoot: root, stateRoot: join(root, 'state') }));
+  const config = loadConfig(file);
+  const cache = new ObservationCache(config);
+  ctx.after(async () => { await cache.close(); await rm(root, { recursive: true, force: true }); });
+  cache.publish('key', 'v', { observation: { state: 'ready' }, ok: true }, { workspaceId: 'first' });
+  config.cacheBytes = cache.status().memory.bytes;
+  const value = await cache.read('key', 'v', async () => ({ ok: false }), true, true, { workspaceId: 'second' });
+  assert.equal(value.ok, true);
+  assert.equal(cache.status().memory.entries, 0);
+  assert.equal(cache.status().memory.bytes, 0);
+});
+
+test('a retiring read failure cannot evict or degrade its successor', async (ctx) => {
+  const root = await mkdtemp(join(tmpdir(), 'wb-cache-generation-'));
+  const file = join(root, 'project.json');
+  await writeFile(file, JSON.stringify({ sourceRoot: root, stateRoot: join(root, 'state') }));
+  const cache = new ObservationCache(loadConfig(file));
+  ctx.after(async () => { await cache.close(); await rm(root, { recursive: true, force: true }); });
+  const scope = { workspaceId: 'w' };
+  let failed!: (error: Error) => void;
+  const old = cache.read('key', 'old', () => new Promise((_, reject) => { failed = reject; }), true, true, scope);
+  cache.invalidateWorkspace('w');
+  cache.publish('key', 'new', { version: 'new', observation: { state: 'ready' } }, scope);
+  failed(new WorkbenchError('worktree_missing', 'old workspace removed'));
+  await assert.rejects(old, { code: 'worktree_missing' });
+  assert.equal(cache.peek('key', 'new')?.version, 'new');
+  assert.equal(cache.status().failedRefreshes, 0);
 });

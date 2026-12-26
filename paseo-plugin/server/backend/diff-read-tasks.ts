@@ -11,10 +11,9 @@ export class DiffReadTasks {
   private keys = new Map<string, string>();
   private requests = new Map<string, string>();
   private closed = false;
-  private timer: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
   private counters = { started: 0, merged: 0, cancelled: 0, timedOut: 0, bytes: 0, cacheHits: 0 };
   private events: Json[] = [];
-  constructor() { this.timer = setInterval(() => this.sweep(), 250); this.timer.unref(); }
   private event(task: Task, outcome: string) {
     this.events.push({ at: new Date().toISOString(), generation: this.generation, taskId: task.id, requestIds: [...task.consumers.keys()].slice(0, 8), phase: task.phase, outcome, ...(task.result?.workspaceId ? {workspaceId:task.result.workspaceId,repoPath:task.result.repoPath} : {}), ...(Array.isArray(task.result?.trace) ? {commands:task.result.trace.slice(-24)} : {}), durationMs: Date.now() - task.started, queueMs: task.queueMs });
     if (this.events.length > 64) this.events.shift();
@@ -41,6 +40,7 @@ export class DiffReadTasks {
       const started = Date.now();
       task = { intent, id: randomUUID(), key, identity, started, deadline: started + Math.min(30_000, Math.max(1, budgetMs)), state: 'queued', phase: 'queued', queueMs: 0, consumers: new Map(), abort: new AbortController(), flight: Promise.resolve(), cleanupDone: false };
       this.tasks.set(task.id, task); this.keys.set(key, task.id); this.counters.started++;
+      this.timer ??= setInterval(() => this.sweep(), 250).unref();
       const current = task;
       current.flight = withScheduledGit(async () => {
         try {
@@ -122,6 +122,7 @@ export class DiffReadTasks {
   }
   private forget(task: Task) {
     this.tasks.delete(task.id);
+    if (!this.tasks.size) { clearInterval(this.timer); this.timer = undefined; }
     if (this.keys.get(task.key) === task.id) this.keys.delete(task.key);
     for (const [request, id] of this.requests) if (id === task.id) this.requests.delete(request);
   }
@@ -141,5 +142,5 @@ export class DiffReadTasks {
       recent: { completed: events.length, failures: events.filter(event => event.outcome === 'failed').length, maxMs: Math.max(0, ...events.map(event => event.durationMs)) },
       events, historicalEventCount: this.events.length - events.length };
   }
-  async close() { this.closed = true; clearInterval(this.timer); for (const task of this.tasks.values()) this.cancel(task, 'observer_cancelled'); await Promise.allSettled([...this.tasks.values()].map(t => t.flight)); this.tasks.clear(); this.keys.clear(); this.requests.clear(); }
+  async close() { this.closed = true; clearInterval(this.timer); this.timer = undefined; for (const task of this.tasks.values()) this.cancel(task, 'observer_cancelled'); await Promise.allSettled([...this.tasks.values()].map(t => t.flight)); this.tasks.clear(); this.keys.clear(); this.requests.clear(); }
 }

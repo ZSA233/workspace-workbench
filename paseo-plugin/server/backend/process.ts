@@ -13,6 +13,8 @@ export async function command(
     signal?: AbortSignal;
     /** Bounded UTF-8 stdin for NUL-delimited read commands. */
     input?: string;
+    /** Byte-preserving output for length-framed Git data. */
+    encoding?: 'utf8' | 'latin1';
     ioQueueMs?: number;
     ioAcceptExit?: boolean;
   },
@@ -94,7 +96,9 @@ export async function command(
         if (failure) reject(failure);
         else
           resolve({
-            stdout: decodeOutput(Buffer.concat(stdout), truncated),
+            stdout: options.encoding === 'latin1'
+              ? Buffer.concat(stdout).toString('latin1')
+              : decodeOutput(Buffer.concat(stdout), truncated),
             stderr: Buffer.concat(stderr).toString("utf8"),
             code: truncated ? 0 : code ?? -1,
               truncated, bytes,

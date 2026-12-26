@@ -36,6 +36,7 @@ const evictOnRefreshFailure = new Set([
 /** Bounded derived observations; legacy SQLite is retained, never migrated destructively. */
 export class ObservationCache {
   private entries = new Map<string, Entry>();
+  private retainedBytes = 0;
   private flights = new Map<string, Promise<Json>>();
   private probes = new Set<Entry>();
   private background = new Set<Promise<unknown>>();
@@ -59,22 +60,69 @@ export class ObservationCache {
     this.writer = new DerivedJsonWriter(this.path);
     try {
       const saved = optionalJson(this.path);
-      if (saved.version === 1)
-        for (const [key, value] of saved.entries || [])
-          this.entries.set(key, value);
-      this.trim();
+      if (saved.version === 1) {
+        for (const [key, entry] of saved.entries || []) {
+          if (typeof key !== 'string' || !Number.isSafeInteger(entry?.bytes) || entry.bytes < 0) continue;
+          this.install(key, entry);
+        }
+      }
     } catch {
       this.entries.clear();
+      this.retainedBytes = 0;
     }
   }
-  private own(entry: Entry, scope?: CachePublication) {
-    if (scope?.workspaceId) {
-      entry.owners = [...new Set([...(entry.owners || []), scope.workspaceId])];
-      const instance = this.workspaceInstances.get(scope.workspaceId);
-      if (instance) entry.instances = { ...entry.instances, [scope.workspaceId]: instance };
+  // All size changes go through install, remove or a measured ownership delta.
+  // Recency changes alone never require scanning the rest of the cache.
+  private install(key: string, entry: Entry) {
+    this.remove(key);
+    // An uncacheable result must not evict every unrelated warm entry.
+    if (!Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || entry.bytes > this.config.cacheBytes) {
+      this.failures.delete(key);
+      return;
     }
-    if (scope?.repoPath) entry.repoPath = resolve(scope.repoPath);
-    if (entry.owners || entry.instances || entry.repoPath) { const bytes = Buffer.byteLength(JSON.stringify({ owners: entry.owners, instances: entry.instances, repoPath: entry.repoPath })); entry.bytes += bytes - (entry.ownershipBytes || 0); entry.ownershipBytes = bytes; this.trim(); }
+    this.entries.set(key, entry);
+    this.retainedBytes += entry.bytes;
+    this.trim();
+  }
+  private remove(key: string) {
+    const entry = this.entries.get(key);
+    if (entry) {
+      this.retainedBytes -= entry.bytes;
+      this.entries.delete(key);
+    }
+  }
+  private touch(key: string, entry: Entry) {
+    if (this.entries.delete(key)) this.entries.set(key, entry);
+  }
+  private measureOwners(entry: Entry) {
+    const bytes = Buffer.byteLength(JSON.stringify({
+      owners: entry.owners, instances: entry.instances, repoPath: entry.repoPath,
+    }));
+    const delta = bytes - (entry.ownershipBytes || 0);
+    entry.bytes += delta;
+    entry.ownershipBytes = bytes;
+    return delta;
+  }
+  private own(entry: Entry, scope?: CachePublication) {
+    let changed = false;
+    const id = scope?.workspaceId;
+    if (id) {
+      if (!entry.owners?.includes(id)) {
+        entry.owners = [...(entry.owners || []), id];
+        changed = true;
+      }
+      const instance = this.workspaceInstances.get(id);
+      if (instance && entry.instances?.[id] !== instance) {
+        entry.instances = { ...entry.instances, [id]: instance };
+        changed = true;
+      }
+    }
+    if (scope?.repoPath && scope.repoPath !== entry.repoPath) {
+      const path = resolve(scope.repoPath);
+      if (path !== entry.repoPath) { entry.repoPath = path; changed = true; }
+    }
+    if (!changed && (entry.ownershipBytes !== undefined || !(entry.owners || entry.instances || entry.repoPath))) return 0;
+    return this.measureOwners(entry);
   }
   evictWorkspace(id: string) {
     this.invalidateWorkspace(id); this.generation++;
@@ -83,8 +131,9 @@ export class ObservationCache {
       if (owners.includes(id)) {
         entry.owners = owners.filter(owner => owner !== id);
         if (entry.instances) delete entry.instances[id];
-        if (!entry.owners.length) { this.entries.delete(key); this.failures.delete(key); }
-      } else if (Array.isArray(entry.value.workspaces)) { this.entries.delete(key); this.failures.delete(key); }
+        if (!entry.owners.length) { this.remove(key); this.failures.delete(key); }
+        else this.retainedBytes += this.measureOwners(entry);
+      } else if (Array.isArray(entry.value.workspaces)) { this.remove(key); this.failures.delete(key); }
     }
     this.writer.save({ version: 1, entries: [...this.entries].filter(([,entry])=>!entry.ephemeral) });
   }
@@ -105,26 +154,26 @@ export class ObservationCache {
       const owners = id ? entry.owners || [id] : repo ? repositories.get(resolve(repo)) : entry.owners;
       if (owners) {
         entry.owners = owners.filter(owner => instances.has(owner) && (!entry.instances?.[owner] || entry.instances[owner] === instances.get(owner)));
-        if (entry.owners.length) { this.own(entry); continue; }
+        if (entry.owners.length) {
+          if (entry.instances) {
+            for (const owner of Object.keys(entry.instances)) if (!entry.owners.includes(owner)) delete entry.instances[owner];
+          }
+          this.retainedBytes += this.measureOwners(entry);
+          continue;
+        }
       }
       // Old unowned JSON snapshots are derived data, safe to recompute after migration.
-      this.entries.delete(key); this.failures.delete(key);
+      this.remove(key); this.failures.delete(key);
     }
+    this.trim();
     this.workspaceInstances = instances;
     this.writer.save({ version: 1, entries: [...this.entries].filter(([,entry])=>!entry.ephemeral) });
   }
   private trim() {
-    let bytes = [...this.entries.values()].reduce(
-      (sum, entry) => sum + entry.bytes,
-      0,
-    );
-    while (
-      this.entries.size > this.config.cacheEntries ||
-      bytes > this.config.cacheBytes
-    ) {
+    while (this.entries.size && (this.entries.size > this.config.cacheEntries || this.retainedBytes > this.config.cacheBytes)) {
       const key = this.entries.keys().next().value!;
-      bytes -= this.entries.get(key)!.bytes;
-      this.entries.delete(key);
+      this.remove(key);
+      this.failures.delete(key);
     }
   }
   private metadata(entry: Entry, refreshing = false, failureCode?: string): Json {
@@ -168,6 +217,8 @@ export class ObservationCache {
     if (this.flights.size >= 32) throw new WorkbenchError("observer_busy", "snapshot computation limit reached");
     const generation = this.generation;
     const workspaceGeneration = scope?.workspaceId ? this.workspaceEpoch(scope.workspaceId) : 0;
+    const isCurrent = () => generation === this.generation &&
+      (!scope?.workspaceId || workspaceGeneration === this.workspaceEpoch(scope.workspaceId));
     const flight = work()
       .then((value) => {
         const previous = this.entries.get(key);
@@ -218,17 +269,15 @@ export class ObservationCache {
           bytes: Buffer.byteLength(JSON.stringify(value)),
         };
         this.own(entry, scope);
-        if (generation === this.generation && (!scope?.workspaceId || workspaceGeneration === this.workspaceEpoch(scope.workspaceId))) {
-          this.entries.delete(key);
-          this.entries.set(key, entry);
-          this.trim();
+        if (isCurrent()) {
+          this.install(key, entry);
           this.onProduced?.(scope);
-          if (value.observation?.state && value.observation.state !== "ready")
+          if (this.entries.has(key) && value.observation?.state && value.observation.state !== "ready")
             this.failures.set(key, value.observation.state);
           else this.failures.delete(key);
         }
         if (typeof fingerprint !== "string" && this.background.size >= 32) entry.fingerprint = "unavailable";
-        if (typeof fingerprint !== "string" && this.background.size < 32) {
+        if (typeof fingerprint !== "string" && this.background.size < 32 && this.entries.get(key) === entry) {
           const pending = Promise.resolve()
             .then(() => fingerprint())
             .then((nextFingerprint) => {
@@ -249,11 +298,14 @@ export class ObservationCache {
         return this.metadata(entry);
       })
       .catch((error) => {
+        // A failure from an invalidated workspace must not evict a newer
+        // successful entry with the same key or leak a stale warning into it.
+        if (!isCurrent()) throw error;
         const code = issue(error).code;
         // A background refresh is stale-while-revalidate: transient failures
         // must leave the last good entry available for the next request. Only
         // errors that make this cache key permanently invalid evict it.
-        if (evictOnRefreshFailure.has(code)) this.entries.delete(key);
+        if (evictOnRefreshFailure.has(code)) this.remove(key);
         this.failures.set(key, code);
         if (this.failures.size > 256)
           this.failures.delete(this.failures.keys().next().value!);
@@ -305,38 +357,48 @@ export class ObservationCache {
     if (this.closed || expectedEpoch !== this.generation) return;
     this.failures.delete(key);
     const entry = { value, fingerprint, time: this.clock(), bytes: Buffer.byteLength(JSON.stringify(value)) }; this.own(entry, scope);
-    this.entries.set(key, entry);
-    this.trim(); this.onProduced?.(scope);
+    this.install(key, entry); this.onProduced?.(scope);
   }
   /** Transient name indices share this cache's entry/byte quota and ownership fences. */
   publishTransient(key:string,fingerprint:string,value:Json,scope:CachePublication,bytes:number){
     if(this.closed)return;
     const entry:Entry={value,fingerprint,time:this.clock(),bytes,ephemeral:true};this.own(entry,scope);
-    this.entries.delete(key);this.entries.set(key,entry);this.trim();
+    this.install(key, entry);
   }
   transient(key:string,fingerprint:string):Json|undefined{
     const entry=this.entries.get(key);if(!entry?.ephemeral||entry.fingerprint!==fingerprint)return;
-    this.entries.delete(key);this.entries.set(key,entry);return entry.value;
+    this.touch(key, entry);return entry.value;
   }
   peek(key: string, fingerprint: string): Json | undefined {
     const entry = this.entries.get(key);
     if (!entry || entry.fingerprint !== fingerprint || this.failures.has(key) || entry.value.observation?.state !== 'ready') return undefined;
-    this.entries.delete(key); this.entries.set(key, entry);
+    this.touch(key, entry);
     return this.metadata(entry);
   }
   async read(key: string, fingerprint: Fingerprint, work: () => Promise<Json>, versioned = false, waitFresh = false, scope?: CachePublication, signal?:AbortSignal): Promise<Json> {
     checkReadActive(signal);
     if (this.closed) throw new WorkbenchError("observer_closed", "observation cache is closed");
     const entry = this.entries.get(key);
-    if (entry) this.own(entry, scope);
+    if (entry) {
+      const delta = this.own(entry, scope);
+      if (delta) {
+        this.retainedBytes += delta;
+        if (entry.bytes > this.config.cacheBytes) {
+          this.remove(key);
+          this.failures.delete(key);
+        } else {
+          this.touch(key, entry);
+          this.trim();
+        }
+      }
+    }
     const fingerprintMatches =
       typeof fingerprint !== "string" || entry?.fingerprint === fingerprint;
     const healthy = !this.failures.has(key) && (!entry?.value.observation?.state || entry.value.observation.state === 'ready');
     // Partial entries retain the TTL cooldown, but cannot become immortal just
     // because the source token is unchanged (including persisted snapshots).
     if (entry && fingerprintMatches && (versioned && healthy || this.clock() - entry.time <= this.config.cacheTtl)) {
-      this.entries.delete(key);
-      this.entries.set(key, entry);
+      this.touch(key, entry);
       if (typeof fingerprint !== "string")
         this.startFingerprintProbe(key, entry, fingerprint, work, scope);
       return this.metadata(entry, false, this.failures.get(key));
@@ -362,6 +424,7 @@ export class ObservationCache {
   clear() {
     this.generation++;
     this.entries.clear();
+    this.retainedBytes = 0;
     this.failures.clear();
     this.probes.clear();
   }
@@ -369,10 +432,7 @@ export class ObservationCache {
     return {
       memory: {
         entries: this.entries.size,
-        bytes: [...this.entries.values()].reduce(
-          (sum, entry) => sum + entry.bytes,
-          0,
-        ),
+        bytes: this.retainedBytes,
         maxEntries: this.config.cacheEntries,
         maxBytes: this.config.cacheBytes,
       },
@@ -394,6 +454,7 @@ export class ObservationCache {
       await Promise.allSettled([...this.flights.values(), ...this.background]);
     this.writer.save({ version: 1, entries: [...this.entries].filter(([,entry])=>!entry.ephemeral) }); await this.writer.flush();
     this.entries.clear();
+    this.retainedBytes = 0;
     this.failures.clear();
     this.probes.clear();
   }

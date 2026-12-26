@@ -58,6 +58,41 @@ test('missing, circular, external and module resources leave a readable page wit
   await writeFile(join(f.root,'missing.css'),'p{color:blue}');await assert.rejects(f.call('page.html',{action:'validate',snapshotId:snapshot.snapshotId}),e=>(e as any).code==='file_source_changed');
  }finally{await f.close();}
 });
+test('offline previews keep dynamic and static srcdoc frames under the preview sandbox and CSP',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),`<meta http-equiv="Content-Security-Policy" content="frame-src *">
+   <iframe id="stage" title="离线交互" sandbox="allow-scripts allow-downloads allow-same-origin" allow="camera" allowfullscreen></iframe>
+   <script>document.querySelector('#stage').srcdoc='<p>动态内容</p>'</script>
+   <iframe src="about:blank" srcdoc="&lt;p&gt;静态内容&lt;/p&gt;"></iframe>
+   <iframe sandbox srcdoc="no scripts"></iframe>
+   <iframe sandbox="allow-forms" src=""></iframe>`);
+  const snapshot=await f.create(),nodes=elements(await f.content('page.html',snapshot));
+  assert.deepEqual(snapshot.warnings,[]);
+  const policies=nodes.filter(n=>attr(n,'http-equiv')==='Content-Security-Policy');
+  assert.deepEqual(policies.map(n=>attr(n,'content')),[HTML_POLICY]);
+  assert.match(HTML_POLICY,/frame-src 'none'/);
+  const frames=nodes.filter(n=>n.tagName==='iframe');
+  assert.deepEqual(frames.map(n=>attr(n,'sandbox')),['allow-scripts','allow-scripts','','']);
+  for(const frame of frames){
+   assert.equal(attr(frame,'src'),undefined);
+   assert.equal(attr(frame,'referrerpolicy'),'no-referrer');
+   assert.equal(attr(frame,'allow'),undefined);
+   assert.equal(attr(frame,'allowfullscreen'),undefined);
+  }
+  assert.equal(attr(frames[0],'id'),'stage');
+  assert.equal(attr(frames[0],'title'),'离线交互');
+  assert.equal(attr(frames[1],'srcdoc'),'<p>静态内容</p>');
+ }finally{await f.close();}
+});
+test('frame URLs and page refresh remain blocked without reading frame dependencies',async()=>{
+ const sources=['child.html','/preview.html','https://external.invalid/','data:text/html,test','blob:null/preview','javascript:void(0)'];
+ const source='<meta http-equiv="refresh" content="0; url=child.html">'+sources.map(src=>`<iframe src="${src}"></iframe>`).join('');
+ const reads:string[]=[];
+ const result=await buildHtml({key:'frames',read:async name=>{reads.push(name);return {bytes:Buffer.from(source),version:'v'};},stat:async()=>'v'},'page.html',new AbortController().signal);
+ assert.deepEqual(reads,['page.html']);
+ assert.deepEqual(result.warnings,['Omitted element: meta','Omitted element: iframe']);
+ assert.doesNotMatch(result.bytes.toString(),/<iframe|http-equiv="refresh"/i);
+});
 test('dependency changes invalidate every read and validation, even when HTML itself is unchanged',async()=>{
  const f=await fixture();try{
   await writeFile(join(f.root,'page.html'),'<link rel="stylesheet" href="theme.css"><p>unchanged</p>');await writeFile(join(f.root,'theme.css'),'p{color:red}');

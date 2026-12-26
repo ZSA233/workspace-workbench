@@ -106,8 +106,26 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const main=await read(path,HTML_SOURCE_BYTES),inline=compactInlineMedia(htmlText(main.bytes)),document=parse(inline.compact);
   async function visit(node:Node){check();if(tree.isElementNode(node)){
     const tag=node.tagName;
-    if(tag==='base'||tag==='iframe'||tag==='frame'||tag==='object'||tag==='embed'||tag==='portal'||tag==='meta'&&['refresh','content-security-policy'].includes((get(node,'http-equiv')||'').toLowerCase())){warn(`Omitted element: ${tag}`);tree.detachNode(node);return;}
-    if(tag==='meta'&&(get(node,'charset')||get(node,'http-equiv')?.toLowerCase()==='content-type')){tree.detachNode(node);return;}
+    if(tag==='meta'){
+      const directive=get(node,'http-equiv')?.trim().toLowerCase();
+      if(directive==='refresh'){warn('Omitted element: meta');tree.detachNode(node);return;}
+      // The snapshot supplies its own encoding and CSP. Neither is a missing resource.
+      if(get(node,'charset')||directive==='content-type'||directive==='content-security-policy'){tree.detachNode(node);return;}
+    }
+    if(tag==='base'||tag==='frame'||tag==='object'||tag==='embed'||tag==='portal'){warn(`Omitted element: ${tag}`);tree.detachNode(node);return;}
+    if(tag==='iframe'){
+      // Offline demos often assign srcdoc only after the user opens a dialog.
+      // Keep that target without resolving any frame URL or relaxing frame-src.
+      const src=get(node,'src')?.trim().toLowerCase();
+      if(src&&src!=='about:blank'){warn('Omitted element: iframe');tree.detachNode(node);return;}
+      remove(node,'src');
+      const sandbox=get(node,'sandbox');
+      const scripts=sandbox===undefined||sandbox.toLowerCase().split(/[\t\n\f\r ]+/).includes('allow-scripts');
+      set(node,'sandbox',scripts?'allow-scripts':'');
+      set(node,'referrerpolicy','no-referrer');
+      remove(node,'allow');
+      remove(node,'allowfullscreen');
+    }
     if(tag==='link'){
       if((get(node,'rel')||'').toLowerCase().split(/\s+/).includes('stylesheet')){const uri=await resource(path,get(node,'href')||'','css',[]);if(uri){set(node,'href',uri);remove(node,'integrity');remove(node,'crossorigin');}else{tree.detachNode(node);return;}}
       else{warn('Omitted link resource');tree.detachNode(node);return;}
@@ -123,7 +141,7 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
       if(['src','poster','background'].includes(attr.name)&&tag!=='script')attr.value=await resource(path,attr.value,'asset',[]);
       if(attr.name==='srcset'){const candidates=[];for(const candidate of parseSrcset(attr.value)){const uri=await resource(path,candidate.url,'asset',[]);if(uri)candidates.push(uri+(candidate.w?` ${candidate.w}w`:candidate.d?` ${candidate.d}x`:''));}attr.value=candidates.join(', ');}
       if((attr.name==='href'||attr.name==='xlink:href')&&tag!=='link'&&!attr.value.startsWith('#')){remove(node,attr.name);warn('Page navigation is unavailable in file preview');}
-      if(['action','formaction','ping','srcdoc','manifest','codebase','archive'].includes(attr.name))remove(node,attr.name);
+      if((attr.name==='srcdoc'&&tag!=='iframe')||['action','formaction','ping','manifest','codebase','archive'].includes(attr.name))remove(node,attr.name);
       if(attr.name==='autoplay')remove(node,attr.name);
     }
     if(tag==='template')await visit((node as DefaultTreeAdapterMap['template']).content);

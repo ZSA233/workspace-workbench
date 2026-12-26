@@ -84,11 +84,13 @@ export class TopicMaterials {
       ...(target?.kind === 'session' ? { session: { agentId, cwd: target.cwd!, hostWorkspaceId: target.hostWorkspaceId || '' } } : {}) };
     const sections: string[] = [],entries:TopicContentEntry[]=[];
     const videoPreviewDeadline = Date.now() + 8000;
-    const files = new Map<string,string>(),contents=new Map<string,string>(),parents=new Map<string,Set<string>>(),assetBindings=new Map<string,string>(); let bytes = 0, videoFrameBytes = 0;
+    const files = new Map<string, { id: string; sha256: string }>(),contents=new Map<string,string>(),parents=new Map<string,Set<string>>(),assetBindings=new Map<string,string>(); let bytes = 0, videoFrameBytes = 0;
     const associate=(referenceId:string,message:ArchiveMessage)=>{const keys=parents.get(referenceId)||new Set<string>();keys.add(topicMessageKey(message));parents.set(referenceId,keys);};
     const freezeAsset = async (key: string, asset: Pick<ArchiveAsset, 'id' | 'name' | 'mimeType' | 'sha256'>,
       load: () => Promise<{ bytes: Buffer; mimeType: string }>, original?: ArchiveMessage) => {
-      let referenceId = files.get(key);
+      const prior = files.get(key);
+      if (prior && asset.sha256 && prior.sha256 !== asset.sha256) throw Error('topic_asset_version_changed');
+      let referenceId = prior?.id;
       if (!referenceId) {
         const data = await load();
         const sha256 = hash(data.bytes);
@@ -125,7 +127,7 @@ export class TopicMaterials {
             (value.videoMaterials ||= []).push(frozen);
           }
         }
-        files.set(key, referenceId);
+        files.set(key, { id: referenceId, sha256 });
         value.assets.push({ id: asset.id, name: asset.name || '附件', mimeType, sha256, size: data.bytes.length });
       }
       if (original) {
@@ -135,8 +137,8 @@ export class TopicMaterials {
       }
     };
     for (const selection of selections) {
-      const references = [...selection.messages.map(ref=>({id:ref.id,materialId:ref.materialId})),
-        ...selection.assets.map(ref=>({id:ref.messageId,materialId:ref.materialId}))];
+      const references = [...selection.messages,
+        ...selection.assets.map(ref => ({ id: ref.messageId, materialId: ref.materialId, contextOf: ref.contextOf }))];
       const first = references.find(ref=>ref.materialId);
       const saved = first ? archive.materialMessage(first.materialId!,first.id) : undefined;
       const source = selection.source || saved;
@@ -144,18 +146,22 @@ export class TopicMaterials {
       // Modern selections carry copies from the read that populated the UI.
       // Topic membership and current message versions no longer govern them.
       const topic = source ? {id:selection.topicId,title:selection.title||'所选聊天',sourceId:source.sourceId,channelId:source.channelId,
-        revision:selection.revision,inputRevision:selection.inputRevision,lastAnswer:'',summary:''} : await archive.read(selection.topicId);
+        revision:selection.revision,inputRevision:selection.inputRevision,lastAnswer:'',summary:''} : await archive.read(selection.topicId, new Set(references.map(ref => ref.contextOf || ref.id)));
       const messages = new Map<string, Promise<ArchiveMessage>>();
       const message = (id: string, materialId?:string, contextOf?: string) => {
         const key = JSON.stringify([id, materialId, contextOf]); let result = messages.get(key);
         if (!result) {
-          result = materialId ? Promise.resolve(archive.materialMessage(materialId,id))
+          result = materialId ? Promise.resolve(saved && materialId === first?.materialId && id === first.id
+            ? saved : archive.materialMessage(materialId, id))
             : source ? archive.groupMessage(source,id) : archive.message(topic as ArchiveTopicDetail,id,contextOf);
           result = result.then(original=>{archive.sameScope(topic,original);return original;});
           messages.set(key, result);
         }
         return result;
       };
+      // Bind attachments to the resolved source and version. Several chosen
+      // files on one message should produce one row, even without selected text.
+      const entriesByMessage = new Map<string, TopicContentEntry>();
       const seen = new Set<string>();
       for (const reference of selection.messages) {
         if (seen.has(reference.id)) throw Error('duplicate_message_selection'); seen.add(reference.id);
@@ -165,16 +171,24 @@ export class TopicMaterials {
         value.originalTexts!.push({ topicId: topic.id, messageId: original.id, version: original.version, text: original.text, displayText: text,
           sender:original.sender,createdAt:original.createdAt,...(editedText===undefined?{}:{editedText}),
           ...(original.quote ? {quote:original.quote} : {}),parts:reference.parts,messageContent:messageContent(original) });
-        entries.push({topicId:topic.id,message:original,editedText,parts:reference.parts,includeText:true,assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
+        entriesByMessage.set(topicMessageKey(original), {
+          topicId: topic.id, message: original, editedText, parts: reference.parts, includeText: true, assetIds: [],
+        });
       }
       for (const reference of selection.assets) {
         const original = await message(reference.messageId, reference.materialId, reference.contextOf);
         const asset = original.assets?.find(item => item.id === reference.id);
         if (!asset || asset.state !== 'ready') throw Error('topic_asset_not_ready');
-        if(!selection.messages.some(message=>message.id===original.id))entries.push({topicId:topic.id,message:original,includeText:false,
-          assetIds:selection.assets.filter(asset=>asset.messageId===original.id).map(asset=>asset.id)});
+        const key = topicMessageKey(original);
+        let entry = entriesByMessage.get(key);
+        if (!entry) {
+          entry = { topicId: topic.id, message: original, includeText: false, assetIds: [] };
+          entriesByMessage.set(key, entry);
+        }
+        entry.assetIds!.push(asset.id);
         await freezeAsset(JSON.stringify([archive.libraryId, asset.id,...(original.materialId?[original.materialId]:[])]), asset, () => archive.materialOriginal(original,asset), original);
       }
+      entries.push(...entriesByMessage.values());
       if (selection.includeAnalysis) {
         sections.push(selection.analysisText ?? (topic.lastAnswer || topic.summary || ''));
       }

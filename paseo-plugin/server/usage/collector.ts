@@ -23,6 +23,8 @@ type Cursor = {
   account?: string;
   own?: boolean;
   fork?: number;
+  parentKey?: string;
+  inherited?: boolean;
   samples?: Record<string, { at: number; value: string }>;
   partial?: boolean;
 };
@@ -66,23 +68,36 @@ export function codex(
     at = Date.parse(record.timestamp);
   if (!p) return;
   if (record.type === 'session_meta') {
-    s.own = p.id === id;
-    if (s.own) {
-      s.account =
-        p.account_scoped === true && typeof p.creator_account_id === 'string'
-          ? digest('codex:' + p.creator_account_id)
-          : undefined;
-      if (p.forked_from_id) s.fork = Date.parse(p.timestamp) || at;
+    // Fork logs can carry the parent's header *after* the child's header.
+    // This is not an account switch. Accept only the declared parent, and
+    // require a fresh child response before attributing usage or quota samples.
+    if (p.id !== id) {
+      if (!s.own || !s.parentKey || typeof p.id !== 'string' || digest(p.id) !== s.parentKey)
+        throw Error('usage_identity_mismatch');
+      s.inherited = true;
+      s.model = '';
+      return;
+    }
+    s.own = true;
+    s.inherited = false;
+    s.account =
+      p.account_scoped === true && typeof p.creator_account_id === 'string'
+        ? digest('codex:' + p.creator_account_id)
+        : undefined;
+    if (typeof p.forked_from_id === 'string' && p.forked_from_id && p.forked_from_id !== id) {
+      s.fork = Date.parse(p.timestamp) || at;
+      if (Number.isFinite(s.fork)) s.parentKey = digest(p.forked_from_id);
     }
     return;
   }
   if (record.type === 'turn_context') {
+    if (s.inherited && (!Number.isFinite(at) || at < s.fork!)) return;
     s.model = typeof p.model === 'string' ? p.model.slice(0, 256) : '';
     return;
   }
   if (record.type === 'token_usage_record') {
     if (!s.own || !Number.isFinite(at) || (s.fork && at < s.fork)) return;
-    if ((p.thread_id || p.session_id) !== id) return;
+    if ((s.inherited ? p.thread_id : p.thread_id || p.session_id) !== id) return;
     const usage = tokens(p.usage);
     if (!usage || !p.response_id || typeof p.response_id !== 'string') {
       s.partial = true;
@@ -90,12 +105,13 @@ export function codex(
     }
     // Per-response usage includes compaction, whose token_count is a zero
     // snapshot. Never add the cumulative stream on top of these records.
+    s.inherited = false;
     s.perResponse = true;
     if ((!usage.input && !usage.output) || !accept(p.response_id)) return;
     const model = (typeof p.model === 'string' && p.model.slice(0, 256)) || s.model || '未记录模型';
     return { at, model, vendor: vendor(model), ...usage };
   }
-  if (record.type !== 'event_msg' || p.type !== 'token_count' || !Number.isFinite(at)) return;
+  if (s.inherited || record.type !== 'event_msg' || p.type !== 'token_count' || !Number.isFinite(at)) return;
   const prev = s.last,
     now = tokens(p.info?.total_token_usage),
     last = tokens(p.info?.last_token_usage);
@@ -146,14 +162,18 @@ export async function collect(store: UsageStore, id: string, path: string, throt
       key = stat.dev + ':' + stat.ino,
       compressed = path.endsWith('.zst');
     if (!stat.isFile() || !stat.size) throw Error('usage_not_ready');
-    const prev: Cursor | undefined = store.state(id);
-    const previous = prev ? JSON.stringify(prev) : '';
+    const checkpoint = store.checkpoint(id);
+    const previous = checkpoint.raw;
+    const prev: Cursor | undefined = checkpoint.value;
     if (prev?.format === codexFormat && prev.file === key && prev.size === stat.size && prev.mtime === stat.mtimeMs) {
       store.recovered(id, prev.partial);
       return 0;
     }
     const append =
       prev?.format === codexFormat &&
+      // Older v2 fork cursors do not retain a verified parent. Re-read just
+      // this log on its next change before interpreting new inherited headers.
+      (!prev.fork || !!prev.parentKey) &&
       !compressed &&
       prev.file === key &&
       stat.size > prev.size &&
@@ -210,7 +230,7 @@ export async function collect(store: UsageStore, id: string, path: string, throt
         finish();
         outstanding = row;
       } else if (row) rows.push(row);
-      if (outstanding && record.type === 'event_msg' && record.payload?.type === 'token_count') {
+      if (outstanding && !state.inherited && record.type === 'event_msg' && record.payload?.type === 'token_count') {
         const last = tokens(record.payload.info?.last_token_usage);
         const at = Date.parse(record.timestamp);
         const matches =
@@ -262,7 +282,7 @@ export async function collect(store: UsageStore, id: string, path: string, throt
       }
     }
     if (compressed && size && !skip) consume(Buffer.concat(pending));
-    if (!state.own) throw Error('usage_identity_mismatch');
+    if (!state.own || state.inherited) throw Error('usage_identity_mismatch');
     state.awaitingSnapshot = outstanding;
     finish();
     flush();

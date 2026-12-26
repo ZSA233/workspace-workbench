@@ -51,41 +51,69 @@ function configuredProjectPaths(directory?: string): string[] {
   return [...new Set(paths)];
 }
 
+function canonicalRoot(path: string) {
+  try { return realpathSync(path); } catch { return path; }
+}
+
+function projectRoute(configPath: string): ProjectRoute | undefined {
+  try {
+    const value = JSON.parse(readFileSync(configPath, "utf8"));
+    const base = dirname(configPath);
+    const sourceRoot = canonicalRoot(resolve(base, value.sourceRoot || "."));
+    const stateRoot = resolve(base, value.stateRoot || join(sourceRoot, ".workspace-workbench"));
+    const workspaceRoot = canonicalRoot(resolve(base, value.workspaceRoot || join(stateRoot, "workspaces")));
+    const recordsRoot = resolve(base, value.recordsRoot || join(workspaceRoot, "records"));
+    const treesRoot = canonicalRoot(resolve(base, value.treesRoot || join(workspaceRoot, "trees")));
+    const socket = value.socketPath || join(stateRoot, "observer.sock");
+    const socketPath = socket === "auto"
+      ? join(homedir(), ".config", "workspace-workbench", createHash("sha256").update(configPath).digest("hex").slice(0, 12) + ".sock")
+      : socket.startsWith("~/") ? join(homedir(), socket.slice(2)) : resolve(base, socket);
+    const displayName = value.project?.displayName || value.project?.id || "Workspace";
+    return { configPath, sourceRoot, stateRoot, workspaceRoot, recordsRoot, treesRoot, socketPath, displayName };
+  } catch { return; }
+}
+
 export function registeredProjects(options: { directory?: string } = {}): ProjectRoute[] {
-  const paths = configuredProjectPaths(options.directory);
-  const canonicalPaths = [...new Set(paths.map((path) => {
-    try { return realpathSync(path); }
-    catch { return resolve(path); }
-  }))];
-  return canonicalPaths.flatMap((path) => {
-    try {
-      const configPath = realpathSync(path);
-      const value = JSON.parse(readFileSync(configPath, "utf8"));
-      const base = dirname(configPath);
-      const expand = (value: string) => value === "auto" ? join(homedir(), ".config", "workspace-workbench", createHash("sha256").update(configPath).digest("hex").slice(0, 12) + ".sock") : value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(base, value);
-      const canonicalRoot = (path: string) => { try { return realpathSync(path); } catch { return path; } };
-      const sourceRoot = canonicalRoot(resolve(base, value.sourceRoot || "."));
-      const stateRoot = resolve(base, value.stateRoot || join(sourceRoot, ".workspace-workbench"));
-      const workspaceRoot = canonicalRoot(resolve(base, value.workspaceRoot || join(stateRoot, "workspaces")));
-      const recordsRoot = resolve(base, value.recordsRoot || join(workspaceRoot, "records"));
-      const treesRoot = canonicalRoot(resolve(base, value.treesRoot || join(workspaceRoot, "trees")));
-      return [{ configPath, sourceRoot, stateRoot, workspaceRoot, recordsRoot, treesRoot, socketPath: expand(value.socketPath || join(stateRoot, "observer.sock")), displayName: value.project?.displayName || value.project?.id || "Workspace" }];
-    } catch { return []; }
+  const projects = new Map<string, ProjectRoute>();
+  for (const path of configuredProjectPaths(options.directory)) {
+    let configPath: string;
+    try { configPath = realpathSync(path); } catch { continue; }
+    if (projects.has(configPath)) continue;
+    const route = projectRoute(configPath);
+    if (route) projects.set(configPath, route);
+  }
+  return [...projects.values()];
+}
+
+function includesConfig(paths: string[], configPath: string) {
+  if (paths.includes(configPath)) return true;
+  return paths.some(path => {
+    try { return realpathSync(path) === configPath; } catch { return false; }
   });
 }
 
-export function resolveProject(input: { projectConfig?: string; directory?: string }, projects = registeredProjects({ directory: input.directory })): ProjectRoute {
+// Most RPCs already carry a canonical config. Check membership on every call,
+// including local discovery and registered symlinks, without opening unrelated
+// projects. Directory routing below still compares all possible nested roots.
+export function resolveProject(input: { projectConfig?: string; directory?: string }, projects?: ProjectRoute[]): ProjectRoute {
   if (input.projectConfig) {
     let configPath: string;
     try { configPath = realpathSync(input.projectConfig); }
-    catch { configPath = resolve(input.projectConfig); }
-    const candidates = projects.some((project) => project.configPath === configPath)
-      ? projects
-      : [...projects, ...registeredProjects({ directory: dirname(configPath) })];
-    const found = candidates.find((p) => p.configPath === configPath);
-    if (!found) throw new Error("project_not_registered");
-    return found;
+    catch {
+      const provided = projects?.find(p => p.configPath === resolve(input.projectConfig!));
+      if (provided) return provided;
+      throw new Error("project_not_registered");
+    }
+    const provided = projects?.find(p => p.configPath === configPath);
+    if (provided) return provided;
+    const paths = configuredProjectPaths(projects ? dirname(configPath) : input.directory);
+    if (includesConfig(paths, configPath) || (!projects && includesConfig(localProjectConfigs(dirname(configPath)), configPath))) {
+      const route = projectRoute(configPath);
+      if (route) return route;
+    }
+    throw new Error("project_not_registered");
   }
+  projects ??= registeredProjects({ directory: input.directory });
   if (input.directory) {
     const directory = realpathSync(input.directory);
     const contains = (root: string) => { const rel = relative(root, directory); return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)); };

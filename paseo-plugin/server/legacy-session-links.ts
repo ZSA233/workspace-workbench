@@ -20,8 +20,8 @@ export type AgentBinding = {
     };
 };
 /** Historical associations only. Never write or resume retired workflow data. */
-export function allAgentBindings(): AgentBinding[] {
-    const project = currentProject(), path = project ? join(project.stateRoot, 'agent-bindings.json') : resolve(process.env.WORKSPACE_WORKBENCH_AGENT_BINDINGS || join(homedir(), '.config', 'workspace-workbench', 'agent-bindings.json'));
+export function allAgentBindings(project = currentProject()): AgentBinding[] {
+    const path = project ? join(project.stateRoot, 'agent-bindings.json') : resolve(process.env.WORKSPACE_WORKBENCH_AGENT_BINDINGS || join(homedir(), '.config', 'workspace-workbench', 'agent-bindings.json'));
     if (!existsSync(path))
         return [];
     try {

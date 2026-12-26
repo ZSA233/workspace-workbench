@@ -55,6 +55,22 @@ const quota = z.object({
   status: z.string(),
 });
 export type Quota = z.infer<typeof quota>;
+const issue = z.object({
+  provider: z.enum(['codex', 'opencode', 'paseo']),
+  code: z.enum([
+    'pending-session',
+    'backfill',
+    'partial',
+    'waiting',
+    'identity',
+    'missing',
+    'changed',
+    'read',
+    'discovery',
+  ]),
+  count: z.number().int().positive(),
+});
+export type UsageIssue = z.infer<typeof issue>;
 const output = z.object({
   total: totals,
   rows: z.array(row),
@@ -70,6 +86,7 @@ const output = z.object({
   pending: z.number(),
   errors: z.number(),
   unsupported: z.array(z.string()),
+  issues: z.array(issue).optional(),
   indexed: z.number(),
   quotaStatus: z.string(),
 });

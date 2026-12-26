@@ -14,6 +14,7 @@ import {
   count,
   type Dimension,
   type UsageInput,
+  type UsageIssue,
   type UsageRow,
   type UsageResult,
   type Totals,
@@ -22,6 +23,18 @@ import {
 import { labels, parseTime, range, ranges, stamp, zone, type UsageLink } from './usage-range';
 
 const scopeLabels: Record<UsageScope, string> = { host: '本机', project: '项目', workspace: '工作区', session: '会话' };
+const issueLabels: Record<UsageIssue['code'], string> = {
+  'pending-session': '等待会话标识',
+  backfill: '等待索引',
+  partial: '部分用量无法核对',
+  waiting: '等待消息或用量补齐',
+  identity: '来源身份不匹配',
+  missing: '来源文件暂不可用',
+  changed: '读取时文件发生变更',
+  read: '读取失败',
+  discovery: '会话清单核对未完成',
+};
+const sourceNames = { codex: 'Codex', opencode: 'OpenCode', paseo: 'Paseo' };
 export type UsageProps = {
   project: string;
   workspaceId?: string;
@@ -848,6 +861,11 @@ export function UsagePanel({
               <Rule theme={theme} />
               {heading('采集状态')}
               {muted('已索引 ' + result.indexed + ' · 待处理 ' + result.pending + ' · 待核对 ' + result.errors)}
+              {result.issues?.map(({ provider, code, count }) => (
+                <RText key={provider + code} theme={theme} muted>
+                  {sourceNames[provider] + ' · ' + issueLabels[code] + ' ' + count}
+                </RText>
+              ))}
               {!!result.updated && muted('最后写入 ' + stamp(result.updated))}
               {!!result.unsupported.length && muted('暂不支持 · ' + result.unsupported.join('、'))}
             </View>

@@ -48,3 +48,53 @@ test("project-local configuration is discovered from the current directory witho
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('an explicit project reads only its own configuration and observes alias changes and removal immediately', async (ctx) => {
+  const { symlinkSync, unlinkSync } = await import('node:fs');
+  const { withIo } = await import('../server/io/context.ts');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'wb-routes-')));
+  const registry = join(root, 'registry.json');
+  const oldRegistry = process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+  const oldOverride = process.env.WORKSPACE_WORKBENCH_CONFIG;
+  process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY = registry;
+  delete process.env.WORKSPACE_WORKBENCH_CONFIG;
+  ctx.after(() => {
+    if (oldRegistry === undefined) delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+    else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY = oldRegistry;
+    if (oldOverride !== undefined) process.env.WORKSPACE_WORKBENCH_CONFIG = oldOverride;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const projects = Array.from({ length: 25 }, (_, i) => {
+    const dir = join(root, String(i));
+    mkdirSync(dir);
+    const path = join(dir, 'custom.json');
+    writeFileSync(path, JSON.stringify({ project: { id: 'id-' + i }, sourceRoot: '.', socketPath: 'auto' }));
+    return path;
+  });
+  const target = projects.at(-1)!;
+  writeFileSync(registry, JSON.stringify({ configs: projects }));
+  const calls: string[] = [];
+  const route = withIo({ record: e => calls.push(e.operation) }, { source: 'sessions' }, () =>
+    resolveProject({ projectConfig: target }));
+  assert.equal(route.displayName, 'id-24');
+  assert.equal(calls.filter(c => c === 'readFile').length, 2, 'registry and selected config only');
+  assert.ok(calls.filter(c => c === 'realpath').length <= 6);
+  assert.deepEqual(registeredProjects().at(-1), route);
+  writeFileSync(target, JSON.stringify({ project: { id: 'renamed' }, sourceRoot: '.', socketPath: 'auto' }));
+  assert.equal(resolveProject({ projectConfig: target }).displayName, 'renamed');
+  const alias = join(root, 'alias');
+  symlinkSync(target, alias);
+  writeFileSync(registry, JSON.stringify({ configs: [alias, alias] }));
+  assert.equal(registeredProjects().length, 1);
+  assert.equal(resolveProject({ projectConfig: target }).configPath, target);
+  unlinkSync(alias);
+  symlinkSync(projects[1], alias);
+  assert.throws(() => resolveProject({ projectConfig: target }), /not_registered/);
+  assert.equal(resolveProject({ projectConfig: alias }).configPath, projects[1]);
+  writeFileSync(registry, JSON.stringify({ configs: [] }));
+  assert.throws(() => resolveProject({ projectConfig: alias }), /not_registered/);
+  process.env.WORKSPACE_WORKBENCH_CONFIG = target;
+  assert.equal(resolveProject({ projectConfig: target }).displayName, 'renamed');
+  writeFileSync(target, 'invalid');
+  assert.throws(() => resolveProject({ projectConfig: target }), /not_registered/);
+});

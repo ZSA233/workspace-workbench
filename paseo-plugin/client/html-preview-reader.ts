@@ -1,5 +1,5 @@
 import { decode, newFileId } from './file-bytes.ts';
-import { HTML_CACHE_BYTES, HTML_CHUNK_BYTES, HTML_SNAPSHOT_BYTES, type HtmlChunk, type HtmlOperation, type HtmlSnapshot } from '../shared/html-preview.ts';
+import { HTML_CACHE_BYTES, HTML_CHUNK_BYTES, HTML_SNAPSHOT_BYTES, HTML_MAX_LINKS, isHtmlSibling, type HtmlChunk, type HtmlOperation, type HtmlSnapshot } from '../shared/html-preview.ts';
 export type HtmlCall=(operation:HtmlOperation)=>Promise<unknown>;
 const aborted=()=>Object.assign(Error('HTML preview cancelled'),{name:'AbortError'});
 const active=new Set<()=>void>();let reserved=0;
@@ -30,7 +30,8 @@ export function readHtmlPreview(call:HtmlCall,progress:(bytes:number)=>void,plat
       // Pocket's WebView rejects non-local subframe navigations. srcdoc has no
       // URL navigation, while the same sandbox/CSP and packaged resources still apply.
       const srcDoc=platform.location?.origin==='https://appassets.androidplatform.net'?new TextDecoder().decode(buffer):undefined;
-      return {uri,warnings:value.warnings,srcDoc};
+      const links=Array.isArray(value.links)?value.links.slice(0,HTML_MAX_LINKS).filter(isHtmlSibling):[];
+      return {uri,warnings:value.warnings,srcDoc,links};
     }catch(error){releaseSnapshot();release();throw error;}
   })();
   return {result,release,async validate(){check();if(snapshot)await call({action:'validate',snapshotId:snapshot.snapshotId});}};

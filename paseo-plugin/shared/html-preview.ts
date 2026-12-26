@@ -9,6 +9,12 @@ export const HTML_CHUNK_BYTES = previewBytes.chunk;
 export const HTML_MAX_RESOURCES = 128;
 export const HTML_MAX_DEPTH = 8;
 export const isHtmlPath = (path:string) => previewKind(path)==='html';
+export const HTML_MAX_LINKS = 12;
+/** Displayed by the host as a filename, never as a URL or a path from the frame. */
+export function isHtmlSibling(name:unknown):name is string {
+  return typeof name==='string' && name.length<=255 && !name.startsWith('.') &&
+    !/[\x00-\x1f\x7f/\\:?#%\u202a-\u202e\u2066-\u2069]/.test(name) && isHtmlPath(name);
+}
 export type HtmlOperation =
   | { action: 'create'; requestId: string; version?: string }
   | { action: 'read'; snapshotId: string; offset: number }
@@ -17,7 +23,7 @@ export type HtmlOperation =
 export type HtmlSource =
   | { kind: 'workbench'; projectConfig: string; workspaceId: string; instance: string; path: string }
   | { kind: 'native'; workspaceId: string; path: string };
-export type HtmlSnapshot = { protocol: 1; snapshotId: string; size: number; sha256: string; version: string; warnings: string[] };
+export type HtmlSnapshot = { protocol: 1; snapshotId: string; size: number; sha256: string; version: string; warnings: string[]; links?:string[] };
 export type HtmlChunk = { snapshotId: string; size: number; offset: number; data: string; sha256: string };
 
 const sizeLabels = {

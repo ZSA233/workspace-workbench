@@ -5,7 +5,7 @@ import postcss from 'postcss';
 import values from 'postcss-value-parser';
 import parseSrcset from 'parse-srcset';
 import { posix } from 'node:path';
-import { HTML_SOURCE_BYTES, HTML_RESOURCE_BYTES, HTML_SNAPSHOT_BYTES, HTML_MAX_DEPTH, HTML_MAX_RESOURCES, htmlSourceText } from '../../shared/html-preview.ts';
+import { HTML_SOURCE_BYTES, HTML_RESOURCE_BYTES, HTML_SNAPSHOT_BYTES, HTML_MAX_DEPTH, HTML_MAX_RESOURCES, HTML_MAX_LINKS, isHtmlSibling, htmlSourceText } from '../../shared/html-preview.ts';
 import { checkHtmlSize } from './html-preview-limits.ts';
 import { WorkbenchError } from './storage.ts';
 type Node=DefaultTreeAdapterMap['node'];
@@ -55,6 +55,17 @@ function compactInlineMedia(source:string){
 /** Pure packaging engine; both source adapters authorize every file independently. */
 export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const versions=new Map<string,string|null>(),warnings=new Set<string>(),cache=new Map<string,string>();let inputBytes=0,outputBytes=0;
+  const links=new Set<string>();
+  // Page links are not dependencies. Only offer a separate, explicit host
+  // action for a sibling HTML file. Do not read it or forward query strings.
+  function rememberLink(href:string){
+    if(links.size>=HTML_MAX_LINKS)return;
+    const raw=href.trim().split(/[?#]/,1)[0].replace(/^\.\//,'');
+    if(raw.length>1024)return;
+    let name:string;
+    try{name=decodeURIComponent(raw);}catch{return;}
+    if(isHtmlSibling(name)&&name!==posix.basename(path))links.add(name);
+  }
   const check=()=>{if(signal.aborted)throw new WorkbenchError('html_cancelled','HTML preview cancelled');};
   const warn=(message:string)=>{if(warnings.size<100)warnings.add(message.slice(0,400));};
   const budget=(n:number)=>{outputBytes+=n;checkHtmlSize('snapshot',outputBytes,HTML_SNAPSHOT_BYTES);};
@@ -127,8 +138,13 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
       remove(node,'allowfullscreen');
     }
     if(tag==='link'){
-      if((get(node,'rel')||'').toLowerCase().split(/\s+/).includes('stylesheet')){const uri=await resource(path,get(node,'href')||'','css',[]);if(uri){set(node,'href',uri);remove(node,'integrity');remove(node,'crossorigin');}else{tree.detachNode(node);return;}}
-      else{warn('Omitted link resource');tree.detachNode(node);return;}
+      const rel=(get(node,'rel')||'').toLowerCase().split(/\s+/);
+      const stylesheet=rel.includes('stylesheet');
+      if(!stylesheet&&!rel.includes('icon')){warn('Omitted link resource');tree.detachNode(node);return;}
+      const uri=await resource(path,get(node,'href')||'',stylesheet?'css':'asset',[]);
+      if(!uri){tree.detachNode(node);return;}
+      if(!stylesheet)set(node,'rel','icon');
+      set(node,'href',uri);remove(node,'integrity');remove(node,'crossorigin');
     }
     if(tag==='script'){
       const type=(get(node,'type')||'').trim().toLowerCase();
@@ -140,7 +156,10 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
     for(const attr of [...node.attrs]){
       if(['src','poster','background'].includes(attr.name)&&tag!=='script')attr.value=await resource(path,attr.value,'asset',[]);
       if(attr.name==='srcset'){const candidates=[];for(const candidate of parseSrcset(attr.value)){const uri=await resource(path,candidate.url,'asset',[]);if(uri)candidates.push(uri+(candidate.w?` ${candidate.w}w`:candidate.d?` ${candidate.d}x`:''));}attr.value=candidates.join(', ');}
-      if((attr.name==='href'||attr.name==='xlink:href')&&tag!=='link'&&!attr.value.startsWith('#')){remove(node,attr.name);warn('Page navigation is unavailable in file preview');}
+      if((attr.name==='href'||attr.name==='xlink:href')&&tag!=='link'&&!attr.value.startsWith('#')){
+        if((tag==='a'||tag==='area')&&get(node,'download')===undefined)rememberLink(attr.value);
+        remove(node,attr.name);warn('Page navigation is unavailable in file preview');
+      }
       if((attr.name==='srcdoc'&&tag!=='iframe')||['action','formaction','ping','manifest','codebase','archive'].includes(attr.name))remove(node,attr.name);
       if(attr.name==='autoplay')remove(node,attr.name);
     }
@@ -152,8 +171,11 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const html=document.childNodes.find((n):n is Element=>tree.isElementNode(n)&&n.tagName==='html')!;
   const head=html.childNodes.find((n):n is Element=>tree.isElementNode(n)&&n.tagName==='head')!;
   const meta=tree.createElement('meta','http://www.w3.org/1999/xhtml' as any,[{name:'http-equiv',value:'Content-Security-Policy'},{name:'content',value:HTML_POLICY}]);
-  if(head.childNodes[0])tree.insertBefore(head,meta,head.childNodes[0]);else tree.appendChild(head,meta);
-  const encoding=tree.createElement('meta','http://www.w3.org/1999/xhtml' as any,[{name:'charset',value:'utf-8'}]);tree.appendChild(head,encoding);
+  // Keep both declarations ahead of potentially large embedded icons and CSS.
+  const encoding=tree.createElement('meta','http://www.w3.org/1999/xhtml' as any,[{name:'charset',value:'utf-8'}]);
+  for(const declaration of [encoding,meta]){
+    if(head.childNodes[0])tree.insertBefore(head,declaration,head.childNodes[0]);else tree.appendChild(head,declaration);
+  }
   // srcdoc inherits its parent's base URL. Keep fragment clicks inside this
   // document instead of loading the host app into the frame (Pocket compatibility).
   const anchors=tree.createElement('script','http://www.w3.org/1999/xhtml' as any,[]);
@@ -186,5 +208,5 @@ export async function buildHtml(files:HtmlFiles,path:string,signal:AbortSignal){
   const output=inline.restore(serialize(document));
   checkHtmlSize('snapshot',Buffer.byteLength(output),HTML_SNAPSHOT_BYTES);
   const bytes=Buffer.from(output);
-  check();return {bytes,versions,warnings:[...warnings],version:main.version};
+  check();return {bytes,versions,warnings:[...warnings],links:[...links],version:main.version};
 }

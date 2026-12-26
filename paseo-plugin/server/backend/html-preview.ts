@@ -35,7 +35,8 @@ export class HtmlPreviews {
         if(controller.signal.aborted||this.closed)throw new WorkbenchError('html_cancelled','HTML preview cancelled');
         const snapshotId=randomUUID();this.snapshots.set(snapshotId,{...result,key:files.key,path,used:Date.now()});
         this.timer ??= setInterval(() => this.sweep(), 30_000).unref();
-        return {protocol:HTML_PREVIEW_PROTOCOL,snapshotId,size:result.bytes.length,sha256:digest(result.bytes),version:result.version,warnings:result.warnings} satisfies HtmlSnapshot;
+        return {protocol:HTML_PREVIEW_PROTOCOL,snapshotId,size:result.bytes.length,sha256:digest(result.bytes),version:result.version,warnings:result.warnings,
+          ...(result.links.length?{links:result.links}:{})} satisfies HtmlSnapshot;
       }finally{this.active.delete(id);}
     }
     const snapshot=this.snapshots.get(operation.snapshotId);

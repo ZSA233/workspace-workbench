@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readHtmlPreview,htmlPreviewReaderStats,clearHtmlPreviews} from '../client/html-preview-reader.ts';
 import {HTML_CHUNK_BYTES,type HtmlOperation} from '../shared/html-preview.ts';
+import {htmlPreviewNotices} from '../client/html-preview-notices.ts';
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 function fixture(size=4*HTML_CHUNK_BYTES+10){
  const bytes=Buffer.alloc(size,65),operations:HtmlOperation[]=[],created:unknown[]=[],revoked:string[]=[];let active=0,peak=0;
@@ -26,4 +27,22 @@ test('corrupt chunks and dependency changes fail closed and release their budget
 test('Pocket local origin receives srcdoc compatibility while ordinary browsers use Blob navigation',async()=>{
  const f=fixture(10);const reader=readHtmlPreview(f.call,()=>{},{...f.platform,location:{origin:'https://appassets.androidplatform.net'}});const result=await reader.result;assert.equal(result.srcDoc,'A'.repeat(10));reader.release();assert.deepEqual(f.revoked,['blob:owned']);
  const ordinary=readHtmlPreview(f.call,()=>{},{...f.platform,location:{origin:'https://example.invalid'}});assert.equal((await ordinary.result).srcDoc,undefined);ordinary.release();
+});
+test('HTML preview lists only plain sibling HTML names supplied by the snapshot',async()=>{
+ const f=fixture(10);
+ Object.assign(f.snapshot,{links:['index.html','x/y.html','..\\evil.htm','%2Ffoo.htm','file:untrusted.html','/outside.html','foo.js','a?b.html','a\0.html','页面.htm']});
+ const reader=readHtmlPreview(f.call,()=>{},f.platform);
+ try{assert.deepEqual((await reader.result).links,['index.html','页面.htm']);}finally{reader.release();}
+});
+test('preview limitations are localized separately from actual resource failures, including v1 snapshots',()=>{
+ const old=['Omitted link resource','Page navigation is unavailable in file preview'];
+ const only=htmlPreviewNotices(old,true);
+ assert.equal(only.title,'预览限制');
+ assert.match(only.detail,/跨页跳转/);
+ assert.doesNotMatch(only.detail,/Omitted|Page navigation/);
+ const mixed=htmlPreviewNotices([...old,'Unavailable resource: missing.css'],true);
+ assert.equal(mixed.title,'部分资源未加载（1） · 预览限制');
+ assert.match(mixed.detail,/无法读取资源：missing.css/);
+ assert.equal(htmlPreviewNotices(['Blocked resource: bad.png'],false).title,'Some resources unavailable (1)');
+ assert.equal(htmlPreviewNotices([],true).title,'');
 });

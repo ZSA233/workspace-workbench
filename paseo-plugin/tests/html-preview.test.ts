@@ -93,6 +93,36 @@ test('frame URLs and page refresh remain blocked without reading frame dependenc
  assert.deepEqual(result.warnings,['Omitted element: meta','Omitted element: iframe']);
  assert.doesNotMatch(result.bytes.toString(),/<iframe|http-equiv="refresh"/i);
 });
+test('icons use the asset pipeline while local page links are optional, deduplicated host actions',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'mark.svg'),'<svg>'+(' '.repeat(1200))+'</svg>');
+  await writeFile(join(f.root,'page.html'),`<title>本地试玩室</title><link rel="shortcut ICON" href="./mark.svg">
+   <a href="./index.html">普通游玩</a><a href="index.html?mode=sample&amp;id=private">试玩</a>
+   <a href="%E5%85%B6%E4%BB%96.htm#section">更多</a><a href="#section">本页</a>
+   <a href="../outside.html"></a><a href="//external.invalid/a.html"></a><a href="a%2fb.html"></a>
+   <a href="https:remote.html"></a><a href="page.html"></a><a download href="other.html"></a>`);
+  const snapshot=await f.create(),html=await f.content('page.html',snapshot),nodes=elements(html);
+  assert.deepEqual(snapshot.warnings,['Page navigation is unavailable in file preview']);
+  assert.deepEqual(snapshot.links,['index.html','其他.htm']);
+  assert.deepEqual(nodes.filter(n=>n.tagName==='a').map(n=>attr(n,'href')).filter(Boolean),['#section']);
+  assert.ok(!html.includes('private'));
+  assert.ok(html.slice(0,1024).includes('charset="utf-8"'));
+  assert.ok(html.indexOf('charset="utf-8"')<html.indexOf('<title>'));
+  assert.match(attr(nodes.find(n=>n.tagName==='link'),'href'),/^data:image\/svg\+xml;base64,/);
+  await writeFile(join(f.root,'index.html'),'new page');
+  await f.call('page.html',{action:'validate',snapshotId:snapshot.snapshotId});
+  await writeFile(join(f.root,'mark.svg'),'<svg/>');
+  await assert.rejects(f.call('page.html',{action:'validate',snapshotId:snapshot.snapshotId}),e=>(e as any).code==='file_source_changed');
+ }finally{await f.close();}
+});
+test('missing, blocked and protected icons still report a resource failure',async()=>{
+ const f=await fixture();try{
+  await writeFile(join(f.root,'page.html'),'<link rel="icon" href="missing.ico"><link rel="icon" href="https://external.invalid/mark.svg"><link rel="icon" href=".git/config">');
+  const snapshot=await f.create();
+  assert.deepEqual(snapshot.warnings,['Unavailable resource: missing.ico','Blocked resource: https://external.invalid/mark.svg','Unavailable resource: .git/config']);
+  assert.doesNotMatch(await f.content('page.html',snapshot),/<link/);
+ }finally{await f.close();}
+});
 test('dependency changes invalidate every read and validation, even when HTML itself is unchanged',async()=>{
  const f=await fixture();try{
   await writeFile(join(f.root,'page.html'),'<link rel="stylesheet" href="theme.css"><p>unchanged</p>');await writeFile(join(f.root,'theme.css'),'p{color:red}');

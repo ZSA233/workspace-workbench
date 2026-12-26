@@ -412,6 +412,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const sessionDemand=useSessionDemand(projectConfig,hostWorkspaceId,foreground&&backendReady&&listReady&&tab!=='session'&&!ioVisible&&!usageVisible);
   const observationVersionsEnabled = backendReady && foreground && (tab==='workspace'||tab==='files');
   const {issue:observationIssue,pending:demandPending} = useObservationDemand(projectConfig, [tab==='files'?fileView?.id||selectedWorkspaceId:selectedWorkspaceId], observationVersionsEnabled,tab==='workspace');
+  const fileDecorationsEnabled = backendQuery.data?.readCapabilities?.fileDecorationsProtocol === 1;
   const [fileRefreshNonce,setFileRefreshNonce]=useState(0);
   const manualDemand=useRef<Promise<void>|undefined>(undefined);
 
@@ -548,13 +549,19 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     if(tab==='session'){setSessionRefreshNonce(n=>n+1);return;}
     if (tab === 'communications') { void communications.refresh(); return; }
     if (tab === 'cache') { if(resourceView==='usage')setUsageRefresh(n=>n+1);else if(resourceView==='io')ioActivity.refresh();else void cacheManagement.scan(); return; }
-    if(tab==='files'){setFileRefreshNonce(n=>n+1);void demandObservations(queryClient,projectConfig);return;}
+    if (tab === 'files') {
+      // The file tree already forces status for its visible repositories,
+      // including discovered checkouts. Keep the fallback for older backends.
+      setFileRefreshNonce(n => n + 1);
+      if (!fileDecorationsEnabled) void demandObservations(queryClient, projectConfig);
+      return;
+    }
     void sessionDemand.refresh();
     refreshWorkspaceActivity();
     if (!refreshCapable) return refreshLegacy();
     if(manualDemand.current)return;
     const promise=demandObservations(queryClient,projectConfig).finally(()=>{if(manualDemand.current===promise)manualDemand.current=undefined;});manualDemand.current=promise;
-  }, [tab, resourceView, ioActivity.refresh, communications.refresh, cacheManagement.scan, refreshWorkspaceActivity, refreshCapable, refreshLegacy,queryClient,projectConfig,sessionDemand.refresh]);
+  }, [tab, fileDecorationsEnabled, resourceView, ioActivity.refresh, communications.refresh, cacheManagement.scan, refreshWorkspaceActivity, refreshCapable, refreshLegacy,queryClient,projectConfig,sessionDemand.refresh]);
 
 
   // Source checks follow foreground demand; bootstrap alone needs a direct read.
@@ -846,7 +853,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               styles={styles}
             />
             </View></View>
-          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <ResourcesPanel usage={{project:projectConfig,workspaceId:selectedWorkspaceId||undefined,agentId:contextAgent,link:usageLink,refresh:usageRefresh,foreground}} key={projectConfig} view={resourceView} onView={view=>{if(view!=='usage')setUsageLink(undefined);setResourceView(view)}} cache={cacheManagement} io={ioActivity} theme={theme} width={panelWidth} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={backendQuery.data?.readCapabilities?.fileDecorationsProtocol===1}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
+          ) : tab === 'communications' ? <CommunicationsTheme theme={theme}><CommunicationsPanel key={`${projectConfig}:${communications.connection?.revision}`} client={communications} width={panelWidth} currentWorkspaceId={selectedWorkspaceId} currentAgentId={agentId} currentHostWorkspaceId={hostWorkspaceId} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined} workspaceNames={Object.fromEntries(observedWorkspaces.map(workspace=>[workspace.id,workspace.displayName||workspace.id]))} onSettings={page=>{setCommunicationsSettingsPage(page === '连接' ? '连接' : '连接与来源');setCommunicationsSettingsOpen(true);}}/></CommunicationsTheme> : tab === 'cache' ? <ResourcesPanel usage={{project:projectConfig,workspaceId:selectedWorkspaceId||undefined,agentId:contextAgent,link:usageLink,refresh:usageRefresh,foreground}} key={projectConfig} view={resourceView} onView={view=>{if(view!=='usage')setUsageLink(undefined);setResourceView(view)}} cache={cacheManagement} io={ioActivity} theme={theme} width={panelWidth} /> : tab === "files" ? selectedWorkspace ? <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "正在加载文件…" : "Loading files…"}</Text>}><FilesWorkspacePanel scope={filesScopeKey} project={projectConfig} workspace={fileWorkspace || selectedWorkspace} selectedWorkspace={selectedWorkspace} mainWorkspace={allWorkspaces.find(workspace=>workspace.id==='main')} workspaces={allWorkspaces} serverId={props.host.id} onSelect={id=>setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id})} store={fileStore} theme={theme} hostWorkspaceId={hostWorkspaceId} agentId={agentId} sessionDirectory={workspaceDirectory} documentPreview={backendQuery.data?.readCapabilities?.documentPreviewProtocol===1} foreground={foreground} refreshNonce={fileRefreshNonce} sortedListing={backendQuery.data?.readCapabilities?.directoryListingProtocol===2} decorationsEnabled={fileDecorationsEnabled}/></Suspense> : <Text style={styles.layoutMenuHint}>{locale === "zh-CN" ? "请选择一个工作区" : "Select a workspace"}</Text> : null}
 
         </BodyContainer>
         </SectionAllocationContext.Provider>

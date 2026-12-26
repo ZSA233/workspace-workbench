@@ -1,14 +1,16 @@
 /** The global entry has no workspace context, so test fixtures choose explicitly. */
-export async function selectGlobalWorkbenchProject(page, projectName) {
+export async function selectGlobalWorkbenchProject(page, projectName, ready) {
   const chooser = page.getByText(/^(Select project|选择项目)$/).filter({ visible: true }).first();
-  const repositories = page.getByText(/^(Repositories|仓库)$/).filter({ visible: true }).first();
+  // A remounted panel can restore a non-Git tab. Its caller can wait for
+  // that view without requiring the inactive Repositories list to render.
+  ready ??= page.getByText(/^(Repositories|仓库)$/).filter({ visible: true }).first();
   const state = await Promise.race([
     chooser.waitFor({ timeout: 30000 }).then(() => "choose"),
-    repositories.waitFor({ timeout: 30000 }).then(() => "ready"),
+    ready.waitFor({ timeout: 30000 }).then(() => "ready"),
   ]);
   if (state === "choose") {
     await page.getByText(projectName, { exact: true }).filter({ visible: true }).last().click();
-    await repositories.waitFor({ timeout: 30000 });
+    await ready.waitFor({ timeout: 30000 });
   }
 }
 

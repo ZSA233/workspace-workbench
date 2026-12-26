@@ -334,3 +334,30 @@ test('status priority, neutral icon coverage and theme colors preserve compact d
   assert.equal(fileGitColor({ path: '', state: 'ready', mark: 'A', directory: { ...emptyGitCounts(), added: 1 } }, dark, '#fff'), dark.added);
   assert.equal(fileGitColor({ path: '', state: 'ready', mark: 'M', directory: { ...emptyGitCounts(), renamed: 1 } }, dark, '#fff'), dark.modified);
 });
+
+test('a visible-path index counts each merged change once, including overlapping rename ancestors and adjacent names', async () => {
+  const { decorationIndex, repositoryOwner } = await import('../server/backend/file-decoration-index.ts');
+  const root = join(tmpdir(), 'example'), outer = { path: root }, nested = { path: join(root, 'dir') };
+  const owner = repositoryOwner([outer, nested]);
+  assert.equal(owner(join(nested.path, 'file')), nested);
+  assert.equal(owner(join(root, 'dir-2', 'file')), outer);
+  assert.equal(owner(root + '-unrelated'), undefined);
+  const directories = Array.from({ length: 160 }, (_, n) => join(root, 'dir-' + n));
+  const visible = [root, ...directories, join(root, 'dir-0', 'inside')].map(full => ({ full, directory: true }));
+  const changes = directories.flatMap(dir => Array.from({ length: 40 }, (_, n) =>
+    ({ to: join(dir, 'file' + n), mark: 'U' as const, changes: [] })));
+  const to = join(root, 'dir-0', 'inside', 'new');
+  const index = decorationIndex([...visible, { full: to, directory: false }], [
+    ...changes,
+    { to, from: join(root, 'dir-0', 'old'), mark: 'R', changes: [] },
+    { to, from: join(root, 'dir-1', 'moved'), mark: 'R', changes: [] },
+    { to, from: join(root, 'dir-1', 'copied'), mark: 'C', changes: [] },
+  ]);
+  assert.equal(index.directory(root).total, 6403);
+  assert.equal(index.directory(root).renamed, 2);
+  assert.equal(index.directory(directories[0]).total, 43);
+  assert.equal(index.directory(directories[1]).total, 41);
+  assert.equal(index.directory(directories[10]).total, 40);
+  assert.equal(index.direct(to).length, 3);
+  assert.equal(index.direct(root).length, 0);
+});

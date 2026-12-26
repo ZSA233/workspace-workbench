@@ -32,13 +32,15 @@ export class FileRoots {
   }
   name(value: string) { if (this.parts(value).length !== 1 || reserved.has(value.toLowerCase()) || value.toLowerCase().startsWith('.workbench-transfer-')) throw new WorkbenchError('path_protected', 'Invalid or protected name'); return value; }
   metadata(context: FileRoot, value: string): boolean {
-    return this.metadataPolicy(context,value,false);
+    return this.metadataFilter(context)(value);
   }
   previewMetadata(context:FileRoot,value:string):boolean {
-    return this.metadataPolicy(context,value,true);
+    return this.metadataFilter(context, true)(value);
   }
-  private metadataPolicy(context:FileRoot,value:string,preview:boolean):boolean {
-    const parts = this.parts(value), full = join(context.root, ...parts), config = this.workspaces.config;
+  // Build once for a read batch. Write paths still resolve the current policy
+  // and verify the actual on-disk parent at each operation boundary.
+  metadataFilter(context: FileRoot, preview = false) {
+    const config = this.workspaces.config;
     const protectedParts=(parts:string[])=>preview?htmlPreviewPathProtected(parts):parts.some(p=>reserved.has(p.toLowerCase())||transferEntry(p));
     const internalRoots = [config.stateRoot, config.recordsRoot, config.treesRoot, config.workspaceRoot].map(p => resolve(p));
     // Choosing an internal folder as the main file root must not make it writable.
@@ -47,9 +49,14 @@ export class FileRoots {
     const internalMainRoot = context.workspace.id === 'main' && context.root !== config.sourceRoot &&
       (protectedParts(rootParts) ||
         internalRoots.some(internal => !within(config.sourceRoot, internal) && within(context.root, internal)));
-    return internalMainRoot || protectedParts(parts)
-      || [config.configPath, config.socketPath, config.socketPath + '.owner.json'].map(p => resolve(p)).includes(full)
-      || internalRoots.some(internal => internal !== context.root && within(internal, context.root) && within(full, internal));
+    const protectedFiles = [config.configPath, config.socketPath, config.socketPath + '.owner.json'].map(p => resolve(p));
+    const protectedRoots = internalRoots.filter(path => path !== context.root && within(path, context.root));
+    return (value: string) => {
+      const parts = this.parts(value);
+      if (internalMainRoot || protectedParts(parts)) return true;
+      const full = join(context.root, ...parts);
+      return protectedFiles.includes(full) || protectedRoots.some(root => within(full, root));
+    };
   }
   privateTransfer(context: FileRoot, value: string): boolean { return [...context.root.split(sep), ...this.parts(value)].some(transferEntry); }
   protected(context: FileRoot, value: string): boolean { return !value || context.repositories.has(join(context.root, ...this.parts(value))) || this.metadata(context, value); }

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
-import { openGlobalWorkbench } from './ui-project-selection.mjs';
+import { openIsolatedWorkbench, selectGlobalWorkbenchProject } from './ui-project-selection.mjs';
 const plugin = resolve(import.meta.dirname, '..'), output = resolve(process.env.WORKBENCH_VERIFY_OUTPUT || await mkdtemp(join(tmpdir(), 'wb-files-git-ui-')));
 await mkdir(output, { recursive: true });
 let child, client, browser, ui, logs = '';
@@ -37,10 +37,7 @@ try {
   await writeFile(join(ui.project, '.drafts/image.png'), 'ignored image'); await writeFile(join(ui.project, '.drafts/generated/output.txt'), 'ignored output');
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } }); page.on('pageerror', e => report.errors.push(e.message)); page.on('console', message => { if (['warning','error'].includes(message.type())) report.console.push({ type: message.type(), text: message.text() }); });
-  await page.goto(ui.url);
-  await page.getByText('Workspace Workbench', { exact: true }).first().waitFor({ timeout: 20000 }); await pause(1000);
-  if (await page.getByText('Add project', { exact: true }).first().isVisible().catch(() => false)) { await page.getByText('Add project', { exact: true }).first().click(); await page.getByText('Search for directory', { exact: true }).click(); await page.getByPlaceholder('Search directories or enter a path...').fill(ui.project); await page.getByText('Open this path', { exact: true }).click(); }
-  await openGlobalWorkbench(page, 'a');
+  await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByText('Repositories', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 20000 });
   await page.getByText('Files', { exact: true }).click(); await page.locator('[data-file-path=""]').waitFor({ timeout: 20000 }); await page.locator('[data-file-path="one"]').waitFor({timeout:20000});
   const drafts = page.locator('[data-file-path=".drafts"]'); await drafts.click();
@@ -83,7 +80,17 @@ try {
   await page.screenshot({path:join(output,'git-tree-initial.png')});report.screenshots.push('git-tree-initial.png');
   check('dense rendered file rows keep 22px height and 12px names with separate Git letters and neutral code icons');
   const beforeColor=await row('one/src/cache.tmp').evaluate(el=>getComputedStyle([...el.querySelectorAll('*')].find(e=>e.textContent==='cache.tmp')).color);report.initialIgnoredColor=beforeColor;
-  await page.emulateMedia({colorScheme:'dark'});await pause(1000);if(!await row('one/src/cache.tmp').count()){await page.getByText('Files',{exact:true}).filter({visible:true}).click();await row('one/src/cache.tmp').waitFor({timeout:20000});}report.darkIgnoredColor=await row('one/src/cache.tmp').evaluate(el=>getComputedStyle([...el.querySelectorAll('*')].find(e=>e.textContent==='cache.tmp')).color);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await pause(1000);
+  if (!await row('one/src/cache.tmp').isVisible()) {
+    // The host can remount the global entry when its theme changes.
+    const tab = page.getByRole('tab', { name: 'Files', exact: true }).filter({ visible: true });
+    await selectGlobalWorkbenchProject(page, 'a', tab);
+    await tab.click();
+    await row('one/src/cache.tmp').waitFor({ timeout: 20000 });
+  }
+  report.darkIgnoredColor = await row('one/src/cache.tmp').evaluate(el =>
+    getComputedStyle([...el.querySelectorAll('*')].find(e => e.textContent === 'cache.tmp')).color);
   await page.screenshot({path:join(output,'git-tree-dark-system.png')});report.screenshots.push('git-tree-dark-system.png');
   report.themeSwitched=beforeColor!==report.darkIgnoredColor;
   if(!report.themeSwitched)report.limitations.push('Host did not follow system color preference; actual second theme still needs UI verification.');
@@ -91,16 +98,24 @@ try {
 
   const stagedRow=row('one/src/item-050.ts');await stagedRow.scrollIntoViewIfNeeded();await stagedRow.click();
   const selection=await stagedRow.getByRole('button').evaluate(el=>({color:getComputedStyle(el).backgroundColor,y:el.getBoundingClientRect().y}));assert.notEqual(selection.color,'rgba(0, 0, 0, 0)');
-  git('add','src/item-050.ts');await wait(async()=>await stagedRow.getAttribute('data-git-mark')==='A');
+  await wait(async () => await stagedRow.getAttribute('data-git-mark') === 'U');
+  git('add','src/item-050.ts');
+  // External edits are checked on focus. Keep selection and scroll in place.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await wait(async()=>await stagedRow.getAttribute('data-git-mark')==='A');
   const after=await stagedRow.getByRole('button').evaluate(el=>({color:getComputedStyle(el).backgroundColor,y:el.getBoundingClientRect().y}));assert.equal(after.color,selection.color);assert.ok(Math.abs(after.y-selection.y)<1);
-  check('real index changes update U to A without replacing directory pages, selection or scroll');
+  check('on focus real index changes update U to A without replacing directory pages, selection or scroll');
   await page.getByText('Main workspace',{exact:true}).first().click();await page.getByText('file-proof-space',{exact:true}).first().click();
   await wait(async()=>/Git: 0 uncommitted/.test(await row('one').getAttribute('title')||''));assert.equal(await row('one').getAttribute('data-git-mark'),'');
   await page.getByText('file-proof-space',{exact:true}).first().click();await page.getByText('Main workspace',{exact:true}).first().click();await stagedRow.waitFor({timeout:15000});assert.equal(await stagedRow.getAttribute('data-git-mark'),'A');
   check('switching Workspaces isolates clean and changed decorations and restores the previous tree');
   const mobileContext=await browser.newContext({viewport:{width:1100,height:900},hasTouch:true,isMobile:true,colorScheme:'dark'}), mobile=await mobileContext.newPage();
   mobile.on('pageerror',error=>report.errors.push('touch: '+error.message)); mobile.on('console', message => { if (['warning','error'].includes(message.type())) report.console.push({ type: message.type(), text: 'touch: '+message.text() }); });
-  await mobile.goto(ui.url);await mobile.getByText('Workspace Workbench',{exact:true}).first().waitFor({timeout:20000});await openGlobalWorkbench(mobile,'a');await mobile.getByText('Files',{exact:true}).filter({visible:true}).click();await mobile.locator('[data-file-path="one"]').waitFor({timeout:20000});await mobile.locator('[data-file-path="one"]').tap();
+  await openIsolatedWorkbench(mobile, ui.url, 'a');
+  await mobile.getByText('Files',{exact:true}).filter({visible:true}).click();await mobile.locator('[data-file-path="one"]').waitFor({timeout:20000});await mobile.locator('[data-file-path="one"]').tap();
   const ignoredTouch=mobile.locator('[data-file-path="one/dist"]');await ignoredTouch.waitFor({timeout:15000});await wait(async()=>await ignoredTouch.getAttribute('data-git-ignored')==='true');
   const touchBox=await ignoredTouch.boundingBox();assert.equal(touchBox.height,30);report.touchRowHeight=touchBox.height;
   const cdp=await mobileContext.newCDPSession(mobile);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:touchBox.x+60,y:touchBox.y+15}]});await pause(850);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -111,4 +126,22 @@ try {
 
   assert.deepEqual(report.errors, []); assert.equal(report.console.some(message => message.type === 'error'), false); report.ok = true;
 } catch (e) { report.ok = false; report.error = e.stack || String(e); if (browser) { const page = browser.contexts().at(-1)?.pages().at(-1); if (page) { await page.screenshot({ path: join(output, 'git-files-failure.png') }).catch(() => {}); await writeFile(join(output, 'git-files-failure.txt'), await page.locator('body').innerText().catch(() => '')); } } process.exitCode=1; }
-finally { await browser?.close(); await client?.close(); if (ui && child) { await writeFile(ui.continueFile, 'done'); await Promise.race([new Promise(r => child.once('exit', r)), pause(30000)]); } await writeFile(join(output, 'git-files-ui-report.json'), JSON.stringify(report,null,2)); await writeFile(join(output, 'git-files-ui-host.log'), logs); console.log(JSON.stringify(report,null,2)); }
+finally {
+  await browser?.close();
+  await client?.close();
+  if (ui && child) {
+    await writeFile(ui.continueFile, 'done');
+    report.hostExit = child.exitCode ?? await new Promise(resolve => {
+      const timer = setTimeout(() => resolve(null), 30000);
+      child.once('exit', code => { clearTimeout(timer); resolve(code); });
+    });
+    if (report.hostExit !== 0) {
+      report.ok = false;
+      report.error ||= 'Isolated host cleanup failed';
+      process.exitCode = 1;
+    }
+  }
+  await writeFile(join(output, 'git-files-ui-report.json'), JSON.stringify(report, null, 2));
+  await writeFile(join(output, 'git-files-ui-host.log'), logs);
+  console.log(JSON.stringify(report, null, 2));
+}

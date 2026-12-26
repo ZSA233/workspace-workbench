@@ -78,8 +78,26 @@ try{
   check('returning focus refreshes changed content without adding a row or moving the refresh control');
   await refresh.click();await pause(1800);assert.equal(await panel.getByText(/next use|下次.*核对/i).count(),0);await page.screenshot({path:join(output,'demand-desktop.png'),fullPage:true});report.screenshots.push('demand-desktop.png');
   await page.setViewportSize({width:430,height:932});await pause(500);await page.screenshot({path:join(output,'demand-mobile.png'),fullPage:true});report.screenshots.push('demand-mobile.png');
-  await panel.getByRole('tab',{name:/^(Files|文件)$/}).click();await pause(2000);const beforeFiles=await query('observer.health');await pause(4500);const afterFiles=await query('observer.health');assert.equal(afterFiles.git.commands,beforeFiles.git.commands);assert.equal(afterFiles.observationScheduler.watchedDirectories,0);await refresh.click();await pause(1500);
-  check('the mobile file tab is usable, has no three-second Git loop, and retains explicit refresh');
+  await panel.getByRole('tab', { name: /^(Files|文件)$/ }).click();
+  const row = panel.locator('[data-file-path="two"]').filter({ visible: true }).first();
+  await row.waitFor({ timeout: 15000 });
+  await pause(2000);
+  const beforeFiles = await query('observer.health');
+  await pause(4500);
+  const afterFiles = await query('observer.health');
+  assert.equal(afterFiles.git.commands, beforeFiles.git.commands);
+  assert.equal(afterFiles.observationScheduler.watchedDirectories, 0);
+  // Six visible repositories, including three discovered by the file panel.
+  // One refresh needs at most one root validation and one status per repository.
+  assert.equal(await row.getAttribute('data-git-mark'), '');
+  writeFileSync(join(ui.project, 'two', 'README'), 'isolated manual refresh\n');
+  await refresh.click();
+  await wait(async () => await row.getAttribute('data-git-mark') === 'M', 10000);
+  await pause(800);
+  const afterRefresh = await query('observer.health');
+  const commands = report.measurements.manualFilesGitCommands = afterRefresh.git.commands - afterFiles.git.commands;
+  assert.ok(commands <= 12, 'duplicate Git work on manual file refresh: ' + commands);
+  check('the mobile file tab stays idle and manual refresh sees edits with one status per repository at most');
   assert.deepEqual(report.pageErrors,[]);report.ok=true;
 }catch(error){report.ok=false;report.error=error.stack||String(error);if(page)await page.screenshot({path:join(output,'failure.png'),fullPage:true}).catch(()=>{});process.exitCode=1;}
 finally{

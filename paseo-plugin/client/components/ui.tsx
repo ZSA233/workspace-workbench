@@ -204,19 +204,26 @@ export function queryFailureForDisplay(
 }
 
 export function LayoutMenuItem({
+  icon,
+  expanded,
   label,
   onPress,
   disabled = false,
   styles,
 }: {
+  icon?: string;
+  expanded?: boolean;
   label: string;
   onPress: () => void;
   disabled?: boolean;
   styles: ReturnType<typeof makeStyles>;
 }) {
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }} onPress={onPress} style={styles.layoutMenuItem}>
-      <Text style={styles.layoutMenuItemText}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} accessibilityState={{ disabled, expanded }} onPress={onPress}
+      style={({hovered,pressed}:any)=>[styles.layoutMenuItem,(hovered||pressed)&&styles.layoutMenuHover,disabled&&{opacity:0.5}]}>
+      {icon?<Icon name={icon} size={16} color={styles.layoutMenuItemText.color}/>:null}
+      <Text style={[styles.layoutMenuItemText,{flex:1}]}>{label}</Text>
+      {expanded!==undefined?<Icon name={expanded?'ChevronUp':'ChevronDown'} size={13} color={styles.layoutMenuHint.color}/>:null}
     </Pressable>
   );
 }
@@ -366,13 +373,7 @@ export function SectionViewport({
           hitSlop={{ bottom: 10, top: 10 }}
           style={[styles.sectionResizeHandle, verticalResizeCursorStyle]}
         >
-          <View style={styles.sectionResizeGrip}>
-            <Icon
-              name="ChevronsUpDown"
-              size={10}
-              color={dragging ? observerAccent(theme) : theme.colors.foregroundMuted}
-            />
-          </View>
+          <View style={[styles.sectionResizeGrip,dragging&&{backgroundColor:observerAccent(theme),opacity:1}]}/>
         </View>
       ) : null}
     </View>
@@ -413,7 +414,7 @@ export function ChangeCounts({
 
 export function TabButton({ active, label, badge, onPress, theme, styles }: { active: boolean; label: string; badge?: number; onPress: () => void; theme: PanelProps["theme"]; styles: ReturnType<typeof makeStyles> }) {
   return (
-    <Pressable accessibilityRole="tab" aria-selected={active} accessibilityLabel={badge ? `${label} ${badge} 条未读` : label} accessibilityState={{ selected: active }} onPress={onPress} style={[styles.tabButton, active && styles.tabButtonActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }]}>
+    <Pressable accessibilityRole="tab" aria-selected={active} accessibilityLabel={badge ? `${label} ${badge} 条未读` : label} accessibilityState={{ selected: active }} onPress={onPress} style={({hovered,pressed}:any)=>[styles.tabButton, active && styles.tabButtonActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }, !active&&(hovered||pressed)&&{borderBottomColor:theme.colors.foregroundMuted}]}>
       <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
       {badge ? <View style={{ minWidth: 16, height: 16, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: theme.colors.statusDanger }}><Text style={{ fontSize: 10, lineHeight: 14, color: '#fff' }}>{badge}</Text></View> : null}
     </Pressable>
@@ -452,27 +453,29 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     pluginIcon: { alignItems: "center", backgroundColor: theme.colors.surface2, borderRadius: 6, height: 22, justifyContent: "center", width: 22 },
     panelTitle: { color: theme.colors.foreground, fontSize: 14, fontWeight: "500" },
     readOnlyText: { color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "500" },
-    layoutMenuButton: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 5, borderWidth: 1, height: 26, justifyContent: "center", width: 28 },
+    layoutMenuButton: { alignItems: "center", borderRadius: 5, height: 26, justifyContent: "center", width: 28 },
     layoutMenuButtonText: { color: theme.colors.foregroundMuted, fontSize: 18, lineHeight: 18, marginTop: -4 },
     layoutMenuContent: { gap: 6, padding: 2 },
     layoutMenuHint: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginBottom: 3 },
-    layoutMenuItem: { backgroundColor: theme.colors.surface2, borderColor: theme.colors.border, borderRadius: 5, borderWidth: 1, minHeight: 36, justifyContent: "center", paddingHorizontal: 10 },
-    layoutMenuItemText: { color: theme.colors.foreground, fontSize: 12 },
+    layoutMenuItem: { flexDirection: "row", alignItems: "center", gap: 11, borderRadius: 5, minHeight: Platform.OS === "web" ? 33 : 44, paddingHorizontal: 11, paddingVertical: 6 },
+    layoutMenuHover: { backgroundColor: theme.colors.surface2 },
+    layoutMenuDivider: { height: 1, marginVertical: 6, marginHorizontal: 4, backgroundColor: theme.colors.border },
+    layoutMenuItemText: { color: theme.colors.foreground, fontSize: 13, lineHeight: 19 },
     layoutMenuCancel: { alignItems: "center", minHeight: 30, justifyContent: "center", marginTop: 2 },
     layoutMenuCancelText: { color: theme.colors.foregroundMuted, fontSize: 11 },
-    selector: { backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, paddingHorizontal: compact ? 13 : 15, paddingVertical: 6 },
+    selector: { backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, paddingHorizontal: 16, paddingVertical: 4 },
     selectorButton: { alignItems: "center", flexDirection: "row", gap: 8 },
     selectorCopy: { flex: 1, minWidth: 0 },
     selectorValueRow: { alignItems: "center", flexDirection: "row", gap: 6 },
-    selectorValue: { color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 },
+    selectorValue: { color: theme.colors.foreground, fontSize: 14, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
     selectorMeta: { color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 },
     selectorFailure: { color: theme.colors.statusWarning, fontSize: 10, lineHeight: 14, marginTop: 4 },
     selectorChevron: { alignItems: "center", height: 20, justifyContent: "center", width: 20 },
-    selectorExpanded: { marginTop: 10 },
+    selectorExpanded: { marginTop: 6 },
     filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
     filterButton: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 4, paddingHorizontal: 7, paddingVertical: 4 },
     filterButtonActive: { backgroundColor: accent, borderColor: accent },
-    filterButtonText: { color: theme.colors.foregroundMuted, fontSize: 10, fontWeight: "500" },
+    filterButtonText: { color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "500" },
     filterButtonTextActive: { color: theme.colors.accentForeground },
     filterCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 },
     filterCountActive: { color: theme.colors.accentForeground },
@@ -491,14 +494,14 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     workspaceOptionAction: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 4, borderWidth: 1, height: 24, justifyContent: "center", width: 24 },
     workspaceOptionActionText: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12, fontWeight: "700" },
     tabsScroll: { alignSelf: "stretch", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexGrow: 0, flexShrink: 0 },
-    tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, paddingHorizontal: compact ? 13 : 15 },
-    tabButton: { borderBottomColor: "transparent", borderBottomWidth: 2, flexShrink: 0, marginRight: compact ? 14 : 22, paddingBottom: 8, paddingTop: 9 },
+    tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, paddingHorizontal: 16, gap: compact ? 14 : 24 },
+    tabButton: { borderBottomColor: "transparent", borderBottomWidth: 2, flexShrink: 0, minHeight: Platform.OS === "web" ? 38 : 44, justifyContent: "center" },
     tabButtonActive: { borderBottomColor: accent },
-    tabText: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" },
+    tabText: { color: theme.colors.foregroundMuted, fontSize: compact ? 12 : 13, fontWeight: "500" },
     tabTextActive: { color: theme.colors.foreground, fontWeight: "700" },
     bodyShell: { backgroundColor: theme.colors.surface0, flex: 1, minHeight: 0, position: "relative" },
     body: { backgroundColor: theme.colors.surface0, flex: 1 },
-    bodyContent: { gap: 10, paddingHorizontal: compact ? 13 : 15, paddingVertical: 10, paddingBottom: 14 },
+    bodyContent: { gap: 8, paddingHorizontal: 16, paddingVertical: 9, paddingBottom: 14 },
     warningCard: { backgroundColor: theme.colors.surface1, borderColor: theme.colors.statusWarning, borderRadius: 7, borderWidth: 1, padding: 9 },
     warningTitle: { color: theme.colors.statusWarning, fontSize: 12, fontWeight: "700" },
     warningText: { color: theme.colors.statusWarning, fontSize: 11, lineHeight: 15, marginTop: 4 },
@@ -526,7 +529,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     sectionDisclosureButton: { alignItems: "center", flex: 1, flexDirection: "row", gap: 4, minWidth: 0 },
     sectionTitleRow: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6, minWidth: 0 },
     inlineRefresh: { flexShrink: 0, height: 14, width: 14 },
-    sectionTitle: { color: theme.colors.foreground, flex: 1, fontSize: 14, fontWeight: "500", minWidth: 0 },
+    sectionTitle: { color: theme.colors.foreground, flex: 1, fontSize: 13, fontWeight: "600", minWidth: 0 },
     sectionCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 11 },
     repositoryList: { marginTop: 4 },
     repositoryRow: { alignItems: "center", borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", gap: 6, minHeight: 34, paddingHorizontal: 4, paddingVertical: 5 },
@@ -558,8 +561,8 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     sectionViewport: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
     sectionViewportContent: { paddingBottom: 6 },
     sectionViewportContentNoResize: { paddingBottom: 0 },
-    sectionResizeHandle: { alignItems: "center", backgroundColor: theme.colors.surface2, borderTopColor: theme.colors.border, borderTopWidth: 1, bottom: 0, elevation: 4, height: 6, justifyContent: "center", left: 0, position: "absolute", right: 0, zIndex: 3 },
-    sectionResizeGrip: { alignItems: "center", height: 6, justifyContent: "center", width: 40 },
+    sectionResizeHandle: { alignItems: "center", backgroundColor: theme.colors.surface0, bottom: 0, elevation: 4, height: 6, justifyContent: "center", left: 0, position: "absolute", right: 0, zIndex: 3 },
+    sectionResizeGrip: { height: 3, width: 28, borderRadius: 2, backgroundColor: theme.colors.foregroundMuted, opacity: 0.32 },
     statusPill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 7, paddingVertical: 3 },
     statusPillText: { fontSize: 10, fontWeight: "700" },
     graphSection: { marginTop: 10, position: "relative" },

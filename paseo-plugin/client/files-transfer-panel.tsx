@@ -5,7 +5,7 @@ import { filesRpc } from '../shared/file-rpc';
 import { fileTransferStore, type FileTransferStore } from './files-store';
 import { canSave, DownloadStaging, pickFiles } from './files-platform';
 import { useWorkbenchLocale } from './i18n';
-import { ScrollView } from './native-components';
+import { Icon, ScrollView } from './native-components';
 import { filesTreesChanged } from './files-tree-store';
 
 export const fileBytes = (n: number | null) => n === null ? '—' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MiB' : (n / 1073741824).toFixed(2) + ' GiB';
@@ -27,9 +27,12 @@ export function FileTransfers({ store, theme, foreground = true, hideWhenIdle = 
   const control = (id: string, command: string) => run(async () => { const source = active.find(t => t.id === id); await store.control(id, command); if (batch && source?.batchId && source.conflict !== 'changed' && ['skip', 'keep', 'replace'].includes(command)) { store.applyBatchPolicy(source.batchId, command); for (const task of active.filter(t => t.state === 'conflict' && t.id !== id && t.batchId === source.batchId && t.conflict !== 'changed' && !(command === 'replace' && t.canReplace === false))) await store.control(task.id, command); } });
   if (hideWhenIdle && !open && !active.length && !snapshot.error && !error && !snapshot.temporaryBytes && !snapshot.localBytes) return null;
   return <View style={{ borderTopWidth: 1, borderTopColor: c.border || c.foregroundMuted, backgroundColor: c.surface1 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={zh ? '传输队列' : 'Transfers'} accessibilityState={{ expanded: open }} onPress={() => { setOpen(!open); void store.poll(); }} style={{ paddingHorizontal: 8, paddingVertical: 5, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-      <Text style={{ color: c.foreground, fontSize: 12 }}>{open ? '⌄' : '›'} {zh ? '传输' : 'Transfers'} · {active.length} {zh ? '项待完成' : 'pending'}</Text>
-      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 10, flexShrink: 1, textAlign: 'right' }}>{zh ? '远程临时' : 'Remote temporary'} {fileBytes(snapshot.temporaryBytes)} · {zh ? '本机暂存' : 'Local staging'} {fileBytes(snapshot.localBytes)}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={zh ? '传输队列' : 'Transfers'} accessibilityState={{ expanded: open }} onPress={() => { setOpen(!open); void store.poll(); }} style={{ paddingHorizontal: 14, minHeight:28, paddingVertical:5, flexDirection:'row', alignItems:'center', gap:6 }}>
+      <Icon name={open?'ChevronDown':'ChevronRight'} size={13} color={c.foregroundMuted}/>
+      <Text style={{ color: snapshot.error||error?c.statusWarning:active.length?c.foreground:c.foregroundMuted, fontSize: 11 }}>{zh?'传输队列':'Transfers'}{active.length?' · '+active.length+(zh?' 项待完成':' pending'):snapshot.error||error?(zh?' · 需处理':' · Check') : ''}</Text>
+      <View style={{flex:1}}/>
+      {open||snapshot.temporaryBytes||snapshot.localBytes?
+      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 10, flexShrink: 1, textAlign: 'right' }}>{zh ? '远程临时' : 'Remote temporary'} {fileBytes(snapshot.temporaryBytes)} · {zh ? '本机暂存' : 'Local staging'} {fileBytes(snapshot.localBytes)}</Text>:null}
     </Pressable>
     {open ? <ScrollView style={{ maxHeight: Math.max(96, Math.min(180, height * 0.25)) }} contentContainerStyle={{ padding: 7, gap: 8 }}>
       {snapshot.error || error ? <Text style={{ color: c.statusWarning || '#eabf6c', fontSize: 11 }}>{error || snapshot.error}</Text> : null}

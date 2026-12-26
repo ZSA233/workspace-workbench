@@ -3,7 +3,7 @@ import { localSkillsRpc, type LocalSkill } from '../shared/local-skills';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
-import { Button, Card, Field, Label, Row, Section, Toggle } from './extensions/project-communications/ui';
+import { Button, Card, Field, Label, Row, Section, Toggle, useColors } from './extensions/project-communications/ui';
 import { workspaceSkillsRpc, type ProjectSkillStatus, type SkillAccessDraft, type SkillConfiguration } from '../shared/workspace-skills';
 
 const draftStatus: Record<SkillAccessDraft['state'], string> = {
@@ -89,29 +89,35 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
     : project?.sources.length===1 ? project.sources[0] : undefined;
   const canEnable = project?.connectionState === 'available' && Boolean(source);
   const canRenew = active && source && project?.error === 'project_connection_changed' && project.connectionRevision;
-  const diagnostic = project?.error==='project_connection_changed' ? '服务连接已变更，请重新核验。'
+  const c=useColors();
+  const skillRow={borderBottomWidth:1,borderColor:c.border,paddingVertical:13,gap:7};
+  const diagnostic = project?.error==='route_missing' ? '钉钉文档服务暂不可用'
+    : project?.error==='project_connection_changed' ? '服务连接已变更，请重新核验。'
     : project?.error==='skill_source_account_changed' ? '来源账号已变更，请在 Communications 核对绑定。' : project?.error;
-  return <View testID="workspace-skills-panel" style={{ gap: 12 }}>
+  return <View testID="workspace-skills-panel" style={{ gap: 0 }}>
     <Row>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Label strong>内置技能</Label>
         {area ? <Label muted>{area}</Label> : null}
       </View>
       {busy ? <ActivityIndicator size="small" /> : null}
-      <Button icon="RefreshCw" label="刷新技能" disabled={busy || localBusy} onPress={() => {void local.refetch();setRefresh(value => value + 1);}} />
+      <Button variant="ghost" icon="RefreshCw" label="刷新技能" disabled={busy || localBusy} onPress={() => {void local.refetch();setRefresh(value => value + 1);}} />
     </Row>
-    {project ? <View testID="project-skill-dingtalk-resources"><Card>
-      <Label strong>钉钉文档与文件</Label>
-      <Label muted>区域内的工作区和新会话共用</Label>
-      {source ? <Label muted>{source.name} · {source.sourceAccountId} · {active?.allowWrites ? '允许直接写入' : '只读'}</Label> : null}
-      {active?.defaultFolderUrl ? <Label muted>默认目录 {active.defaultFolderUrl}</Label> : null}
+    <View style={{marginTop:10,borderTopWidth:1,borderColor:c.border}}/>
+    {project ? <View testID="project-skill-dingtalk-resources" style={skillRow}>
       <Row>
-        <View style={{ flex: 1 }}><Label>{project.enabled ? '已启用' : '未启用'}</Label></View>
+        <View style={{flex:1,minWidth:100,gap:3}}>
+          <Label strong>钉钉文档与文件</Label>
+          <Label muted>{project.enabled ? '已启用' : '未启用'}</Label>
+        </View>
         {project.enabled && active && canEnable && !editing ?
           <Button disabled={busy} onPress={()=>setEditing({...active})}>区域设置</Button> : null}
         {project.enabled ? <Button disabled={busy} onPress={() => void change('project.disable')}>停用</Button>
           : canEnable ? <Button variant="primary" disabled={busy} onPress={() => void change('project.save')}>安装</Button> : null}
       </Row>
+      {diagnostic?<Label warning>{diagnostic}</Label>:null}
+      {source ? <Label muted>{source.name} · {source.sourceAccountId} · {active?.allowWrites ? '允许直接写入' : '只读'}</Label> : null}
+      {active?.defaultFolderUrl ? <Label muted>默认目录 {active.defaultFolderUrl}</Label> : null}
       {editing && active && project.enabled ? <>
         <Field label="默认文件夹链接" value={editing.defaultFolderUrl||''} placeholder="可选，留空时指定目标链接"
           onChange={url=>setEditing({...editing,defaultFolderUrl:url.trim()||undefined})}/>
@@ -128,24 +134,23 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
       {!canEnable && !diagnostic ? <Label muted>{!active && project.sources.length>1
         ? '有多个已登录来源，请在 Communications 核对来源绑定。' : '请在 Communications 确认服务与授权。'}</Label> : null}
       {project.enabled && project.workspaces.some(item => item.state === 'reopen_required') ? <Label muted>已有会话重新打开后生效。</Label> : null}
-    </Card></View> : null}
-    {local.data?.map(skill => <View key={skill.id} testID={'project-skill-'+skill.id}>
-      <Card>
-        <Label strong>{skill.name}</Label>
-        <Label muted>主工作区安装一次，项目下已有和新建的工作区共用。</Label>
-        {skill.description ? <Label muted>{skill.description}</Label> : null}
+    </View> : null}
+    {local.data?.map(skill => <View key={skill.id} testID={'project-skill-'+skill.id} style={skillRow}>
         <Row>
-          <View style={{flex:1}}><Label>{skill.installed ? (skill.modified?'文件已变更':'已启用') : '未启用'}</Label></View>
+          <View style={{flex:1,minWidth:100,gap:3}}>
+            <Label strong>{skill.name}</Label>
+            <Label muted>{skill.installed ? (skill.modified?'文件已变更':'已启用') : '未启用'}</Label>
+          </View>
           {skill.installed && skill.installedVersion!==skill.version ?
             <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>更新</Button> : null}
           {skill.installed ?
             <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.disable'})}>停用</Button> :
             <Button variant="primary" disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>安装</Button>}
         </Row>
+        {skill.description ? <Label muted>{skill.description}</Label> : null}
         {skill.installed ? <Label muted>已有会话重新打开后生效。</Label> : null}
         {skill.modified ? <Label warning>已保留修改过的文件，请检查主工作区的技能目录。</Label> : null}
         {skill.legacyCopies ? <Label warning>检测到 {skill.legacyCopies} 份旧版副本。安装时仅清理可确认归属且未修改的文件。</Label> : null}
-      </Card>
     </View>)}
     {localError ? <Label warning>{localError.includes('skill_user_file_conflict') ? '技能目录已有同名文件，未覆盖。'
       : localError.includes('skill_project_revision_conflict') ? '项目安装状态已变化，请核对刷新后的状态。' : localError}</Label> : null}
@@ -173,6 +178,6 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
         {draft.receipt ? <Section title="服务回执" collapsible initiallyOpen={false}><Label>{JSON.stringify(draft.receipt, null, 2)}</Label></Section> : null}
       </Card>)}
     </Section> : null}
-    {error || diagnostic ? <Label warning>{error || diagnostic}</Label> : null}
+    {error ? <Label warning>{error}</Label> : null}
   </View>;
 }

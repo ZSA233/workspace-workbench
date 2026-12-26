@@ -5,10 +5,9 @@ import { useRpc } from '@getpaseo/plugin/client';
 import { observerQuery } from '../shared/observer';
 import type { WorkflowSettings } from '../shared/workspace-usage';
 import { mcpStatusQuery } from '../shared/diagnostics';
-import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { View } from 'react-native';
-import { TabButton, type makeStyles } from './components/ui';
-import { Button, Card, Field, Label, Row, Toggle } from './extensions/project-communications/ui';
+import { SectionTabs } from './components/section-tabs';
+import { Button, Field, Label, Row, Toggle, useColors } from './extensions/project-communications/ui';
 import { ScrollView } from './native-components';
 import type { TopicsClient } from './use-topics';
 import { CommunicationsSkillsPanel } from './communications-skills-panel';
@@ -19,13 +18,12 @@ type Props = {
   client: TopicsClient;
   foreground: boolean;
   locale: string;
-  theme: PluginWorkspacePanelProps['theme'];
-  styles: ReturnType<typeof makeStyles>;
   workflowRevision: number;
   onManageSources(): void;
 };
 
-export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, theme, styles, workflowRevision, onManageSources }: Props) {
+export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, workflowRevision, onManageSources }: Props) {
+  const colors=useColors();
   const [page, setPage] = useState<'skills' | 'mcp'>('skills');
   const status = useRpc(mcpStatusQuery);
   const gateway = useQuery({
@@ -35,16 +33,14 @@ export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, 
     refetchOnWindowFocus: false,
   });
   return <View style={{ flex: 1, minHeight: 0 }} testID="tools-and-skills-page">
-    <View accessibilityRole="tablist" style={[styles.tabsScroll, styles.tabs]}>
-      <TabButton active={page === 'skills'} label="Skills" onPress={() => setPage('skills')} theme={theme} styles={styles} />
-      <TabButton active={page === 'mcp'} label="MCP" onPress={() => setPage('mcp')} theme={theme} styles={styles} />
-    </View>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 12 }}>
+    <SectionTabs<'skills'|'mcp'> label="工具与技能" colors={colors} value={page} onChange={setPage}
+      items={[['skills','Skills'],['mcp','MCP']]}/>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
       {page === 'skills' ? <>
+        <WorkspaceSkillsPanel projectConfig={projectConfig} foreground={foreground} connectionRevision={client.connection?.revision} />
         {client.connection?.hasToken ? <CommunicationsSkillsPanel key={client.connection.revision} projectConfig={projectConfig}
           connectionRevision={client.connection.revision} foreground={foreground} /> : null}
-        <WorkspaceSkillsPanel projectConfig={projectConfig} foreground={foreground} connectionRevision={client.connection?.revision} />
-      </> : <Card>
+      </> : <View style={{gap:9}}>
         <Label strong>Workspace Workbench</Label>
         <Label muted>{locale === 'zh-CN' ? '原生会话由 Workbench 自动接入一个 HTTP MCP。' : 'Workbench supplies one HTTP MCP connection per native session.'}</Label>
         <Row>
@@ -52,7 +48,7 @@ export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, 
           <Button disabled={gateway.isFetching} onPress={() => void gateway.refetch()}>检测网关</Button>
         </Row>
         <WorkflowGuidance projectConfig={projectConfig} foreground={foreground} revision={workflowRevision} />
-      </Card>}
+      </View>}
       <CommunicationsSource key={client.connection?.revision} client={client} onManageSources={page === 'mcp' ? onManageSources : undefined} />
     </ScrollView>
   </View>;
@@ -102,7 +98,8 @@ function CommunicationsSource({ client, onManageSources }: { client: TopicsClien
     catch (error) { setFeedback(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   }
-  return <Card>
+  const c=useColors();
+  return <View style={{gap:8,paddingTop:14,borderTopWidth:1,borderColor:c.border}}>
     <Label strong>Communications</Label>
     {connection?.hasToken ? <Row>
       <View style={{ flex: 1, minWidth: 0 }}><Label muted>{connection.connection.endpoint}</Label></View>
@@ -123,5 +120,5 @@ function CommunicationsSource({ client, onManageSources }: { client: TopicsClien
     </> : <Label muted>{client.refreshing ? '读取连接…' : client.error || '连接状态暂不可用'}</Label>}
     {onManageSources ? <Row><Button onPress={onManageSources}>管理来源</Button></Row> : null}
     {feedback ? <Label>{feedback}</Label> : null}
-  </Card>;
+  </View>;
 }

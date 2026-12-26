@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { SectionTabs } from '../../components/section-tabs';
+import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FlatList, Icon, ScrollView } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
@@ -7,8 +8,8 @@ import { isPaseoConnectionError, retryPaseoRead, paseoReadRetryDelay } from '../
 import { basketContentEntries, materialCounts, materialLimitExceeded, basketSelections, changeAsset, changeMessage, compact, editSelectedMessage, selectTopic, type TopicBasket } from '../../topic-selection';
 import { removeIssue, type IssueBasket } from '../../issue-selection';
 import { groupKey, type ArchiveTopic, type ArchiveTopicDetail, type TopicMaterialPreview, type TopicPage, type TopicTarget, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
-import { Button, Dialog, Label, Search, ignoreFailure, useColors, useTouch } from './ui';
-import { Check, ContextDialog, MediaCount, TopicIcon, TopicStatus, topicError, topicTypography } from './topic-ui';
+import { Button, Dialog, Label, Search, ignoreFailure, useColors } from './ui';
+import { Check, ContextDialog, MediaCount, TopicIcon, TopicStatus, topicError } from './topic-ui';
 import { TopicRow } from './topic-row';
 import { TopicMaterialBasket } from './topic-basket';
 import { TopicSendDialog } from './topic-send-dialog';
@@ -29,15 +30,10 @@ type TopicsPanelProps = {
 type TopicSource = 'chat' | 'group' | 'tapd' | 'requirements';
 
 function SourceTabs({ source, chatLabel, onChange }: { source: TopicSource; chatLabel: string; onChange(value: TopicSource): void }) {
-  const c = useColors(), touch = useTouch();
-  return <View testID="topics-source-tabs" accessibilityRole="tablist" accessibilityLabel="材料来源"
-    style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, justifyContent:'space-between', gap: 3, borderBottomWidth: 1, borderBottomColor: c.border }}>
-    {([['chat', chatLabel], ['group', '群聊记录'], ['tapd', 'TAPD 缺陷'], ['requirements', '需求']] as const).map(([key, label]) => <Pressable key={key} testID={'topics-source-' + key}
-      accessibilityRole="tab" aria-selected={source === key} accessibilityState={{ selected: source === key }} accessibilityLabel={label} onPress={() => onChange(key)}
-      style={{ minHeight: touch ? 44 : 33, justifyContent: 'center', paddingHorizontal: 2, borderBottomWidth: 2, borderBottomColor: source === key ? c.accent : 'transparent' }}>
-      <Text numberOfLines={1} style={[topicTypography.title, { fontSize:13, color: source === key ? c.accent : c.foregroundMuted, fontWeight: source === key ? '600' : '400' }]}>{label}</Text>
-    </Pressable>)}
-  </View>;
+  const c = useColors();
+  return <SectionTabs<TopicSource> testID="topics-source-tabs" label="材料来源" idPrefix="topics-source-"
+    colors={c} value={source} onChange={onChange}
+    items={[['chat',chatLabel],['group','群聊记录'],['tapd','TAPD 缺陷'],['requirements','需求']]}/>;
 }
 
 export function TopicsPanel(props: TopicsPanelProps) {
@@ -62,7 +58,7 @@ export function TopicsPanel(props: TopicsPanelProps) {
         </View>
       </>}
     </View>
-    <TopicStatus error={failure} state="" onDetails={() => { if (failure) setStatusOpen(true); }} />
+    <TopicStatus error={failure} idleLabel={client.state?'未启用':'读取中…'} state="" onDetails={() => { if (failure) setStatusOpen(true); }} />
     {statusOpen && !isPaseoConnectionError(failure) ? <Dialog title="话题状态" onClose={() => setStatusOpen(false)} width={600} height={360}>
       <ScrollView contentContainerStyle={{ padding: 18 }}><Label>{failure}</Label></ScrollView>
     </Dialog> : null}
@@ -294,7 +290,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       onClear={clearMaterials} onRemoveIssue={id=>editIssues(current=>removeIssue(current,id))} onRemoveRequirement={key=>editRequirements(current=>removeRequirement(current,key))}
       onEdit={openDelivery}
       onSend={openDelivery} />
-    <TopicStatus error={shownError} state={state} onDetails={() => { if (shownError || state) setStatusOpen(true); }} />
+    <TopicStatus error={shownError} idleLabel={list.isSuccess?'已连接':list.isLoading?'读取中…':'就绪'} state={state} onDetails={() => { if (shownError || state) setStatusOpen(true); }} />
     {picker ? <Dialog title="关注群" onClose={() => setPicker('')} width={540} height={450}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
           <Button active={!group} onPress={() => { setGroup(undefined); setPicker(''); }}>全部关注群</Button>

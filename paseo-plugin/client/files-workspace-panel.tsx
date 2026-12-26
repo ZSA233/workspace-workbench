@@ -9,7 +9,7 @@ import FilesManager from './files-manager';
 import { FileDirectorySettings } from './file-directory-settings';
 import type { FileTransferStore } from './files-store';
 import type { WorkspaceSummary } from './model';
-import { Modal } from './native-components';
+import { Icon, Modal } from './native-components';
 import { useWorkbenchLocale } from './i18n';
 import { nativeFileSelections } from './native-file-state';
 import { nativeFileRelativePath } from './native-file-location';
@@ -44,7 +44,7 @@ export default function FilesWorkspacePanel({ project, scope, workspace, selecte
   const main = workspace.id === 'main';
   const choose = (id: string) => { if (nativeFile) nativeFileSelections.dismiss(nativeFile); onSelect(id); setMenu(false); };
   const label = main ? (zh ? '主工作区' : 'Main workspace') : workspace.id === selectedWorkspace.id ? (zh ? '当前 Workspace' : 'Selected Workspace') : workspace.displayName || workspace.id;
-  const toolbar = <Pressable accessibilityRole="button" accessibilityLabel={zh ? '切换文件浏览工作区' : 'Switch file workspace'} accessibilityState={{ expanded: menu }} onPress={() => setMenu(true)} style={{ paddingHorizontal: 7, paddingVertical: 5, maxWidth: 140 }}><Text numberOfLines={1} style={{ color: c.foreground, fontSize: 12 }}>{label} ▾</Text></Pressable>;
+  const toolbar = <Pressable accessibilityRole="button" accessibilityLabel={zh ? '切换文件浏览工作区' : 'Switch file workspace'} accessibilityState={{ expanded: menu }} onPress={() => setMenu(true)} style={{ flexDirection:'row',alignItems:'center',gap:5,paddingHorizontal:7,paddingVertical:6,maxWidth:140 }}><Text numberOfLines={1} style={{ color:c.foreground,fontSize:12,fontWeight:'600',flexShrink:1 }}>{label}</Text><Icon name="ChevronDown" color={c.foregroundMuted} size={13}/></Pressable>;
   const button = (text: string, onPress: () => void, selected = false) => <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={{ paddingVertical: 10, paddingHorizontal: 8 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{selected ? '✓ ' : ''}{text}</Text></Pressable>;
   return <View style={{ flex: 1, minHeight: 0 }}>
     {nativeAvailability === 'unavailable' ? <Text style={{ color: c.foregroundMuted, fontSize: 11, padding: 7 }}>{zh ? '此客户端暂不支持自动选择会话文件' : 'Automatic chat file selection is unavailable on this client'}</Text> : null}

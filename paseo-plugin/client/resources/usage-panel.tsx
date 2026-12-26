@@ -474,7 +474,7 @@ export function UsagePanel({
   const timeLabel = name === '自定义' ? stamp(span.from).slice(5) + ' — ' + stamp(span.to).slice(5) : name;
   return (
     <View testID="workbench-usage-panel" style={{ flex: 1, minHeight: 0 }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: mobile ? 16 : 24, paddingBottom: 48 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 36 }}>
         <View style={{ maxWidth: 960, alignSelf: 'center', width: '100%' }}>
           <QuotaBand
             theme={theme}

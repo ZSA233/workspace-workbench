@@ -65,7 +65,7 @@ try{
  await nativeOpen(a.title);let panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.waitFor();
  assert.equal(await panel.getByRole('tab',{name:'设置',exact:true}).count(),0);assert.equal(await panel.getByRole('tab',{name:'摘要',exact:true}).count(),0);
  modelDelay=3500;await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();let session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await session.getByRole('button',{name:'打开工作区：'+names[0],exact:true}).waitFor();await wait(async()=>!(await organize({action:'snapshot',hostWorkspaceId:a.id})).jobs.some(j=>['running','queued'].includes(j.state)));assert.equal(calls,0);check('ordinary Session entry with automatic Off makes zero model requests');const initialOrder=await session.locator('[data-testid^="session-workspace-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')));assert.equal(initialOrder[0],'session-workspace-'+names[3]);const orderShot=join(output,'session-order-unchecked.png');await session.screenshot({path:orderShot});report.screenshots.push(orderShot);check('new unchecked associations appear first even when they inherit an older commit');await session.getByRole('switch',{name:'按需更新标题',exact:true}).click();await session.getByTestId('session-progress').getByText('生成标题和摘要',{exact:true}).waitFor();await session.getByRole('button',{name:'查看过程',exact:true}).click();let processDialog=page.getByTestId('session-process');await processDialog.getByText('session-fixture',{exact:true}).waitFor();await processDialog.getByText(/1 次请求/).waitFor();await processDialog.getByRole('button',{name:'输入容量',exact:true}).click();await processDialog.getByText('单次上限 16384 tokens · 输出预留 2048',{exact:true}).waitFor();await processDialog.getByText(/工作区证据 \d+\/\d+ · 会话片段 \d+\/\d+/).waitFor();await processDialog.getByRole('button',{name:'输入容量',exact:true}).click();check('the model process exposes its actual bounded input allocation and selected source counts in a collapsed capacity section');const processShot=join(output,'live-model-progress.png');await processDialog.screenshot({path:processShot});report.screenshots.push(processShot);await processDialog.getByRole('button',{name:'关闭',exact:true}).last().click();check('live progress exposes the actual model request, elapsed time, material counts and public history while generation is running');await wait(async()=>{const snapshot=await organize({action:'snapshot',hostWorkspaceId:a.id});return snapshot.workspaces.filter(w=>w.digest).length===3&&!snapshot.jobs.some(j=>['running','queued'].includes(j.state));});
- modelDelay=0;await session.getByTestId('session-progress').getByText('会话标题已更新',{exact:true}).waitFor();await session.getByRole('switch',{name:'按需更新标题',exact:true}).click();await wait(async()=>!(await organize({action:'snapshot',hostWorkspaceId:a.id})).targets[0].session.enabled);await api.workspaces.ref(a.id).setTitle(a.title);assert.equal(await session.getByRole('button',{name:/^打开工作区：/}).count(),4);assert.equal(await session.getByText('recharge-whitelist',{exact:true}).count(),0);assert.equal((await api.workspaces.ref(a.id).refresh()).title,a.title);await session.getByTestId('session-workspace-'+names[2]).getByText('暂无改动',{exact:true}).waitFor();check('On summarizes only its four linked workspaces and leaves the empty baseline without a digest; the temporary native title is restored for later cases');
+ modelDelay=0;await session.getByTestId('session-progress').getByText(/^上次更新 /).waitFor();await session.getByRole('switch',{name:'按需更新标题',exact:true}).click();await wait(async()=>!(await organize({action:'snapshot',hostWorkspaceId:a.id})).targets[0].session.enabled);await api.workspaces.ref(a.id).setTitle(a.title);assert.equal(await session.getByRole('button',{name:/^打开工作区：/}).count(),4);assert.equal(await session.getByText('recharge-whitelist',{exact:true}).count(),0);assert.equal((await api.workspaces.ref(a.id).refresh()).title,a.title);await session.getByTestId('session-workspace-'+names[2]).getByText('暂无改动',{exact:true}).waitFor();check('On summarizes only its four linked workspaces and leaves the empty baseline without a digest; the temporary native title is restored for later cases');
  await session.getByRole('button',{name:'打开工作区：'+names[3],exact:true}).click();await panel.getByRole('tab',{name:'Git',exact:true}).waitFor();assert.equal(await panel.getByRole('tab',{name:'Git',exact:true}).getAttribute('aria-selected'),'true');await panel.getByText(names[3],{exact:true}).filter({visible:true}).first().waitFor();await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();
  check('one workspace-row click selects that workspace in the existing selector and immediately opens its Git tab');
  await session.getByRole('button',{name:'上线依据',exact:true}).click();const productionEvidence=page.getByTestId('session-production-evidence');await productionEvidence.getByText('Git 上线依据',{exact:true}).waitFor();await productionEvidence.getByText(/已覆盖/).first().waitFor();await productionEvidence.getByRole('button',{name:'关闭',exact:true}).last().click();check('production coverage has a separate Git evidence dialog with branch, coverage counts and uncertainty reasons');
@@ -97,21 +97,51 @@ try{
  const orderSnapshot=await organize({action:'snapshot',hostWorkspaceId:a.id}),jobsAtOrder=orderSnapshot.jobs.filter(j=>j.hostWorkspaceId===a.id).length;
  await pause(1800);assert.equal((await organize({action:'snapshot',hostWorkspaceId:a.id})).jobs.filter(j=>j.hostWorkspaceId===a.id).length,jobsAtOrder);
  await page.setViewportSize({width:430,height:1000});await pause(600);
- const phoneBounds=await session.boundingBox({timeout:800}).catch(()=>null);
- if(!phoneBounds||phoneBounds.x<0||phoneBounds.x+phoneBounds.width>431||!(await session.isVisible())){
-   // Paseo hides its desktop side panel at the phone breakpoint. Reopen the
-   // actual host panel; do not click the unrelated composer mode selector.
-   const controls=page.getByRole('button').filter({visible:true});
-   const toggle=await controls.evaluateAll(nodes=>nodes.map((node,index)=>{const r=node.getBoundingClientRect();return{index,left:r.left,top:r.top,right:r.right,width:r.width,label:node.getAttribute('aria-label')||node.getAttribute('title')}}).filter(r=>r.top<65&&r.width<60&&r.right>innerWidth-25).sort((a,b)=>b.right-a.right)[0]);
-   assert.ok(toggle,'phone header must expose its side-panel control');report.mobilePanelControl=toggle.label||'native top-right panel toggle';
-   await controls.nth(toggle.index).click();
-   const mobileTab=page.getByRole('tab',{name:'Workspace Workbench',exact:true}).filter({visible:true}).last();
-   if(await mobileTab.isVisible().catch(()=>false))await mobileTab.click();
-   panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.waitFor();
-   await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();
-   session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await session.waitFor();
- }
- await pause(600);await session.getByRole('button',{name:'打开工作区：'+names[0],exact:true}).waitFor();
+ const phoneGeometry=()=>page.evaluate(()=>{
+   const viewport=innerWidth;
+   const el=Array.from(document.querySelectorAll('[data-testid="workbench-project-panel"]')).find(node=>node.clientWidth);
+   const r=el?.getBoundingClientRect();
+   const hostMirrors=Array.from(document.querySelectorAll('body > textarea[aria-hidden=true]'))
+     .filter(n=>getComputedStyle(n).visibility==='hidden'&&getComputedStyle(n).position==='absolute')
+     .map(n=>n.clientWidth);
+   return {viewport,scrollX,documentWidth:document.documentElement.scrollWidth,hostMirrors,
+     x:r?.x,right:r?.right,client:el?.clientWidth,content:el?.scrollWidth};
+ });
+ const openPhoneSession=async()=>{
+   const phoneBounds=await session.boundingBox({timeout:800}).catch(()=>null);
+   if(!phoneBounds||phoneBounds.x<0||phoneBounds.x+phoneBounds.width>431||!await session.isVisible()){
+     const toggle=page.getByTestId('workspace-explorer-toggle').filter({visible:true}).last();
+     await toggle.waitFor();
+     report.mobilePanelControl=await toggle.getAttribute('aria-label');
+     await toggle.click();
+     // Clicking an off-screen tab mid-transition can scroll the host instead
+     // of its side panel, especially with cached desktop composer mirrors.
+     await wait(async()=>{const box=await page.getByTestId('file-explorer-panel').filter({visible:true}).last().boundingBox({timeout:600});
+       return box&&box.width>0&&box.x>=-1&&box.x+box.width<=431;},10000);
+     const mobileTab=page.getByRole('tab',{name:'Workspace Workbench',exact:true}).filter({visible:true}).last();
+     if(await mobileTab.isVisible())await mobileTab.click();
+     panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.waitFor();
+     await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();
+     session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();
+   }
+   await session.getByRole('button',{name:'打开工作区：'+names[0],exact:true}).waitFor();
+   const g=await phoneGeometry();
+   assert.equal(g.scrollX,0);
+   assert.ok(g.x>=-1&&g.right<=g.viewport+1&&g.content<=g.client+1,JSON.stringify(g));
+   return g;
+ };
+ const beforeOpen=await phoneGeometry();
+ report.mobileTransition=await openPhoneSession();
+ assert.ok(report.mobileTransition.documentWidth<=beforeOpen.documentWidth);
+ if(beforeOpen.documentWidth>beforeOpen.viewport){
+   // Check a pre-existing host mirror separately. Keep the full-document
+   // no-overflow assertion below for a real, fresh phone load as well.
+   assert.ok(beforeOpen.hostMirrors.includes(beforeOpen.documentWidth),JSON.stringify(beforeOpen));
+   await page.reload();
+   await page.getByTestId('workspace-explorer-toggle').filter({visible:true}).last().waitFor();
+   report.mobileGeometry=await openPhoneSession();
+ }else report.mobileGeometry=report.mobileTransition;
+ await pause(600);
  const phoneOrder=await session.locator('[data-testid^="session-workspace-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')));assert.equal(phoneOrder[0],'session-workspace-'+names[0]);
  const mobileShot=join(output,'session-order-mobile.png');await page.screenshot({path:mobileShot,animations:'disabled'});report.screenshots.push(mobileShot);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -140,19 +170,39 @@ try{
  await api.workspaces.ref(a.id).setTitle(a.title);settings=await organize({action:'settings.get'});await organize({action:'settings.save',scope:'project',revision:settings.revision,patch:{analysisIntervalSeconds:0}});
  const whitelistPath=join(other.treePath,'one');execFileSync('git',['-C',whitelistPath,'update-ref','refs/heads/production','HEAD']);writeFileSync(join(whitelistPath,'README'),'whitelist\nsmall local edit\n');const coldWorking=await organize({action:'session.refresh',targetId:b.id,preview:true});await wait(async()=>(await organize({action:'job',jobId:coldWorking.id})).state==='complete');await nativeOpen(b.title);let workingPanel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await workingPanel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();let workingSession=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await wait(async()=>{const view=await organize({action:'snapshot',hostWorkspaceId:b.id});return view.targets[0]?.state==='deployed'&&view.targets[0]?.hasUncommittedChanges&&!view.jobs.some(j=>j.hostWorkspaceId===b.id&&['queued','running'].includes(j.state));});await workingSession.getByTestId('session-workspace-recharge-whitelist').getByText('✓ 已上线',{exact:true}).waitFor();await workingSession.getByTestId('session-workspace-recharge-whitelist').getByText('✎ 有未提交改动',{exact:true}).waitFor();assert.equal(await workingSession.getByText('部分上线',{exact:true}).count(),0);await workingSession.getByRole('button',{name:'预览标题',exact:true}).click();await wait(async()=>!(await page.getByTestId('session-confirm-title').isDisabled()));const dirtyTarget=(await organize({action:'snapshot',hostWorkspaceId:b.id})).targets[0],dirtyTitle=dirtyTarget.session.preview.title;assert.ok(dirtyTitle.startsWith((await organize({action:'settings.get'})).effective.markers.deployed+' ✎ '));await shot('deployed-with-local-edits',page.getByTestId('session-title-preview'));await page.getByTestId('session-confirm-title').click();await wait(async()=>(await organize({action:'snapshot',hostWorkspaceId:b.id})).targets[0].session.enabled);assert.equal((await api.workspaces.ref(b.id).refresh()).title,dirtyTitle);
  const backgroundSettings=await organize({action:'settings.get'});await organize({action:'settings.save',scope:'project',revision:backgroundSettings.revision,patch:{analysisIntervalSeconds:300,debounceSeconds:0}});
- await workingPanel.getByRole('tab',{name:'Git',exact:true}).click();const backgroundCalls=calls,backgroundStarted=Date.now();execFileSync('git',['-C',whitelistPath,'restore','--','README']);
- await wait(async()=>!(await api.workspaces.ref(b.id).refresh()).title.includes('✎'),25000);assert.equal(calls,backgroundCalls);let backgroundView=await organize({action:'snapshot',hostWorkspaceId:b.id});assert.equal(backgroundView.targets[0].state,'deployed');assert.equal(backgroundView.targets[0].hasUncommittedChanges,false);assert.equal(backgroundView.previewStates[b.id],'source');
- writeFileSync(join(whitelistPath,'local-note.txt'),'a temporary untracked edit\n');await wait(async()=>(await api.workspaces.ref(b.id).refresh()).title.includes('✎'),25000);assert.equal(calls,backgroundCalls);
- unlinkSync(join(whitelistPath,'local-note.txt'));await wait(async()=>!(await api.workspaces.ref(b.id).refresh()).title.includes('✎'),25000);assert.equal(calls,backgroundCalls);backgroundView=await organize({action:'snapshot',hostWorkspaceId:b.id});assert.equal(backgroundView.targets[0].session.enabled,true);assert.equal(backgroundView.targets[0].session.acceptedBody,dirtyTarget.session.preview.body);
- report.backgroundStatus={milliseconds:Date.now()-backgroundStarted,modelCalls:calls-backgroundCalls,title:(await api.workspaces.ref(b.id).refresh()).title};
- check('with the Session tab unmounted, real Git clean / untracked / clean changes remove and restore the native pencil automatically, preserve the deployed state and accepted body, make zero model calls during cooldown and keep the old preview stale');
- await workingPanel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();workingSession=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await workingSession.getByRole('switch',{name:'按需更新标题',exact:true}).click();await wait(async()=>!(await organize({action:'snapshot',hostWorkspaceId:b.id})).targets[0].session.enabled);await workingSession.getByRole('button',{name:'打开工作区：recharge-whitelist',exact:true}).click();await workingPanel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();workingSession=page.getByTestId('workbench-session-tab').filter({visible:true}).last();const restoredSettings=await organize({action:'settings.get'});await organize({action:'settings.save',scope:'project',revision:restoredSettings.revision,patch:{analysisIntervalSeconds:backgroundSettings.effective.analysisIntervalSeconds,debounceSeconds:backgroundSettings.effective.debounceSeconds}});await api.workspaces.ref(b.id).setTitle(b.title);await nativeOpen(a.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();
+ const backgroundCalls=calls,backgroundStarted=Date.now();
+ // Since 0.29.0 an edit while away is idle. Re-enter the visible session
+ // through its real tab and verify the original clean / dirty / clean cycle.
+ const observeWorking=async(change,dirty)=>{
+   await workingPanel.getByRole('tab',{name:'Git',exact:true}).click();
+   const before=(await api.workspaces.ref(b.id).refresh()).title;
+   change();
+   // A second focus inside the 1.5 s status reuse window intentionally shares the old observation.
+   await page.waitForTimeout(1700);
+   assert.equal((await api.workspaces.ref(b.id).refresh()).title,before);
+   await workingPanel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();
+   await wait(async()=>{const view=await organize({action:'snapshot',hostWorkspaceId:b.id});
+     return (await api.workspaces.ref(b.id).refresh()).title.includes('✎')===dirty
+       && view.targets[0]?.hasUncommittedChanges===dirty && !view.jobs.some(j=>['queued','running'].includes(j.state));},25000);
+   assert.equal(calls,backgroundCalls);
+   const view=await organize({action:'snapshot',hostWorkspaceId:b.id});
+   assert.equal(view.targets[0].state,'deployed');
+   assert.equal(view.targets[0].session.enabled,true);
+   assert.equal(view.targets[0].session.acceptedBody,dirtyTarget.session.preview.body);
+   assert.equal(view.previewStates[b.id],'source');
+ };
+ await observeWorking(()=>execFileSync('git',['-C',whitelistPath,'restore','--','README']),false);
+ await observeWorking(()=>writeFileSync(join(whitelistPath,'local-note.txt'),'a temporary untracked edit\n'),true);
+ await observeWorking(()=>unlinkSync(join(whitelistPath,'local-note.txt')),false);
+ report.demandStatus={milliseconds:Date.now()-backgroundStarted,modelCalls:calls-backgroundCalls,title:(await api.workspaces.ref(b.id).refresh()).title};
+ check('unmounted Git edits stay idle. Returning to Session checks clean / untracked / clean, preserves deployed status and the accepted body without a model call, and keeps the old preview stale');
+ workingSession=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await workingSession.getByRole('switch',{name:'按需更新标题',exact:true}).click();await wait(async()=>!(await organize({action:'snapshot',hostWorkspaceId:b.id})).targets[0].session.enabled);await workingSession.getByRole('button',{name:'打开工作区：recharge-whitelist',exact:true}).click();await workingPanel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();workingSession=page.getByTestId('workbench-session-tab').filter({visible:true}).last();const restoredSettings=await organize({action:'settings.get'});await organize({action:'settings.save',scope:'project',revision:restoredSettings.revision,patch:{analysisIntervalSeconds:backgroundSettings.effective.analysisIntervalSeconds,debounceSeconds:backgroundSettings.effective.debounceSeconds}});await api.workspaces.ref(b.id).setTitle(b.title);await nativeOpen(a.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();
  check('a fully deployed committed requirement stays Deployed beside local edits, displays a separate working hint and writes the actual native title with the pencil marker; the main view has no partial-deployment state');
- for(const item of [/^(Project storage|项目存储位置)$/,/^(Project runtime settings|项目运行时设置)$/,/^(Review settings|审核配置|评审设置)$/]){
-  await panel.getByRole('button',{name:/^(Open Workbench layout menu|打开 (?:Observer|Workbench) 布局菜单)$/}).click();const option=typeof item==='string'?page.getByRole('button',{name:item,exact:true}).filter({visible:true}):page.getByRole('button',{name:item}).filter({visible:true});if(await option.count()){await option.first().click();const dismiss=page.getByLabel(/^(Cancel|取消)$/).filter({visible:true}),close=page.getByRole('button',{name:/^(Close|关闭|取消)$/}).filter({visible:true});await wait(async()=>await dismiss.count()||await close.count());if(await dismiss.count())await dismiss.last().click({position:{x:20,y:20}});else await close.last().click();}else{await page.keyboard.press('Escape');throw Error('missing original menu '+String(item));}}
- check('storage, runtime, review and extension settings are reachable through their restored original menu/dialog entries');
+ for(const item of [/^(Project storage|项目存储位置)$/,/^(Project runtime settings|项目运行时设置)$/,/^(Workflow settings|开发流程设置)$/]){
+  await panel.getByRole('button',{name:/^(Open Workbench layout menu|打开 (?:Observer|Workbench) 布局菜单)$/}).click();assert.equal(await panel.getByRole('button',{name:/^(Review settings|审核配置|评审设置)$/}).count(),0);const option=typeof item==='string'?page.getByRole('button',{name:item,exact:true}).filter({visible:true}):page.getByRole('button',{name:item}).filter({visible:true});if(await option.count()){await option.first().click();const dismiss=page.getByLabel(/^(Cancel|取消)$/).filter({visible:true}),close=page.getByRole('button',{name:/^(Close|关闭|取消)$/}).filter({visible:true});await wait(async()=>await dismiss.count()||await close.count());if(await dismiss.count())await dismiss.last().click({position:{x:20,y:20}});else await close.last().click();}else{await page.keyboard.press('Escape');throw Error('missing original menu '+String(item));}}
+ check('storage, runtime and workflow settings remain reachable, with retired review actions absent');
  const legacy=await query('workspace.create',{name:'legacy-relationship-work',repositories:['one']}),manualSession=await makeAgent('关系与退款需求');
- await nativeOpen(manualSession.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await session.getByText('关联工作区 0',{exact:true}).waitFor();assert.equal(await panel.getByTestId('workbench-workspace-header').getByText(names[3],{exact:true}).count(),0);await panel.getByTestId('workbench-workspace-selector-toggle').click();await panel.getByTestId('workspace-option-'+names[3]).getByRole('button').first().click();await panel.getByTestId('workbench-workspace-header').getByText(names[3],{exact:true}).waitFor();check('a first-time conversation does not inherit another conversation workspace; a manual choice is saved for this conversation');await session.getByRole('button',{name:'关联工作区',exact:true}).click();
+ await nativeOpen(manualSession.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await session.getByText('尚未关联工作区',{exact:true}).waitFor();assert.equal(await panel.getByTestId('workbench-workspace-header').getByText(names[3],{exact:true}).count(),0);await panel.getByTestId('workbench-workspace-selector-toggle').click();await panel.getByTestId('workspace-option-'+names[3]).getByRole('button').first().click();await panel.getByTestId('workbench-workspace-header').getByText(names[3],{exact:true}).waitFor();check('a first-time conversation does not inherit another conversation workspace; a manual choice is saved for this conversation');await session.getByRole('button',{name:'关联工作区',exact:true}).click();
  let associations=page.getByTestId('session-associations');
  await associations.getByTestId('session-association-current').getByText(names[3],{exact:true}).waitFor();await associations.getByText(manualSession.title,{exact:true}).waitFor();assert.equal(await associations.getByRole('checkbox').count(),0);await shot('current-workspace-confirmation',associations);
  await associations.getByRole('button',{name:'取消',exact:true}).click();assert.equal((await organize({action:'snapshot',hostWorkspaceId:manualSession.id})).targets[0].workspaceKeys.length,0);
@@ -164,7 +214,7 @@ try{
  check('an already-associated current Workspace shows its status; choosing others preserves previous links and cancelling the searchable picker discards draft additions');
  await session.getByRole('button',{name:'关联工作区',exact:true}).click();associations=page.getByTestId('session-associations');await associations.getByRole('button',{name:'选择其他工作区',exact:true}).click();await associations.getByRole('checkbox',{name:names[3],exact:true}).click();await associations.getByRole('button',{name:'保存关联',exact:true}).click();await session.getByText('关联工作区 1',{exact:true}).waitFor();await session.getByRole('button',{name:'打开工作区：legacy-relationship-work',exact:true}).waitFor();assert.equal((await api.workspaces.ref(manualSession.id).refresh()).title,manualSession.title);assert.equal((await organize({action:'snapshot',hostWorkspaceId:manualSession.id})).targets[0].session.enabled,false);await panel.getByText(names[3],{exact:true}).filter({visible:true}).first().waitFor();
  check('a legacy Workspace can replace the selection explicitly without changing the top Workspace, native title or title maintenance authorization');assert.ok(inputs.some(input=>!input.changedWorkspaces.length&&input.wantTitle&&input.workspaces.some(w=>w.summary)));check('a title-only request tolerates an echoed cached Workspace summary and still completes without replacing that summary');
- await session.getByRole('button',{name:'打开工作区：legacy-relationship-work',exact:true}).click();assert.equal(await panel.getByRole('tab',{name:'Git',exact:true}).getAttribute('aria-selected'),'true');await panel.getByText('legacy-relationship-work',{exact:true}).filter({visible:true}).first().waitFor();await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();await session.getByRole('button',{name:'关联工作区',exact:true}).click();associations=page.getByTestId('session-associations');await associations.getByTestId('session-association-current').getByText('legacy-relationship-work',{exact:true}).waitFor();await associations.getByRole('button',{name:'选择其他工作区',exact:true}).click();await wait(async()=>(await associations.getByRole('checkbox',{name:'legacy-relationship-work',exact:true}).getAttribute('aria-checked'))==='true');await associations.getByRole('checkbox',{name:'legacy-relationship-work',exact:true}).click();await associations.getByRole('button',{name:'保存关联',exact:true}).click();await session.getByText('关联工作区 0',{exact:true}).waitFor();const legacyRefresh=await organize({action:'refresh'});await wait(async()=>(await organize({action:'job',jobId:legacyRefresh.id})).state==='complete');assert.equal((await organize({action:'snapshot',hostWorkspaceId:manualSession.id})).targets[0].workspaceKeys.length,0);
+ await session.getByRole('button',{name:'打开工作区：legacy-relationship-work',exact:true}).click();assert.equal(await panel.getByRole('tab',{name:'Git',exact:true}).getAttribute('aria-selected'),'true');await panel.getByText('legacy-relationship-work',{exact:true}).filter({visible:true}).first().waitFor();await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();await session.getByRole('button',{name:'关联工作区',exact:true}).click();associations=page.getByTestId('session-associations');await associations.getByTestId('session-association-current').getByText('legacy-relationship-work',{exact:true}).waitFor();await associations.getByRole('button',{name:'选择其他工作区',exact:true}).click();await wait(async()=>(await associations.getByRole('checkbox',{name:'legacy-relationship-work',exact:true}).getAttribute('aria-checked'))==='true');await associations.getByRole('checkbox',{name:'legacy-relationship-work',exact:true}).click();await associations.getByRole('button',{name:'保存关联',exact:true}).click();await session.getByText('尚未关联工作区',{exact:true}).waitFor();const legacyRefresh=await organize({action:'refresh'});await wait(async()=>(await organize({action:'job',jobId:legacyRefresh.id})).state==='complete');assert.equal((await organize({action:'snapshot',hostWorkspaceId:manualSession.id})).targets[0].workspaceKeys.length,0);
  const legacyRecord=(await query('workspace.list',{})).workspaces.find(row=>row.id==='legacy-relationship-work');assert.ok(legacyRecord);assert.equal(legacyRecord.creator,undefined);
  check('a manually associated Workspace opens its Git; reopening remembers the checkbox, removing persists through a legacy project refresh and original creation metadata is unchanged');
  await nativeOpen(a.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await session.getByRole('button',{name:'打开工作区：'+names[3],exact:true}).click();await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();
@@ -188,11 +238,15 @@ try{
  await topicRpc('workspace.workbench.extensions',{action:'enable'});
  const topicTargets=await topicRpc('workspace.workbench.archive-topics-delivery',{connectionRevision:configured.revision,request:{action:'targets'}}),remembered=topicTargets.find(t=>t.agentId===b.agent.id);assert.ok(remembered);assert.equal(topicTargets.find(t=>t.agentId===a.agent.id)?.kind,'workspace');
  await topicRpc('workspace.workbench.archive-topics',{connectionRevision:configured.revision,request:{action:'preferences',value:{destination:'new',targetId:remembered.id}}});
- await panel.getByRole('tab',{name:'话题',exact:true}).click();const topics=page.getByTestId('workbench-topics-panel').filter({visible:true}).last();await wait(async()=>await topics.getByTestId('topics-enable').count()||await topics.getByTestId('topic-select-topic-1').count());if(await topics.getByTestId('topics-enable').count())await topics.getByTestId('topics-enable').click();await topics.getByTestId('topic-select-topic-1').click();await topics.getByTestId('topic-basket-topic-1').waitFor();await topics.getByTestId('topics-send').click();let send=page.getByTestId('topics-send-dialog');await send.getByTestId('topics-target').getByText(a.title,{exact:true}).waitFor();assert.equal(await send.getByTestId('topics-model').count(),0);
+ await panel.getByRole('tab',{name:'话题',exact:true}).click();const topics=page.getByTestId('workbench-topics-panel').filter({visible:true}).last();await wait(async()=>await topics.getByTestId('topics-enable').count()||await topics.getByTestId('topic-select-topic-1').count());if(await topics.getByTestId('topics-enable').count())await topics.getByTestId('topics-enable').click();await topics.getByTestId('topic-select-topic-1').click();
+ await topics.getByRole('button',{name:'清空材料',exact:true}).waitFor();
+ const expand=topics.getByRole('button',{name:'展开材料',exact:true});
+ if(await expand.isVisible())await expand.click();
+ await topics.getByTestId('topic-basket-topic-1').waitFor();await topics.getByTestId('topics-send').click();let send=page.getByTestId('topics-send-dialog');await send.getByTestId('topics-target').getByText(a.title,{exact:true}).waitFor();assert.equal(await send.getByTestId('topics-model').count(),0);
  check('delivery defaults to the visible native conversation even when persisted preferences name another conversation and New session');
  await send.getByTestId('topics-target').click();await page.getByRole('dialog',{name:'目标会话',exact:true}).getByRole('button',{name:b.title,exact:true}).click();await send.getByTestId('topics-target').getByText(b.title,{exact:true}).waitFor();await send.getByRole('button',{name:'返回',exact:true}).click();await topics.getByTestId('topics-send').click();send=page.getByTestId('topics-send-dialog');await send.getByTestId('topics-target').getByText(a.title,{exact:true}).waitFor();await send.getByRole('button',{name:'返回',exact:true}).click();
  check('an explicit recipient change stays in the current send dialog; opening another send defaults back to the conversation on screen');
- await nativeOpen(b.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.getByRole('tab',{name:'话题',exact:true}).click();let otherTopics=page.getByTestId('workbench-topics-panel').filter({visible:true}).last();await otherTopics.getByTestId('topic-select-topic-1').waitFor();if(!await otherTopics.getByTestId('topic-basket-topic-1').count())await otherTopics.getByTestId('topic-select-topic-1').click();await otherTopics.getByTestId('topics-send').click();send=page.getByTestId('topics-send-dialog');await send.getByTestId('topics-target').getByText(b.title,{exact:true}).waitFor();await send.getByRole('button',{name:'返回',exact:true}).click();
+ await nativeOpen(b.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.getByRole('tab',{name:'话题',exact:true}).click();let otherTopics=page.getByTestId('workbench-topics-panel').filter({visible:true}).last();await otherTopics.getByTestId('topic-select-topic-1').waitFor();if(!await otherTopics.getByRole('button',{name:'清空材料',exact:true}).count())await otherTopics.getByTestId('topic-select-topic-1').click();await otherTopics.getByTestId('topics-send').click();send=page.getByTestId('topics-send-dialog');await send.getByTestId('topics-target').getByText(b.title,{exact:true}).waitFor();await send.getByRole('button',{name:'返回',exact:true}).click();
  await nativeOpen(a.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();
  check('changing native conversations also changes the default material recipient; the test does not dispatch any archive material');
  await wait(async()=>!(await organize({action:'snapshot'})).jobs.some(j=>['running','queued'].includes(j.state)));
@@ -208,6 +262,10 @@ try{
  await wait(async()=>!(await organize({action:'snapshot'})).jobs.some(j=>['running','queued'].includes(j.state)));const finalPreview=await organize({action:'session.refresh',targetId:a.id,preview:true});await wait(async()=>{const job=await organize({action:'job',jobId:finalPreview.id});if(job.state==='failed')throw Error(job.error);return job.state==='complete'&&job.result.previewReady;});
  for(const scheme of ['dark','light']){await page.emulateMedia({colorScheme:scheme});for(const width of [320,360,480,680]){await wait(async()=>!(await organize({action:'snapshot'})).jobs.some(j=>j.hostWorkspaceId===a.id&&['running','queued'].includes(j.state)));await panel.evaluate((e,width)=>{let node=e;while(node&&node.clientWidth<=Math.max(width,700)){node.style.width=width+'px';node.style.minWidth=width+'px';node.style.maxWidth=width+'px';node.style.flexShrink='0';node=node.parentElement;if(node&&node.clientWidth>700)break;}e.style.height='800px';e.style.flex='none';},width);const size=await session.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth}));assert.ok(size.scroll<=size.width+2,JSON.stringify({scheme,width,...size}));const visible=await panel.boundingBox();assert.ok(visible.x+visible.width<=1442,JSON.stringify(visible));await shot('session-'+scheme+'-'+width);}}
  check('the flat Session list fits 320/360/480/680px in both host themes without content overflow or another navigation layer');
+ // Release the simulated 680 px ancestor widths before measuring an actual
+ // phone viewport. A native session switch can reuse the same panel DOM.
+ await page.reload();
+ await page.emulateMedia({colorScheme:'dark'});
  // Match the reported 21-Workspace conversation using actual host identities
  // and real temporary Git, then measure cached authorization and reentry.
  const many=await makeAgent('多工作区标题校验');
@@ -225,6 +283,33 @@ try{
  const reentryStarted=Date.now(),reentry=await organize({action:'session.refresh',targetId:many.id});await wait(async()=>{const j=await organize({action:'job',jobId:reentry.id});if(j.state==='failed')throw Error(j.error);return j.state==='complete';});const reentryJob=await organize({action:'job',jobId:reentry.id});assert.equal(reentryJob.model.calls,0);assert.ok(reentryJob.input.workspaces.every(w=>w.materialCached));assert.equal(calls,manyCalls);report.manyWorkspaces={count:21,applyMs,reentryMs:Date.now()-reentryStarted,modelCallsAfterPreview:calls-manyCalls,title:(await api.workspaces.ref(many.id).refresh()).title};
  check('21 actual linked Git Workspaces reuse their complete preview, the visible On switch updates the actual native title, and a subsequent visit uses all material caches with zero model requests');
 
+ // An actual removed checkout must keep its exact association and support
+ // previews, even though the ordinary Workbench selector omits it.
+ await page.setViewportSize({width:1440,height:1000});
+ await query('workspace.remove',{workspaceId:other.id});
+ await query('workspace.cleanup',{workspaceId:other.id,confirm:true});
+ assert.equal(existsSync(whitelistPath),false);
+ const offTitle=(await api.workspaces.ref(b.id).refresh()).title;
+ await nativeOpen(offTitle);
+ panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();
+ await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();
+ const archived=panel.getByRole('button',{name:'查看摘要：recharge-whitelist',exact:true});
+ await archived.waitFor();
+ assert.equal(await panel.getByRole('button',{name:'打开工作区：recharge-whitelist',exact:true}).count(),0);
+ assert.equal(await panel.getByText(/资料已更新/).count(),0);
+ await archived.click();
+ await page.getByTestId('session-production-evidence').getByText(/保留提交/).waitFor();
+ const archivedCalls=calls;
+ await page.getByTestId('session-production-evidence').getByRole('button',{name:'核对上线'}).click();
+ await wait(async()=>(await organize({action:'snapshot',hostWorkspaceId:b.id})).workspaces[0]?.retired?.checkedAt);
+ assert.equal(calls,archivedCalls);
+ await page.getByTestId('session-production-evidence').getByRole('button',{name:'关闭',exact:true}).last().click();
+ await panel.getByRole('button',{name:'预览标题',exact:true}).click();
+ await wait(async()=>await page.getByTestId('session-confirm-title').isEnabled());
+ await page.getByTestId('session-title-preview').getByRole('button',{name:'取消',exact:true}).click();
+ assert.equal((await api.workspaces.ref(b.id).refresh()).title,offTitle);
+ assert.equal((await organize({action:'snapshot',hostWorkspaceId:b.id})).targets[0].session.enabled,false);
+ check('cleanup retains the association and opens a historical summary. Preview and cancel never re-enable title updates or rewrite the title');
  await verifySessionOrder();
  }
  assert.deepEqual(report.pageErrors,[]);assert.equal(await page.locator('vite-error-overlay,#webpack-dev-server-client-overlay').count(),0);report.identity={url:page.url(),title:await page.title()};report.ok=true;report.modelCalls=calls;report.modelData=replay?'real YUVA output replay in HTTP fixture':'HTTP fixture';console.log(JSON.stringify(report,null,2));writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2));

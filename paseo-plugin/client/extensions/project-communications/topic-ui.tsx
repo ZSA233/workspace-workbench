@@ -236,17 +236,17 @@ export function topicError(error: string) {
   const known = Object.entries(messages).find(([key]) => error.includes(key));
   return known?.[1] || (isPaseoConnectionError(error) ? '连接暂不可用' : error.includes('API Token') ? '请配置服务连接' : error.includes('不可达') ? 'AI 助手暂不可达' : error);
 }
-export function TopicStatus({ error, state, onDetails, id = 'topics-status' }: { error?: string; state?: string; onDetails: () => void; id?: string }) {
+export function TopicStatus({ error, state, onDetails, idleLabel='就绪', id = 'topics-status' }: { error?: string; idleLabel?:string; state?: string; onDetails: () => void; id?: string }) {
   const c = useColors();
   const passive = isPaseoConnectionError(error) && state !== '回执待确认';
   const label = passive ? '连接暂不可用，正在后台恢复' : error ? topicError(error) : state || '';
   const color = error && !passive ? c.statusWarning : c.foregroundMuted;
-  return <Pressable testID={id} accessibilityRole={passive ? 'text' : 'button'} accessibilityLabel={label || '已连接'}
-    disabled={passive} onPress={passive ? undefined : onDetails}
-    {...(Platform.OS === 'web' ? { title: passive ? label : error || state || '已连接' } : {})}
+  return <Pressable testID={id} accessibilityRole={passive || !label ? 'text' : 'button'} accessibilityLabel={label || idleLabel}
+    disabled={passive || !label} onPress={passive || !label ? undefined : onDetails}
+    {...(Platform.OS === 'web' ? { title: passive ? label : error || state || idleLabel } : {})}
     style={{ height: 27, minHeight: 27, maxHeight: 27, flexShrink: 0, minWidth: 0, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: 1, borderTopColor: c.border }}>
-    <Icon name={error && !passive ? 'CircleAlert' : state === '已交接' ? 'CircleCheck' : 'Circle'} size={12} color={color} />
-    <Text numberOfLines={1} style={{ flex: 1, color, fontSize: 10 }}>{label}</Text>
+    <Icon name={error && !passive ? 'CircleAlert' : state === '已交接'||(!label&&idleLabel==='已连接') ? 'CircleCheck' : 'Circle'} size={12} color={color} />
+    <Text numberOfLines={1} style={{ flex: 1, color, fontSize: 11 }}>{label||idleLabel}</Text>
   </Pressable>;
 }
 type TopicAssetSource = { topicId: string; message: ArchiveMessage; contextOf?: string; issue?: undefined; requirement?: undefined }

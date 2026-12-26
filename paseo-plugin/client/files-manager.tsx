@@ -13,6 +13,7 @@ import type { OutboundEntry } from '../shared/outbound';
 import {canSendFiles} from './files-outbound-selection';
 import { getFileClipboard, setFileClipboard, subscribeFileClipboard } from './files-clipboard';
 import { fileBytes } from './files-transfer-panel';
+import { FilesToolbar } from './files-toolbar';
 import { FilesStatusBar } from './files-status-bar';
 import { GeometricIcon } from './geometric-icon';
 import { fileGitColor, fileGitDescription, fileGitPalette, fileTreeIcon } from './files-decoration-display';
@@ -284,17 +285,12 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     return Platform.OS === 'web' ? createElement('div', { key: row.key, 'data-file-path': row.path, 'data-file-selected': selectedRow, 'data-git-mark': decoration?.mark || '', 'data-git-ignored': Boolean(decoration?.ignored), title: [row.path || workspace.displayName || workspace.id, details].filter(Boolean).join('\n'), onPointerDownCapture: (event: any) => { touching.current = event.pointerType === 'touch';pointerPressed.current=true;tree.interacting=true; pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY }; }, tabIndex: 0, style: { display: 'flex', width: '100%', userSelect: 'none', outline: 'none' }, onClickCapture: (event: any) => { selection(row.path, event); if ((directory||touching.current) && !event.ctrlKey && !event.metaKey && !event.shiftKey) open(row); }, draggable: Boolean(entry && !entry.protected && !readOnly), onDoubleClick: () => { if (!directory) open(row); }, onContextMenu: (e: any) => { e.preventDefault(); e.stopPropagation(); if (!tree.selected.has(row.path)) selection(row.path); setMenu(row.path); }, onDragStart: (e: any) => { tree.interacting=true;const paths = tree.selected.has(row.path) ? [...tree.selected] : [row.path]; const values = paths.map(p => entries.get(p)).filter((x): x is FileEntry => Boolean(x && !x.protected)); dragged.current = values.map(x => ({ ...destination(x.path), version: x.version })); e.dataTransfer.setData('application/x-workbench-files', JSON.stringify({ scope, entries: dragged.current })); e.dataTransfer.effectAllowed = 'copyMove'; }, onDragOver: (e: any) => dragOver(e, row), onDrop: (e: any) => onDrop(e, row) } as any, content) : content;
   };
   const body = <View style={{ flex: 1, minHeight: 0 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', paddingHorizontal: 3, borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18' }}>
-      {toolbarStart}
-      {onSendFiles?button(zh?'发送到钉钉':'Send to DingTalk',sendFiles,sendDisabled,true):null}
-      {button(zh ? '↓ 下载' : '↓ Download', download, nativeFile ? nativeSaving : !selected.length, true, zh ? '下载选中文件' : 'Download selected files')}
-      {button(zh ? '↑ 上传' : '↑ Upload', () => pickFiles(false, files => run(() => upload(files, targetPath))), targetReadOnly || !tree.instance, true)}
-      {Platform.OS === 'web' ? button(zh ? '上传目录' : 'Upload folder', () => pickFiles(true, files => run(() => upload(files, targetPath))), targetReadOnly || !tree.instance, true) : null}
-      {button(zh ? '+ 文件夹' : '+ Folder', () => showDialog('mkdir'), targetReadOnly || !tree.instance, true)}
-      {button(zh ? '↻ 刷新' : '↻ Refresh', refresh, false, true)}
-      {button('⋯', () => setMenu(targetPath), false, true, zh ? '更多文件操作' : 'More file actions')}
-      <TextInput value={filter} onChangeText={value => tree.setFilter(value)} placeholder={zh ? '筛选文件或目录' : 'Filter files or folders'} accessibilityLabel={zh ? '筛选已加载的文件或目录' : 'Filter loaded files or folders'} style={{ flex: 1, minWidth: 130, height: Math.max(dense ? 23 : 29, Math.ceil(16 * fontScale) + 6), marginHorizontal: 4, marginVertical: 3, paddingHorizontal: 6, paddingVertical: 2, fontSize: 12, color: c.foreground, borderWidth: 1, borderColor: c.border || '#ffffff22', borderRadius: 3 }} />
-    </View>
+    <FilesToolbar colors={c} start={toolbarStart} zh={zh} dense={dense} fontScale={fontScale}
+      filter={filter} onFilter={value=>tree.setFilter(value)} readOnly={targetReadOnly||!tree.instance}
+      onSend={onSendFiles?sendFiles:undefined} sendDisabled={sendDisabled}
+      onDownload={download} downloadDisabled={nativeFile?nativeSaving:!selected.length}
+      onUpload={folder=>pickFiles(folder,files=>run(()=>upload(files,targetPath)))}
+      onFolder={()=>showDialog('mkdir')} onRefresh={refresh} onMore={()=>setMenu(targetPath)}/>
     {nativeFile ? <View testID="files-native-selection" accessibilityLabel={zh ? `会话打开的文件：${nativeName}` : `File opened in chat: ${nativeName}`} style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 8, paddingVertical: 7, paddingHorizontal: 8, borderLeftWidth: 2, borderLeftColor: c.accent || '#78a9ff', borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18', backgroundColor: c.surface2 || '#ffffff14' }}>
       <GeometricIcon name="FileText" size={16} color={c.accent || '#78a9ff'} />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ fontSize: 12, color: c.foreground, fontWeight: '600' }}>{nativeName}</Text><Text numberOfLines={1} ellipsizeMode="middle" selectable style={{ fontSize: 10, color: c.foregroundMuted }}>{nativeFile.path}</Text></View>

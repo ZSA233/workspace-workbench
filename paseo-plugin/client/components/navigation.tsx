@@ -120,47 +120,69 @@ export function LayoutMenu({
 }) {
   const localizedCopy = useWorkbenchCopy();
   const zh = useWorkbenchLocale() === 'zh-CN';
-  const timestamp = (value: string | null | undefined) => {
-    if (!value) return localizedCopy.text_6478dde454;
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : localizedCopy.text_6478dde454;
-  };
-  return <AnchoredMenu open={open} onClose={onClose} theme={theme} width={selectedWorkspace ? 285 : 190}>
-    <ScrollView style={{ maxHeight: 480 }} keyboardShouldPersistTaps="handled">
-    {selectedWorkspace ? <View style={{ paddingHorizontal: 8, paddingTop: 6, paddingBottom: 8 }}>
-      <Text numberOfLines={1} style={[styles.layoutMenuItemText, { fontWeight: "700" }]}>{workspaceDisplayName(selectedWorkspace, localizedCopy)}</Text>
-      <Text style={styles.layoutMenuHint}>{localizedCopy.workspaceCreatedAt}: {timestamp(selectedWorkspace.createdAt)}</Text>
-      <Text style={styles.layoutMenuHint}>{localizedCopy.workspaceRecordUpdatedAt}: {timestamp(selectedWorkspace.updatedAt)}</Text>
-      <Text style={styles.layoutMenuHint}>{localizedCopy.workspaceLatestCommitAt}: {selectedWorkspace.latestCommitAt ? timestamp(selectedWorkspace.latestCommitAt) : localizedCopy.workspaceCommitUnavailable}</Text>
-      {selectedWorkspace.creator ? <View><Text selectable style={styles.layoutMenuHint}>{localizedCopy.creatorSession}: {selectedWorkspace.creator.name || selectedWorkspace.creator.agentId}</Text>{onOpenCreator ? <LayoutMenuItem label={localizedCopy.openCreatorSession} onPress={() => onOpenCreator(selectedWorkspace.creator!.agentId)} styles={styles} /> : null}</View> : null}
-      {readWorkspaceLineage(selectedWorkspace.lineage)?.parent ? <Text selectable style={styles.layoutMenuHint}>{localizedCopy.sourceLabel}: {readWorkspaceLineage(selectedWorkspace.lineage)!.parent!.displayName}</Text> : null}
-      {sourceAvailable === false ? <Text style={styles.layoutMenuHint}>{localizedCopy.sourceRemoved}</Text> : null}
-      {selectedWorkspace.latestCommitObservedAt ? <Text style={styles.layoutMenuHint}>{localizedCopy.workspaceCommitObservedAt}: {timestamp(selectedWorkspace.latestCommitObservedAt)}</Text> : null}
-    </View> : null}
-    {onAddRepositories ? <LayoutMenuItem label={localizedCopy.addRepositoriesMenu} onPress={onAddRepositories} styles={styles} /> : null}
-    {onSelectMainRepositories ? <LayoutMenuItem label={localizedCopy.mainSelectRepositories} onPress={onSelectMainRepositories} styles={styles} /> : null}
-    {fullActivity ? <View>
-      {fullActivity.scan?.state === 'running' ? <>
-        <Text style={[styles.layoutMenuHint, { paddingHorizontal: 8 }]}>{formatCopyFrom(localizedCopy, "workspaceActivityProgress", [fullActivity.scan.completed, fullActivity.scan.total])}</Text>
-        <LayoutMenuItem label={localizedCopy.workspaceActivityCancel} onPress={fullActivity.cancel} disabled={fullActivity.busy} styles={styles} />
-      </> : <LayoutMenuItem label={localizedCopy.workspaceActivityFull} onPress={fullActivity.start} disabled={fullActivity.busy} styles={styles} />}
-      {fullActivity.scan?.state === 'complete' && fullActivity.scan.errors > 0
-        ? <Text style={[styles.layoutMenuHint, { paddingHorizontal: 8 }]}>{formatCopyFrom(localizedCopy, "workspaceActivityFailures", [fullActivity.scan.errors])}</Text> : null}
-    </View> : null}
-    {onSelectLinkedWorkspaces ? <LayoutMenuItem label={localizedCopy.linkedSelectWorkspaces} onPress={onSelectLinkedWorkspaces} styles={styles} /> : null}
-    {onCreate ? <LayoutMenuItem label={localizedCopy.text_1623afda9e} onPress={onCreate} styles={styles} /> : null}
-    {onSwitchProject ? <LayoutMenuItem label={localizedCopy.switchProject} onPress={onSwitchProject} styles={styles} /> : null}
-    {onOpenModelSettings?<LayoutMenuItem label="模型设置" onPress={onOpenModelSettings} styles={styles}/>:null}
-    {onOpenWorkspaceUsage?<LayoutMenuItem label="工作区用途" onPress={onOpenWorkspaceUsage} styles={styles}/>:null}
-    {onOpenIntegration?<LayoutMenuItem label="合并与来源记录（实验）" onPress={onOpenIntegration} styles={styles}/>:null}
-    {onOpenWorkflowSettings?<LayoutMenuItem label="开发流程设置" onPress={onOpenWorkflowSettings} styles={styles}/>:null}
-    {onOpenStorage ? <LayoutMenuItem label={localizedCopy.storageMenu} onPress={onOpenStorage} styles={styles} /> : null}
-    {onOpenFileDirectories ? <LayoutMenuItem label={zh ? '文件目录设置' : 'File directory settings'} onPress={onOpenFileDirectories} styles={styles} /> : null}
-    {runtimeNotice}
-    {onOpenRuntimeSettings ? <LayoutMenuItem label={localizedCopy.runtimeSettingsMenu} onPress={onOpenRuntimeSettings} styles={styles} /> : null}
-    <LayoutMenuItem label={localizedCopy.text_5f6a1bf190} onPress={onCollapseAll} styles={styles} />
-    <LayoutMenuItem label={localizedCopy.text_66c98ab6d8} onPress={onExpandAll} styles={styles} />
-    <LayoutMenuItem label={localizedCopy.text_e003f209ca} onPress={onReset} styles={styles} />
+  const [showInfo,setShowInfo]=useState(false);
+  useEffect(()=>{if(!open)setShowInfo(false);},[open,selectedWorkspace?.instanceKey]);
+  const lineage=readWorkspaceLineage(selectedWorkspace?.lineage);
+  const dates=selectedWorkspace?[
+    [localizedCopy.workspaceCreatedAt,selectedWorkspace.createdAt],
+    [localizedCopy.workspaceRecordUpdatedAt,selectedWorkspace.updatedAt],
+    [localizedCopy.workspaceLatestCommitAt,selectedWorkspace.latestCommitAt],
+    [localizedCopy.workspaceCommitObservedAt,selectedWorkspace.latestCommitObservedAt],
+  ]:[];
+  type Command = [icon:string,label:string,action:(()=>void)|undefined];
+  const commands=(items:Command[])=>items.map(([icon,label,action])=>action?
+    <LayoutMenuItem key={label} icon={icon} label={label} onPress={action} styles={styles}/>:null);
+  const workspace:Command[]=[
+    ['Plus',localizedCopy.text_1623afda9e,onCreate],
+    ['FolderOpen',localizedCopy.switchProject,onSwitchProject],
+    ['Archive',localizedCopy.mainSelectRepositories,onSelectMainRepositories],
+    ['Archive',localizedCopy.addRepositoriesMenu,onAddRepositories],
+    ['GitBranch',localizedCopy.linkedSelectWorkspaces,onSelectLinkedWorkspaces],
+    ['FileText','工作区用途',onOpenWorkspaceUsage],
+    ['GitCompare','合并与来源记录（实验）',onOpenIntegration],
+  ];
+  const settings:Command[]=[
+    ['Package',zh?'模型设置':'Model settings',onOpenModelSettings],
+    ['FolderTree',zh?'开发流程设置':'Workflow settings',onOpenWorkflowSettings],
+    ['Database',localizedCopy.storageMenu,onOpenStorage],
+    ['Folder',zh?'文件目录设置':'File directory settings',onOpenFileDirectories],
+    ['Play',localizedCopy.runtimeSettingsMenu,onOpenRuntimeSettings],
+  ];
+  const hasWorkspace=!!selectedWorkspace||!!fullActivity||workspace.some(([, ,action])=>action);
+  const hasSettings=!!runtimeNotice||settings.some(([, ,action])=>action);
+  return <AnchoredMenu open={open} onClose={onClose} theme={theme} width={hasWorkspace||hasSettings?266:196}>
+    <ScrollView style={{maxHeight:560,flexShrink:1}} keyboardShouldPersistTaps="handled">
+      {commands(workspace)}
+      {fullActivity?<View>
+        {fullActivity.scan?.state==='running'?<>
+          <Text style={[styles.layoutMenuHint,{paddingHorizontal:10}]}>{formatCopyFrom(localizedCopy,'workspaceActivityProgress',[fullActivity.scan.completed,fullActivity.scan.total])}</Text>
+          <LayoutMenuItem icon="CircleX" label={localizedCopy.workspaceActivityCancel} onPress={fullActivity.cancel} disabled={fullActivity.busy} styles={styles}/>
+        </>:<LayoutMenuItem icon="History" label={localizedCopy.workspaceActivityFull} onPress={fullActivity.start} disabled={fullActivity.busy} styles={styles}/>}
+        {fullActivity.scan?.state==='complete'&&fullActivity.scan.errors>0?
+          <Text style={[styles.layoutMenuHint,{paddingHorizontal:10}]}>{formatCopyFrom(localizedCopy,'workspaceActivityFailures',[fullActivity.scan.errors])}</Text>:null}
+      </View>:null}
+      {selectedWorkspace?.creator&&onOpenCreator?<LayoutMenuItem icon="MessageSquare" label={localizedCopy.openCreatorSession}
+        onPress={()=>onOpenCreator(selectedWorkspace.creator!.agentId)} styles={styles}/>:null}
+      {selectedWorkspace?<LayoutMenuItem icon="Info" label={zh?'工作区信息':'Workspace info'}
+        expanded={showInfo} onPress={()=>setShowInfo(!showInfo)} styles={styles}/>:null}
+      {selectedWorkspace&&showInfo?<View style={{paddingHorizontal:11,paddingVertical:6,gap:3}}>
+        <Text selectable style={[styles.layoutMenuItemText,{fontWeight:'600'}]}>{workspaceDisplayName(selectedWorkspace,localizedCopy)}</Text>
+        {selectedWorkspace.creator?<Text selectable style={styles.layoutMenuHint}>{localizedCopy.creatorSession} · {selectedWorkspace.creator.name||selectedWorkspace.creator.agentId}</Text>:null}
+        {lineage?.parent?<Text selectable style={styles.layoutMenuHint}>{localizedCopy.sourceLabel} · {lineage.parent.displayName}</Text>:null}
+        {dates.map(([label,value])=>value&&Number.isFinite(Date.parse(value))?<View key={label} style={{flexDirection:'row',justifyContent:'space-between',flexWrap:'wrap'}}>
+          <Text style={styles.layoutMenuHint}>{label}</Text><Text selectable style={styles.layoutMenuHint}>{new Date(value).toLocaleString()}</Text>
+        </View>:null)}
+      </View>:null}
+      {sourceAvailable===false?<Text style={[styles.layoutMenuHint,{paddingHorizontal:11}]}>{localizedCopy.sourceRemoved}</Text>:null}
+      {hasWorkspace?<View style={styles.layoutMenuDivider}/>:null}
+      {commands(settings)}
+      {runtimeNotice}
+      {hasSettings?<View style={styles.layoutMenuDivider}/>:null}
+      {commands([
+        ['ChevronsUp',localizedCopy.text_5f6a1bf190,onCollapseAll],
+        ['ChevronsDown',localizedCopy.text_66c98ab6d8,onExpandAll],
+        ['RotateCcw',localizedCopy.text_e003f209ca,onReset],
+      ])}
     </ScrollView>
   </AnchoredMenu>;
 }
@@ -182,7 +204,7 @@ export function AnchoredMenu({ open, onClose, theme, children, width = 190 }: { 
   return (
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, elevation: 20 }}>
       <Pressable accessibilityLabel={localizedCopy.text_4d0b4688c7} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
-      <View accessibilityRole="menu" style={{ position: "absolute", top: 40, right: 12, width, padding: 6, borderRadius: 6, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1 }}>
+      <View accessibilityRole="menu" style={{ position: "absolute", top: 40, right: 10, width, maxWidth: '94%', maxHeight: '88%', padding: 6, borderRadius: 8, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1 }}>
         {children}
       </View>
     </View>
@@ -325,6 +347,7 @@ export function WorkspaceSelector({
         <View style={styles.selectorCopy}>
           <View style={styles.selectorValueRow}>
             <Text numberOfLines={1} style={styles.selectorValue}>{workspaceDisplayName(selectedWorkspace, localizedCopy)}</Text>
+            <Icon name={open ? "ChevronUp" : "ChevronDown"} size={15} color={theme.colors.foregroundMuted} />
             <InlineRefresh visible={refreshing} theme={theme} styles={styles} />
           </View>
           {loading ? <Text numberOfLines={1} style={styles.selectorMeta}>{localizedCopy.text_80bf719ff7}</Text> : null}
@@ -334,13 +357,10 @@ export function WorkspaceSelector({
           ) : null}
           {ready && !loading && !selectedWorkspace ? <Text numberOfLines={1} style={styles.selectorMeta}>{formatCopyFrom(localizedCopy, "text_2e046dd497", [workspaces.length])}</Text> : null}
         </View>
-        <View style={styles.selectorChevron}>
-          <Icon name={open ? "ChevronUp" : "ChevronDown"} size={15} color={theme.colors.foregroundMuted} />
-        </View>
       </Pressable>
       {!ready && failure && onRetry ? <Pressable accessibilityRole="button" disabled={retrying} accessibilityState={{disabled:retrying,busy:retrying}} onPress={onRetry} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{retrying ? localizedCopy.observationRefreshing : localizedCopy.setupRetry}</Text></Pressable> : null}
       {statusControl}
-      {onOpenLayoutMenu ? <Pressable accessibilityRole="button" accessibilityLabel={localizedCopy.text_1744b62533} onPress={onOpenLayoutMenu} style={[styles.layoutMenuButton, { width: 36, height: 36 }]}><Icon name="Ellipsis" size={18} color={theme.colors.foregroundMuted} /></Pressable> : null}
+      {onOpenLayoutMenu ? <Pressable accessibilityRole="button" accessibilityLabel={localizedCopy.text_1744b62533} onPress={onOpenLayoutMenu} style={({hovered,pressed}:any)=>[styles.layoutMenuButton, { width: 34, height: 36 },(hovered||pressed)&&styles.layoutMenuHover]}><Icon name="Ellipsis" size={18} color={theme.colors.foregroundMuted} /></Pressable> : null}
       </View>
       {open ? (
         <View style={styles.selectorExpanded}>
@@ -374,14 +394,14 @@ export function WorkspaceSelector({
               placeholder={localizedCopy.workspaceSearchPlaceholder}
               placeholderTextColor={theme.colors.foregroundMuted}
               returnKeyType="search"
-              style={[styles.targetInput, { flex: 1, fontSize: 11, minHeight: 30, paddingVertical: 4 }]}
+              style={[styles.targetInput, { flex: 1, minWidth: 0, fontSize: 12, minHeight: 31, paddingVertical: 4 }]}
               value={search}
             />
             {search ? <Pressable accessibilityLabel={localizedCopy.workspaceSearchClear} accessibilityRole="button" onPress={() => setSearch("")} style={{ paddingHorizontal: 7, paddingVertical: 5 }}><Text style={styles.workspaceOptionActionText}>×</Text></Pressable> : null}
+            {onBatch?<Pressable accessibilityRole="button" onPress={()=>setBatchMode(value=>!value)} style={[styles.filterButton,{minHeight:31,paddingHorizontal:10}]}><Text style={styles.filterButtonText}>{batchMode ? localizedCopy.batchExit : localizedCopy.batchManage}</Text></Pressable>:null}
           </View>
           {latestCommitProgress && latestCommitProgress.total > latestCommitProgress.completed ? <Text style={[styles.selectorListLabel, { marginTop: 5 }]}>{formatCopyFrom(localizedCopy, "workspaceActivityProgress", [latestCommitProgress.completed, latestCommitProgress.total])}</Text> : null}
-          {onBatch ? <View style={[styles.filterRow, { flexWrap: 'wrap', marginTop: 6 }]}>
-            <Pressable accessibilityRole="button" onPress={() => setBatchMode(value => !value)} style={styles.filterButton}><Text style={styles.filterButtonText}>{batchMode ? localizedCopy.batchExit : localizedCopy.batchManage}</Text></Pressable>
+          {onBatch && (batchAvailable||batchMode) ? <View style={[styles.filterRow, { flexWrap: 'wrap', marginTop: 6 }]}>
             {batchAvailable ? <Pressable accessibilityRole="button" onPress={onBatchResults} style={styles.filterButton}><Text style={styles.filterButtonText}>{localizedCopy.batchResults}</Text></Pressable> : null}
             {batchMode ? <>
               <Pressable accessibilityRole="button" disabled={batchBusy} onPress={() => setChecked(selectedTargets.length === selectable.length ? new Set() : new Set(selectable.map(workspace => workspace.id)))} style={styles.filterButton}><Text style={styles.filterButtonText}>{selectedTargets.length > 0 && selectedTargets.length === selectable.length ? localizedCopy.batchClear : localizedCopy.batchSelectAll}</Text></Pressable>
@@ -390,7 +410,7 @@ export function WorkspaceSelector({
             </> : null}
           </View> : null}
           <View style={styles.selectorListHeader}>
-            <Text style={styles.selectorListLabel}>{localizedCopy.text_205b4561ed}</Text>
+            <Text style={styles.selectorListLabel}>{zh?'工作区':localizedCopy.text_205b4561ed}</Text>
             {onViewMode ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, paddingHorizontal: 8 }}>
               {(['list','tree'] as const).map(mode => <Pressable key={mode} testID={`workspace-view-${mode}`} accessibilityRole="button" accessibilityState={{selected: viewMode === mode}} onPress={() => onViewMode(mode)} style={[styles.filterButton, viewMode === mode && styles.filterButtonActive]}><Text style={[styles.filterButtonText, viewMode === mode && styles.filterButtonTextActive]}>{mode === 'list' ? zh ? '列表' : 'List' : zh ? '层级' : 'Tree'}</Text></Pressable>)}
               <Text numberOfLines={1} style={[styles.selectorListLabel, { flexShrink: 1 }]}>{viewMode === 'list' ? zh ? '待核对优先 · 最近改动 ↓' : 'Unchecked first · Recent changes ↓' : zh ? '按组待核对 · 最近改动 ↓' : 'Attention in group · Recent changes ↓'}</Text>

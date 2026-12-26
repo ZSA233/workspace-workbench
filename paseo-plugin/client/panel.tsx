@@ -792,7 +792,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
           {tab === 'tools' ? <Suspense fallback={<Text style={styles.layoutMenuHint}>读取工具与技能…</Text>}>
             <CommunicationsTheme theme={theme}>
               <ToolsAndSkillsPage key={projectConfig} projectConfig={projectConfig} client={communications} foreground={foreground}
-                locale={locale} theme={theme} styles={styles}
+                locale={locale}
                 workflowRevision={sessionRefreshNonce}
                 onManageSources={() => { setCommunicationsSettingsPage('连接与来源'); setCommunicationsSettingsOpen(true); }} />
             </CommunicationsTheme>

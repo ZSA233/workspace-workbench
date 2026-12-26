@@ -70,9 +70,9 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
   return <View style={{ gap: 8 }} testID="communications-skills-library">
     <Row>
       <View style={{ flex: 1 }}><Label strong>Communications 技能库</Label></View>
-      <Button icon="RefreshCw" label="刷新技能库" disabled={list.isFetching} onPress={() => void cache.invalidateQueries({queryKey:key})} />
+      <Button variant="ghost" icon="RefreshCw" label="刷新技能库" disabled={list.isFetching} onPress={() => void cache.invalidateQueries({queryKey:key})} />
     </Row>
-    {unavailable ? <Label muted>中央目录暂不可用。</Label> : list.isFetching && !list.data
+    {unavailable ? <Label muted>技能目录暂不可用</Label> : list.isFetching && !list.data
       ? <Label muted>读取技能库…</Label> : !catalog.length && !orphans.length ? <Label muted>暂无共享技能</Label> : null}
     {list.data?.skipped ? <Label warning>有 {list.data.skipped} 项版本信息无效，已跳过。</Label> : null}
     {[...catalog, ...orphans].map(item => {

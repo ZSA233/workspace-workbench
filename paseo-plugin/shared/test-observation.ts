@@ -38,6 +38,7 @@ const methods = z.object({
   changes: localized(320).optional(),
   expectations: localized(320).optional(),
 });
+const unit = z.enum(['packages', 'cases', 'checks']);
 const run = z.object({
   id: identifier, name: label, kind: z.enum(['tests', 'checks', 'command']),
   status: z.enum(['passed', 'failed', 'skipped', 'cancelled', 'running', 'infra_error', 'not_run', 'incomplete', 'unknown']),
@@ -45,6 +46,8 @@ const run = z.object({
   exitCode: z.number().int().nullable(), counts, examples: z.array(label).max(5),
   samples: z.array(label).max(3).optional(), evidence: path.optional(), note: label.optional(),
   workingDirectory: path.optional(),
+  // Optional display metadata, never a source of status or case counts.
+  target: z.object({ title: label.max(180), detail: label.max(160).optional(), unit: unit.optional() }).optional().catch(undefined),
 }).refine(row => {
   if (row.status === 'running') return !row.finishedAt && row.exitCode === null;
   if (!row.finishedAt || row.exitCode === null || Date.parse(row.finishedAt) < Date.parse(row.startedAt)) return false;
@@ -79,7 +82,8 @@ const expectation = statistics.extend({
 export const testReview = envelope.extend({
   asOf: time, version, baseRef: label, bases: z.array(repository).max(32).refine(uniquePaths),
   scope: label, executions: count, counts, methods: methods.optional(),
-  unit: z.enum(['packages', 'cases', 'checks']).optional(),
+  unit: unit.optional(),
+  runId: identifier.optional().catch(undefined),
   changes: changes.nullish().transform(value => value ?? null),
   expectations: z.array(expectation).max(32).nullish().transform(value => value ?? null),
   limits: z.array(label).max(12).default([]),

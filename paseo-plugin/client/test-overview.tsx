@@ -5,7 +5,7 @@ import { observerQuery } from '../shared/observer';
 import type { TestObservation, TestRun } from '../shared/test-observation';
 import { Icon } from './native-components';
 import { workbenchTones } from './theme';
-import { latestRun, openTests, overviewLabel, runTone, timestamp } from './test-observation';
+import { latestRun, openTests, overviewLabel, runTone, targetTitle, timestamp } from './test-observation';
 
 export function TestOverview({ project, workspace, instance, props, zh, open }: {
   project: string; workspace: string; instance: string; props: PluginButtonContentProps; zh: boolean; open(): void;
@@ -26,7 +26,7 @@ export function TestOverview({ project, workspace, instance, props, zh, open }: 
   const title = zh ? '最近运行' : 'Latest run';
   const tones = workbenchTones(c);
   const tone = runTone(run);
-  const color = { bad: tones.bad, good: tones.good, skipped: c.foregroundMuted, pending: tones.warn, exit: tones.blue }[tone];
+  const color = { bad: tones.bad, good: tones.good, skipped: c.foregroundMuted, pending: c.foregroundMuted, exit: tones.blue }[tone];
   return <Pressable accessibilityRole="button" testID="workbench-test-overview"
     accessibilityLabel={zh ? '查看工作区测试' : 'View workspace tests'} onPress={() => {
       openTests({ host: props.host.id, native: props.workspaceId, project, instance });
@@ -42,6 +42,6 @@ export function TestOverview({ project, workspace, instance, props, zh, open }: 
         <Icon name="ChevronRight" size={13} color={c.foregroundMuted}/>
       </View>
     </View>
-    <Text numberOfLines={1} style={{ fontSize: 12, color: c.foreground }}>{!run.finishedAt && (zh ? '未见结束 · ' : 'No finish recorded · ')}{run.name}</Text>
+    <Text numberOfLines={1} style={{ fontSize: 12, color: c.foreground }}>{!run.finishedAt && (zh ? '未见结束 · ' : 'No finish recorded · ')}{targetTitle(run)}</Text>
   </Pressable>;
 }

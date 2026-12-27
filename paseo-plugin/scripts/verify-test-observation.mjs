@@ -111,8 +111,12 @@ export async function verifyTestObservation({ page, ui, created, workspaceUrl, o
   writeRuns([run, { ...run, id: 'retry', name: 'Subset', startedAt: after, finishedAt: after,
     status: 'passed', counts: { ...counts, passed: 1, failed: 0 }, exitCode: 0, examples: [] }]);
   await page.getByRole('button', { name: '刷新', exact: true }).filter({ visible: true }).first().tap();
+  await view.getByTestId('test-review-context').getByText(/另有 1 次运行未计入/).waitFor();
+  await info.tap();
   await view.getByText(/有更新的运行/).waitFor();
-  assert.match(await view.innerText(), /最近运行\s*2 次\s*1 次异常/);
+  await info.tap();
+  assert.match(await view.innerText(), /最近运行\s*2 次/);
+  assert.match(await view.getByTestId('test-issues').innerText(), /失败\s*1/);
   await row('retry').waitFor();
   await view.getByTestId('test-issues').tap();
   await row('fixture-run').waitFor();
@@ -129,18 +133,62 @@ export async function verifyTestObservation({ page, ui, created, workspaceUrl, o
   await page.getByRole('button', { name: '刷新', exact: true }).filter({ visible: true }).first().tap();
   await row('retry').waitFor({ state: 'hidden' });
   await view.getByTestId('test-scope').waitFor();
-  assert.match(await view.innerText(), /最近运行\s*1 次\s*1 次异常/);
+  assert.match(await view.innerText(), /最近运行\s*1 次/);
+  assert.match(await view.getByTestId('test-issues').innerText(), /失败\s*1/);
   assert.equal(await view.getByTestId('test-scope').innerText(), '当前提交');
+  assert.match(await view.innerText(), /运行记录\s*1 \/ 2/);
   assert.equal(await view.getByText('Earlier version', { exact: true }).count(), 0);
   await view.getByRole('button', { name: '含旧版本 (2)' }).tap();
   await view.getByText('Earlier version', { exact: true }).waitFor();
+  await view.getByText('历史提交', {exact:true}).waitFor();
+  assert.doesNotMatch(await row('historical').innerText(), /提交已变化/);
+  await row('historical').tap();
   await view.getByText(/提交已变化/).first().waitFor();
+  await row('historical').tap();
   await view.getByTestId('test-scope').tap();
   await row('historical').waitFor({ state: 'detached' });
   check('the current commit is distinct from historical run evidence');
 
   const refresh = () => page.getByTestId('workbench-refresh').filter({ visible: true }).first().tap();
   const zero = { passed: 0, failed: 0, skipped: 0, not_run: 0 };
+  const pendingVersion = { ...version, repositories: [{path:'one',head,dirty:true}] };
+  const waiting = { ...run, name:'Task runner', kind:'tests', status:'running', version:pendingVersion,
+    id:'waiting', startedAt:after, finishedAt:null, exitCode:null, counts:zero, examples:[], samples:[],
+    target:{title:'api/account',detail:'Focused check'} };
+  const earlier = { ...previous, name:'Task runner', target:{title:'billing/ledger',detail:'12 cases',unit:'cases'} };
+  const successes = Array.from({length:8}, (_,i)=>({ ...earlier, id:'success-'+i,
+    target:{title:'storage/history',detail:'12 cases',unit:'cases'},status:'passed',exitCode:0,
+    counts:{...counts,failed:0},examples:[] }));
+  const longTarget = 'CheckTransactionRollbackAfterDelayedDeliveryAndConcurrentArchival';
+  successes[0].target.title = longTarget;
+  writeRuns([waiting,earlier,...successes]);
+  writeFileSync(join(folder, 'review.json'),JSON.stringify({ ...base, asOf:at, version:earlier.version, baseRef:'main',
+    bases:[],scope:'unit',executions:1,runId:earlier.id,counts,limits:[] }));
+  await refresh();
+  await row('waiting').waitFor();
+  assert.match(await view.getByTestId('test-review-context').innerText(), /历史统计.*1 次运行未计入/);
+  assert.match(await row('historical').innerText(), /billing\/ledger/);
+  assert.match(await row('waiting').innerText(), /api\/account/);
+  assert.equal(await view.getByText('历史提交',{exact:true}).count(),1);
+  assert.ok((await row('success-0').getAttribute('aria-label')).includes(longTarget));
+  const height = id => row(id).evaluate(el => el.getBoundingClientRect().height);
+  assert.equal(await height('success-0'), await height('success-1'));
+  assert.equal(await height('waiting'), await height('success-1'));
+  assert.doesNotMatch(await view.innerText(),/提交已变化|版本待核对|Task runner/);
+  assert.equal(await view.evaluate(el=>el.scrollWidth-el.clientWidth),0);
+  await view.evaluate(el=>{el.scrollTop=0;});
+  await page.screenshot({path:join(out,'phone-test-targets.png')});report.screenshots.push('phone-test-targets.png');
+  await view.getByTestId('test-pending').tap();
+  assert.equal(await row('historical').count(),0);
+  assert.equal(await row('waiting').count(),1);
+  await view.getByTestId('test-issues').tap();
+  assert.equal(await row('waiting').count(),0);
+  assert.equal(await view.getByTestId('test-runs-count').innerText(),'1');
+  await row('historical').tap();
+  assert.match(await view.innerText(), /Task runner/);
+  await row('historical').tap();
+  await view.getByTestId('test-all').tap();
+  check('targets identify the task, version context is grouped and unfinished commands stay separate from failures');
   const command = { ...run, name: 'Smoke command', id: 'command', agent: null, status: 'passed',
     kind: 'command', counts: zero, samples: [], examples: [], exitCode: 0 };
   unlinkSync(join(folder, 'review.json'));

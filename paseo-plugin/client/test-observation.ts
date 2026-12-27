@@ -171,6 +171,46 @@ export function cellNumber(n: number, maxCharacters: number) {
   return display + (unit === 1e9 ? 'B' : unit === 1e6 ? 'M' : 'K');
 }
 
+export function targetTitle(row: TestRun) {
+  return row.target?.title || runTitle(row.name);
+}
+
+export function reviewTarget(source: TestSource) {
+  const { review } = source;
+  if (!review?.runId || review.executions !== 1) return;
+  // An explicitly linked run still has a name if the checkout changed mid-run.
+  // Keep the unverified version indication and never use this link for coverage.
+  const run = source.runs.find(item => item.id === review.runId);
+  if (!run?.target || run.kind === 'command' || run.finishedAt !== review.asOf ||
+    run.target.unit && review.unit && run.target.unit !== review.unit) return;
+  const version = review.version;
+  if (run.version.id !== version.id || run.version.incomplete !== version.incomplete ||
+    run.version.repositories.length !== version.repositories.length ||
+    run.version.repositories.some(repo => !version.repositories.some(other =>
+      repo.path === other.path && repo.head === other.head && repo.dirty === other.dirty))) return;
+  const { passed, failed, skipped, not_run } = run.counts;
+  if (review.counts.passed === passed && review.counts.failed === failed && review.counts.skipped === skipped &&
+    review.counts.not_run === not_run) return run.target;
+}
+
+export type ActivityFilter = 'all' | 'failures' | 'pending';
+
+export function filteredActivity(rows: ObservedRun[], filter: ActivityFilter) {
+  return filter === 'all' ? rows : rows.filter(row => runTone(row) === (filter === 'failures' ? 'bad' : 'pending'));
+}
+
+/** Do not turn a Git comparison into an execution error. A boundary is
+ * shown once per chronological group, including after a status filter. */
+export function versionGroup(row: ObservedRun, previous: ObservedRun | undefined, zh: boolean) {
+  const group = (match: TestVersionMatch) => match === 'dirty' ? 'unknown' : match;
+  if (previous && group(row.match) === group(previous.match)) return '';
+  return {
+    current: ['当前提交', 'Current commit'],
+    changed: ['历史提交', 'Older commits'],
+    unknown: ['版本未核实', 'Unverified version'],
+  }[group(row.match)][zh ? 0 : 1];
+}
+
 export function runTitle(name: string) {
   if (name.length <= 28 || !name.includes(' / ')) return name;
   return name.split(' / ').pop()!.trim() || name;

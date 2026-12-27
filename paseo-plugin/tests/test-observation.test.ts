@@ -9,7 +9,7 @@ import { Service } from '../server/backend/service.ts';
 import { observeWorkspaceTests } from '../server/backend/test-observation.ts';
 import { recentTests, testModeFromConfig, testReview } from '../shared/test-observation.ts';
 import {
-  openTests, watchTests, runLabel, countLabel, overviewLabel, durationLabel, durationMs, runTone,
+  filteredActivity, targetTitle, reviewTarget, versionGroup, openTests, watchTests, runLabel, countLabel, overviewLabel, durationLabel, durationMs, runTone,
   runsInScope, numberLabel, failureSamples, cellNumber, runTitle, evidenceParts, reviewedRuns, runMix, methodText, testSections,
 } from '../client/test-observation.ts';
 
@@ -368,4 +368,49 @@ test('local fallback preserves repository isolation, output priority and selecti
     symlinkSync(join(f.root, 'linked'), join(f.repo, '.local'));
     assert.equal((await query({ discover: true })).discovered, false);
   } finally { f.remove(); }
+});
+
+test('target labels are optional, safe, and cannot alter outcomes or the raw task name', () => {
+  const { run, review } = records('a'.repeat(40));
+  const target = { title: 'storage/history', detail: '8 cases' };
+  const parse = (value: unknown) => recentTests.parse({ ...base, runs: [{ ...run, target: value }] }).runs[0];
+  const labelled = parse({ ...target, command: 'private' });
+  assert.deepEqual(labelled.target, target);
+  assert.equal(targetTitle(labelled), target.title);
+  for (const invalid of [undefined, {}, {title:'/opt/private'}, {title:'../other'}, {title:'ok', detail:'\ninvalid'},
+      {title:'e'.repeat(181)}, {title:'ok', detail:'x'.repeat(161)}]) {
+    const row = parse(invalid);
+    assert.equal(row.target,undefined);
+    assert.equal(targetTitle(row),run.name);
+    assert.equal(row.status,'failed');
+  }
+  const source = { provider: base.provider, repository: 'app', invalid: [], runs: [{...labelled, match:'changed' as const}],
+    review: { ...testReview.parse({...review, runId:run.id}), match:'changed' as const, newer:true, differentBase:false } };
+  assert.deepEqual(reviewTarget(source),target);
+  const version = { ...review.version, incomplete: true };
+  assert.deepEqual(reviewTarget({ ...source, review: { ...source.review, version },
+    runs: [{ ...source.runs[0], version }] }), target);
+  for (const diff of [{runId:'missing'},{executions:2},{asOf:'2026-04-04T01:00:00Z'},
+      {version:{...review.version,id:'other'}}, {counts:{...counts,failed:0}},
+      {version:{...review.version,repositories:[{path:'app',head:'b'.repeat(40),dirty:false}]}}]) {
+    assert.equal(reviewTarget({...source,review:{...source.review,...diff}}),undefined);
+  }
+});
+
+test('group headings follow chronological boundaries and filtering keeps unfinished activity distinct', () => {
+  const run = recentTests.parse({...base,runs:[records('b'.repeat(40)).run]}).runs[0];
+  const failure = { ...run, match:'changed' as const };
+  const pending = { ...failure, id:'w', match:'dirty' as const, status:'running' as const,
+    counts:{...counts,failed:0},finishedAt:null,exitCode:null };
+  const passed = { ...pending, id:'ok', match:'changed' as const, status:'passed' as const, finishedAt:at, exitCode:0 };
+  const rows=[pending,failure,passed];
+  assert.deepEqual(filteredActivity(rows,'all'),rows);
+  assert.deepEqual(filteredActivity(rows,'failures'),[failure]);
+  assert.deepEqual(filteredActivity(rows,'pending'),[pending]);
+  assert.deepEqual(filteredActivity([{ ...pending, counts }],'failures'),[{...pending,counts}]);
+  assert.equal(versionGroup(failure,undefined,true),'历史提交');
+  assert.equal(versionGroup(failure,pending,false),'Older commits');
+  assert.equal(versionGroup(passed,failure,true),'');
+  assert.equal(versionGroup(pending,passed,true),'版本未核实');
+  assert.equal(versionGroup({...pending,match:'unknown'},pending,true),'');
 });

@@ -1,4 +1,5 @@
 import { promisify } from "node:util";
+import { withoutSessionTools } from "../server/project-command-path.ts";
 const execFileAsync = promisify(execFile);
 /** Opt-in integration evidence: an actual Paseo daemon loads this plugin.
  * Uses an isolated home, registry, Git repositories and loopback listener.
@@ -169,8 +170,15 @@ if(process.env.WORKBENCH_LIVE_USAGE==='1'){
   for(let i=5;i>=0;i--)store.saveQuotas([{key:'test:five_hour',provider:'codex',account:'示例账号',plan:'示例套餐',label:'5 小时',status:'available',stable:true,remaining:82,unit:'%',at:Date.now()-i*86400000,reset:Date.now()+3600000},{key:'test:extra',provider:'示例来源',account:'示例账号',plan:'',label:'额度',status:'available',stable:false,remaining:18,unit:'credits',at:Date.now(),reset:null},{key:'test:weekly',provider:'codex',account:'示例账号',plan:'示例套餐',label:'每周',status:'available',stable:true,remaining:64+i*5,unit:'%',at:Date.now()-i*86400000,reset}],'ready');
   store.db.close();
 }
+// The child daemon owns a new registry. Never let an invoking project's
+// commands, shell startup adapters or session identity leak into it.
+const standalone = withoutSessionTools({ ...process.env, WORKBENCH_SESSION_TOOLS_PATH_ID: '' });
+for (const name of ['WORKBENCH_SESSION_TOOLS_PATH_ID', 'WORKBENCH_AGENT_TOKEN', 'WORKBENCH_PROJECT_CONFIG',
+  'WORKBENCH_AGENT_ID', 'WORKBENCH_SKILL_GATEWAY', 'PASEO_AGENT_ID', 'PASEO_WORKSPACE_ID', 'PASEO_AGENT_CWD']) {
+  delete standalone[name];
+}
 const env = {
-  ...process.env,
+  ...standalone,
   NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --expose-gc`.trim(),
   PASEO_HOME: home,
   CODEX_HOME: join(root, "codex-home"),

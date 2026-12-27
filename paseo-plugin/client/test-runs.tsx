@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { Icon } from './native-components';
 import {
-  cellNumber, countLabel, durationLabel, durationMs, failureSamples, matchLabel, runLabel, runTitle,
+  cellNumber, countLabel, durationLabel, durationMs, failureSamples, matchLabel, runLabel, targetTitle,
+  filteredActivity, versionGroup, type ActivityFilter,
   runMix, runsInScope, runTone, timestamp, type ObservedRun,
 } from './test-observation';
 import { Details, disclosure, Evidence, figures, grow, hint, identifierText, line, Link, Version, wrapIdentifier, type UI } from './test-ui';
@@ -17,7 +18,7 @@ function status(ui: UI, row: ObservedRun) {
   return {
     good: { icon: 'CircleCheck', color: ui.tones.good },
     bad: { icon: 'CircleX', color: ui.tones.bad },
-    pending: { icon: row.status === 'running' ? 'Clock' : 'CircleAlert', color: ui.tones.warn },
+    pending: { icon: row.status === 'running' ? 'Clock' : 'CircleAlert', color: ui.c.foregroundMuted },
     skipped: { icon: 'CircleMinus', color: ui.c.foregroundMuted },
     exit: { icon: 'SquareTerminal', color: ui.tones.blue },
   }[tone];
@@ -28,7 +29,7 @@ function kindLabel(row: ObservedRun, zh: boolean) {
 }
 
 function runDescription({ ui, row }: RunProps) {
-  return [row.name, kindLabel(row, ui.zh), runLabel(row, ui.zh),
+  return [row.target?.title, row.target?.detail, row.name, kindLabel(row, ui.zh), runLabel(row, ui.zh),
     row.kind !== 'command' && countLabel(row.counts, ui.zh, !row.finishedAt),
     timestamp(row.startedAt), matchLabel(row.match, ui.zh)].filter(Boolean).join(' · ');
 }
@@ -39,6 +40,10 @@ function RunDetails({ ui, row }: RunProps) {
   const counts = row.kind !== 'command' && countLabel(row.counts, zh, !row.finishedAt);
   const label = runLabel(row, zh);
   return <Details ui={ui}>
+    {row.target && !row.examples.some(example => example.endsWith('::' + row.target?.title)) &&
+      <Text selectable style={[ui.text, wrapIdentifier, { fontWeight: '600' }]}>{identifierText(row.target.title)}</Text>}
+    {row.target?.detail && !row.name.includes(row.target.detail) &&
+      <Text selectable style={[meta, wrapIdentifier]}>{identifierText(row.target.detail)}</Text>}
     <View style={{ ...line, flexWrap: 'wrap', columnGap: 10, rowGap: 2 }}>
       <Text selectable style={[ui.text, { fontWeight: '600', flexShrink: 1 }]}>{row.name}</Text>
       <Text style={[meta, { color: status(ui, row).color }]}>
@@ -46,7 +51,7 @@ function RunDetails({ ui, row }: RunProps) {
       </Text>
     </View>
     <Text style={[meta, figures]}>{counts || (zh ? '无分项记录' : 'No case details')}</Text>
-    {row.note && <Text selectable style={[meta, { color: tones.warn }]}>{row.note}</Text>}
+    {row.note && <Text selectable style={meta}>{row.note}</Text>}
     {row.examples.map((value, i) => <Evidence key={i} ui={ui} value={value} previous={row.examples[i - 1]} color={tones.bad}/>)}
     <View style={{ height: 1, backgroundColor: tones.line, marginVertical: 3 }}/>
     <RunProvenance ui={ui} row={row}>
@@ -67,12 +72,13 @@ export function RunProvenance({ ui, row, children }: RunProps & { children?: Rea
     <Text selectable style={meta}>{row.agent ? 'Agent · ' + row.agent : (zh ? '未关联会话' : 'No session association')}</Text>
     <View style={{ ...line, flexWrap: 'wrap', columnGap: 10 }}>
       <Text style={[meta, figures]}>{start}{end && ' → ' + (start.slice(0, 10) === end.slice(0, 10) ? end.slice(11) : end)}</Text>
+      {end && <Text style={[meta, figures]}>{durationLabel(durationMs(row))}</Text>}
       <Text style={[meta, figures, { color: row.exitCode ? tones.bad : meta.color }]}>
         {end ? (zh ? '退出码 ' : 'Exit ') + row.exitCode : (zh ? '尚无结束记录' : 'No finish recorded')}
       </Text>
     </View>
     {!row.finishedAt && row.updatedAt && <Text style={meta}>{zh ? '上次采样' : 'Last sample'} · {timestamp(row.updatedAt)}</Text>}
-    {row.match !== 'current' && <Text style={[meta, { color: tones.warn }]}>{matchLabel(row.match, zh)}</Text>}
+    {row.match !== 'current' && <Text style={meta}>{matchLabel(row.match, zh)}</Text>}
     <View style={{ ...line, columnGap: 18, flexWrap: 'wrap' }}>
       <Link ui={ui} open={showSource} text={zh ? '来源与版本' : 'Source and version'} onPress={() => toggleSource(v => !v)}/>
       {children}
@@ -88,20 +94,17 @@ export function RunProvenance({ ui, row, children }: RunProps & { children?: Rea
 }
 
 export function RunStrip({ ui, scope, focus, split, jump }: { ui: UI; scope: Scope; focus: RunFocus; split: boolean; jump?(): void }) {
-  const { runs, failed, pending } = scope;
+  const { runs } = scope;
   const { c, zh, tones, width } = ui;
-  const mix = runMix(runs, zh);
-  const capacity = Math.max(1, Math.floor((width * (split ? 0.42 : 1) - ui.pad * 2) / (ui.touch ? 24 : 16)));
+  const capacity = Math.max(1, Math.floor((width * (split ? 0.42 : 1) - ui.pad * 2) / (ui.touch ? 24 : 12)));
   const visible = runs.slice(0, capacity).reverse();
+  const mix = runMix(visible, zh);
   const single = runs.length === 1;
   return <View style={{ minWidth: 0, gap: 3, ...(split ? { flex: 0.44, paddingLeft: ui.pad, borderLeftColor: tones.line, borderLeftWidth: 1 } : {}) }}>
     <View style={{ ...line, columnGap: 9, flexWrap: 'wrap' }}>
       <Text style={[ui.text, { fontWeight: '500' }]}>{zh ? '最近运行' : 'Recent runs'}</Text>
-      <Text style={[ui.text, figures]}>{runs.length}{zh ? ' 次' : ''}</Text>
-      {!!failed && <Text style={[ui.text, figures, { color: tones.bad }]}>{failed}{zh ? ' 次异常' : ' failed or errored'}</Text>}
-      {!!pending && <Text style={[ui.text, figures, { color: tones.warn }]}>{pending}{zh ? ' 次未完成' : ' unfinished'}</Text>}
+      <Text style={[ui.meta, figures]}>{visible.length}{zh ? ' 次' : ''}</Text>
       {!!mix && !ui.phone && <Text testID="test-activity-mix" style={[ui.meta, figures, { marginLeft: 'auto' }]}>{mix}</Text>}
-      {visible.length < runs.length && <Text style={ui.meta}>{zh ? '近 ' + visible.length + ' 次' : 'Last ' + visible.length}</Text>}
       {jump && <Pressable testID="test-jump" accessibilityRole="button" onPress={jump}
         accessibilityLabel={zh ? '前往运行记录' : 'Jump to runs'} hitSlop={6}
         style={{ ...line, marginLeft: 'auto', gap: 3, minHeight: 28 }}>
@@ -117,16 +120,16 @@ export function RunStrip({ ui, scope, focus, split, jump }: { ui: UI; scope: Sco
         return <Pressable key={row.id} testID={'test-strip-' + row.id} accessibilityRole="button"
           accessibilityLabel={label} {...disclosure(active && focus.selected?.at === 'strip')}
           {...hint(label)} onPress={() => focus.toggle('strip', row.id)}
-          style={({ hovered, pressed }: any) => ({ ...grow, maxWidth: single ? undefined : 55, paddingHorizontal: 2, minHeight: ui.touch ? 40 : 30,
+          style={({ hovered, pressed }: any) => ({ ...grow, maxWidth: single ? undefined : 55, paddingHorizontal: visible.length > 25 ? 1 : 2, minHeight: ui.touch ? 40 : 30,
             justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: active || hovered || pressed ? c.foreground : 'transparent' })}>
           {single ? <View style={{ ...line, gap: 7 }}>
             <Icon name={icon} size={16} color={color}/>
-            <Text style={[ui.text, grow]} numberOfLines={1}>{runTitle(row.name)}</Text>
+            <Text style={[ui.text, grow]} numberOfLines={1}>{targetTitle(row)}</Text>
             <Text style={ui.meta}>{timestamp(row.startedAt).slice(11, 16)}</Text>
             <Icon name={active ? 'ChevronDown' : 'ChevronRight'} size={13} color={c.foregroundMuted}/>
           </View> : <View style={{ backgroundColor: color, height: ui.phone ? 15 : ui.roomy ? 17 : 14,
             borderRadius: 4, alignItems: 'center', justifyContent: 'center' }}>
-            {icon !== 'CircleCheck' && <Icon name={icon === 'CircleX' ? 'X' : icon} color={c.surface0} size={12}/>}
+            {icon !== 'CircleCheck' && <Icon name={icon === 'CircleX' ? 'X' : icon} color={c.surface0} size={visible.length > 25 ? 10 : 12}/>}
           </View>}
         </Pressable>;
       })}
@@ -179,52 +182,77 @@ function Filter({ ui, id, selected, label, onPress, children }: {
   </Pressable>;
 }
 
-function columns(ui: UI) {
-  const panel = (ui.wide ? ui.width * 0.63 : ui.width) - ui.pad * 2;
+function columns(ui: UI, runs: ObservedRun[], sidebar: boolean) {
+  const panel = (ui.wide && sidebar ? ui.width * 0.63 : ui.width) - ui.pad * 2;
+  const skip = runs.some(row => row.kind !== 'command' && row.counts.skipped);
+  const units = runs.some(row => row.target?.unit);
   const compact = panel < 535;
-  const small = panel < 448;
+  const small = panel < (skip ? 415 : 368);
   const roomy = panel >= 650;
   const cell = (width: number) => ({ width, textAlign: 'right' as const });
   return {
-    compact, small, roomy,
-    passed: cell(small ? 46 : compact ? 52 : 57),
-    other: cell(small ? 32 : compact ? 39 : ui.zh ? 43 : 53),
-    time: cell(small ? 42 : compact ? 48 : 55),
-    duration: cell(compact ? 55 : roomy ? ui.width >= 1240 ? 144 : 119 : 64),
-    gap: small ? 3 : compact ? 6 : 8,
+    compact, small, roomy, skip, units,
+    unit: cell(ui.zh ? 31 : compact ? 35 : 54),
+    passed: cell(compact ? 42 : 57),
+    other: cell(compact ? 32 : ui.zh ? 43 : 53),
+    time: cell(compact ? 44 : 55),
+    duration: cell(compact ? 51 : roomy ? ui.width >= 1240 ? 144 : 119 : 64),
+    gap: small ? 3 : compact ? 5 : 8,
   };
 }
 
-function Header({ ui }: { ui: UI }) {
+type Columns = ReturnType<typeof columns>;
+
+function Header({ ui, col }: { ui: UI; col: Columns }) {
   const { zh, meta, tones } = ui;
-  const col = columns(ui);
   return <View style={{ ...line, backgroundColor: ui.c.surface1, paddingHorizontal: 5, minHeight: 32,
     borderColor: tones.line, borderTopWidth: 1, gap: col.gap }}>
     <Text style={[meta, grow]}>{zh ? '任务' : 'Run'}</Text>
+    {col.units && <Text style={[meta, col.unit]}>{zh ? '单位' : 'Unit'}</Text>}
     <Text style={[meta, col.passed]}>{zh ? '通过' : col.compact ? 'Pass' : 'Passed'}</Text>
     <Text style={[meta, col.other]}>{zh ? '失败' : col.compact ? 'Fail' : 'Failed'}</Text>
-    <Text style={[meta, col.other]}>{zh ? '跳过' : col.compact ? 'Skip' : 'Skipped'}</Text>
+    {col.skip && <Text style={[meta, col.other]}>{zh ? '跳过' : col.compact ? 'Skip' : 'Skipped'}</Text>}
     {!col.small && <Text style={[meta, col.duration, { textAlign: col.roomy ? 'center' : 'right' }]}>{zh ? '耗时' : col.compact ? 'Took' : 'Duration'}</Text>}
     <Text style={[meta, col.time]}>{zh ? '时间' : 'Start'}</Text>
     {!col.compact && <View style={{ width: 14 }}/>}
   </View>;
 }
 
-function RunRow({ ui, row, focus, maxMs, uniform, today }: RunProps & { focus: RunFocus; maxMs: number; uniform: boolean; today: string }) {
+// Preserve both the beginning and the distinguishing suffix of long identifiers.
+// On the web, textWrap:balance overrides React Native's single-line ellipsis.
+function TaskName({ ui, row }: RunProps) {
+  const title = targetTitle(row);
+  const style = [ui.text, ui.width < 360 && { fontSize: 12, lineHeight: 17 }];
+  if (!row.target) return <Text style={[style, wrapIdentifier]} numberOfLines={2}>{identifierText(title)}</Text>;
+  const slash = title.lastIndexOf('/');
+  const split = slash > 0 && title.length - slash <= 14 && ui.width >= 380 ? slash :
+    title.length - (ui.width < 380 ? 8 : 12);
+  if (title.length <= 15 || !/^[!-~]+$/.test(title))
+    return <Text style={style} numberOfLines={1}>{title}</Text>;
+  return <View style={line}>
+    <Text style={[style, { flexShrink: 1, minWidth: 0 }]} numberOfLines={1}>{title.slice(0, split)}</Text>
+    <Text style={[style, { flexShrink: 0, maxWidth: '62%' }]} numberOfLines={1}>{title.slice(split)}</Text>
+  </View>;
+}
+
+function RunRow({ ui, row, focus, maxMs, today, col }: RunProps & { focus: RunFocus; maxMs: number; today: string; col: Columns }) {
   const { zh, c, tones, meta, text } = ui;
-  const col = columns(ui);
   const label = runDescription({ ui, row });
   const { icon, color } = status(ui, row);
   const open = focus.selected?.at === 'row' && focus.selected.id === row.id;
   const ms = durationMs(row);
   const date = timestamp(row.startedAt);
-  const task = runTitle(row.name);
   const kind = row.kind !== 'tests' ? kindLabel(row, zh) : '';
   const state = !['passed', 'failed'].includes(row.status) || !row.counts.failed && !row.counts.passed ? runLabel(row, zh) : '';
-  const details = [zh && row.kind === 'command' && row.status === 'passed' ? '' : kind,
-    state, !uniform && row.match !== 'current' && matchLabel(row.match, zh),
+  const unit = row.target?.unit;
+  const unitLabel = unit && { packages: zh ? '包' : col.compact ? 'pkg' : 'pkgs',
+    cases: zh ? '用例' : col.compact ? 'case' : 'cases', checks: zh ? '检查' : 'check' }[unit];
+  const details = [
+    !row.target && !(zh && row.kind === 'command' && row.status === 'passed') && kind,
+    !(row.target && (row.kind === 'command' && row.status === 'passed' ||
+      row.status === 'running' && !row.counts.failed)) && state,
     !!row.counts.not_run && row.kind !== 'command' && (row.counts.not_run + (row.finishedAt ? (zh ? ' 未运行' : ' not run') : (zh ? ' 待报告' : ' pending'))),
-    col.small && ms !== null && durationLabel(ms)].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(' · ');
   const count = (n: number, type: 'passed' | 'other', tone?: string) => {
     const value = row.kind === 'command' ? 0 : n;
     return <Text style={[text, figures, col[type], { fontSize: col.compact ? 12 : text.fontSize, color: value ? tone || c.foreground : c.foregroundMuted }]}>
@@ -240,13 +268,14 @@ function RunRow({ ui, row, focus, maxMs, uniform, today }: RunProps & { focus: R
       <View style={{ ...line, ...grow, gap: col.compact ? 6 : 10 }}>
         <Icon name={icon} color={color} size={col.compact ? 15 : 17}/>
         <View style={grow}>
-          <Text style={[text, wrapIdentifier, ui.width < 360 && { fontSize: 12, lineHeight: 17 }]} numberOfLines={2}>{identifierText(task)}</Text>
-          {!!details && <Text style={[meta, { color: row.match !== 'current' ? tones.warn : state ? color : c.foregroundMuted }]}>{details}</Text>}
+          <TaskName ui={ui} row={row}/>
+          {!!details && <Text numberOfLines={1} style={meta}>{details}</Text>}
         </View>
       </View>
+      {col.units && <Text style={[meta, col.unit]}>{unitLabel || ''}</Text>}
       {count(row.counts.passed, 'passed')}
       {count(row.counts.failed, 'other', tones.bad)}
-      {count(row.counts.skipped, 'other', tones.warn)}
+      {col.skip && count(row.counts.skipped, 'other', c.foregroundMuted)}
       {!col.small && <View style={{ ...line, width: col.duration.width, justifyContent: 'flex-end', gap: 8 }}>
         {col.roomy && <View style={{ ...grow, height: 5, borderRadius: 3, backgroundColor: tones.track }}>
           {!!ms && <View style={{ height: 5, width: (100 * ms / maxMs) + '%' as `${number}%`, minWidth: 2, borderRadius: 3, backgroundColor: tones.blue }}/>}
@@ -256,6 +285,7 @@ function RunRow({ ui, row, focus, maxMs, uniform, today }: RunProps & { focus: R
       <View style={{ width: col.time.width, alignItems: 'flex-end' }}>
         <Text style={[meta, figures, { color: c.foreground }]}>{date.slice(11, 16)}</Text>
         {date.slice(0, 10) !== today && <Text style={[meta, figures]}>{date.slice(5, 10)}</Text>}
+        {col.small && date.slice(0, 10) === today && ms !== null && <Text numberOfLines={1} style={[meta, figures, {fontSize: 11}]}>{durationLabel(ms)}</Text>}
       </View>
       {!col.compact && <Icon name={open ? 'ChevronDown' : 'ChevronRight'} size={14} color={c.foregroundMuted}/>}
     </Pressable>
@@ -267,14 +297,19 @@ const pageSize = 16;
 export function History({ ui, scope, focus, total, sidebar, position, switchScope }: {
   ui: UI; scope: Scope; focus: RunFocus; total: number; sidebar: boolean; position(y: number): void; switchScope(): void;
 }) {
-  const [issuesOnly, setIssues] = useState(false);
+  const [filter, setFilter] = useState<ActivityFilter>('all');
   const [limit, setLimit] = useState(pageSize);
   const { zh, tones } = ui;
-  const { runs, issues, canSwitch, matching } = scope;
+  const { runs, failed, pending, canSwitch, matching } = scope;
   const today = timestamp(new Date().toISOString()).slice(0, 10);
-  const visible = issuesOnly ? issues : runs;
+  const visible = filteredActivity(runs, filter);
+  const col = columns(ui, runs, sidebar);
+  const groups = visible.map((row, i) => versionGroup(row, visible[i - 1], zh));
+  const headings = groups.filter(Boolean);
+  // Interleaved revisions should not produce one extra line for every run.
+  const grouped = headings.length > 1 && new Set(headings).size === headings.length;
   const maxMs = runs.reduce((max, row) => Math.max(durationMs(row) || 0, max), 1);
-  const select = (filter: boolean) => { setIssues(filter); setLimit(pageSize); };
+  const select = (next: ActivityFilter) => { setFilter(next); setLimit(pageSize); };
   const current = zh ? '当前提交' : 'Current';
   const all = zh ? '全部版本' : 'All versions';
   return <View onLayout={event => position(event.nativeEvent.layout.y)}
@@ -282,27 +317,44 @@ export function History({ ui, scope, focus, total, sidebar, position, switchScop
     <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, paddingVertical: 12 }}>
       <View style={{ ...line, gap: 8 }}>
         <Text accessibilityRole="header" style={ui.heading}>{zh ? '运行记录' : 'Run history'}</Text>
-        <Text testID="test-runs-count" style={[ui.text, figures, { color: ui.c.foregroundMuted }]}>{visible.length}</Text>
+        <Text style={[ui.text, figures, { color: ui.c.foregroundMuted }]}>
+          <Text testID="test-runs-count">{visible.length}</Text>{canSwitch && matching && ' / ' + total}
+        </Text>
       </View>
       <View style={{ ...line, flexWrap: 'wrap', gap: 7 }}>
-        {((!!issues.length && issues.length < runs.length) || issuesOnly) && <>
-          <Filter ui={ui} id="test-all" selected={!issuesOnly} label={zh ? '查看全部' : 'View all'} onPress={() => select(false)}>
+        {(failed + pending > 0 || filter !== 'all') && <>
+          <Filter ui={ui} id="test-all" selected={filter === 'all'} label={zh ? '查看全部' : 'View all'} onPress={() => select('all')}>
             {zh ? '全部' : 'All'}
           </Filter>
-          <Filter ui={ui} id="test-issues" selected={issuesOnly} label={zh ? '只看失败或未完成' : 'Failures and unfinished'} onPress={() => select(true)}>
-            {zh ? '异常' : 'Issues'} <Text style={{ color: scope.failed ? tones.bad : tones.warn }}>{issues.length}</Text>
-          </Filter>
+          {(failed > 0 || filter === 'failures') && <Filter ui={ui} id="test-issues" selected={filter === 'failures'}
+            label={zh ? '只看失败' : 'Failures only'} onPress={() => select('failures')}>
+            {zh ? '失败' : 'Failed'} <Text style={{ color: tones.bad }}>{failed}</Text>
+          </Filter>}
+          {(pending > 0 || filter === 'pending') && <Filter ui={ui} id="test-pending" selected={filter === 'pending'}
+            label={zh ? '只看未完成' : 'Unfinished only'} onPress={() => select('pending')}>
+            {zh ? '未完成' : 'Unfinished'} {pending}
+          </Filter>}
         </>}
-        {canSwitch ? <Filter ui={ui} id="test-scope" selected={false} onPress={() => { select(false); switchScope(); }}
+        {canSwitch ? <Filter ui={ui} id="test-scope" selected={false} onPress={() => { select('all'); switchScope(); }}
           label={matching ? (zh ? '含旧版本' : 'Include older versions') + ' (' + total + ')' : (zh ? '只看当前提交' : 'Matching commits only')}>
           {matching ? current : all}
-        </Filter> : !!runs.length && <Text style={ui.meta}>{matching ? current : all}</Text>}
+        </Filter> : !!runs.length && <Text style={ui.meta}>{headings.length === 1 ? headings[0] : all}</Text>}
       </View>
     </View>
     {visible.length ? <>
-      <Header ui={ui}/>
-      {visible.slice(0, limit).map(row => <RunRow key={row.id} ui={ui} row={row} focus={focus} maxMs={maxMs} uniform={!!scope.uniformMatch} today={today}/>)}
+      <Header ui={ui} col={col}/>
+      {visible.slice(0, limit).map((row, index) => {
+        const group = grouped && groups[index];
+        return <View key={row.id}>
+          {!!group && <View testID={'test-group-' + row.id} style={{ ...line, gap: 6, paddingHorizontal: 5, minHeight: 26,
+            borderTopWidth: 1, borderTopColor: tones.line, backgroundColor: ui.c.surface1 }}>
+            <Icon name="GitCommitHorizontal" size={14} color={ui.c.foregroundMuted}/>
+            <Text style={ui.meta}>{group}</Text>
+          </View>}
+          <RunRow ui={ui} row={row} col={col} focus={focus} maxMs={maxMs} today={today}/>
+        </View>;
+      })}
       {visible.length > limit && <Link ui={ui} text={(zh ? '更多记录' : 'More runs') + ' (' + (visible.length - limit) + ')'} onPress={() => setLimit(n => n + pageSize)}/>}
-    </> : <Text style={ui.meta}>{issuesOnly ? (zh ? '没有符合筛选的运行' : 'No matching runs') : (zh ? '未收到运行记录' : 'No runs reported')}</Text>}
+    </> : <Text style={ui.meta}>{filter !== 'all' ? (zh ? '没有符合筛选的运行' : 'No matching runs') : (zh ? '未收到运行记录' : 'No runs reported')}</Text>}
   </View>;
 }

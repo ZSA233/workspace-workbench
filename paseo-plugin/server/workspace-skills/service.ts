@@ -194,7 +194,7 @@ export class WorkspaceSkills {
       const beforeSubmit=async()=>{const agent=(await api.agents.ref(identity.agentId).refresh())?.agent;if(!agent||agent.archivedAt||agent.cwd!==identity.cwd)throw Error('skill_session_revoked');if(actualPlanningState(agent)!=='execute')throw Error('skill_access_requires_execution_mode');};
       let resourceCurrent=current;
       const read=async(signal?:AbortSignal)=>{current();const resource=await this.resource(route,row,identity.agentId,current,beforeSubmit,signal);resourceCurrent=resource.current;return resource.request(input.action,input.input);};
-      if(['read','original','write','upload'].includes(input.action)){if(input.input._workbenchReadProtocol!==1)throw Error('skill_package_update_required');return this.reads.start(owner,read,()=>resourceCurrent());}
+      if(['read','original','write','upload'].includes(input.action) || input.action==='write.receipt' && input.input._workbenchReadProtocol===1){if(input.input._workbenchReadProtocol!==1)throw Error('skill_package_update_required');return this.reads.start(owner,read,()=>resourceCurrent());}
       return {ok:true,result:await read()};
     });
   }

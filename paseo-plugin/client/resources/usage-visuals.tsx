@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View, type TextStyle } from 'react-native';
 import { Icon } from '../native-components';
 import { Circle, Svg } from '../graph/svg-web';
 import { surfaceLuminance } from '../theme';
@@ -86,11 +86,10 @@ export function QuotaBand({
     <View
       style={{
         ...row,
-        borderWidth: 1,
-        borderColor: c.border,
-        borderRadius: 12,
+        backgroundColor: c.surface1,
+        borderRadius: 6,
         paddingHorizontal: mobile ? 12 : 20,
-        minHeight: mobile ? 72 : 80,
+        minHeight: windows.length ? (mobile ? 66 : 72) : 50,
         gap: mobile ? 8 : 22,
       }}
     >
@@ -107,7 +106,7 @@ export function QuotaBand({
           justifyContent: 'center',
         }}
       >
-        {!mobile && <Icon name="SquareTerminal" size={23} color={c.accent} />}
+        {!mobile && <Icon name="Database" size={22} color={c.accent} />}
         <Text
           numberOfLines={1}
           style={{ fontSize: mobile ? 14 : 17, fontWeight: '600', color: c.foreground, flexShrink: 1 }}
@@ -122,7 +121,7 @@ export function QuotaBand({
           ...row,
           flex: 1,
           justifyContent: mobile ? 'space-evenly' : 'flex-start',
-          gap: mobile ? 4 : 48,
+          gap: mobile ? 4 : 38,
           paddingLeft: mobile ? 0 : 16,
         }}
       >
@@ -140,7 +139,7 @@ export function QuotaBand({
                 <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12 }}>
                   {shortWindow(q)}
                 </Text>
-                <Text numberOfLines={1} style={{ fontSize: mobile ? 16 : 20, fontWeight: '600', color: c.foreground }}>
+                <Text numberOfLines={1} style={{ fontSize: mobile ? 16 : 20, fontWeight: '600', color: c.foreground, fontVariant: ['tabular-nums'] }}>
                   {quotaValue(q, now)}
                 </Text>
               </View>
@@ -276,19 +275,20 @@ export function Trend({
     max = Math.max(2, Math.ceil(peak / step) * step);
   const height = mobile ? 136 : 162;
   const axis = { fontSize: 11, color: c.foregroundMuted };
+  const ticks = !mobile && max >= 8 ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1];
   const stride = Math.ceil(items.length / (mobile ? 5 : 10));
   return (
     <View style={{ gap: 6, marginTop: 22 }}>
       <View style={{ flexDirection: 'row', height: height + 28 }}>
         <View style={{ width: mobile ? 40 : 54 }}>
-          {[0, 0.5, 1].map((n) => (
+          {ticks.map((n) => (
             <Text key={n} style={{ ...axis, position: 'absolute', top: (1 - n) * height - 7 }}>
               {tick(Math.round(n * max))}
             </Text>
           ))}
         </View>
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          {[0, 0.5, 1].map((n) => (
+          {ticks.map((n) => (
             <View
               key={n}
               style={{
@@ -308,10 +308,11 @@ export function Trend({
             return (
               <Pressable
                 key={r.key}
+                {...(Platform.OS === 'web' ? { title: [r.label, '输入 ' + r.input, '输出 ' + r.output, '合计 ' + total].join(' · ') } : {})}
                 accessibilityRole="button"
                 accessibilityLabel={r.label + ' ' + total}
                 onPress={() => onPress(r)}
-                style={({ pressed }) => ({ flex: 1, alignItems: 'center', opacity: pressed ? 0.64 : 1 })}
+                style={({ hovered, pressed }: any) => ({ flex: 1, alignItems: 'center', opacity: pressed ? 0.64 : 1, backgroundColor: hovered ? c.surface1 : undefined })}
               >
                 <View style={{ height, width: '100%', alignItems: 'center', justifyContent: 'flex-end' }}>
                   <View
@@ -320,8 +321,8 @@ export function Trend({
                       width: items.length > 12 ? '70%' : '50%',
                       maxWidth: 56,
                       overflow: 'hidden',
-                      borderTopLeftRadius: 5,
-                      borderTopRightRadius: 5,
+                      borderTopLeftRadius: 3,
+                      borderTopRightRadius: 3,
                     }}
                   >
                     <View style={{ flex: r.output, backgroundColor: output }} />
@@ -377,4 +378,49 @@ export function Trend({
       )}
     </View>
   );
+}
+
+/** All rows use the filtered total, including when the current page is a subset. */
+export function UsageBreakdown({ theme, rows, total, onPress, mobile, label }: {
+  theme: ResourceTheme; rows: UsageRow[]; total: number; onPress(item: UsageRow): void; mobile: boolean; label: string;
+}) {
+  if (!rows.length) return null;
+  const c = theme.colors, colors = usageColors(theme);
+  const number: TextStyle = { textAlign: 'right', width: mobile ? 62 : 80, fontSize: 13, fontVariant: ['tabular-nums'] };
+  const ratio = (value: number) => total ? value / total : 0;
+  const share = (value: number) => !total ? '–' : value && ratio(value) < 0.001 ? '<0.1%' : (ratio(value) * 100).toFixed(1) + '%';
+  const track = { flex: 1, minWidth: mobile ? 48 : 72 } as const;
+  const title = { flex: 1.1, minWidth: 0 } as const;
+  const grid = { ...row, gap: mobile ? 7 : 12, paddingHorizontal: mobile ? 6 : 10 } as const;
+  const header = { color: c.foregroundMuted, fontSize: 12 };
+  return <View testID="usage-breakdown">
+    <View style={{ ...grid, minHeight: 31, backgroundColor: c.surface1 }}>
+      <Text numberOfLines={1} style={[title, header]}>{label}</Text>
+      <View style={track}/>
+      {!mobile && <>
+        <Text style={[number, header]}>输入</Text>
+        <Text style={[number, header]}>输出</Text>
+      </>}
+      <Text style={[number, header]}>合计</Text>
+      <Text style={[number, header, { width: 54 }]}>占比</Text>
+      {!mobile && <View style={{ width: 15 }}/>}
+    </View>
+    {rows.map(r => <Pressable key={r.key} accessibilityRole="button" onPress={() => onPress(r)}
+      accessibilityLabel={[r.label, '输入 ' + r.input, '输出 ' + r.output, '合计 ' + count(r), share(count(r))].join(' · ')}
+      style={({ hovered, pressed }: any) => ({ ...grid, minHeight: mobile ? 44 : 38, borderTopColor: c.border,
+        borderTopWidth: 1, backgroundColor: hovered || pressed ? c.surface1 : undefined })}>
+      <Text numberOfLines={1} style={[title, { fontSize: 13, color: c.foreground }]}>{r.label}</Text>
+      <View style={{ ...track, flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: c.surface2 }}>
+        <View style={{ width: `${100 * ratio(r.input)}%`, backgroundColor: colors.input }}/>
+        <View style={{ width: `${100 * ratio(r.output)}%`, backgroundColor: colors.output }}/>
+      </View>
+      {!mobile && <>
+        <Text numberOfLines={1} style={[number, { color: c.foregroundMuted }]}>{compact(r.input)}</Text>
+        <Text numberOfLines={1} style={[number, { color: c.foregroundMuted }]}>{compact(r.output)}</Text>
+      </>}
+      <Text numberOfLines={1} style={[number, { color: c.foreground, fontWeight: '600' }]}>{compact(count(r))}</Text>
+      <Text style={[number, { color: c.foreground, width: 54 }]}>{share(count(r))}</Text>
+      {!mobile && <Icon name="ChevronRight" size={15} color={c.foregroundMuted}/>}
+    </Pressable>)}
+  </View>;
 }

@@ -24,7 +24,7 @@ type Issue,
 type ObserverSectionId,
 type WorkspaceSummary
 } from "../model";
-import { observerAccent } from "../theme";
+import { observerAccent, workbenchTones } from "../theme";
 
 type PanelProps = PluginWorkspacePanelProps | PluginAgentPanelProps;
 
@@ -412,10 +412,11 @@ export function ChangeCounts({
   );
 }
 
-export function TabButton({ active, label, badge, onPress, theme, styles }: { active: boolean; label: string; badge?: number; onPress: () => void; theme: PanelProps["theme"]; styles: ReturnType<typeof makeStyles> }) {
+export function TabButton({ active, label, badge, icon, narrow, shortLabel, onPress, theme, styles }: { narrow?: boolean; shortLabel?: string; icon?: string; active: boolean; label: string; badge?: number; onPress: () => void; theme: PanelProps["theme"]; styles: ReturnType<typeof makeStyles> }) {
   return (
-    <Pressable accessibilityRole="tab" aria-selected={active} accessibilityLabel={badge ? `${label} ${badge} 条未读` : label} accessibilityState={{ selected: active }} onPress={onPress} style={({hovered,pressed}:any)=>[styles.tabButton, active && styles.tabButtonActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }, !active&&(hovered||pressed)&&{borderBottomColor:theme.colors.foregroundMuted}]}>
-      <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
+    <Pressable accessibilityRole="tab" aria-selected={active} accessibilityLabel={badge ? `${label} ${badge} 条未读` : label} accessibilityState={{ selected: active }} onPress={onPress} style={({hovered,pressed}:any)=>[styles.tabButton, narrow && { paddingHorizontal: 3 }, active && styles.tabButtonActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }, !active&&(hovered||pressed)&&{borderBottomColor:theme.colors.foregroundMuted}]}>
+      {icon && <Icon name={icon} size={18} color={active ? observerAccent(theme) : theme.colors.foregroundMuted}/>}
+      <Text numberOfLines={1} style={[styles.tabText, narrow && { fontSize: 12 }, active && styles.tabTextActive]}>{narrow && shortLabel ? shortLabel : label}</Text>
       {badge ? <View style={{ minWidth: 16, height: 16, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: theme.colors.statusDanger }}><Text style={{ fontSize: 10, lineHeight: 14, color: '#fff' }}>{badge}</Text></View> : null}
     </Pressable>
   );
@@ -443,8 +444,9 @@ export function StatusPill({ status, label, theme, styles }: { status: string; l
   return <View style={[styles.statusPill, { borderColor: color }]}><Text style={[styles.statusPillText, { color }]}>{label || status}</Text></View>;
 }
 
-export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
+export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy = false) {
   const accent = observerAccent(theme);
+  const tones = workbenchTones(theme.colors);
   return StyleSheet.create({
     screen: { backgroundColor: theme.colors.surface0, flex: 1 },
     panelHeader: { alignItems: "center", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", justifyContent: "space-between", minHeight: 58, paddingHorizontal: compact ? 13 : 15 },
@@ -467,38 +469,38 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     selectorButton: { alignItems: "center", flexDirection: "row", gap: 8 },
     selectorCopy: { flex: 1, minWidth: 0 },
     selectorValueRow: { alignItems: "center", flexDirection: "row", gap: 6 },
-    selectorValue: { color: theme.colors.foreground, fontSize: 14, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
+    selectorValue: { color: theme.colors.foreground, fontSize: compact ? 15 : roomy ? 17 : 16, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
     selectorMeta: { color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 },
     selectorFailure: { color: theme.colors.statusWarning, fontSize: 10, lineHeight: 14, marginTop: 4 },
     selectorChevron: { alignItems: "center", height: 20, justifyContent: "center", width: 20 },
     selectorExpanded: { marginTop: 6 },
-    filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
-    filterButton: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 4, paddingHorizontal: 7, paddingVertical: 4 },
-    filterButtonActive: { backgroundColor: accent, borderColor: accent },
-    filterButtonText: { color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "500" },
-    filterButtonTextActive: { color: theme.colors.accentForeground },
-    filterCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 },
-    filterCountActive: { color: theme.colors.accentForeground },
+    filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+    filterButton: { alignItems: "center", minHeight: 27, borderColor: tones.line, borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 4, paddingHorizontal: 7, paddingVertical: 4 },
+    filterButtonActive: { backgroundColor: tones.selected, borderColor: accent },
+    filterButtonText: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" },
+    filterButtonTextActive: { color: accent },
+    filterCount: { color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"], fontSize: 11 },
+    filterCountActive: { color: accent },
     selectorListHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginTop: 11, paddingBottom: 4 },
-    selectorListLabel: { color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "500" },
-    selectorListCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 },
+    selectorListLabel: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" },
+    selectorListCount: { color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"], fontSize: 12 },
     workspaceOptionList: { flexGrow: 0, flexShrink: 1, maxHeight: 320, minHeight: 0 },
-    workspaceOption: { alignItems: "center", borderTopColor: theme.colors.border, borderTopWidth: 1, flexDirection: "row", gap: 7, minHeight: 42, paddingVertical: 6 },
-    workspaceOptionActive: { backgroundColor: theme.colors.surface2, borderLeftColor: accent, borderLeftWidth: 2, marginHorizontal: -5, paddingHorizontal: 5 },
+    workspaceOption: { alignItems: "center", borderTopColor: tones.line, borderTopWidth: 1, borderLeftWidth: 2, borderLeftColor: "transparent", flexDirection: "row", gap: 7, minHeight: 42, paddingHorizontal: 6, paddingVertical: 4 },
+    workspaceOptionActive: { backgroundColor: tones.selected, borderLeftColor: accent, borderRadius: 4 },
     workspaceStatusDot: { borderRadius: 4, height: 7, width: 7 },
     workspaceOptionCopy: { flex: 1, minWidth: 0 },
-    workspaceOptionTitle: { color: theme.colors.foreground, fontSize: 11, fontWeight: "500" },
-    workspaceOptionMeta: { color: theme.colors.foregroundMuted, fontSize: 10, marginTop: 2 },
-    workspaceOptionState: { flexShrink: 1, fontFamily: "monospace", fontSize: 10, maxWidth: compact ? 82 : 110 },
+    workspaceOptionTitle: { color: theme.colors.foreground, fontSize: 13, lineHeight: 17, fontWeight: "500" },
+    workspaceOptionMeta: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginTop: 1 },
+    workspaceOptionState: { flexShrink: 1, fontSize: 11, maxWidth: compact ? 82 : 110 },
     workspaceOptionActions: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 3 },
     workspaceOptionAction: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 4, borderWidth: 1, height: 24, justifyContent: "center", width: 24 },
     workspaceOptionActionText: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12, fontWeight: "700" },
     tabsScroll: { alignSelf: "stretch", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexGrow: 0, flexShrink: 0 },
-    tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, paddingHorizontal: 16, gap: compact ? 14 : 24 },
-    tabButton: { borderBottomColor: "transparent", borderBottomWidth: 2, flexShrink: 0, minHeight: Platform.OS === "web" ? 38 : 44, justifyContent: "center" },
+    tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, minWidth: compact ? "100%" : undefined, justifyContent: compact ? "space-between" : "flex-start", paddingHorizontal: compact ? 7 : 10, gap: compact ? 3 : roomy ? 18 : 8 },
+    tabButton: { borderBottomColor: "transparent", borderBottomWidth: 2, flexShrink: 0, paddingHorizontal: compact ? 5 : roomy ? 20 : 11, minHeight: compact || Platform.OS !== "web" ? 44 : roomy ? 45 : 42, justifyContent: "center" },
     tabButtonActive: { borderBottomColor: accent },
-    tabText: { color: theme.colors.foregroundMuted, fontSize: compact ? 12 : 13, fontWeight: "500" },
-    tabTextActive: { color: theme.colors.foreground, fontWeight: "700" },
+    tabText: { color: theme.colors.foreground, opacity: 0.78, fontSize: compact ? 13 : roomy ? 15 : 14, fontWeight: "500" },
+    tabTextActive: { color: theme.colors.foreground, opacity: 1, fontWeight: "600" },
     bodyShell: { backgroundColor: theme.colors.surface0, flex: 1, minHeight: 0, position: "relative" },
     body: { backgroundColor: theme.colors.surface0, flex: 1 },
     bodyContent: { gap: 8, paddingHorizontal: 16, paddingVertical: 9, paddingBottom: 14 },
@@ -524,24 +526,25 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     toolchainCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 },
     toolchainText: { color: theme.colors.foregroundMuted, fontSize: 10, lineHeight: 14, marginTop: 3 },
     section: { marginTop: 0 },
-    sectionHeader: { alignItems: "center", flexDirection: "row", gap: 4, justifyContent: "space-between", minHeight: Platform.OS === "web" ? 28 : 32 },
+    sectionHeader: { alignItems: "center", flexDirection: "row", gap: 4, justifyContent: "space-between", minHeight: Platform.OS === "web" ? 34 : 38, backgroundColor: theme.colors.surface1, paddingHorizontal: 6, borderRadius: 4 },
     sectionHeaderRight: { alignItems: "center", flexDirection: "row", gap: 6 },
     sectionDisclosureButton: { alignItems: "center", flex: 1, flexDirection: "row", gap: 4, minWidth: 0 },
     sectionTitleRow: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6, minWidth: 0 },
     inlineRefresh: { flexShrink: 0, height: 14, width: 14 },
-    sectionTitle: { color: theme.colors.foreground, flex: 1, fontSize: 13, fontWeight: "600", minWidth: 0 },
-    sectionCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 11 },
+    sectionTitle: { color: theme.colors.foreground, flex: 1, fontSize: compact ? 13 : 15, fontWeight: "600", minWidth: 0 },
+    sectionCount: { color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"], backgroundColor: theme.colors.surface2, minWidth: 21, borderRadius: 4, paddingHorizontal: 5, textAlign: "center", lineHeight: 20 },
     repositoryList: { marginTop: 4 },
-    repositoryRow: { alignItems: "center", borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", gap: 6, minHeight: 34, paddingHorizontal: 4, paddingVertical: 5 },
-    repositoryRowActive: { backgroundColor: theme.colors.surface2 },
+    repositoryRow: { alignItems: "center", borderBottomColor: tones.line, borderBottomWidth: 1, flexDirection: "row", gap: compact ? 7 : 11, minHeight: 34, paddingHorizontal: compact ? 6 : 14, paddingVertical: 5 },
+    repositoryRowActive: { backgroundColor: tones.selected, borderRadius: 4 },
+    rowHover: { backgroundColor: tones.hover },
     repositoryDot: { borderRadius: 4, height: 7, width: 7 },
     repositoryCopy: { flex: 1, minWidth: 0 },
     repositoryLineRow: { alignItems: "center", flexDirection: "row", gap: 8, minWidth: 0 },
-    repositoryName: { color: theme.colors.foreground, flexShrink: 0, fontFamily: "monospace", fontSize: 12 },
+    repositoryName: { color: theme.colors.foreground, width: compact ? "37%" : "32%", fontSize: compact ? 13 : 14, fontWeight: "500" },
     repositoryLine: { color: theme.colors.foreground, flexShrink: 1, fontFamily: "monospace", fontSize: 12 },
-    repositoryBranch: { color: theme.colors.foregroundMuted, flex: 1, flexShrink: 1, fontFamily: "monospace", fontSize: 11, minWidth: 0 },
+    repositoryBranch: { color: theme.colors.foregroundMuted, flex: 1, flexShrink: 1, fontFamily: "monospace", fontSize: compact ? 11 : 13, minWidth: 0 },
     repositoryMeta: { color: theme.colors.foregroundMuted, fontSize: 10, marginTop: 1 },
-    repositoryMetrics: { alignItems: "flex-end", minWidth: 94 },
+    repositoryMetrics: { alignItems: "flex-end", minWidth: compact ? 0 : 94 },
     repositoryIssueMark: { color: theme.colors.statusWarning, fontFamily: "monospace", fontSize: 12, fontWeight: "700", width: 10 },
     repositoryDelta: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 11, textAlign: "right" },
     changeCounts: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 11, textAlign: "right" },
@@ -573,16 +576,18 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     scopeButtonActive: { backgroundColor: theme.colors.surface2, borderColor: accent },
     scopeButtonText: { color: theme.colors.foregroundMuted, fontSize: 10 },
     scopeButtonTextActive: { color: accent, fontWeight: "700" },
-    graphSurface: { backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderRadius: 8, borderWidth: 1, marginTop: 6, overflow: "hidden", position: "relative" },
+    graphSurface: { backgroundColor: theme.colors.surface0, borderColor: tones.line, borderRadius: 4, borderWidth: 1, marginTop: 6, overflow: "hidden", position: "relative" },
     graphRows: { position: "relative" },
     graphCanvas: { left: 0, position: "absolute", top: 0 },
-    graphRow: { alignItems: "center", borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", height: GRAPH_ROW_HEIGHT },
-    graphRowHover: { backgroundColor: theme.colors.surface2 },
-    graphRowActive: { backgroundColor: `${accent}18` },
+    graphRow: { alignItems: "center", borderBottomColor: tones.line, borderBottomWidth: 1, flexDirection: "row", height: GRAPH_ROW_HEIGHT },
+    graphRowHover: { backgroundColor: tones.hover },
+    graphRowActive: { backgroundColor: tones.selected },
     graphWorktreeRow: { backgroundColor: `${theme.colors.statusWarning}0b` },
     graphRowCopy: { alignItems: "center", flex: 1, flexDirection: "row", gap: 5, minWidth: 0, paddingRight: 6 },
-    graphSubject: { color: theme.colors.foreground, flex: 1, fontSize: 12 },
-    graphSha: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 11 },
+    graphSubject: { color: theme.colors.foreground, flex: 1, fontSize: compact ? 12 : 13 },
+    graphFacts: { display: roomy ? "flex" : "none", alignItems: "center", flexDirection: "row", gap: 12, marginHorizontal: 8 },
+    graphFact: { color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] },
+    graphSha: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: compact ? 11 : 12, fontVariant: ["tabular-nums"] },
     graphWorktreeLabel: { color: theme.colors.statusWarning, fontFamily: "monospace", fontSize: 11, fontWeight: "700" },
     graphVertical: { position: "absolute", width: 1 },
     graphHorizontal: { height: 1, position: "absolute" },
@@ -615,14 +620,14 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean) {
     smallToggleText: { color: theme.colors.foregroundMuted, fontSize: 10 },
     directoryRow: { alignItems: "center", borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", minHeight: 29, paddingRight: 4 },
     folderChevron: { alignItems: "center", height: 16, justifyContent: "center", width: 16 },
-    folderText: { color: theme.colors.foreground, flex: 1, fontFamily: "monospace", fontSize: 11, fontWeight: "500" },
+    folderText: { color: theme.colors.foreground, flex: 1, paddingLeft: 6, fontFamily: "monospace", fontSize: compact ? 11 : 13, fontWeight: "500" },
     directoryStats: { alignItems: "center", flexDirection: "row", gap: 4 },
     directoryFileCount: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 },
     directoryStat: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 },
     fileRow: { alignItems: "center", borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", gap: 4, minHeight: 30, paddingRight: 4 },
-    fileRowActive: { backgroundColor: theme.colors.surface2 },
+    fileRowActive: { backgroundColor: tones.selected },
     fileBadge: { fontFamily: "monospace", fontSize: 12, fontWeight: "700", width: 14 },
-    filePath: { color: theme.colors.foreground, flex: 1, fontFamily: "monospace", fontSize: 11, minWidth: 0 },
+    filePath: { color: theme.colors.foreground, flex: 1, fontFamily: "monospace", fontSize: compact ? 11 : 13, minWidth: 0 },
     fileStat: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10, minWidth: 67, textAlign: "right" },
     emptyText: { color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16, paddingVertical: 8 },
     miniTag: { borderRadius: 4, borderWidth: 1, paddingHorizontal: 4, paddingVertical: 1 },

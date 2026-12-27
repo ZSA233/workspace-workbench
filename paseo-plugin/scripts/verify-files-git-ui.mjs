@@ -64,7 +64,7 @@ try {
   for(let i=0;i<80;i++)await put(`src/item-${String(i).padStart(3,'0')}.ts`,'new file');
   assert.equal((await observer('observer.health')).fileDecorationsProtocol,1);
   await page.locator('[data-file-path="one"]').click();await page.locator('[data-file-path="one/src"]').waitFor({timeout:20000});
-  await page.getByText('↻ Refresh',{exact:true}).click();
+  await page.getByRole('button',{name:'↻ Refresh',exact:true}).click();
   const row=path=>page.locator(`[data-file-path="${path}"]`);
   await wait(async()=>await row('one/conflicts').getAttribute('data-git-mark')==='!');
   assert.equal(await row('one/src').getAttribute('data-git-mark'),'M');assert.equal(await row('one/dist').getAttribute('data-git-ignored'),'true');
@@ -77,6 +77,10 @@ try {
   await wait(async()=>await row('one/src/changed.ts').getAttribute('data-git-mark')==='M');assert.equal(await row('one/src/added.py').getAttribute('data-git-mark'),'A');assert.equal(await row('one/src/cache.tmp').getAttribute('data-git-ignored'),'true');
   assert.ok(await row('one/src/changed.ts').locator('[data-testid="geometric-icon-FileCode"]').count());assert.ok(await row('one/src/cache.tmp').locator('[data-testid="geometric-icon-File"]').count());
   const size=await row('one/src/changed.ts').evaluate(el=>({height:el.getBoundingClientRect().height,font:[...el.querySelectorAll('*')].find(e=>e.textContent==='changed.ts')&&getComputedStyle([...el.querySelectorAll('*')].find(e=>e.textContent==='changed.ts')).fontSize}));assert.equal(size.height,22);assert.equal(size.font,'12px');report.density=size;
+  await page.getByTestId('files-columns').getByText('Modified', { exact: true }).waitFor();
+  assert.match(await row('one/src/changed.ts').innerText(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  assert.match(await row('one/src/changed.ts').innerText(), /9 B/);
+  check('wide file columns show the listed modification time and size without losing Git decoration');
   await page.screenshot({path:join(output,'git-tree-initial.png')});report.screenshots.push('git-tree-initial.png');
   check('dense rendered file rows keep 22px height and 12px names with separate Git letters and neutral code icons');
   const beforeColor=await row('one/src/cache.tmp').evaluate(el=>getComputedStyle([...el.querySelectorAll('*')].find(e=>e.textContent==='cache.tmp')).color);report.initialIgnoredColor=beforeColor;

@@ -5,7 +5,9 @@ import { View } from 'react-native';
 import { communicationsSkillsRpc } from '../shared/communications-skills';
 import type { InstallationPreview } from '../shared/skill-management';
 import { SkillActivity } from './skill-activity';
-import { Badge, Button, Card, Label, Row, Section } from './extensions/project-communications/ui';
+import { SkillHeader } from './components/skill-rows';
+import { Icon } from './native-components';
+import { Badge, Button, Card, Label, Row, Section, useColors } from './extensions/project-communications/ui';
 
 type Props = { projectConfig: string; connectionRevision: number; foreground: boolean };
 type SkillReference = { id: string; version: string };
@@ -24,6 +26,7 @@ function installationError(error: Error) {
 }
 
 export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, foreground }: Props) {
+  const colors = useColors();
   const rpc = useRpc(communicationsSkillsRpc);
   const cache = useQueryClient();
   const scope = { projectConfig, connectionRevision };
@@ -68,18 +71,19 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
   const orphans = selections?.items.filter(item => !catalog.some(skill => skill.id === item.id)) || [];
   const installed = saved?.installed && saved.version === selected?.version;
   return <View style={{ gap: 8 }} testID="communications-skills-library">
-    <Row>
-      <View style={{ flex: 1 }}><Label strong>Communications 技能库</Label></View>
+    <SkillHeader title="Communications 技能库">
       <Button variant="ghost" icon="RefreshCw" label="刷新技能库" disabled={list.isFetching} onPress={() => void cache.invalidateQueries({queryKey:key})} />
-    </Row>
-    {unavailable ? <Label muted>技能目录暂不可用</Label> : list.isFetching && !list.data
+    </SkillHeader>
+    {unavailable ? <View style={{ flexDirection:'row', alignItems:'center', gap:8, paddingHorizontal:10, minHeight:32 }}>
+      <Icon name="CircleAlert" size={15} color={colors.statusWarning}/><Label muted>技能目录暂不可用</Label>
+    </View> : list.isFetching && !list.data
       ? <Label muted>读取技能库…</Label> : !catalog.length && !orphans.length ? <Label muted>暂无共享技能</Label> : null}
     {list.data?.skipped ? <Label warning>有 {list.data.skipped} 项版本信息无效，已跳过。</Label> : null}
     {[...catalog, ...orphans].map(item => {
       const pinned = selections?.items.find(skill => skill.id === item.id);
       const health = list.data?.health?.find(skill=>skill.id===item.id);
       const ready = !unavailable && health?.state === 'ready';
-      return <Card key={item.id}>
+      return <Card key={item.id} style={{ backgroundColor: colors.surface1, borderRadius: 4, paddingVertical: 9 }}>
         <Row>
           <View style={{ flex: 1, minWidth: 0 }}><Label strong>{pinned?.name || item.name}</Label><Label muted>{pinned ? (pinned.installed ? '区域已安装 ' : '区域已选 ') + pinned.version : item.version}</Label></View>
           <Badge tone={!pinned ? 'neutral' : ready ? 'success' : 'warning'}>{!pinned ? '未安装' : ready ? '授权有效' :

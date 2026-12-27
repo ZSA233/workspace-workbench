@@ -21,6 +21,19 @@
     "treesRoot": { "type": "string", "minLength": 1 },
     "stateRoot": { "type": "string", "minLength": 1 },
     "socketPath": { "type": "string", "minLength": 1 },
+    "observations": {
+      "type": "object",
+      "properties": {
+        "tests": {
+          "type": "object",
+          "properties": {
+            "enabled": { "enum": [true, false, "auto"], "default": "auto" },
+            "adapter": { "const": "local-report-v1", "default": "local-report-v1" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "repositories": {
       "type": "array",
       "items": {

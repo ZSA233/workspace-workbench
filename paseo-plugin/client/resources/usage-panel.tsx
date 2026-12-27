@@ -2,7 +2,7 @@ import { surfaceLuminance } from '../theme';
 import { createElement, useEffect, useRef, useState } from 'react';
 import { Platform, View, TextInput, Pressable, Text } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
-import { ChartTools, QuotaBand, Trend, quotaValue, row, usageColors } from './usage-visuals';
+import { ChartTools, QuotaBand, Trend, UsageBreakdown, quotaValue, row, usageColors } from './usage-visuals';
 import { Icon, ScrollView } from '../native-components';
 import { Choice, Meter, ResourceDrawer, RText, Rule, type ResourceTheme } from './ui';
 import {
@@ -475,7 +475,7 @@ export function UsagePanel({
   return (
     <View testID="workbench-usage-panel" style={{ flex: 1, minHeight: 0 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 36 }}>
-        <View style={{ maxWidth: 960, alignSelf: 'center', width: '100%' }}>
+        <View style={{ maxWidth: 1360, alignSelf: 'center', width: '100%' }}>
           <QuotaBand
             theme={theme}
             quotas={quotas}
@@ -485,8 +485,8 @@ export function UsagePanel({
             open={goHistory}
             all={() => show('quotas')}
           />
-          <View style={{ ...line, zIndex: 10, marginTop: mobile ? 14 : 20, flexWrap: 'wrap' }}>
-            <View style={{ zIndex: 10 }}>
+          <View style={{ ...line, zIndex: 10, marginTop: mobile ? 12 : 14, flexWrap: 'wrap' }}>
+            <View style={{ zIndex: 10, flexDirection: mobile ? 'column' : 'row', gap: mobile ? 2 : 12, alignItems: mobile ? 'flex-start' : 'center' }}>
               <View style={{ ...row, gap: 8, zIndex: 10 }}>
                 <Choice<UsageScope>
                   compact
@@ -511,7 +511,7 @@ export function UsagePanel({
                   <Text
                     testID="usage-total"
                     style={{
-                      fontSize: mobile ? 30 : 36,
+                      fontSize: mobile ? 25 : 28,
                       color: c.foreground,
                       fontWeight: '600',
                       fontVariant: ['tabular-nums'],
@@ -581,7 +581,7 @@ export function UsagePanel({
           {error && muted('查询失败，请刷新重试')}
           {result && (
             <>
-              <View style={{ ...line, flexWrap: 'wrap', marginTop: 16, gap: 12 }}>
+              <View style={{ ...line, flexWrap: 'wrap', marginTop: 10, gap: 12 }}>
                 <View style={{ ...row, gap: mobile ? 14 : 22 }}>
                   {(
                     [
@@ -590,7 +590,7 @@ export function UsagePanel({
                     ] as const
                   ).map(([label, n, color]) => (
                     <View key={label} style={{ ...row, gap: 7 }}>
-                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />
+                      <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: color }} />
                       <Text style={{ fontSize: 13, color: c.foreground }}>
                         {label} {result.indexed ? compact(n) : '—'}
                       </Text>
@@ -638,7 +638,10 @@ export function UsagePanel({
                   onPress={(r) => details(r)}
                 />
               ) : (
-                muted('所选时段暂无记录')
+                <View style={{ ...row, gap: 9, marginTop: 14, paddingVertical: 14, paddingHorizontal: 12, backgroundColor: c.surface1, borderRadius: 5 }}>
+                  <Icon name="Activity" size={18} color={c.foregroundMuted}/>
+                  {muted('所选时段暂无记录')}
+                </View>
               )}
               <Rule theme={theme} />
               <View style={{ ...line, zIndex: 5, marginBottom: 8 }}>
@@ -657,39 +660,8 @@ export function UsagePanel({
                   }}
                 />
               </View>
-              {result.rows.map((r, i) => (
-                <Pressable
-                  key={r.key}
-                  accessibilityRole="button"
-                  onPress={() => details(r, group)}
-                  style={({ pressed }) => ({
-                    ...line,
-                    borderTopWidth: i === 0 ? 0 : 1,
-                    borderColor: c.border,
-                    minHeight: 50,
-                    backgroundColor: pressed ? c.surface2 : undefined,
-                  })}
-                >
-                  <Text numberOfLines={1} style={{ width: mobile ? '36%' : '28%', color: c.foreground, fontSize: 14 }}>
-                    {r.label}
-                  </Text>
-                  <Meter theme={theme} value={count(r)} max={Math.max(1, count(result.total))} />
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      textAlign: 'right',
-                      width: mobile ? 72 : 96,
-                      fontSize: 14,
-                      fontWeight: '600',
-                      color: c.foreground,
-                      fontVariant: ['tabular-nums'],
-                    }}
-                  >
-                    {compact(count(r))}
-                  </Text>
-                  <Icon name="ChevronRight" size={15} color={c.foregroundMuted} />
-                </Pressable>
-              ))}
+              <UsageBreakdown theme={theme} mobile={mobile} rows={result.rows} total={count(result.total)}
+                label={labels[group]} onPress={item => details(item, group)}/>
               <View style={wrap}>
                 {offset > 0 && btn('上一页', () => page(offset - 30))}
                 {result.more && btn('下一页', () => page(offset + 30))}

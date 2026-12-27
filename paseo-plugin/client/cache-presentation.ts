@@ -9,6 +9,13 @@ export function cacheBytes(value: number | null | undefined): string {
 export function cacheUsageText(usage: CacheUsage | undefined, zh: boolean) {
   return usage?.bytes === null || !usage ? zh ? '待统计' : 'Pending' : cacheBytes(usage.bytes);
 }
+export function measurementStatus(usage: CacheUsage, zh: boolean) {
+  if (usage.invalidatedAt != null) return zh ? '上次测量，待更新' : 'Previous measurement · outdated';
+  return {
+    pending: ['待统计', 'Pending'], ready: ['已测量', 'Measured'], partial: ['部分测量', 'Partial'],
+    failed: ['测量失败', 'Failed'], missing: ['目录不存在', 'Missing directory'],
+  }[usage.state][zh ? 0 : 1];
+}
 export function cacheRelationship(resources: CacheResource[], zh: boolean) {
   if (!resources.length) return zh ? '缓存待统计' : 'Cache pending';
   if (resources.some(resource => resource.scope === 'project')) return zh ? '项目共享' : 'Project shared';

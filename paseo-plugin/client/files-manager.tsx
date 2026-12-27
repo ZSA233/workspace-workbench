@@ -13,6 +13,8 @@ import type { OutboundEntry } from '../shared/outbound';
 import {canSendFiles} from './files-outbound-selection';
 import { getFileClipboard, setFileClipboard, subscribeFileClipboard } from './files-clipboard';
 import { fileBytes } from './files-transfer-panel';
+import { localMinute } from './local-time';
+import { workbenchTones } from './theme';
 import { FilesToolbar } from './files-toolbar';
 import { FilesStatusBar } from './files-status-bar';
 import { GeometricIcon } from './geometric-icon';
@@ -67,6 +69,14 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   const decorationPathsKey = JSON.stringify(decorationPaths), decorationPathsRef = useRef(decorationPaths);
   decorationPathsRef.current = decorationPaths;
   const palette = fileGitPalette(theme);
+  const tones = workbenchTones(c);
+  const [listWidth, setListWidth] = useState(0);
+  const columns = listWidth >= 610 * Math.max(1, fontScale);
+  const sizeWidth = columns ? 92 : 62;
+  const gitWidth = columns ? 62 : 14;
+  const dateWidth = listWidth >= 850 ? 180 : 146;
+  const inset = columns ? 16 : 8;
+  const gap = columns ? 9 : 4;
   const gitPending = decorationsEnabled && decorationPaths.some(path => tree.decorations.entries.get(path)?.freshness !== 'fresh');
   const entries = useMemo(() => new Map([...tree.pages.values()].flatMap(p => p.entries).map(e => [e.path, e])), [tree, tree.structureRevision]);
   const selected = [...tree.selected].map(p => entries.get(p)).filter(Boolean) as FileEntry[];
@@ -273,18 +283,40 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     const details = [rowReadOnly ? (zh ? '内部数据，只读查看' : 'Internal data · read only') : '', decorationsEnabled ? fileGitDescription(decoration, zh, record?.freshness !== 'fresh') : '', directory && entry && filter ? zh ? '原地展开或收起目录，保留筛选' : 'Expand or collapse in place; keep the filter' : ''].filter(Boolean).join('\n');
     const label = entry?.name || (tree.root ? tree.root.slice(tree.root.lastIndexOf('/')+1) : workspace.displayName || workspace.id);
     const color = rowReadOnly ? palette.ignored : fileGitColor(decoration, palette, c.foreground), iconColor = rowReadOnly || decoration?.ignored ? palette.ignored : c.foregroundMuted;
-    const content = <Pressable accessibilityRole="button" accessibilityLabel={row.path || workspace.displayName || workspace.id} accessibilityHint={details} accessibilityState={{ selected: selectedRow, ...(directory ? { expanded: !!row.expanded } : {}) }} onPress={Platform.OS === "web" ? undefined : e => { selection(row.path, e); open(row); }} onLongPress={() => { if (Platform.OS === 'web' && !touching.current) return; if (Platform.OS === 'web') longPressClick.current = { ...pointer.current, until: Infinity }; if (!tree.selected.has(row.path)) selection(row.path); setMenu(row.path); }} style={{ height: rowHeight, width: '100%', paddingRight: 8, paddingLeft: 8+row.depth*indent, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: landing ? '#3269a655' : selectedRow ? c.surface2 || '#ffffff14' : 'transparent' }}>
+    const content = <Pressable accessibilityRole="button" accessibilityLabel={row.path || workspace.displayName || workspace.id} accessibilityHint={details} accessibilityState={{ selected: selectedRow, ...(directory ? { expanded: !!row.expanded } : {}) }} onPress={Platform.OS === "web" ? undefined : e => { selection(row.path, e); open(row); }} onLongPress={() => { if (Platform.OS === 'web' && !touching.current) return; if (Platform.OS === 'web') longPressClick.current = { ...pointer.current, until: Infinity }; if (!tree.selected.has(row.path)) selection(row.path); setMenu(row.path); }} style={({ hovered, pressed }: any) => ({
+        height: rowHeight, width: '100%', paddingRight: inset, paddingLeft: inset + row.depth * indent,
+        flexDirection: 'row', alignItems: 'center', gap,
+        backgroundColor: landing || selectedRow ? tones.selected : hovered || pressed ? tones.hover : 'transparent',
+      })}>
       <View style={{ width: 11 }}>{directory ? <GeometricIcon name={row.expanded ? 'ChevronDown' : 'ChevronRight'} size={11} color={iconColor}/> : null}</View>
-      <GeometricIcon name={fileTreeIcon(entry?.name || '', directory ? 'directory' : entry!.kind, !!row.expanded)} size={14} color={iconColor}/>
-      <Text style={{ color, fontSize: 12, flex: 1 }} numberOfLines={1}>{label}</Text>
-      {rowReadOnly ? <Text style={{ color: palette.ignored, fontSize: 10 }}>{zh ? '只读' : 'Read only'}</Text> : null}
-      <View style={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>{decoration?.mark ? directory ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }}/> : <Text style={{ color, fontSize: 10, fontWeight: '600', lineHeight: 14 }}>{decoration.mark}</Text> : null}</View>
-      <View style={{ width: 53, alignItems: 'flex-end' }}>{tree.refreshing.has(row.path) ? <GeometricIcon name="RefreshCw" size={10} color={c.foregroundMuted}/> : entry && !directory ? <Text style={{ color: c.foregroundMuted, fontSize: 10 }}>{fileBytes(entry.size)}</Text> : null}</View>
+      <GeometricIcon name={fileTreeIcon(entry?.name || '', directory ? 'directory' : entry!.kind, !!row.expanded)} size={14} color={directory && !rowReadOnly && !decoration?.ignored ? tones.blue : iconColor}/>
+      <Text style={{ color, fontSize: 12, flex: 1, minWidth: 0, fontWeight: directory && !rowReadOnly ? '500' : '400' }} numberOfLines={1}>{label}</Text>
+      {rowReadOnly ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <GeometricIcon name="Lock" size={12} color={palette.ignored}/>
+        <Text style={{ color: palette.ignored, fontSize: 11 }}>{zh ? '只读' : 'Read only'}</Text>
+      </View> : null}
+      <View style={{ width: gitWidth, alignItems: 'center', justifyContent: 'center' }}>
+        {decoration?.mark ? directory && !columns
+          ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }}/>
+          : <Text numberOfLines={1} style={{ color, fontSize: 11, fontWeight: '600', lineHeight: 14 }}>
+            {directory && decoration.directory?.total ? decoration.directory.total : decoration.mark}
+          </Text> : null}
+      </View>
+      <View style={{ width: sizeWidth, alignItems: 'flex-end' }}>
+        {tree.refreshing.has(row.path) ? <GeometricIcon name="RefreshCw" size={12} color={c.foregroundMuted}/>
+          : entry && !directory && entry.size >= 0 ? <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: columns ? 12 : 10, fontVariant: ['tabular-nums'] }}>{fileBytes(entry.size)}</Text> : null}
+      </View>
+      {columns && <Text numberOfLines={1} style={{ width: dateWidth, textAlign: 'right', fontSize: 12, color: c.foregroundMuted, fontVariant: ['tabular-nums'] }}>
+        {entry?.version && entry.modifiedAt > 0 ? localMinute(entry.modifiedAt) : ''}
+      </Text>}
       {landing ? <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderWidth: 1, borderColor: '#78a9ff' }}/> : null}
     </Pressable>;
     return Platform.OS === 'web' ? createElement('div', { key: row.key, 'data-file-path': row.path, 'data-file-selected': selectedRow, 'data-git-mark': decoration?.mark || '', 'data-git-ignored': Boolean(decoration?.ignored), title: [row.path || workspace.displayName || workspace.id, details].filter(Boolean).join('\n'), onPointerDownCapture: (event: any) => { touching.current = event.pointerType === 'touch';pointerPressed.current=true;tree.interacting=true; pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY }; }, tabIndex: 0, style: { display: 'flex', width: '100%', userSelect: 'none', outline: 'none' }, onClickCapture: (event: any) => { selection(row.path, event); if ((directory||touching.current) && !event.ctrlKey && !event.metaKey && !event.shiftKey) open(row); }, draggable: Boolean(entry && !entry.protected && !readOnly), onDoubleClick: () => { if (!directory) open(row); }, onContextMenu: (e: any) => { e.preventDefault(); e.stopPropagation(); if (!tree.selected.has(row.path)) selection(row.path); setMenu(row.path); }, onDragStart: (e: any) => { tree.interacting=true;const paths = tree.selected.has(row.path) ? [...tree.selected] : [row.path]; const values = paths.map(p => entries.get(p)).filter((x): x is FileEntry => Boolean(x && !x.protected)); dragged.current = values.map(x => ({ ...destination(x.path), version: x.version })); e.dataTransfer.setData('application/x-workbench-files', JSON.stringify({ scope, entries: dragged.current })); e.dataTransfer.effectAllowed = 'copyMove'; }, onDragOver: (e: any) => dragOver(e, row), onDrop: (e: any) => onDrop(e, row) } as any, content) : content;
   };
-  const body = <View style={{ flex: 1, minHeight: 0 }}>
+  const interactionHint = dense
+    ? (zh ? '拖入上传 · 右键操作' : 'Drop to upload · Right click for actions')
+    : (zh ? '长按操作' : 'Long press for actions');
+  const body = <View style={{ flex: 1, minHeight: 0 }} onLayout={event => setListWidth(Math.round(event.nativeEvent.layout.width))}>
     <FilesToolbar colors={c} start={toolbarStart} zh={zh} dense={dense} fontScale={fontScale}
       filter={filter} onFilter={value=>tree.setFilter(value)} readOnly={targetReadOnly||!tree.instance}
       onSend={onSendFiles?sendFiles:undefined} sendDisabled={sendDisabled}
@@ -303,10 +335,17 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
       <Pressable accessibilityRole="button" accessibilityLabel={zh ? '工作区根目录' : 'Workspace root'} disabled={!tree.root} onPress={() => navigate('')} style={{ maxWidth: 140, paddingVertical: dense ? 4 : 7, paddingHorizontal: 5 }}><Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11 }}>{workspace.displayName || workspace.id}</Text></Pressable>
       <Text numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={tree.root || '/'} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 11 }}>/{tree.root}</Text>
     </View> : null}
+    {columns && <View testID="files-columns" style={{ flexDirection: 'row', alignItems: 'center', gap, minHeight: 29,
+      paddingHorizontal: inset, borderBottomColor: tones.line, borderBottomWidth: 1, backgroundColor: c.surface1 }}>
+      <Text style={{ flex: 1, marginLeft: 20, color: c.foregroundMuted, fontSize: 12 }}>{zh ? '名称' : 'Name'}</Text>
+      <Text style={{ width: gitWidth, color: c.foregroundMuted, textAlign: 'center', fontSize: 12 }}>{decorationsEnabled ? (zh ? 'Git 状态' : 'Status') : ''}</Text>
+      <Text style={{ width: sizeWidth, color: c.foregroundMuted, textAlign: 'right', fontSize: 12 }}>{zh ? '大小' : 'Size'}</Text>
+      <Text style={{ width: dateWidth, color: c.foregroundMuted, textAlign: 'right', fontSize: 12 }}>{zh ? '修改时间' : 'Modified'}</Text>
+    </View>}
     <FlatList ref={listRef} style={{ flex: 1, minHeight: 160 }} data={rows} renderItem={renderRow} keyExtractor={row => row.key} getItemLayout={(_, i) => ({ length: rowHeight, offset: rowHeight*i, index: i })} initialNumToRender={45} maxToRenderPerBatch={30} windowSize={7} onLayout={event => setListHeight(event.nativeEvent.layout.height)} onScroll={event => { tree.scroll = event.nativeEvent.contentOffset.y; setVisibleStart(Math.floor(tree.scroll / rowHeight)); }} scrollEventThrottle={100} ListEmptyComponent={<Text style={{ color: c.foregroundMuted, padding: 10 }}>{zh ? '目录为空' : 'Empty directory'}</Text>} ListFooterComponent={!rows.some(row => row.entry) && (filter || tree.expanded.has(tree.root) && tree.pages.has(tree.root) && !tree.pages.get(tree.root)?.entries.length) ? <Text style={{ color: c.foregroundMuted, padding: 10, fontSize: 12 }}>{filter ? zh ? '未找到匹配的文件或目录（仅筛选已加载内容）' : 'No matching files or folders (loaded entries only)' : zh ? '目录为空' : 'Empty directory'}</Text> : null} />
     <FilesStatusBar key={tree.key} messages={[dialog ? '' : error, tree.error]} onRefresh={refresh} zh={zh} theme={theme} dense={dense}>
       {nativeStatus || (nativeFile ? zh ? '会话文件已选中' : 'Chat file selected' : '')}{nativeStatus || nativeFile ? ' · ' : ''}
-      {drop !== null ? `${zh ? '放到' : 'Drop into'} ${workspace.displayName || workspace.id}:/${drop}` : <>{readOnly ? workspace.kind === 'linked-live' ? (zh ? '聚合工作区只读' : 'Aggregate workspace · read only') : (zh ? '内部数据 · 只读查看' : 'Internal data · read only') : targetReadOnly ? (zh ? '所选目录只读' : 'Selected folder · read only') : zh ? `${entries.size} 项 · 拖入上传 · 右键操作` : `${entries.size} loaded · Drop to upload · Right click for actions`}{gitPending ? zh ? ' · Git 状态待更新' : ' · Git status pending update' : ''}{selected.length ? ` · ${selected.length} ${zh ? '项已选' : 'selected'}` : ''}{clipboard?.scope === scope ? ` · ${clipboard.entries.length} ${clipboard.operation === 'copy' ? zh ? '项已复制' : 'copied' : zh ? '项已剪切' : 'cut'}` : ''}</>}
+      {drop !== null ? `${zh ? '放到' : 'Drop into'} ${workspace.displayName || workspace.id}:/${drop}` : <>{readOnly ? workspace.kind === 'linked-live' ? (zh ? '聚合工作区只读' : 'Aggregate workspace · read only') : (zh ? '内部数据 · 只读查看' : 'Internal data · read only') : targetReadOnly ? (zh ? '所选目录只读' : 'Selected folder · read only') : entries.size + (zh ? ' 项 · ' : ' loaded · ') + interactionHint}{gitPending ? zh ? ' · Git 状态待更新' : ' · Git status pending update' : ''}{selected.length ? ` · ${selected.length} ${zh ? '项已选' : 'selected'}` : ''}{clipboard?.scope === scope ? ` · ${clipboard.entries.length} ${clipboard.operation === 'copy' ? zh ? '项已复制' : 'copied' : zh ? '项已剪切' : 'cut'}` : ''}</>}
     </FilesStatusBar>
     <Modal open={menu !== null && dialog === null} title={zh ? '文件操作' : 'File actions'} onOpenChange={open => { if (!open) setMenu(null); }}><Modal.Content scrollable style={{ maxHeight: height * 0.75 }} contentContainerStyle={{ padding: 10 }}>
       <View testID="files-menu-selection" style={{ padding: 9, gap: 5 }}>

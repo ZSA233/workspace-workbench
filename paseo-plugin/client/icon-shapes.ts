@@ -10,6 +10,11 @@ const info=[circle(12,12,9),circle(12,7,1,true),line(12,11,12,17)];
 const file=path(5,21,5,3,14,3,19,8,19,21,5,21);
 const folded=[...file,...path(14,3,14,8,19,8)];
 export const iconShapes:Record<string,IconPart[]>={
+ FlaskConical:[line(8,3,16,3),...path(10,3,10,10,4,19,5,21,19,21,20,19,14,10,14,3),line(8,14,16,14)],
+ Hash:[line(10,3,6,21),line(18,3,14,21),line(4,9,21,9),line(3,15,20,15)],
+ Wrench:[...path(15,3,12,5,11,9,11,11,3,19,5,21,13,13,17,13,21,10,21,6,17,9,14,6,17,3,15,3)],
+ CircleMinus:[circle(12,12,9),line(8,12,16,12)],
+ GitCommitHorizontal:[circle(12,12,4),line(2,12,8,12),line(16,12,22,12)],
  Upload:[...path(6,9,12,3,18,9),line(12,3,12,16),...path(3,15,3,21,21,21,21,15)],
  FolderUp:[...path(2,20,2,4,9,4,11,7,22,7,22,20,2,20),...path(8,14,12,10,16,14),line(12,10,12,17)],
  FolderPlus:[...path(2,20,2,4,9,4,11,7,22,7,22,20,2,20),line(9,14,15,14),line(12,11,12,17)],

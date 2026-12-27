@@ -23,7 +23,7 @@ test('comparison transition retains a cache address scoped to the repository, no
  cache.delete('old');assert.equal(previousDisplay(address,address.family,key=>cache.get(String(key[0]))),undefined);
 });
 test('all shared UI icons have finite font-independent geometry',()=>{
- const names=['GitCompare','ArrowLeftRight','ArrowLeft','Search','Ellipsis','FolderTree','List','Info','CircleAlert','RefreshCw','ChevronDown','ChevronRight','ChevronUp','ChevronLeft','ChevronsUpDown','CircleX','GitBranch','Lock','Columns2','Rows3','Pin','X','Check'];
+ const names=['FlaskConical','Hash','Wrench','CircleMinus','GitCommitHorizontal','GitCompare','ArrowLeftRight','ArrowLeft','Search','Ellipsis','FolderTree','List','Info','CircleAlert','RefreshCw','ChevronDown','ChevronRight','ChevronUp','ChevronLeft','ChevronsUpDown','CircleX','GitBranch','Lock','Columns2','Rows3','Pin','X','Check'];
  for(const name of names){assert.ok(iconShapes[name],name);for(const part of iconGeometry(name)){for(const value of Object.values(part)){if(typeof value==='number')assert.ok(Number.isFinite(value)&&value>=0&&value<=24,name);}}}
  assert.equal(iconGeometry('Ellipsis').length,3);assert.ok(iconGeometry('Ellipsis').every(part=>part.kind==='box'&&part.fill));
  assert.ok(iconGeometry('not-known').length>1);

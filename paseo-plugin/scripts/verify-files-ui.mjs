@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
-import { openGlobalWorkbench } from './ui-project-selection.mjs';
+import { openGlobalWorkbench, openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { verifyFileNoticesUi } from './verify-files-notices-ui.mjs';
 import { verifyFileWorkspacesUi } from './verify-file-workspaces-ui.mjs';
 import { verifyFilesMetadataUi } from './verify-files-metadata-ui.mjs';
@@ -48,11 +48,7 @@ try {
       return send.call(this, data);
     };
   });
-  await page.goto(ui.url);
-  await page.getByText('Workspace Workbench', { exact: true }).first().waitFor({ timeout: 20000 }); await pause(1000);
-  if (await page.getByText('Skip setup', { exact: true }).isVisible()) await page.getByText('Skip setup', { exact: true }).click();
-  if (await page.getByText('Add project', { exact: true }).first().isVisible().catch(() => false)) { await page.getByText('Add project', { exact: true }).first().click(); await page.getByText('Search for directory', { exact: true }).click(); await page.getByPlaceholder('Search directories or enter a path...').fill(ui.project); await page.getByText('Open this path', { exact: true }).click(); }
-  await openGlobalWorkbench(page, 'a');
+  await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByText('Repositories', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 20000 });
   // Latest activity can select the newly created fixture; file paths below are in main.
   await page.getByTestId('workbench-workspace-selector-toggle').click();
@@ -85,7 +81,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__proofPickerCalls), [{ name: 'drag-proof.txt', activated: true }]);
   assert.equal(await page.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('workbench-proof-export')).getFile()).text()), 'drag upload proof\n');
   check('the initial Download gesture opens a save destination before RPC and saves automatically without a second queue action');
-  await page.getByText('+ Folder', { exact: true }).click(); await page.getByText('New folder',{exact:true}).waitFor(); await page.getByRole('textbox').last().fill('drop-target'); await page.getByText('Confirm', { exact: true }).last().click();
+  await page.getByRole('button', { name: '+ Folder', exact: true }).click(); await page.getByText('New folder',{exact:true}).waitFor(); await page.getByRole('textbox').last().fill('drop-target'); await page.getByText('Confirm', { exact: true }).last().click();
   await page.locator('[data-file-path="drop-target"]').waitFor({ timeout: 20000 });
   const target = page.locator('[data-file-path="drop-target"]');
   // Measure actual rendered rows, including their labels: drag feedback must
@@ -169,7 +165,7 @@ try {
   await wait(async () => page.evaluate(async () => { try { const file = await (await (await navigator.storage.getDirectory()).getFileHandle('workbench-proof-export')).getFile(); return file.size > 0 && (await file.slice(0, 2).text()) === 'PK'; } catch { return false; } }));
   check('directory download streams ZIP to OPFS and exports through a closed file writer');
   const temp = await mkdtemp(join(tmpdir(), 'wb-upload-folder-'));
-  try { await mkdir(join(temp, 'nested')); await writeFile(join(temp, 'nested/folder.txt'), 'folder chooser proof'); const chooser = page.waitForEvent('filechooser'); await page.getByText('Upload folder', { exact: true }).click(); await (await chooser).setFiles(temp); await wait(async () => { try { return await readFile(join(ui.project, 'drop-target', temp.split('/').at(-1), 'nested/folder.txt'), 'utf8') === 'folder chooser proof'; } catch { return false; } }); } finally { await rm(temp, { recursive: true, force: true }); }
+  try { await mkdir(join(temp, 'nested')); await writeFile(join(temp, 'nested/folder.txt'), 'folder chooser proof'); const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Upload folder', exact: true }).click(); await (await chooser).setFiles(temp); await wait(async () => { try { return await readFile(join(ui.project, 'drop-target', temp.split('/').at(-1), 'nested/folder.txt'), 'utf8') === 'folder chooser proof'; } catch { return false; } }); } finally { await rm(temp, { recursive: true, force: true }); }
   check('actual directory selection preserves nested paths');
   // Internal drag uses the actual browser DragEvent/DataTransfer path.
   if (!await page.locator('[data-file-path="drop-target/nested.txt"]').isVisible()) await page.locator('[data-file-path="drop-target"]').click();
@@ -224,7 +220,7 @@ try {
       };
     });
     await page.locator('[data-file-path=""]').click();
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByText('↑ Upload', { exact: true }).click()]); await chooser.setFiles(originalPath);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: '↑ Upload', exact: true }).click()]); await chooser.setFiles(originalPath);
     await wait(() => page.evaluate(() => window.__proofUploadBlocked));
     const upload = (await rpc({action:'tasks',limit:200})).tasks.find(t => t.direction === 'upload' && t.name === 'reselect-proof.bin');
     assert.equal(upload.offset, 512*1024);
@@ -259,12 +255,14 @@ try {
   assert.equal(await page.evaluate(async () => { const file = await (await (await navigator.storage.getDirectory()).getFileHandle('workbench-proof-export')).getFile(); return file.size === 3*512*1024+31 && new Uint8Array(await file.arrayBuffer()).every(value => value === 0x6b); }),true);
   check('browser refresh recovers closed OPFS chunks before a lost ACK, continues at the next offset and exports the complete file');
   await page.getByText('Files',{exact:true}).filter({visible:true}).click(); await page.locator('[data-file-path="drag-proof.txt"]').waitFor({timeout:15000});
+  await page.locator('[data-file-path="refresh-proof.bin"]').waitFor({ timeout: 15000 });
+  check('returning to Files after reload shows the latest directory without a second refresh');
   await page.evaluate(()=>{window.__proofPicker=window.showSaveFilePicker;window.showSaveFilePicker=undefined;});
   const delegatedDownload = page.waitForEvent('download');
   await page.locator('[data-file-path="drag-proof.txt"]').click({button:'right'}); await page.getByText('Download / ZIP',{exact:true}).click();
   const downloaded = await delegatedDownload;
   const downloadPath = join(output,'browser-download-proof.txt');await downloaded.saveAs(downloadPath);assert.equal(await readFile(downloadPath,'utf8'),'drag upload proof\n');
-  await page.getByText('Handed to browser',{exact:false}).first().waitFor({timeout:15000});check('verified same-origin host token delegates a download and reports browser ownership without a false completion');
+  await page.getByText('Handed to download manager',{exact:false}).first().waitFor({timeout:15000});check('verified same-origin host token delegates a download and reports browser ownership without a false completion');
   await page.evaluate(()=>{window.showSaveFilePicker=window.__proofPicker;});
   }
 

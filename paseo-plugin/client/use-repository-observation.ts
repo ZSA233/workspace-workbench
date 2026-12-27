@@ -26,7 +26,7 @@ export function useRepositoryObservation({ projectConfig, selectedWorkspaceId, s
         maxCommits: number;
     };
     foreground: boolean;
-    tab: 'workspace' | 'review' | 'files' | 'cache' | 'communications' | 'session' | 'tools';
+    tab: import('./session-navigation.ts').WorkbenchTab | 'review';
     backendReady: boolean;
     listReady: boolean;
     refreshCapable: boolean;

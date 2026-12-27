@@ -9,6 +9,8 @@ import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import {observerSettingsRpc} from '../shared/settings.ts';
 import {openIsolatedWorkbench,configureIsolatedPluginConsent} from './ui-project-selection.mjs';
+import { verifyTestEntry } from './verify-test-entry.mjs';
+import { verifyTestObservation } from './verify-test-observation.mjs';
 const plugin=resolve(import.meta.dirname,'..'),out=resolve(process.env.WORKBENCH_VERIFY_OUTPUT||'/tmp/wb-capsule-ui');mkdirSync(out,{recursive:true});
 const report={kind:'actual-isolated-paseo-workbench-capsule',checks:[],screenshots:[],pageErrors:[],console:[]};
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),check=text=>{report.checks.push(text);console.log(JSON.stringify({check:text}));};
@@ -47,6 +49,7 @@ try{
  const requests=[];page.on('websocket',socket=>socket.on('framesent',frame=>{try{const value=JSON.parse(frame.payload),message=value.type==='session'?value.message:value;
   if(message?.type==='plugin.rpc.invoke.request'&&message.pluginId===pluginId&&!/diagnostic/.test(message.method))requests.push(message);}catch{}}));
  await openIsolatedWorkbench(page,ui.url,'a');
+ await verifyTestEntry({page,ui,out,report,check});
  const base=new URL(page.url());base.pathname=base.pathname.split('/plugin/')[0];
  const url=id=>{const value=new URL(base);value.pathname+='/workspace/'+id;return value.href;};
  await page.goto(url(a.workspaceId));
@@ -115,6 +118,7 @@ try{
  check('symmetric sheet insets and matching title, metric, metadata and footer left edges at 360, 390 and 430px');
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).tap();await card().waitFor({state:'hidden'});await pill().tap();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).tap();await card().waitFor({state:'hidden'});await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('touch Close and Open Workbench operate through the formal host popover/sheet API');
+ await verifyTestObservation({page,ui,created,workspaceUrl:url(a.workspaceId),out,pill,card,settledCard,report,check});
  for(const before of [a,b]){const after=(await client.fetchAgent({agentId:before.id})).agent;assert.equal(after.runtimeInfo.sessionId,before.runtimeInfo.sessionId);assert.equal(after.currentModeId,before.currentModeId);}
  assert.deepEqual(report.pageErrors,[]);report.ok=true;
 }catch(error){report.ok=false;report.error=error.stack;process.exitCode=1;console.error(error);if(page)await page.screenshot({path:join(out,'failure.png'),fullPage:true}).catch(()=>{});}

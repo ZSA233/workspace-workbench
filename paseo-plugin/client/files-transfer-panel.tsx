@@ -5,6 +5,7 @@ import { filesRpc } from '../shared/file-rpc';
 import { fileTransferStore, type FileTransferStore } from './files-store';
 import { canSave, DownloadStaging, pickFiles } from './files-platform';
 import { useWorkbenchLocale } from './i18n';
+import { workbenchTones } from './theme';
 import { Icon, ScrollView } from './native-components';
 import { filesTreesChanged } from './files-tree-store';
 
@@ -21,17 +22,27 @@ export function FileTransfers({ store, theme, foreground = true, hideWhenIdle = 
   const [page, setPage] = useState(0);
   const { height } = useWindowDimensions();
   const c = theme.colors, active = snapshot.tasks.filter(t => t.cleanupPending || !['complete', 'cancelled', 'delegated'].includes(t.state));
+  const tones = workbenchTones(c);
+  const current = active.find(t => t.state === 'active' && t.size !== null && t.size > 0 && !t.localError);
+  const percent = current?.size ? Math.min(100, Math.floor(100 * current.offset / current.size)) : 0;
   const run = (work: () => Promise<unknown>) => { setError(''); void work().catch(e => setError(String(e.message || e))); };
   const labels: Record<string, string> = zh ? { queued: '等待中', preparing: '正在准备', active: '传输中', paused: '已暂停', interrupted: '已中断 · 可继续', conflict: '同名冲突', ready_to_save: '等待保存', complete: '已完成', cancelled: '已取消', failed: '需要处理', delegated: '已交给下载管理器' } : { queued: 'Queued', preparing: 'Preparing', active: 'Transferring', paused: 'Paused', interrupted: 'Interrupted · resumable', conflict: 'Name conflict', ready_to_save: 'Ready to save', complete: 'Complete', cancelled: 'Cancelled', failed: 'Needs attention', delegated: 'Handed to download manager' };
   const button = (label: string, onPress: () => void, key = label) => <Pressable key={key} accessibilityRole="button" onPress={onPress} style={{ paddingHorizontal: 7, paddingVertical: 5, borderRadius: 4, backgroundColor: c.surface2 || c.surface0 }}><Text style={{ color: c.foreground, fontSize: 11 }}>{label}</Text></Pressable>;
   const control = (id: string, command: string) => run(async () => { const source = active.find(t => t.id === id); await store.control(id, command); if (batch && source?.batchId && source.conflict !== 'changed' && ['skip', 'keep', 'replace'].includes(command)) { store.applyBatchPolicy(source.batchId, command); for (const task of active.filter(t => t.state === 'conflict' && t.id !== id && t.batchId === source.batchId && t.conflict !== 'changed' && !(command === 'replace' && t.canReplace === false))) await store.control(task.id, command); } });
   if (hideWhenIdle && !open && !active.length && !snapshot.error && !error && !snapshot.temporaryBytes && !snapshot.localBytes) return null;
   return <View style={{ borderTopWidth: 1, borderTopColor: c.border || c.foregroundMuted, backgroundColor: c.surface1 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={zh ? '传输队列' : 'Transfers'} accessibilityState={{ expanded: open }} onPress={() => { setOpen(!open); void store.poll(); }} style={{ paddingHorizontal: 14, minHeight:28, paddingVertical:5, flexDirection:'row', alignItems:'center', gap:6 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={zh ? '传输队列' : 'Transfers'} accessibilityState={{ expanded: open }} onPress={() => { setOpen(!open); void store.poll(); }} style={{ paddingHorizontal: 14, minHeight:34, paddingVertical:5, flexDirection:'row', alignItems:'center', gap:6 }}>
       <Icon name={open?'ChevronDown':'ChevronRight'} size={13} color={c.foregroundMuted}/>
-      <Text style={{ color: snapshot.error||error?c.statusWarning:active.length?c.foreground:c.foregroundMuted, fontSize: 11 }}>{zh?'传输队列':'Transfers'}{active.length?' · '+active.length+(zh?' 项待完成':' pending'):snapshot.error||error?(zh?' · 需处理':' · Check') : ''}</Text>
-      <View style={{flex:1}}/>
-      {open||snapshot.temporaryBytes||snapshot.localBytes?
+      <Text style={{ color: snapshot.error||error?tones.warn:c.foreground, fontSize: 12, fontWeight: '500' }}>{zh?'传输队列':'Transfers'}{active.length?' · '+active.length+(zh?' 项待完成':' pending'):snapshot.error||error?(zh?' · 需处理':' · Check') : ''}</Text>
+      {!open && current ? <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name={current.direction === 'upload' ? 'Upload' : current.direction === 'download' ? 'Download' : 'ArrowLeftRight'} size={14} color={c.foregroundMuted}/>
+        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12, color: c.foreground }}>{current.name}</Text>
+        <View style={{ flex: 0.5, maxWidth: 136, height: 5, borderRadius: 3, overflow: 'hidden', backgroundColor: tones.track }}>
+          <View style={{ width: `${percent}%`, height: 5, backgroundColor: tones.blue }}/>
+        </View>
+        <Text style={{ color: c.foreground, fontSize: 12, fontVariant: ['tabular-nums'] }}>{percent}%</Text>
+      </View> : <View style={{flex:1}}/>}
+      {open || (!current && (snapshot.temporaryBytes || snapshot.localBytes)) ?
       <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 10, flexShrink: 1, textAlign: 'right' }}>{zh ? '远程临时' : 'Remote temporary'} {fileBytes(snapshot.temporaryBytes)} · {zh ? '本机暂存' : 'Local staging'} {fileBytes(snapshot.localBytes)}</Text>:null}
     </Pressable>
     {open ? <ScrollView style={{ maxHeight: Math.max(96, Math.min(180, height * 0.25)) }} contentContainerStyle={{ padding: 7, gap: 8 }}>

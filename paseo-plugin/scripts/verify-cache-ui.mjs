@@ -7,9 +7,10 @@ import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { chromium } from 'playwright';
 import { backendRequest } from '../server/backend-supervisor.ts';
+import { cacheBytes } from '../client/cache-presentation.ts';
 import { loadConfig } from '../server/backend/config.ts';
 import { withCacheLease } from '../server/backend/cache-lease.ts';
-import { openGlobalWorkbench } from './ui-project-selection.mjs';
+import { openIsolatedWorkbench, openGlobalWorkbench, selectGlobalWorkbenchProject } from './ui-project-selection.mjs';
 
 const plugin = resolve(import.meta.dirname, '..');
 const output = resolve(process.env.WORKBENCH_VERIFY_OUTPUT || join(plugin, '../.local/verification/cache'));
@@ -47,6 +48,7 @@ function browserExecutable() {
 }
 try {
   ui = await ready;
+  assert.match(ui.project, /^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);
   const socket = join(ui.project, 's.sock');
   const call = async (method, params = {}) => {
     const response = await backendRequest(socket, method, params, 30000);
@@ -55,7 +57,10 @@ try {
   const config = loadConfig(join(ui.project, 'project.json'));
   const root = resolve(ui.project, '..'), globalBuild = join(root, 'global-go-build'), globalModule = join(root, 'global-go-mod');
   const projectBuild = join(config.cacheRoot, 'shared/go-build/go1.26/darwin-arm64'), projectModule = join(config.cacheRoot, 'shared/go-mod');
-  for (const path of [globalBuild, globalModule, projectBuild, projectModule]) {
+  const other = loadConfig(join(root, 'b', 'project.json'));
+  const otherBuild = join(other.cacheRoot, 'shared/go-build/go1.26/darwin-arm64');
+  for (const path of [globalBuild, globalModule, projectBuild, projectModule, otherBuild]) {
+    assert.ok(path.startsWith(root + '/'));
     mkdirSync(join(path, '00'), { recursive: true }); writeFileSync(join(path, '00', 'fixture-d'), Buffer.alloc(8192));
   }
   writeFileSync(join(projectModule, 'module-proof'), 'keep until module cleanup');
@@ -66,25 +71,17 @@ try {
     env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: 'pipe' });
   commit(childWorkspace, '2030-01-01T00:00:00Z'); commit(recent, '2029-01-01T00:00:00Z');
   // Enough rows to exercise the selector's existing virtual list and scroll anchor.
-  let lastWorkspace;
-  for (let index = 0; index < 13; index++) lastWorkspace = await call('workspace.create', { name: `space-${String(index).padStart(2,'0')}`, repositories: ['one'] });
+  const spaces = new Map();
+  for (let index = 0; index < 13; index++) {
+    const name = `space-${String(index).padStart(2,'0')}`;
+    spaces.set(name, await call('workspace.create', { name, repositories: ['one'] }));
+  }
   browser = await chromium.launch({ headless: true, executablePath: browserExecutable() });
   page = await browser.newPage({ viewport: { width: 1000, height: 950 }, locale: 'en-US', colorScheme: 'light' });
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('console', message => { if (['error','warning'].includes(message.type())) report.console.push({ level: message.type(), text: message.text() }); });
   page.setDefaultTimeout(15000);
-  await page.goto(ui.url);
-  // Current host versions can show direct-connect and onboarding on a fresh home.
-  const direct = page.getByText(/^(Direct connection|直接连接)$/).first();
-  if (await direct.isVisible().catch(() => false)) {
-    await direct.click(); await page.getByPlaceholder('localhost', { exact: true }).fill('127.0.0.1');
-    await page.getByPlaceholder('6767', { exact: true }).fill(new URL(ui.url).port);
-    await page.getByRole('button', { name: /^(Connect|连接)$/, exact: true }).click();
-  }
-  const skip = page.getByRole('button', { name: /^(Skip setup|跳过设置)$/, exact: true });
-  await Promise.race([skip.waitFor().catch(() => {}), page.getByRole('button', { name: 'Workspace Workbench', exact: true }).first().waitFor()]);
-  if (await skip.isVisible().catch(() => false)) await skip.click();
-  await openGlobalWorkbench(page, 'a');
+  await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByTestId('workbench-workspace-selector-toggle').waitFor({ timeout: 30000 });
   report.url = page.url(); report.title = await page.title();
   assert.equal(new URL(report.url).origin, new URL(ui.url).origin);
@@ -92,9 +89,19 @@ try {
   const selector = page.getByTestId('workbench-workspace-selector-toggle');
   const list = page.getByTestId('workbench-workspace-list');
   const ids = () => list.locator('[data-testid^="workspace-option-"]').evaluateAll(elements => elements.map(element => element.dataset.testid.slice(17)));
+  const layout = page.getByRole('button', { name: 'Open Workbench layout menu', exact: true });
+  const fullCheck = async () => {
+    await layout.click();
+    await page.getByRole('button', { name: 'Check all commits', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
+  };
+  // Ordinary foreground reads cover visible rows. Request all before
+  // asserting the relative order of a 16-workspace fixture.
+  await fullCheck();
   await selector.click();
   await page.getByTestId('workspace-view-list').waitFor();
-  await page.getByText('Latest commit ↓', { exact: true }).waitFor();
+  await page.getByText('Unchecked first · Recent changes ↓', { exact: true }).waitFor();
   await waitFor(ids, value => value[0] === 'cache-child' && value[1] === 'recent-proof');
   const sorted = await ids();
   await selector.click(); await selector.click();
@@ -118,24 +125,30 @@ try {
     if (!scroller) throw Error('selector scroll container unavailable');
     if (offset !== null) { scroller.scrollTop = offset; scroller.dispatchEvent(new Event('scroll')); }
     const viewport = scroller.getBoundingClientRect();
-    const first = [...element.querySelectorAll('[data-testid^="workspace-option-"]')].find(node => node.getBoundingClientRect().bottom > viewport.top + 2);
-    return { offset: scroller.scrollTop, first: first?.dataset.testid, delta: first?.getBoundingClientRect().top - viewport.top };
+    const visible = [...element.querySelectorAll('[data-testid^="workspace-option-"]')].filter(node =>
+      node.getBoundingClientRect().bottom > viewport.top + 2 && node.getBoundingClientRect().top < viewport.bottom - 2);
+    const first = visible[0];
+    return { offset: scroller.scrollTop, first: first?.dataset.testid, delta: first?.getBoundingClientRect().top - viewport.top,
+      following: visible.slice(2, -1).map(node => node.dataset.testid.slice(17)) };
   }, offset ?? null);
   await scrollState(210); await page.waitForTimeout(50); const anchored = await scrollState();
-  commit(lastWorkspace, '2032-01-01T00:00:00Z');
-  await page.getByTestId('workbench-workspace-header').getByRole('button', { name: /^(Observation.*|Refreshing|Refresh temporarily failed)$/ }).click();
-  await page.getByRole('button', { name: 'Refresh now', exact: true }).click();
-  await waitFor(ids, value => value[0] === 'space-12');
+  // Manual refresh reads the selection and visible rows. Promote a row
+  // below the anchor so the scroll position has to compensate for it.
+  const promoted = anchored.following.find(id => spaces.has(id));
+  assert.ok(promoted && anchored.offset > 0);
+  commit(spaces.get(promoted), '2032-01-01T00:00:00Z');
+  await page.getByTestId('workbench-refresh').click();
+  await waitFor(ids, value => value[0] === promoted);
   const afterSort = await scrollState(); assert.equal(afterSort.first, anchored.first); assert.ok(Math.abs(afterSort.delta - anchored.delta) <= 2);
   report.checks.push('manual commit refresh preserves the first visible Workspace and its pixel position');
   await page.getByTestId('workspace-view-tree').click(); await selector.click();
   await page.reload(); await openGlobalWorkbench(page, 'a'); await selector.click();
-  await page.getByText('Latest in group ↓', { exact: true }).waitFor();
+  await page.getByText('Attention in group · Recent changes ↓', { exact: true }).waitFor();
   await page.getByTestId('workspace-view-list').click();
   const screenshot = async name => { await page.screenshot({ path: join(output, name), animations: 'disabled' }); report.screenshots.push(name); };
   await screenshot('selector-list-light.png');
   await page.getByTestId('workspace-view-tree').click(); await screenshot('selector-tree-light.png'); await selector.click();
-  const cacheTab = page.getByText(/^(Caches & space|缓存与空间)$/, { exact: true });
+  const cacheTab = page.getByRole('tab', { name: 'Resources', exact: true });
   await cacheTab.click(); await page.getByTestId('workbench-cache-panel').waitFor();
   const inventory = await waitFor(() => call('cache.list'), value => value.observedAt && !['running','queued'].includes(value.task?.state));
   assert.ok(inventory.resources.every(resource => resource.providerId === 'go'));
@@ -143,9 +156,10 @@ try {
   assert.ok(inventory.resources.some(resource => resource.kind === 'build' && resource.paths.includes(projectBuild)));
   await waitFor(() => page.getByTestId('workbench-cache-panel').innerText(), value => /[KM]iB/.test(value));
   await screenshot('cache-light.png');
+  await page.getByRole('tab', { name: 'Space', exact: true }).waitFor();
   const beforeReopen = (await call('cache.list')).task.taskId;
   for (let index = 0; index < 3; index++) {
-    await page.getByText('Files', { exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Files', exact: true }).click();
     await page.getByTestId('workbench-cache-panel').waitFor({ state: 'hidden' });
     await cacheTab.click(); await page.getByTestId('workbench-cache-panel').waitFor();
   }
@@ -158,16 +172,24 @@ try {
   scanLease = withCacheLease(join(root, 'paseo/workspace-workbench/cache-management'), new AbortController().signal,
     () => new Promise(resolve => { releaseScanLease = resolve; }));
   await waitFor(async () => !!releaseScanLease, Boolean);
-  await page.getByTestId('cache-refresh-all').click();
+  await page.getByRole('button', { name: 'Space details' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Rescan all' }).click();
   const refreshing = await waitFor(() => call('cache.list'), value => value.task?.kind === 'scan' && value.task.state === 'running');
-  await waitFor(() => page.getByTestId('workbench-cache-panel').innerText(), value => value.includes('Updating in background'));
-  assert.ok((await page.getByTestId('workbench-cache-panel').innerText()).includes('KiB'));
-  assert.equal(await page.getByTestId(`cache-clean-${target.id}`).isEnabled(), true);
-  assert.equal(await page.getByTestId('cache-refresh').isEnabled(), true);
-  await page.getByTestId('cache-refresh').click();
+  await dialog.getByText(/scan · running/).waitFor();
+  assert.match(await page.getByTestId('workbench-cache-panel').innerText(), /[KM]iB/);
+  const refresh = dialog.getByRole('button', { name: 'Refresh measurements' });
+  assert.equal(await refresh.isEnabled(), true);
+  await refresh.click();
   assert.equal((await call('cache.list')).task.taskId, refreshing.task.taskId, 'repeated refresh coalesces into the current scan');
   await screenshot('cache-background-update.png');
-  await page.getByTestId(`cache-clean-${target.id}`).click();
+  await page.keyboard.press('Escape');
+  await page.getByTestId('resource-row-project').click();
+  await dialog.getByTestId('resource-row-' + target.id).click();
+  const clean = dialog.getByRole('button', { name: 'Clean build cache' });
+  assert.equal(await clean.isEnabled(), true);
+  assert.ok(target.paths.length && target.paths.every(path => path.startsWith(root + '/')));
+  await clean.click();
   await page.getByTestId('cache-confirm-cleanup').waitFor(); assert.ok((await page.locator('body').innerText()).includes(projectBuild));
   await screenshot('cache-cleanup-preview.png'); await page.getByTestId('cache-confirm-cleanup').click();
   await waitFor(() => call('cache.task'), value => value.kind === 'cleanup');
@@ -175,27 +197,50 @@ try {
   await waitFor(() => call('cache.task'), value => value.kind === 'cleanup' && value.state === 'complete');
   assert.equal(readFileSync(join(projectModule, 'module-proof'), 'utf8'), 'keep until module cleanup');
   assert.ok(!existsSync(join(projectBuild, '00', 'fixture-d')));
-  await waitFor(() => call('cache.list'), value => value.observedAt && !['running','queued'].includes(value.task?.state) && value.resources.find(resource => resource.id === target.id)?.usage.bytes < target.usage.bytes);
+  // Cleanup invalidates a measurement. Only explicit demand should start
+  // a new scan. The open drawer must reflect both states without reopening.
+  await dialog.getByText('Previous measurement · outdated', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Refresh measurements' }).click();
+  const measured = await waitFor(() => call('cache.list'), value => {
+    const current = value.resources.find(resource => resource.id === target.id)?.usage;
+    return current && !current.invalidatedAt && current.observedAt > target.usage.observedAt &&
+      current.bytes !== null && current.bytes < target.usage.bytes;
+  });
+  const usage = measured.resources.find(r => r.id === target.id).usage;
+  await dialog.getByText('Previous measurement · outdated', { exact: true }).waitFor({ state: 'hidden' });
+  await dialog.getByText(cacheBytes(usage.bytes), { exact: true }).waitFor();
+  report.checks.push('the open drawer distinguishes invalidated storage from a fresh measurement after cleanup');
+  await page.keyboard.press('Escape');
   report.checks.push('existing sizes remain visible during update; refresh coalesces; cleanup preview and native build cleanup work during scanning and keep modules intact');
   await page.emulateMedia({ colorScheme: 'dark' });
   // The host recreates plugin surfaces when its theme changes; global routing
   // intentionally requires an explicit project choice in the new surface.
-  await openGlobalWorkbench(page, 'a'); await cacheTab.click();
+  const chooser = page.getByText('Select project', { exact: true }).filter({ visible: true }).first();
+  await chooser.waitFor();
+  await selectGlobalWorkbenchProject(page, 'a', cacheTab);
+  await cacheTab.click();
   await page.getByTestId('workbench-cache-panel').waitFor();
   await screenshot('cache-dark.png');
   // Resize the actual host panel, keeping its real theme and component tree.
-  const surface = page.locator('[aria-label="Workspace Workbench"]').filter({ has: page.getByTestId('workbench-cache-panel') }).last();
+  const surface = page.getByTestId('workbench-project-panel').filter({ visible: true }).first();
   await surface.evaluate(element => Object.assign(element.style, { width: '390px', maxWidth: '390px', height: '844px', maxHeight: '844px', alignSelf: 'flex-start' }));
   await screenshot('cache-narrow-dark.png');
   const overflow = await page.getByTestId('workbench-cache-panel').evaluate(element => element.scrollWidth > element.clientWidth + 1);
   assert.equal(overflow, false);
   report.checks.push('remembered view, light/dark and 390px actual web-host panel; no horizontal cache-page overflow');
-  await page.getByRole('button', { name: 'Open Workbench layout menu', exact: true }).click();
+  await layout.click();
   await page.getByRole('button', { name: 'Switch project', exact: true }).click();
-  await page.getByText('b', { exact: true }).filter({ visible: true }).last().click();
-  await page.getByTestId('workbench-workspace-selector-toggle').waitFor(); await cacheTab.click();
-  await waitFor(() => page.getByTestId('workbench-cache-panel').innerText(), value => value.includes('/b/'));
-  assert.ok(!(await page.getByTestId('workbench-cache-panel').innerText()).includes('cache-family'));
+  await chooser.waitFor();
+  await selectGlobalWorkbenchProject(page, 'b', cacheTab);
+  await cacheTab.click();
+  const panel = page.getByTestId('workbench-cache-panel');
+  await panel.getByTestId('resource-row-project').click();
+  await dialog.getByRole('button').filter({ hasText: /build cache/i }).first().click();
+  await waitFor(() => dialog.innerText(), value => value.includes(otherBuild));
+  assert.doesNotMatch(await dialog.innerText(), /cache-family|recent-proof/);
+  await page.keyboard.press('Escape');
+  await panel.getByRole('button', { name: /^View all/ }).click();
+  assert.doesNotMatch(await dialog.innerText(), /cache-family|recent-proof/);
   report.checks.push('switching projects cannot display the previous project’s cache or Workspace rows');
   assert.equal(report.pageErrors.length, 0, report.pageErrors.join('\n'));
   assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0, 'no framework error overlay');

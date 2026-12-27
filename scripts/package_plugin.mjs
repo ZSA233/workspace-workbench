@@ -25,6 +25,8 @@ export async function buildArchive(base = root, outputDir = join(base, "dist")) 
     if (!contents.includes(entry)) throw new Error(`release archive missing experimental integration entry: ${entry}`);
   }
   const observationRuntime = [
+    'client/test-overview.tsx', 'client/test-page.tsx', 'client/test-observation.ts', 'client/test-ui.tsx',
+    'client/test-review.tsx', 'client/test-runs.tsx', 'client/use-test-entry.ts', 'shared/test-observation.ts', 'server/backend/test-observation.ts',
     'shared/build-id.mjs', 'server/bounded-map.ts', 'server/backend/production-tree.ts', 'server/backend/production-patches.ts', 'server/backend/file-decoration-index.ts',
     'server/usage/worker.ts', 'server/usage/collector.ts', 'server/usage/catalog.ts', 'server/usage/opencode.ts',
     'server/usage/health.ts', 'server/usage/queue.ts', 'server/usage/rollups.ts', 'server/usage/selection.ts', 'server/usage/store.ts',

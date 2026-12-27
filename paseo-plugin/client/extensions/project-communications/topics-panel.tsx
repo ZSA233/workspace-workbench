@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EmptyState } from '../../components/empty-state';
 import { SectionTabs } from '../../components/section-tabs';
 import { ActivityIndicator, View } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -43,10 +44,9 @@ export function TopicsPanel(props: TopicsPanelProps) {
   if (client.enabled) return <ActiveTopicsPanel key={client.projectConfig} {...props} />;
   const failure = error || client.error;
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }}>
-      {!client.state && !failure ? <ActivityIndicator color={c.accent} /> : <>
-        <Icon name="Layers" size={28} color={c.foregroundMuted} />
-        <Label muted>此项目尚未启用话题</Label>
+    {!client.state && !failure ? <ActivityIndicator style={{ flex: 1 }} color={c.accent} /> :
+      <EmptyState colors={c} icon="Hash" title="此项目尚未启用话题"
+        detail="启用后可以浏览关注群组的讨论，选择原文和附件带入会话。">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Button id="topics-enable" variant="primary" icon={client.connection?.hasToken ? 'Power' : 'Link'}
             disabled={client.changing} onPress={() => {
@@ -56,9 +56,8 @@ export function TopicsPanel(props: TopicsPanelProps) {
             }}>{client.connection?.hasToken ? '启用话题' : '连接 AI 助手'}</Button>
           {client.connection?.hasToken ? <TopicIcon icon="Settings" label="关注设置" onPress={onSettings} /> : null}
         </View>
-      </>}
-    </View>
-    <TopicStatus error={failure} idleLabel={client.state?'未启用':'读取中…'} state="" onDetails={() => { if (failure) setStatusOpen(true); }} />
+      </EmptyState>}
+    {!!failure && <TopicStatus error={failure} state="" onDetails={() => setStatusOpen(true)} />}
     {statusOpen && !isPaseoConnectionError(failure) ? <Dialog title="话题状态" onClose={() => setStatusOpen(false)} width={600} height={360}>
       <ScrollView contentContainerStyle={{ padding: 18 }}><Label>{failure}</Label></ScrollView>
     </Dialog> : null}

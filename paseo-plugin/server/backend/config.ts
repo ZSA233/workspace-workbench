@@ -3,6 +3,7 @@ import { dirname, join, basename, resolve, relative } from "node:path";
 import { existsSync } from '../io/fs.ts';
 import { homedir } from "node:os";
 import { scanGitRoots } from "./discovery-scan.ts";
+import { testModeFromConfig } from '../../shared/test-observation.ts';
 import {
   canonical,
   hash,
@@ -160,6 +161,7 @@ export function loadConfig(file: string) {
       slug(basename(configPath).replace(/\.json$/, "")),
     mainWorkspaceName: raw.mainWorkspace?.displayName || "Main workspace",
     managementEnabled: raw.management?.enabled !== false,
+    testObservationMode: testModeFromConfig(raw.observations),
     toolchain: raw.toolchain ? object(raw.toolchain) : null,
     cacheEnabled: cache.enabled !== false,
     cacheScope: cache.scope === "project" ? "project" : "workspace",

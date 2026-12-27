@@ -1156,6 +1156,9 @@ try {
   await pendingMessage.getByText('等待原件',{exact:true}).waitFor();
   await quoteRow.getByTestId('topic-message-'+quotedReply.id).click();
   const frozenBasket=await page.getByTestId('topic-basket-'+quoteTopic.id).innerText();
+  // Original bytes are loaded only within the visible detail. Selecting the
+  // reply expands the basket, which can move the last message below the fold.
+  await pendingMessage.scrollIntoViewIfNeeded();
   fixture.state.assetBytes.set('actual-pending-original',{bytes:fixture.image,mimeType:'image/png'});
   fixture.state.assetInfo.set('actual-pending-original',{id:'actual-pending-original',name:'归档完成的截图.png',kind:'image',mimeType:'image/png',size:fixture.image.length,state:'ready'});
   await pendingMessage.getByRole('img',{name:'归档完成的截图.png',exact:true}).waitFor({timeout:25000});

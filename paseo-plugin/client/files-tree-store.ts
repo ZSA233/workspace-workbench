@@ -37,6 +37,7 @@ export class FilesTreeState {
   private directoryEpochs = new Map<string, number>();
   private dirty = new Set<string>();
   private changesFlight?: Promise<void>;
+  private receivedChanges = 0;
   readonly key: string;
   readonly workspaceId: string;
   readonly decorations: FilesDecorationsState;
@@ -123,14 +124,26 @@ export class FilesTreeState {
     const flight = (async () => {
       try {
         const old = this.pages.get(path), request = { action: 'list', workspaceId: this.workspaceId, ...(this.instance ? { instance: this.instance } : {}), path, limit: 200, ...(this.sortedListing ? {listingProtocol:2, ...(old?.order==='sorted' || !reopened && !this.canReorder() && old?.order?{order:old!.order}:{})}:{}), ...(fresh ? { fresh: true } : {}) };
-        let page = await rpc({ ...request, ...(more && old?.cursor ? { cursor: old.cursor } : {}) }) as DirectoryPage;
+        const current = () => epoch === this.epoch && directoryEpoch === (this.directoryEpochs.get(path) || 0);
+        const readPage = async (cursor?: string): Promise<DirectoryPage> => {
+          const input = { ...request, ...(cursor ? { cursor } : {}) };
+          const page = await rpc(input);
+          // A stale-while-revalidate reply is otherwise the last read after a
+          // foreground event. Join that producer once, keeping existing rows.
+          if (!fresh && (page.cache?.refreshing || page.refreshing) && current() && this.foreground &&
+              (!this.instance || this.instance === page.instance)) {
+            return rpc({ ...input, fresh: true });
+          }
+          return page;
+        };
+        let page = await readPage(more ? old?.cursor : undefined);
         if(more && old?.snapshotId && page.snapshotId!==old.snapshotId)throw Object.assign(new Error('Directory changed'),{code:'file_listing_changed'});
         if (!more && old && old.entries.length > 200) {
           let collected = page.entries;
-          while (page.cursor && collected.length < old.entries.length) { page = await rpc({ ...request, cursor: page.cursor }) as DirectoryPage; collected = [...collected, ...page.entries]; }
+          while (current() && page.cursor && collected.length < old.entries.length) { page = await readPage(page.cursor); collected = [...collected, ...page.entries]; }
           page = { ...page, entries: collected };
         }
-        if (epoch !== this.epoch || directoryEpoch !== (this.directoryEpochs.get(path) || 0)) return;
+        if (!current()) return;
         if (this.instance && this.instance !== page.instance) { this.clear(); return; }
         this.instance = page.instance;
         if(old?.order==='native' && page.order==='sorted' && !reopened && !this.canReorder()){this.sortReady.add(path);return;}
@@ -183,22 +196,32 @@ export class FilesTreeState {
         this.dirty.add(directory);
       }
     }
+    this.receivedChanges++;
     this.save(); this.emit();
     if (this.foreground && this.listeners.size) void this.refreshChanges(rpc);
   }
   private refreshChanges(rpc: FilesCall): Promise<void> {
     if (this.changesFlight) return this.changesFlight;
     const epoch = this.epoch;
+    let processed = this.receivedChanges;
     const flight = (async () => {
       // Merge completions from a batch; progress updates never reach this path.
       await new Promise(resolve => setTimeout(resolve, 40));
       let passes=0;
       while (epoch === this.epoch && this.dirty.size && passes++<2) {
+        processed = this.receivedChanges;
         const paths = [...this.dirty]; this.dirty.clear();
         for (const path of paths) await this.load(path, rpc, false, true);
       }
       if (epoch === this.epoch) await this.decorations.refresh([...this.decorations.entries.keys()], rpc, true);
-    })().finally(() => { if (this.changesFlight === flight) this.changesFlight = undefined; });
+    })().finally(() => {
+      if (this.changesFlight !== flight) return;
+      this.changesFlight = undefined;
+      // A second operation can finish while Git decorations are being read.
+      // Only confirmed changes can schedule a new batch, never a read error.
+      if (processed !== this.receivedChanges && this.dirty.size && this.foreground && this.listeners.size)
+        void this.refreshChanges(rpc);
+    });
     this.changesFlight = flight; return flight;
   }
   async validate(rpc: FilesCall) {

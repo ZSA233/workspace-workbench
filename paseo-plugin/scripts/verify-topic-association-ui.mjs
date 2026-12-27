@@ -41,7 +41,7 @@ try {
   await client.connect();
   await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.communications-connection',{projectConfig:join(ui.project,'project.json'),extensionId:'project-communications',action:'configure',revision:1,connection:{endpoint:fixture.url,projectId:'fixture-unused',libraryId:'default',watchedGroups:[{sourceId:'dingtalk:fixture',channelId:'feedback'}]},token:fixture.token});
   browser=await chromium.launch({headless:true,executablePath:browserExecutable()});
-  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  const page=await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN'});
   page.on('pageerror',error=>report.pageErrors.push(error.message));
   await openIsolatedWorkbench(page,ui.url,'a');
   await page.getByText('话题',{exact:true}).filter({visible:true}).first().click();

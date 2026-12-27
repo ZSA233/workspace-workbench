@@ -175,7 +175,12 @@ function FilteredChangedTree({
           ))}
 
           {window.after ? <View style={{ height: window.after }} /> : null}
-          {changes && !loading && !error && !files.length && !stale ? <View><Text style={styles.emptyText}>{effectiveFilter!=='all'&&(explanations.error||!explanations.data)?(explanations.error?String(explanations.error.message):(zh?'说明正在读取':'Loading explanations')):filter.total?(zh?'没有符合筛选条件的文件':'No files match the filters'):copy.text_5ee36e41d4}</Text>{filter.total?<Pressable accessibilityRole="button" onPress={()=>{filter.reset('all');}} style={{paddingVertical:6}}><Text style={{color:observerAccent(theme),fontSize:12}}>{zh?'清除筛选并显示全部':'Clear filters and show all'}</Text></Pressable>:null}</View> : null}
+          {changes && !loading && !error && !files.length && !stale ? <View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 8 }}>
+              {!filter.total && !changes.issues?.length && effectiveFilter === 'all' && <Icon name="CircleCheck" size={16} color={theme.colors.statusSuccess}/>}
+              <Text style={[styles.emptyText, { flexShrink: 1 }]}>{effectiveFilter!=='all'&&(explanations.error||!explanations.data)?(explanations.error?String(explanations.error.message):(zh?'说明正在读取':'Loading explanations')):filter.total?(zh?'没有符合筛选条件的文件':'No files match the filters'):copy.text_5ee36e41d4}</Text>
+            </View>
+            {filter.total?<Pressable accessibilityRole="button" onPress={()=>{filter.reset('all');}} style={{paddingVertical:6}}><Text style={{color:observerAccent(theme),fontSize:12}}>{zh?'清除筛选并显示全部':'Clear filters and show all'}</Text></Pressable>:null}</View> : null}
           {visibleIssues(changes?.issues || []).map((issue) => <Text key={`${issue.code}-${issue.path || ""}`} style={styles.warningText}>{issueLabel(issue, copy)}</Text>)}
           </View>
         </SectionViewport>
@@ -202,6 +207,7 @@ export function DirectoryRow({
       <View style={styles.folderChevron}>
         <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={theme.colors.foregroundMuted} />
       </View>
+      <Icon name={expanded ? "FolderOpen" : "Folder"} size={15} color={observerAccent(theme)}/>
       <Text numberOfLines={1} style={styles.folderText}>{row.label}</Text>
       <View style={styles.directoryStats}>
         <Text style={styles.directoryFileCount}>{row.fileCount} ·</Text>

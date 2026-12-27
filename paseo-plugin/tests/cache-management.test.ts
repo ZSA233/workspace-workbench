@@ -17,10 +17,18 @@ import type { CacheProvider, CacheDiscoveryContext } from '../server/backend/cac
 import type { CacheTask, CacheResource } from '../shared/cache-management.ts';
 import { cacheTaskActive } from '../shared/cache-management.ts';
 import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
-import { cacheRelationship } from '../client/cache-presentation.ts';
+import { cacheRelationship, measurementStatus } from '../client/cache-presentation.ts';
 import { runtimeCacheRoot } from '../server/backend/runtime-layout.ts';
 import { workspaceScanInterval, resourceScanInterval } from '../server/backend/cache-schedule.ts';
 import { ObservationScheduler } from '../server/backend/observation-scheduler.ts';
+
+test('invalidated cache sizes are labelled as previous measurements until a fresh scan arrives', () => {
+  const previous = { bytes: 8192, state: 'ready' as const, observedAt: 1 };
+  assert.equal(measurementStatus({ ...previous, invalidatedAt: 2 }, false), 'Previous measurement · outdated');
+  assert.equal(measurementStatus({ ...previous, invalidatedAt: 2 }, true), '上次测量，待更新');
+  assert.equal(measurementStatus({ ...previous, observedAt: 3, bytes: 0 }, true), '已测量');
+  assert.equal(measurementStatus({ bytes: null, state: 'missing' }, false), 'Missing directory');
+});
 
 async function fixture(options: { providers?: CacheProvider[]; measure?: typeof measureCachePaths; hostRoot?: string; cacheScope?: string; clock?: () => number; latestCommitAt?: (workspace: any) => string | null } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'wb-cache-management-'))), source = join(root, 'project');

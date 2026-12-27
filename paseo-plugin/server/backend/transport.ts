@@ -24,6 +24,7 @@ import {
 const cancellableMethods = new Set([
   'html.locate',
   'organizer.materials',
+  'workspace.tests',
   'cache.list', 'cache.task',
   "workspace.environment", "observer.versions", "organizer.versions", "workspace.list", "workspace.detail", "workspace.identify",
   "workspace.orphan.preview", "repository.summary", "repository.compare", "repository.graph", "repository.changes", "repository.diff",

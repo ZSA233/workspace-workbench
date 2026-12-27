@@ -1,4 +1,6 @@
 import {UsageOverview} from './resources/usage-overview';
+import { TestOverview } from './test-overview';
+import { TEST_OBSERVATION_PROTOCOL } from '../shared/test-observation';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useRpc, useWorkspace, type PluginButtonContentProps, type PluginClientContext } from '@getpaseo/plugin/client';
@@ -78,7 +80,9 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
       setFields(selectedFields);
       const project = overviewProject(registered, directory);
       if (!project) { setState({ status: 'ready' }); return; }
-      const rows = overviewRows(await query({ projectConfig: project.configPath, method: 'workspace.list', params: {} }));
+      const listing = await query({ projectConfig: project.configPath, method: 'workspace.list', params: { includeTestCapability: true } });
+      const rows = overviewRows(listing);
+      const tests = (listing.result as { testObservationProtocol?: number }).testObservationProtocol === TEST_OBSERVATION_PROTOCOL;
       if (!active) return;
       let workspace = overviewSelection(values, props.host.id, props.workspaceId, project, rows);
       if (!workspace) {
@@ -88,7 +92,7 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
         const match = identified.result as { matched?: boolean; workspaceId?: string } | undefined;
         if (match?.matched === true) workspace = rows.find(row => row.id === match.workspaceId);
       }
-      if (active) setState({ status: 'ready', overview: { project, workspace, fields: selectedFields } });
+      if (active) setState({ status: 'ready', overview: { project, workspace, fields: selectedFields, tests } });
     })().catch(() => { if (active) setState({ status: 'error' }); });
     return () => { active = false; };
   }, [directory, props.host.id, props.workspaceId, generation, projects, query, readSettings]);
@@ -115,6 +119,9 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
       : !workspace ? <Text style={label}>{text.noWorkspace}</Text>
       : <View testID="workbench-overview-facts" style={{ gap: 8 }}>
         <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 14, fontWeight: '600' }}>{workspace.displayName || workspace.id}</Text>
+        {state.overview.tests && workspace.state === 'active' && workspace.instanceKey && <TestOverview key={JSON.stringify([state.overview.project.configPath, workspace.instanceKey, generation])}
+          project={state.overview.project.configPath} workspace={workspace.id} instance={workspace.instanceKey} props={props} zh={text === strings.zh}
+          open={() => { props.close(); props.openWorkbench(props.workspaceId, props.context === 'agent' ? props.agentId : undefined); }}/>}
         <UsageOverview key={JSON.stringify([props.host.id,props.workspaceId,workspace.id,generation])} project={state.overview.project.configPath} workspace={workspace.id} props={props} zh={text===strings.zh} open={()=>{props.close();props.openWorkbench(props.workspaceId,props.context==='agent'?props.agentId:undefined)}}/>
         {fields.map(field => <View key={field} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
           <Text style={label}>{text[field]}</Text><Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 12, flexShrink: 1, textAlign: 'right' }}>

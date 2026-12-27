@@ -79,7 +79,7 @@ export function FilesToolbar({
       style={{
         flex: 1,
         minWidth: 62,
-        height: Math.max(dense ? 28 : 38, Math.ceil(16 * fontScale) + 6),
+        height: Math.max(dense ? 30 : 38, Math.ceil(16 * fontScale) + 6),
         marginHorizontal: 3,
         paddingHorizontal: 8,
         paddingVertical: 2,
@@ -97,7 +97,7 @@ export function FilesToolbar({
       testID="workbench-files-toolbar"
       onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}
       style={{
-        paddingHorizontal: dense ? 9 : 6,
+        paddingHorizontal: dense ? 11 : 6,
         paddingVertical: 4,
         flexDirection: compact ? 'column' : 'row',
         gap: 4,
@@ -137,7 +137,7 @@ export function FilesToolbar({
         {Platform.OS === 'web'
           ? action('FolderUp', zh ? '上传目录' : 'Upload folder', () => onUpload(true), readOnly)
           : null}
-        {action('FolderPlus', zh ? '+ 文件夹' : '+ Folder', onFolder, readOnly)}
+        {action('FolderPlus', zh ? '+ 文件夹' : '+ Folder', onFolder, readOnly, dense && width >= 920 ? (zh ? '新建文件夹' : 'Create folder') : undefined)}
         {action('RefreshCw', zh ? '↻ 刷新' : '↻ Refresh', onRefresh)}
         {action('Ellipsis', zh ? '更多文件操作' : 'More file actions', onMore)}
       </View>

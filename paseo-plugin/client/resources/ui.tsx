@@ -2,6 +2,7 @@ import { useEffect, useRef, useState as useChoiceState, type ReactNode } from 'r
 import { BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon, ScrollView, copyText, useToast } from '../native-components';
+import { useWorkbenchLocale } from '../i18n';
 import { IconButton } from '../components/icon-button';
 export type ResourceTheme = PluginWorkspacePanelProps['theme'];
 export function RText({ children, theme, muted = false, size = 14, bold = false, mono = false }: {
@@ -11,7 +12,7 @@ export function RText({ children, theme, muted = false, size = 14, bold = false,
     size?: number;
     bold?: boolean;
     mono?: boolean;
-}) { return <Text selectable style={{ fontSize: size, lineHeight: size * 1.5, color: muted ? theme.colors.foregroundMuted : theme.colors.foreground, fontWeight: bold ? '600' : '400', ...(mono ? { fontFamily: 'monospace' } : {}) }}>{children}</Text>; }
+}) { return <Text selectable style={{ fontSize: size, lineHeight: size * 1.5, fontVariant: ['tabular-nums'], color: muted ? theme.colors.foregroundMuted : theme.colors.foreground, fontWeight: bold ? '600' : '400', ...(mono ? { fontFamily: 'monospace' } : {}) }}>{children}</Text>; }
 export function RButton({ label, onPress, theme, primary = false, disabled = false, id }: {
     label: string;
     onPress: () => void;
@@ -22,7 +23,7 @@ export function RButton({ label, onPress, theme, primary = false, disabled = fal
 }) { return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={{ minHeight: 44, paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 6, borderWidth: 1, borderColor: primary ? theme.colors.accent : theme.colors.border, backgroundColor: primary ? theme.colors.accent : 'transparent', opacity: disabled ? .45 : 1 }}><Text style={{ fontSize: 14, fontWeight: '500', color: primary ? theme.colors.accentForeground : theme.colors.foreground }}>{label}</Text></Pressable>; }
 export function Rule({ theme }: {
     theme: ResourceTheme;
-}) { return <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 20 }}/>; }
+}) { return <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 14 }}/>; }
 export function Meter({ value, max, theme }: {
     value: number | null | undefined;
     max: number;
@@ -37,7 +38,7 @@ export function Pair({ label, children, theme, zIndex }: {
 export function CopyValue({ value, theme }: {
     value: string;
     theme: ResourceTheme;
-}) { const toast = useToast(); return <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}><View style={{ flex: 1, minWidth: 0 }}><RText theme={theme} mono size={12}>{value}</RText></View><IconButton label="复制" icon="Copy" color={theme.colors.foregroundMuted} touch onPress={() => { void copyText(value).then(() => toast.show('已复制')).catch(() => toast.error('复制失败')); }}/></View>; }
+}) { const toast = useToast(), zh = useWorkbenchLocale() === 'zh-CN'; return <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}><View style={{ flex: 1, minWidth: 0 }}><RText theme={theme} mono size={12}>{value}</RText></View><IconButton label={zh ? '复制' : 'Copy'} icon="Copy" color={theme.colors.foregroundMuted} touch onPress={() => { void copyText(value).then(() => toast.show(zh ? '已复制' : 'Copied')).catch(() => toast.error(zh ? '复制失败' : 'Copy failed')); }}/></View>; }
 /** User-opened in-panel inspector. Keeps chat/layout intact; never opens on errors. */
 export function ResourceDrawer({ title, children, footer, onClose, theme, mobile = false }: {
     title: string;
@@ -47,6 +48,7 @@ export function ResourceDrawer({ title, children, footer, onClose, theme, mobile
     theme: ResourceTheme;
     mobile?: boolean;
 }) {
+    const zh = useWorkbenchLocale() === 'zh-CN';
     const ref = useRef<any>(null), close = useRef(onClose);
     close.current = onClose;
     useEffect(() => { const listener = BackHandler?.addEventListener?.('hardwareBackPress', () => { close.current(); return true; }); return () => listener?.remove(); }, []);
@@ -82,10 +84,10 @@ export function ResourceDrawer({ title, children, footer, onClose, theme, mobile
         return () => { document.removeEventListener('keydown', key, true); previous?.focus?.(); };
     }, []);
     return <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 50, flexDirection: mobile ? 'column' : 'row', justifyContent: 'flex-end' }}>
-    <Pressable accessibilityLabel="关闭详情" onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.16)' }}/>
+    <Pressable accessibilityLabel={zh ? '关闭详情' : 'Close details'} onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.16)' }}/>
     <View ref={ref} accessibilityViewIsModal {...(Platform.OS === 'web' ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } as any : {})} style={{ width: mobile ? '100%' : 430, maxWidth: '100%', maxHeight: mobile ? '88%' : '100%', height: mobile ? '72%' : '100%', flexShrink: 0, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderTopLeftRadius: mobile ? 18 : 0, borderTopRightRadius: mobile ? 18 : 0, overflow: 'hidden' }}>
       {mobile ? <View style={{ width: 42, height: 4, borderRadius: 4, backgroundColor: theme.colors.foregroundMuted, alignSelf: 'center', marginTop: 10 }}/> : null}
-      <View style={{ paddingHorizontal: 24, paddingVertical: 14, borderBottomWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><RText theme={theme} size={20} bold>{title}</RText><IconButton label="关闭" icon="X" color={theme.colors.foregroundMuted} touch onPress={onClose}/></View>
+      <View style={{ paddingHorizontal: 24, paddingVertical: 14, borderBottomWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><RText theme={theme} size={20} bold>{title}</RText><IconButton label={zh ? '关闭' : 'Close'} icon="X" color={theme.colors.foregroundMuted} touch onPress={onClose}/></View>
       <ScrollView style={{ flex: 1, flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ padding: 24, paddingBottom: 24 }}>{children}</ScrollView>
       {footer ? <View style={{ flexShrink:0,padding: 20, borderTopWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', justifyContent: 'flex-end', gap: 12, flexWrap: 'wrap' }}>{footer}</View> : null}
     </View>

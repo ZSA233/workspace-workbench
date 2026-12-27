@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { localSkillsRpc, type LocalSkill } from '../shared/local-skills';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
+import { SkillHeader, SkillSummary } from './components/skill-rows';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Button, Card, Field, Label, Row, Section, Toggle, useColors } from './extensions/project-communications/ui';
 import { workspaceSkillsRpc, type ProjectSkillStatus, type SkillAccessDraft, type SkillConfiguration } from '../shared/workspace-skills';
@@ -90,33 +91,23 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
   const canEnable = project?.connectionState === 'available' && Boolean(source);
   const canRenew = active && source && project?.error === 'project_connection_changed' && project.connectionRevision;
   const c=useColors();
-  const skillRow={borderBottomWidth:1,borderColor:c.border,paddingVertical:13,gap:7};
+  const skillRow={borderBottomWidth:1,borderColor:c.border,paddingVertical:12,gap:6};
   const diagnostic = project?.error==='route_missing' ? '钉钉文档服务暂不可用'
     : project?.error==='project_connection_changed' ? '服务连接已变更，请重新核验。'
     : project?.error==='skill_source_account_changed' ? '来源账号已变更，请在 Communications 核对绑定。' : project?.error;
   return <View testID="workspace-skills-panel" style={{ gap: 0 }}>
-    <Row>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Label strong>内置技能</Label>
-        {area ? <Label muted>{area}</Label> : null}
-      </View>
+    <SkillHeader title="内置技能" path={area}>
       {busy ? <ActivityIndicator size="small" /> : null}
       <Button variant="ghost" icon="RefreshCw" label="刷新技能" disabled={busy || localBusy} onPress={() => {void local.refetch();setRefresh(value => value + 1);}} />
-    </Row>
-    <View style={{marginTop:10,borderTopWidth:1,borderColor:c.border}}/>
+    </SkillHeader>
     {project ? <View testID="project-skill-dingtalk-resources" style={skillRow}>
-      <Row>
-        <View style={{flex:1,minWidth:100,gap:3}}>
-          <Label strong>钉钉文档与文件</Label>
-          <Label muted>{project.enabled ? '已启用' : '未启用'}</Label>
-        </View>
+      <SkillSummary title="钉钉文档与文件" icon="FileText" enabled={project.enabled} warning={diagnostic}
+        description={source ? [source.name, source.sourceAccountId, active?.allowWrites ? '允许直接写入' : '只读'].join(' · ') : undefined}>
         {project.enabled && active && canEnable && !editing ?
           <Button disabled={busy} onPress={()=>setEditing({...active})}>区域设置</Button> : null}
         {project.enabled ? <Button disabled={busy} onPress={() => void change('project.disable')}>停用</Button>
           : canEnable ? <Button variant="primary" disabled={busy} onPress={() => void change('project.save')}>安装</Button> : null}
-      </Row>
-      {diagnostic?<Label warning>{diagnostic}</Label>:null}
-      {source ? <Label muted>{source.name} · {source.sourceAccountId} · {active?.allowWrites ? '允许直接写入' : '只读'}</Label> : null}
+      </SkillSummary>
       {active?.defaultFolderUrl ? <Label muted>默认目录 {active.defaultFolderUrl}</Label> : null}
       {editing && active && project.enabled ? <>
         <Field label="默认文件夹链接" value={editing.defaultFolderUrl||''} placeholder="可选，留空时指定目标链接"
@@ -136,18 +127,14 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
       {project.enabled && project.workspaces.some(item => item.state === 'reopen_required') ? <Label muted>已有会话重新打开后生效。</Label> : null}
     </View> : null}
     {local.data?.map(skill => <View key={skill.id} testID={'project-skill-'+skill.id} style={skillRow}>
-        <Row>
-          <View style={{flex:1,minWidth:100,gap:3}}>
-            <Label strong>{skill.name}</Label>
-            <Label muted>{skill.installed ? (skill.modified?'文件已变更':'已启用') : '未启用'}</Label>
-          </View>
+        <SkillSummary title={skill.name} enabled={skill.installed} modified={skill.installed && skill.modified}
+          icon={skill.id === 'lanhu-mcp' ? 'FileImage' : 'Puzzle'} description={skill.description}>
           {skill.installed && skill.installedVersion!==skill.version ?
             <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>更新</Button> : null}
           {skill.installed ?
             <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.disable'})}>停用</Button> :
             <Button variant="primary" disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>安装</Button>}
-        </Row>
-        {skill.description ? <Label muted>{skill.description}</Label> : null}
+        </SkillSummary>
         {skill.installed ? <Label muted>已有会话重新打开后生效。</Label> : null}
         {skill.modified ? <Label warning>已保留修改过的文件，请检查主工作区的技能目录。</Label> : null}
         {skill.legacyCopies ? <Label warning>检测到 {skill.legacyCopies} 份旧版副本。安装时仅清理可确认归属且未修改的文件。</Label> : null}

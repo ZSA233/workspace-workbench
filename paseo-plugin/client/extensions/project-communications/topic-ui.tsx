@@ -1,6 +1,6 @@
 import {ImageLightbox} from './image-lightbox';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, useToast } from '../../native-components';
 import type { TopicsClient } from '../../use-topics';
@@ -18,14 +18,11 @@ import {videoTime,inlineVideo,videoFileSize,type TopicVideoPreview} from '../../
 import { pendingTopicAssets, TOPIC_ASSET_REFRESH_MS } from '../../topic-asset-state';
 import {messageContent,messagePartKeys,partKeys,flattenForwarded} from '../../../shared/extensions/project-communications/message-parts';
 import {MessagePartContent} from './message-part-content';
+import { workbenchTones } from '../../theme';
 import { RecordMenu } from './record-menu';
 
-export const topicTypography = StyleSheet.create({
-  title: { fontSize: 12, lineHeight: 18, fontWeight: '600', textAlign: 'left' },
-  metadata: { fontSize: 10, lineHeight: 15, textAlign: 'left' },
-  detailLabel: { fontSize: 10, lineHeight: 15, fontWeight: '500', textAlign: 'left' },
-  body: { fontSize: 11.5, lineHeight: 18, textAlign: 'left' },
-});
+import { topicTypography } from './topic-typography';
+export { topicTypography };
 
 export function TopicRowStatus({ label, attention }: { label: string; attention: RecordAttention }) {
   const c = useColors(), color = /待测试/.test(label) ? '#a17bdf' : /待处理|待上线/.test(label) ? c.statusWarning
@@ -67,6 +64,7 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
   const c = useColors(), changed = Boolean(onReload), updated = updatedAt > 0 ? topicTime(updatedAt) : '';
   const attention = attentionOverride || recordAttention(status), settled = attention === 'settled';
   const touch = useTouch();
+  const tones = workbenchTones(c);
   const actions = [
     { label: expanded ? '收起' : '展开', icon: expanded ? 'ChevronUp' : 'ChevronDown', run: onExpand },
     ...(onDetails ? [{ label: '完整详情', icon: 'FileText', run: onDetails }] : []),
@@ -75,17 +73,18 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
     { label: '发送到会话', icon: 'Send', run: onSend, disabled: disabled || loading },
   ];
   const badge = status || onStatus ? <TopicRowStatus label={status || '查看状态'} attention={attention} /> : null;
-  return <View testID={id} style={{ borderBottomWidth: 1, borderBottomColor: c.border }}>
+  return <View testID={id} style={{ borderBottomWidth: 1, borderBottomColor: tones.line }}>
     <RecordMenu title={title} actions={actions}>{openMenu =>
-    <View style={{ flexDirection: 'row', paddingHorizontal: 5, paddingVertical: 5, gap: 3, alignItems: 'center', backgroundColor: selected ? tint(c.accent, '18') : expanded ? tint(c.accent,'0D'):undefined }}>
+    <View style={{ flexDirection: 'row', paddingHorizontal: touch ? 4 : 9, paddingVertical: 5, gap: touch ? 2 : 6, alignItems: 'center', backgroundColor: selected ? tones.selected : expanded ? tones.hover : undefined }}>
       <Check id={selectId} checked={selected} disabled={disabled || loading} label={'选择' + recordLabel + ' ' + title} onPress={onSelect} />
       <Pressable testID={expandId} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }} onPress={onExpand} onLongPress={openMenu}
-        style={{ flex: 1, minWidth: 0, paddingVertical: 4, gap: 4, alignItems: 'center', flexDirection: 'row' }}>
-        <Icon name={expanded ? 'ChevronDown' : 'ChevronRight'} size={13} color={c.foregroundMuted} />
+        style={({ hovered, pressed }: any) => ({ flex: 1, minWidth: 0, paddingVertical: 4, gap: 6, alignItems: 'center', flexDirection: 'row',
+          borderRadius: 4, backgroundColor: hovered || pressed ? tones.hover : undefined })}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text numberOfLines={2} style={[topicTypography.title, { color: settled ? c.foregroundMuted : c.foreground, fontWeight: settled ? '400' : '600' }]}>{title}</Text>
         <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{[metadata,updated].filter(Boolean).join(' · ')}</Text>
         </View>
+        <Icon name={expanded ? 'ChevronDown' : 'ChevronRight'} size={15} color={expanded ? tones.blue : c.foregroundMuted}/>
       </Pressable>
       {extra}
       <View style={{ alignItems: 'flex-end', gap: 2 }}>
@@ -104,7 +103,7 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
     </View>}</RecordMenu>
     {warning ? <View style={{ paddingLeft: 37, paddingRight: 12, paddingVertical: 4 }}><Label warning>{warning}</Label></View> : null}
     {expanded && children ? <View testID={detailId} style={{ paddingLeft: 24, paddingRight: 12, paddingVertical: 7, backgroundColor: tint(c.foregroundMuted, '05') }}>
-      <View testID="topic-detail-content" style={{ borderLeftWidth: 1, borderColor: c.border, paddingLeft: 10, gap: 5 }}>{children}</View>
+      <View testID="topic-detail-content" style={{ borderLeftWidth: 2, borderColor: selected ? tones.blue : tones.line, paddingLeft: 10, gap: 7 }}>{children}</View>
     </View> : null}
   </View>;
 }
@@ -131,7 +130,7 @@ export function MediaCount({ icon, count, label }: { icon: string; count?: numbe
   const c = useColors();
   return <View accessibilityLabel={label + (count === undefined ? '' : ' ' + count)} {...(Platform.OS === 'web' ? { title: label } : {})}
     style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><Icon name={icon} size={14} color={c.foregroundMuted} />
-    {count === undefined ? null : <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{count}</Text>}
+    {count === undefined ? null : <Text style={{ color: c.foregroundMuted, fontSize: 12, fontVariant: ['tabular-nums'] }}>{count}</Text>}
   </View>;
 }
 export function incompleteDingTalkResponse(error: string) {

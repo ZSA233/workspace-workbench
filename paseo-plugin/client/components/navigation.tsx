@@ -375,6 +375,7 @@ export function WorkspaceSelector({
                 key={item.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: filter === item.id }}
+                {...(Platform.OS === 'web' ? { 'aria-pressed': filter === item.id } : {})}
                 onPress={() => onFilter(item.id)}
                 style={[styles.filterButton, filter === item.id && styles.filterButtonActive]}
               >
@@ -412,7 +413,7 @@ export function WorkspaceSelector({
           <View style={styles.selectorListHeader}>
             <Text style={styles.selectorListLabel}>{zh?'工作区':localizedCopy.text_205b4561ed}</Text>
             {onViewMode ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, paddingHorizontal: 8 }}>
-              {(['list','tree'] as const).map(mode => <Pressable key={mode} testID={`workspace-view-${mode}`} accessibilityRole="button" accessibilityState={{selected: viewMode === mode}} onPress={() => onViewMode(mode)} style={[styles.filterButton, viewMode === mode && styles.filterButtonActive]}><Text style={[styles.filterButtonText, viewMode === mode && styles.filterButtonTextActive]}>{mode === 'list' ? zh ? '列表' : 'List' : zh ? '层级' : 'Tree'}</Text></Pressable>)}
+              {(['list','tree'] as const).map(mode => <Pressable key={mode} testID={`workspace-view-${mode}`} accessibilityRole="button" accessibilityState={{selected: viewMode === mode}} {...(Platform.OS === 'web' ? { 'aria-pressed': viewMode === mode } : {})} onPress={() => onViewMode(mode)} style={[styles.filterButton, viewMode === mode && styles.filterButtonActive]}><Text style={[styles.filterButtonText, viewMode === mode && styles.filterButtonTextActive]}>{mode === 'list' ? zh ? '列表' : 'List' : zh ? '层级' : 'Tree'}</Text></Pressable>)}
               <Text numberOfLines={1} style={[styles.selectorListLabel, { flexShrink: 1 }]}>{viewMode === 'list' ? zh ? '待核对优先 · 最近改动 ↓' : 'Unchecked first · Recent changes ↓' : zh ? '按组待核对 · 最近改动 ↓' : 'Attention in group · Recent changes ↓'}</Text>
             </View> : null}
             {ready ? <Text style={styles.selectorListCount}>{search ? `${searchedWorkspaces.length}${localizedCopy.text_42099b4af0}${scopedVisible.length}` : `${scopedVisible.length}${localizedCopy.text_42099b4af0}${workspaceTotal}`}</Text> : null}
@@ -449,7 +450,7 @@ export function WorkspaceSelector({
                 onRemove={onRemoveWorkspace} onRestore={onRestoreWorkspace}
                 onPermanentDelete={onPermanentDeleteWorkspace} onInspect={onInspectWorkspace}
                 groupCount={node.children.length ? node.members.length : undefined}
-                space={cacheInventory ? <View style={{ maxWidth: 104, alignItems: 'flex-end' }}><Text numberOfLines={1} style={styles.workspaceOptionMeta}>{zh ? '目录 ' : 'Dir '}{cacheUsageText(spaceByInstance.get(workspaceInstanceKey(node.workspace))?.usage, zh)}</Text><Text numberOfLines={1} style={styles.workspaceOptionMeta}>{cacheRelationship((cacheInventory.resources || []).filter(resource => spaceByInstance.get(workspaceInstanceKey(node.workspace!))?.resourceIds.includes(resource.id)), zh)}</Text></View> : null}
+                space={cacheInventory && spaceByInstance.has(workspaceInstanceKey(node.workspace)) ? <View style={{ maxWidth: 104, alignItems: 'flex-end' }}><Text numberOfLines={1} style={styles.workspaceOptionMeta}>{zh ? '目录 ' : 'Dir '}{cacheUsageText(spaceByInstance.get(workspaceInstanceKey(node.workspace))?.usage, zh)}</Text><Text numberOfLines={1} style={styles.workspaceOptionMeta}>{cacheRelationship((cacheInventory.resources || []).filter(resource => spaceByInstance.get(workspaceInstanceKey(node.workspace!))?.resourceIds.includes(resource.id)), zh)}</Text></View> : null}
                 busy={Boolean(lifecycleBusyWorkspaceIds?.includes(node.workspace.id))}
               /></View> : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 }}><Text numberOfLines={1} style={[styles.workspaceOptionMeta, { flexShrink: 1 }]}>{node.source.displayName}</Text><Text style={styles.selectorListCount}>{node.members.length}</Text></View>}
               {batchMode && node.children.length ? <Pressable accessibilityRole="button" accessibilityLabel={`${localizedCopy.sourceSelectGroup} ${node.source.displayName}`} disabled={batchBusy} onPress={() => setChecked(prior => new Set([...prior, ...node.members.filter(member => selectable.some(item => item.id === member.id)).map(member => member.id)]))} style={styles.workspaceOptionAction}><Text style={styles.workspaceOptionActionText}>{localizedCopy.sourceSelectGroup}</Text></Pressable> : null}
@@ -539,7 +540,7 @@ function WorkspaceOption({ workspace, selected, onSelect, onRemove, onRestore, o
         onPress={() => onSelect(workspace.id)}
         style={{ alignItems: "center", flex: 1, flexDirection: "row", gap: 7, minWidth: 0 }}
       >
-        {checkbox ? <Text style={styles.workspaceOptionActionText}>{checked ? "☑" : "☐"}</Text> : null}
+        {checkbox ? <Icon name={checked ? 'SquareCheck' : 'Square'} size={16} color={checked ? observerAccent(theme) : theme.colors.foregroundMuted}/> : null}
         <View style={[styles.workspaceStatusDot, { backgroundColor: statusTone }]} />
         <View style={styles.workspaceOptionCopy}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}><Text numberOfLines={1} style={[styles.workspaceOptionTitle, { flexShrink: 1 }]}>{workspaceDisplayName(workspace, localizedCopy)}</Text>{groupCount ? <Text style={styles.selectorListCount}>{groupCount}</Text> : null}</View>
@@ -550,7 +551,7 @@ function WorkspaceOption({ workspace, selected, onSelect, onRemove, onRestore, o
       </Pressable>
       {!checkbox && !isMainWorkspace(workspace) ? <View accessibilityState={{ busy }} style={styles.workspaceOptionActions}>
         {busy ? <ActivityIndicator size="small" color={theme.colors.foregroundMuted} /> : null}
-        {onInspect ? <Pressable accessibilityLabel={localizedCopy.workspaceDeleteImpact} accessibilityRole="button" disabled={busy} onPress={() => onInspect(workspace)} style={styles.workspaceOptionAction}><Text style={styles.workspaceOptionActionText}>i</Text></Pressable> : null}
+        {onInspect ? <Pressable accessibilityLabel={localizedCopy.workspaceDeleteImpact} accessibilityRole="button" disabled={busy} onPress={() => onInspect(workspace)} style={styles.workspaceOptionAction}><Icon name="Info" size={15} color={theme.colors.foregroundMuted}/></Pressable> : null}
         {pending && onRestore ? <Pressable accessibilityLabel={localizedCopy.workspaceRestore} accessibilityRole="button" disabled={busy} onPress={() => onRestore(workspace)} style={styles.workspaceOptionAction}><Text style={[styles.workspaceOptionActionText, { color: observerAccent(theme) }]}>↩</Text></Pressable> : null}
         {!removed && !pending && onRemove ? <Pressable accessibilityLabel={localizedCopy.workspaceDelete} accessibilityRole="button" disabled={busy} onPress={() => onRemove(workspace)} style={styles.workspaceOptionAction}><Icon name="CircleX" size={15} color={observerAccent(theme)} /></Pressable> : null}
         {removed && onRestore ? <Pressable accessibilityLabel={localizedCopy.workspaceRestore} accessibilityRole="button" disabled={busy} onPress={() => onRestore(workspace)} style={styles.workspaceOptionAction}><Text style={[styles.workspaceOptionActionText, { color: observerAccent(theme) }]}>↩</Text></Pressable> : null}

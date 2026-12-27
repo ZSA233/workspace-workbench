@@ -5,10 +5,10 @@ import type {ForwardedPart,MessageContent} from '../../../shared/extensions/proj
 import {flattenForwarded} from '../../../shared/extensions/project-communications/message-parts';
 import {topicTime} from '../../../shared/extensions/project-communications/topics';
 import {useColors} from './ui';
+import {topicTypography} from './topic-typography';
 
 type Props={content:MessageContent;renderAsset(id:string,width?:number):ReactNode;selection?(key:string,label:string):ReactNode;expandedInitially?:boolean};
-const bodyStyle={fontSize:11.5,lineHeight:18,textAlign:'left' as const};
-const metaStyle={fontSize:10,lineHeight:15,textAlign:'left' as const};
+const { body: bodyStyle, metadata: metaStyle } = topicTypography;
 function Assets({ids,renderAsset}:{ids:string[];renderAsset:Props['renderAsset']}){
   const [width,setWidth]=useState<number>();
   return ids.length?<View onLayout={event=>setWidth(event.nativeEvent.layout.width)} style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingTop:4}}>{ids.map(id=>renderAsset(id,width))}</View>:null;

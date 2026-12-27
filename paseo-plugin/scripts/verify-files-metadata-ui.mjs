@@ -19,7 +19,7 @@ export async function verifyFilesMetadataUi({ page, ui, rpc, output, report, che
   const head = await rpc({ action: 'document', workspaceId: 'main', path: 'one/.git/HEAD' });
   assert.equal(head.readOnly, true); assert.match(head.text, /ref: refs\/heads\//);
   await row('one/.git/HEAD').click({ button: 'right' });
-  for (const name of ['Upload here', 'New folder', 'Paste here', 'Rename', 'Delete permanently…', 'Cut', 'Copy'])
+  for (const name of ['Upload here', 'New folder', 'Paste here', 'Rename', 'Delete permanently…', 'Cut', 'Copy files'])
     assert.equal(await page.getByRole('button', { name, exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button',{name:'Download / ZIP',exact:true}).isDisabled(),false);
   await page.keyboard.press('Escape');

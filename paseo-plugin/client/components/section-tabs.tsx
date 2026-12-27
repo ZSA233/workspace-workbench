@@ -1,11 +1,12 @@
 import { Platform, Pressable, Text, View } from 'react-native';
 import { ScrollView } from '../native-components';
+import { workbenchTones } from '../theme';
 
 type Props<T extends string> = {
   label: string;
   testID?: string;
   idPrefix?: string;
-  colors: { accent: string; border: string; foregroundMuted: string; surface2: string };
+  colors: { accent: string; border: string; foreground: string; foregroundMuted: string; surface0: string };
   items: readonly (readonly [T, string])[];
   value: T;
   onChange(value: T): void;
@@ -14,6 +15,7 @@ type Props<T extends string> = {
 /** Secondary destinations share one treatment, below the primary tab underline. */
 export function SectionTabs<T extends string>({ label, colors, items, value, onChange, testID, idPrefix }: Props<T>) {
   const touch = Platform.OS !== 'web' || Boolean((globalThis as any).matchMedia?.('(pointer: coarse)').matches);
+  const tones = workbenchTones(colors);
   return (
     <View
       accessibilityRole="tablist"
@@ -25,7 +27,7 @@ export function SectionTabs<T extends string>({ label, colors, items, value, onC
         horizontal
         showsHorizontalScrollIndicator={false}
         style={{ flexGrow: 0 }}
-        contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: touch ? 1 : 5, alignItems: 'center', gap: 4 }}
+        contentContainerStyle={{ paddingHorizontal: 12, alignItems: 'center', gap: 8 }}
       >
         {items.map(([key, title]) => {
           const selected = value === key;
@@ -39,20 +41,21 @@ export function SectionTabs<T extends string>({ label, colors, items, value, onC
               aria-selected={selected}
               onPress={() => onChange(key)}
               style={({ hovered, pressed }: any) => ({
-                borderRadius: 5,
-                paddingHorizontal: 8,
-                minHeight: touch ? 44 : 27,
+                borderBottomColor: selected ? tones.blue : 'transparent',
+                borderBottomWidth: 2,
+                paddingHorizontal: 9,
+                minHeight: touch ? 44 : 37,
                 justifyContent: 'center',
-                backgroundColor: selected || hovered || pressed ? colors.surface2 : 'transparent',
+                backgroundColor: hovered || pressed ? tones.hover : 'transparent',
               })}
             >
               <Text
                 numberOfLines={1}
                 style={{
-                  fontSize: 12,
+                  fontSize: 13,
                   lineHeight: 18,
                   fontWeight: selected ? '600' : '500',
-                  color: selected ? colors.accent : colors.foregroundMuted,
+                  color: selected ? colors.foreground : colors.foregroundMuted,
                 }}
               >
                 {title}

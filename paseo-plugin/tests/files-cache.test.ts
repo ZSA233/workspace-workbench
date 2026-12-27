@@ -198,3 +198,56 @@ test('a retiring read failure cannot evict or degrade its successor', async (ctx
   assert.equal(cache.peek('key', 'new')?.version, 'new');
   assert.equal(cache.status().failedRefreshes, 0);
 });
+
+test('a foreground listing joins a pending directory refresh once and never replaces visible rows with the old reply', async () => {
+  const tree = new FilesTreeState('foreground-refresh', 'main');
+  const page = { workspaceId: 'main', instance: 'one', path: '', version: 'v1', entries: [] };
+  await tree.load('', async () => page);
+  tree.scroll = 72;
+  tree.selected.add('a');
+  const inputs: any[] = [];
+  const fresh = { ...page, version: 'v2', entries: [{ name: 'a', path: 'a', kind: 'file', size: 9, modifiedAt: 1, version: 'v2' }] };
+  await tree.load('', async input => {
+    inputs.push(input);
+    if (!input.fresh) return { ...page, cache: { refreshing: true } };
+    assert.equal(tree.pages.get('')!.version, 'v1');
+    return fresh;
+  });
+  assert.deepEqual(inputs.map(input => [input.instance, input.path, input.fresh]), [['one', '', undefined], ['one', '', true]]);
+  assert.equal(tree.pages.get('')!.version, 'v2');
+  assert.equal(tree.scroll, 72);
+  assert.ok(tree.selected.has('a'));
+
+  await tree.load('', async input => {
+    if (input.fresh) throw Error('offline');
+    return { ...page, cache: { refreshing: true } };
+  });
+  assert.equal(tree.pages.get('')!.version, 'v2');
+  assert.equal(tree.error, 'offline');
+
+  let calls = 0;
+  await tree.load('', async () => { calls++; tree.clear(); return { ...page, cache: { refreshing: true } }; });
+  assert.equal(calls, 1);
+  assert.equal(tree.pages.size, 0);
+});
+
+test('a confirmed rename during a Git decoration refresh drains the next directory batch without polling', { timeout: 3000 }, async t => {
+  const tree = new FilesTreeState('during-decorations', 'main');
+  const page = { workspaceId: 'main', instance: 'one', path: '', version: 'v1', entries: [] };
+  await tree.load('', async () => page);
+  const stop = tree.subscribe(() => {});
+  t.after(stop);
+  let reads = 0, decorations = 0;
+  const rpc = async () => ({ ...page, version: 'v' + (++reads + 1) });
+  const edit = () => tree.changed({ workspaceId: 'main', instance: 'one', paths: ['renamed'] }, rpc);
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  t.mock.method(tree.decorations, 'refresh', async () => {
+    if (++decorations === 1) edit();
+    else finish();
+  });
+  edit();
+  await finished;
+  assert.equal(reads, 2);
+  assert.equal(tree.pages.get('')!.version, 'v3');
+});

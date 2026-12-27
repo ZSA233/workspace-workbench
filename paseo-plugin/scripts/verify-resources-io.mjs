@@ -98,6 +98,12 @@ try {
     await usage.getByText('本机',{exact:true}).waitFor();
     await usage.getByText('未归属',{exact:true}).waitFor();
     await usage.getByText('38.97M',{exact:true}).first().waitFor();
+    const split = usage.getByTestId('usage-breakdown');
+    await split.getByText('占比', { exact: true }).waitFor();
+    assert.match(await split.innerText(), /96\.8%/);
+    await split.getByText('输入', { exact: true }).waitFor();
+    await split.getByText('输出', { exact: true }).waitFor();
+    report.checks.push('desktop usage detail breaks down input, output and share against the filtered total');
     await shot('usage-host.png');
     await usageButton('Token 明细').click();
     await usage.getByText('Codex · 来源身份不匹配 1', { exact: true }).waitFor();
@@ -230,6 +236,10 @@ try {
     await panel.getByRole('tab',{name:'用量',exact:true}).click();
     await usageButton('按小时').click();
     await usage.getByText('64%',{exact:true}).waitFor();
+    await split.getByText('占比', { exact: true }).waitFor();
+    assert.equal(await split.getByText('输入', { exact: true }).count(), 0);
+    assert.ok(await split.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    report.checks.push('compact usage detail preserves the total and share without horizontal scroll');
     await shot('usage-phone.png');
     await usageButton('筛选模型').click();
     await usage.getByLabel('搜索模型').fill('demo');

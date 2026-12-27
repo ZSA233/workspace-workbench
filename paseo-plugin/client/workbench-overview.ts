@@ -9,9 +9,10 @@ import { projectPreferenceScopeKey } from './panel/scope.ts';
 export type OverviewField = 'repositories' | 'purpose' | 'branch';
 export const defaultOverviewFields: OverviewField[] = ['repositories', 'purpose'];
 const row = z.object({ id: z.string().min(1), displayName: z.string().optional(), state: z.string(),
-  repositoryCount: z.number().int().nonnegative(), currentRef: z.string().nullable().optional(), usage: z.unknown().optional() });
+  repositoryCount: z.number().int().nonnegative(), currentRef: z.string().nullable().optional(), usage: z.unknown().optional(),
+  instanceKey: z.string().optional() });
 export type OverviewWorkspace = z.infer<typeof row>;
-export type Overview = { project: ProjectInfo; workspace?: OverviewWorkspace; fields: OverviewField[] };
+export type Overview = { project: ProjectInfo; workspace?: OverviewWorkspace; fields: OverviewField[]; tests: boolean };
 
 const comparable = (path: string) => {
   const value = path.replaceAll('\\', '/').replace(/\/+$/, '') || '/';

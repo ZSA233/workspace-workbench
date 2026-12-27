@@ -4,6 +4,7 @@ import { productionLabels, requirementState, type WorkspaceAnalysis } from '../s
 import { isIntegrationCarrier, readWorkspaceUsage, purposeLabels } from '../shared/workspace-usage';
 import { Button, Label, useColors } from './extensions/project-communications/ui';
 import { Icon } from './native-components';
+import { workbenchTones } from './theme';
 import { SessionProductionDialog } from './session-production-dialog';
 import type { SessionWorkspaceRow } from './session-workspace-order';
 
@@ -31,6 +32,7 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
       : state === 'deployed'
         ? c.statusSuccess
         : c.accent;
+  const tones = workbenchTones(c);
   const status = carrier
     ? purposeLabels[usage!.purpose]
     : row.needsVerification
@@ -38,7 +40,7 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
       : (state === 'deployed' ? '✓ ' : '') + productionLabels[state];
   const detail = retired
     ? [shortDate(w.retired?.at), w.retired?.historyOnly ? '仅存历史' : '已回收', m.priorDeployment ? '上次已上线' : '']
-    : [title !== m.name ? m.name : '', shortDate(row.changedAt), !row.needsVerification && !own ? '0 个提交' : ''];
+    : [title !== m.name ? m.name : '', !row.needsVerification && !own ? '0 个提交' : ''];
   const brief = carrier
     ? (usage!.requirements.map((r) => r.displayName).join('、') || '未指定需求来源') +
       (m.contribution?.unattributed.length ? ' · ' + m.contribution.unattributed.length + ' 个提交待归属' : '')
@@ -49,17 +51,18 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
     <Pressable
       testID={'session-workspace-' + row.id}
       accessibilityRole="button"
+      accessibilityState={{ selected }}
       accessibilityLabel={(retired ? '查看摘要：' : '打开工作区：') + m.name}
       onPress={onPress}
       style={({ hovered, pressed }: any) => ({
-        paddingVertical: 12,
-        paddingHorizontal: 3,
+        paddingVertical: 10,
+        paddingHorizontal: 9,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 11,
         borderBottomWidth: 1,
-        borderBottomColor: c.border,
-        backgroundColor: selected || hovered || pressed ? c.surface2 : c.surface0,
+        borderBottomColor: tones.line,
+        backgroundColor: selected ? tones.selected : hovered || pressed ? tones.hover : c.surface0,
       })}
     >
       <Icon name={retired ? 'Archive' : 'GitBranch'} size={17} color={selected ? c.accent : c.foregroundMuted} />
@@ -69,7 +72,7 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
             numberOfLines={retired ? 2 : 1}
             ellipsizeMode="middle"
             style={{
-              fontSize: 13,
+              fontSize: 14,
               lineHeight: 20,
               fontWeight: retired ? '500' : '600',
               color: c.foreground,
@@ -79,12 +82,10 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
             {title}
           </Text>
           {!retired ? (
-            <Text numberOfLines={1} style={{ fontSize: 11, color, flexShrink: 0 }}>
-              {status}
-            </Text>
+            <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 0 }}>{status}</Text>
           ) : null}
         </View>
-        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', minWidth: 0 }}>
+        {(detail.some(Boolean) || !retired && dirty) && <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', minWidth: 0 }}>
           <Text
             numberOfLines={1}
             ellipsizeMode="middle"
@@ -100,7 +101,7 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
               ✎ 有未提交改动
             </Text>
           ) : null}
-        </View>
+        </View>}
         {!retired && brief ? (
           <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
             {brief}
@@ -108,7 +109,8 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
         ) : null}
       </View>
       <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
-        {retired ? <Text style={{ color: c.accent, fontSize: 12 }}>查看摘要</Text> : null}
+        {retired ? <Text style={{ color: c.accent, fontSize: 12 }}>查看摘要</Text>
+          : <Text style={{ color: c.foregroundMuted, fontSize: 12, fontVariant: ['tabular-nums'] }}>{shortDate(row.changedAt)}</Text>}
         <Icon name="ChevronRight" size={14} color={retired ? c.accent : c.foregroundMuted} />
       </View>
     </Pressable>
@@ -154,7 +156,7 @@ export function SessionWorkspaceList({
           borderBottomWidth: rows.length ? 1 : 0,
         }}
       >
-        <Text style={{ fontSize: 14, fontWeight: '600', color: c.foreground }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: c.foreground }}>
           {rows.length ? '关联工作区 ' + rows.length : pending ? '读取关联中…' : '尚未关联工作区'}
         </Text>
         {live ? (

@@ -3,6 +3,9 @@ import { cacheTaskActive } from "../shared/cache-management";
 import {WorkspaceWorkflowDialog} from './workspace-workflow-dialog';
 import {projectNavigationKey,sessionSelectionKey,projectTab,rememberProjectTab,type WorkbenchTab} from './session-navigation';
 import { WORKSPACE_ACTIVITY_PROTOCOL } from '../shared/workspace-activity';
+import { TEST_OBSERVATION_PROTOCOL } from '../shared/test-observation';
+import { watchTests } from './test-observation';
+import { useTestEntry } from './use-test-entry';
 import { useTopics } from './use-topics';
 import { TopicsPanel as CommunicationsPanel } from './extensions/project-communications/topics-panel';
 import { TopicSettings as CommunicationsSettings } from './extensions/project-communications/topic-settings';
@@ -16,6 +19,7 @@ const WorkspaceIntegrationDialog = lazy(() => import('./workspace-integration-di
 const ToolsAndSkillsPage = lazy(() => import('./tools-and-skills-page').then(module => ({ default: module.ToolsAndSkillsPage })));
 const FileDirectorySettings = lazy(() => import('./file-directory-settings').then(module => ({ default: module.FileDirectorySettings })));
 const SessionPage=lazy(()=>import('./session-page').then(m=>({default:m.SessionPage})));
+const TestPage = lazy(() => import('./test-page'));
 const SessionModelDialog=lazy(()=>import('./session-model-dialog').then(m=>({default:m.SessionModelDialog})));
 import { RepositoryCompare } from './components/repository-compare';
 import { FileFilterBoundsContext } from './file-filter-bounds';
@@ -28,7 +32,7 @@ type PluginWorkspacePanelProps
 import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { hostReadOptions } from "../shared/observation-policy";
 import { lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
-import { AccessibilityInfo,LayoutAnimation,Platform,Pressable,Text,UIManager,View } from "react-native";
+import { AccessibilityInfo,ActivityIndicator,LayoutAnimation,Platform,Pressable,Text,UIManager,View } from "react-native";
 import { type WorkbenchCopy,type WorkbenchLocale } from "../shared/copy";
 import { Modal,ScrollView,TextInput,useToast } from "./native-components";
 
@@ -51,6 +55,7 @@ import { projectsQuery,type ProjectInfo } from "../shared/projects";
 import { projectBackendStart,projectStorageQuery } from "../shared/setup";
 import { isMainWorkspace,makeStyles,resultOf,TabButton,workspaceIdFromProps } from "./components/ui";
 import { usePanelForeground } from "./foreground-activity";
+import { panelTextTheme } from "./theme";
 import { useRefreshOnForeground } from "./foreground-refresh";
 import { localeFromHostProps,useWorkbenchCopy,useWorkbenchLocale,WorkbenchLocaleProvider } from "./i18n";
 import {
@@ -236,7 +241,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   }
   reportNativeDiagnostic("project-panel-foreground-ready", { active: String(foreground) });
   const { hostWorkspaceId, paseoWorkspace } = props;
-  const { theme, layout } = props;
+  const { layout } = props;
+  const theme = useMemo(() => panelTextTheme(props.theme), [props.theme]);
   let localizedCopy: WorkbenchCopy;
   let locale: WorkbenchLocale;
   try {
@@ -264,8 +270,11 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const openLayoutMenu = useCallback(() => { setStatusMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(false); setLayoutMenuOpen(true); }, []);
   const openStorageMenu = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setRuntimeSettingsOpen(false); setStorageMenuOpen(true); }, []);
   const openRuntimeSettings = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(true); }, []);
+  const narrowEnglishTabs = locale !== 'zh-CN' && panelWidth > 0 && panelWidth < 435;
+  const showTabIcons = panelWidth >= (locale === "zh-CN" ? 675 : 770);
   const compact = layout.compact || (panelWidth > 0 && panelWidth < 480);
-  const styles = useMemo(() => makeStyles(theme, compact), [theme, compact]);
+  const roomy = panelWidth >= 910;
+  const styles = useMemo(() => makeStyles(theme, compact, roomy), [theme, compact, roomy]);
   let preferences: ReturnType<typeof useObserverPreferences>;
   try {
     preferences = useObserverPreferences(preferenceScopeKey,selectionScopeKey);
@@ -364,6 +373,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       q.key[3] === selectedWorkspaceId && (kind === "workspace-detail" || q.key[4] === selectedRepoPath))),
     [queryClient, projectConfig, selectedWorkspaceId, selectedRepoPath]);
   const [tab,setTab]=useState<WorkbenchTab>(()=>projectTab(navigationKey));
+  const [testRefresh, setTestRefresh] = useState(0);
+  const [testState, setTestState] = useState({ busy: false, failed: false });
+  const testStatus = useCallback((busy: boolean, failed: boolean) => setTestState({ busy, failed }), []);
   const [resourceView,setResourceView]=useState<'space'|'io'|'usage'>('space');
   const [usageLink,setUsageLink]=useState<UsageLink>();
   const [usageRefresh,setUsageRefresh]=useState(0);
@@ -401,7 +413,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   }, [preferenceScopeKey, selectedWorkspaceId]);
 
   const workspaceDirectory = paseoWorkspace?.directory || "";
-  const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' || current === 'tools' ? current : "workspace");},[]);
+  const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' || current === 'tools' || current === 'tests' ? current : "workspace");},[]);
   const onWorkspaceSelectionLost=useCallback(()=>{setSelectedRepoPath("");setSelectedCommit("");setSelectedFile("");scopeRepositoryIdentity.current="";},[]);
   const activityCapable = backendQuery.data?.readCapabilities?.workspaceActivityProtocol === WORKSPACE_ACTIVITY_PROTOCOL;
   const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible&&!usageVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
@@ -423,6 +435,20 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const documentReturn=useDocumentReturn(filesScopeKey),handledDocumentReturn=useRef<typeof documentReturn>(undefined);
   useEffect(()=>{if(!foreground||!preferences.hydrated||!documentReturn||documentReturn.hostWorkspaceId&&documentReturn.hostWorkspaceId!==hostWorkspaceId||handledDocumentReturn.current===documentReturn||listResult?.observation?.state!=='ready')return;const workspace=observedWorkspaces.find(w=>w.id===documentReturn.workspaceId&&w.state!=='removed'&&w.state!=='record_invalid');if(workspace){handledDocumentReturn.current=documentReturn;if(workspace.id==='main'||workspace.id===selectedWorkspaceId)setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id:workspace.id});else{selectWorkspace(workspace.id);setFileView(null);}setTab('files');consumeDocumentReturn(filesScopeKey,documentReturn);}},[documentReturn,listResult?.observation?.state,observedWorkspaces,selectWorkspace,selectedWorkspaceId,selectionScopeKey,foreground,preferences.hydrated,hostWorkspaceId,filesScopeKey]);
   const selectedWorkspace = observedWorkspaces.find((workspace) => workspace.id === selectedWorkspaceId);
+  const testCapable = backendQuery.data?.readCapabilities?.testObservationProtocol === TEST_OBSERVATION_PROTOCOL;
+  const testEntry = useTestEntry({
+    project: projectConfig, workspace: selectedWorkspaceId,
+    instance: selectedWorkspace?.state === 'active' ? selectedWorkspace.instanceKey : undefined,
+    mode: testCapable ? backendQuery.data?.readCapabilities?.testObservationMode ?? 'enabled' : 'disabled',
+    active: foreground && backendReady && listReady && selectedWorkspace?.state === 'active' && tab !== 'cache',
+    refresh: testRefresh, viewing: tab === 'tests',
+  });
+  useEffect(() => {
+    if (backendReady && tab === 'tests' && (!testCapable || (listReady && testEntry === false))) setTab('workspace');
+    if (!testCapable || !selectedWorkspace?.instanceKey) return;
+    return watchTests({ host: props.host.id, project: projectConfig, native: hostWorkspaceId, instance: selectedWorkspace.instanceKey },
+      () => { setTab('tests'); setTestRefresh(n => n + 1); });
+  }, [backendReady, listReady, testCapable, testEntry, tab, props.host.id, projectConfig, hostWorkspaceId, selectedWorkspace?.instanceKey]);
   const fileWorkspace = fileView?.selected === JSON.stringify([selectionScopeKey,selectedWorkspaceId])
     ? allWorkspaces.find(workspace => workspace.id === fileView.id) || selectedWorkspace : selectedWorkspace;
   const selectedWorkspaceIsMain = isMainWorkspace(selectedWorkspace);
@@ -546,6 +572,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       ...(selectedWorkspaceId && selectedRepoPath && !selectedWorkspaceUnavailable ? [refreshArea("repository-graph"), refreshArea("repository-changes")] : []),
     ], observationTiming.clientRefreshTimeoutMs, setManualRefreshing);
   const refreshAll = useCallback(() => {
+    if(tab==='tests'||tab==='workspace')setTestRefresh(n=>n+1);
+    if(tab==='tests')return;
     if(tab==='session'){setSessionRefreshNonce(n=>n+1);return;}
     if (tab === 'communications') { void communications.refresh(); return; }
     if (tab === 'cache') { if(resourceView==='usage')setUsageRefresh(n=>n+1);else if(resourceView==='io')ioActivity.refresh();else void cacheManagement.scan(); return; }
@@ -574,7 +602,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const resourceRefreshing=usageVisible?false:ioVisible?ioActivity.loading:cacheManagement.busy||cacheTaskActive(cacheManagement.data?.task);
   const resourceFailed=usageVisible?false:ioVisible?Boolean(ioActivity.error):Boolean(cacheManagement.error);
   const resourceStale=usageVisible?false:ioVisible?Boolean(ioActivity.data?.storage.error||ioActivity.data?.storage.dropped||ioActivity.data&&!ioActivity.data.settings.enabled):Boolean(cacheManagement.data?.stale);
-  const refreshBusy=tab==='cache'?resourceRefreshing:observationRefreshing, refreshError=tab==='cache'?resourceFailed:refreshFailed;
+  const refreshBusy=tab==='tests'?testState.busy:tab==='cache'?resourceRefreshing:observationRefreshing, refreshError=tab==='tests'?testState.failed:tab==='cache'?resourceFailed:refreshFailed;
   const observationLabel = locale==='zh-CN'?(refreshBusy?'刷新中':refreshError?'刷新失败':'刷新'):(refreshBusy?'Refreshing':refreshError?'Refresh failed':'Refresh');
   const observationIcon = 'RefreshCw';
   const observationColor = tab==='cache'?(resourceFailed?theme.colors.statusWarning:resourceRefreshing?theme.colors.accent:resourceStale?theme.colors.statusWarning:theme.colors.foregroundMuted):refreshFailed ? theme.colors.statusDanger : observationRefreshing ? theme.colors.accent : observationExpired || observationDegraded ? theme.colors.statusWarning : theme.colors.foregroundMuted;
@@ -766,12 +794,14 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         styles={styles}
       />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs}>
-        <TabButton active={tab === "workspace"} label={localizedCopy.tabWorkspace} onPress={() => setTab("workspace")} theme={theme} styles={styles} />
-        <TabButton active={tab === "files"} label={locale === "zh-CN" ? "文件" : "Files"} onPress={() => setTab("files")} theme={theme} styles={styles} />
-        <TabButton active={tab==='session'} label={locale==='zh-CN'?'会话':'Session'} onPress={()=>{closeWorkspaceSelector();setTab('session');}} theme={theme} styles={styles}/>
-        <TabButton active={tab==='communications'} label="话题" onPress={()=>{closeWorkspaceSelector();setTab('communications');}} theme={theme} styles={styles}/>
-        {cacheCapable ? <TabButton active={tab === 'cache'} label={locale === 'zh-CN' ? '资源' : 'Resources'} onPress={() => { closeWorkspaceSelector(); if(tab!=='cache')setUsageLink(undefined); setTab('cache'); }} theme={theme} styles={styles} /> : null}
-        <TabButton active={tab === 'tools'} label={locale === 'zh-CN' ? '工具与技能' : 'Tools & Skills'} onPress={() => { closeWorkspaceSelector(); setTab('tools'); }} theme={theme} styles={styles} />
+        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "GitBranch" : undefined} active={tab === "workspace"} label={localizedCopy.tabWorkspace} onPress={() => setTab("workspace")} theme={theme} styles={styles} />
+        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "File" : undefined} active={tab === "files"} label={locale === "zh-CN" ? "文件" : "Files"} onPress={() => setTab("files")} theme={theme} styles={styles} />
+        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "MessageSquare" : undefined} active={tab==='session'} label={locale==='zh-CN'?'会话':'Session'} onPress={()=>{closeWorkspaceSelector();setTab('session');}} theme={theme} styles={styles}/>
+        {testEntry && <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "FlaskConical" : undefined} active={tab === 'tests'} label={locale === 'zh-CN' ? '测试' : 'Tests'}
+          onPress={() => { closeWorkspaceSelector(); setTab('tests'); }} theme={theme} styles={styles}/>}
+        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "Hash" : undefined} active={tab==='communications'} label={locale === 'zh-CN' ? '话题' : 'Topics'} onPress={()=>{closeWorkspaceSelector();setTab('communications');}} theme={theme} styles={styles}/>
+        {cacheCapable ? <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "Layers" : undefined} active={tab === 'cache'} label={locale === 'zh-CN' ? '资源' : 'Resources'} onPress={() => { closeWorkspaceSelector(); if(tab!=='cache')setUsageLink(undefined); setTab('cache'); }} theme={theme} styles={styles} /> : null}
+        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "Wrench" : undefined} active={tab === 'tools'} shortLabel="Tools" label={locale === 'zh-CN' ? '工具与技能' : 'Tools & Skills'} onPress={() => { closeWorkspaceSelector(); setTab('tools'); }} theme={theme} styles={styles} />
       </ScrollView>
       <View
         style={styles.bodyShell}
@@ -789,7 +819,11 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               <Pressable accessibilityRole="button" disabled={backendQuery.isFetching} onPress={() => { void backendQuery.refetch(); }} style={{ marginTop: 7 }}><Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>{backendQuery.isFetching ? localizedCopy.setupBackendStarting : localizedCopy.setupRetry}</Text></Pressable>
             </View>
           ) : null}
-          {tab === 'tools' ? <Suspense fallback={<Text style={styles.layoutMenuHint}>读取工具与技能…</Text>}>
+          {tab === 'tests' ? !testEntry ? <ActivityIndicator color={theme.colors.foregroundMuted}/> : <Suspense fallback={<Text style={styles.layoutMenuHint}>{locale === 'zh-CN' ? '读取测试记录…' : 'Loading tests…'}</Text>}>
+            <TestPage key={JSON.stringify([projectConfig, selectedWorkspaceId, selectedWorkspace?.instanceKey])}
+              project={projectConfig} workspace={selectedWorkspaceId} instance={selectedWorkspaceBlocksTasks ? undefined : selectedWorkspace?.instanceKey}
+              enabled={foreground && testCapable && backendReady && listReady} refresh={testRefresh} onState={testStatus} zh={locale === 'zh-CN'} c={theme.colors}/>
+          </Suspense> : tab === 'tools' ? <Suspense fallback={<Text style={styles.layoutMenuHint}>读取工具与技能…</Text>}>
             <CommunicationsTheme theme={theme}>
               <ToolsAndSkillsPage key={projectConfig} projectConfig={projectConfig} client={communications} foreground={foreground}
                 locale={locale}

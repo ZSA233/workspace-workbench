@@ -9,6 +9,14 @@ export async function verifyFileNoticesUi({ page, ui, output, report, check }) {
   const notice = page.getByRole('button', { name: 'View file notice', exact: true });
   const footer = page.getByTestId('files-status-bar');
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // The tree validates on focus, with a 1.5 s debounce. It has no idle poller.
+  const returnToFiles = async () => {
+    await pause(1600);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+    });
+  };
   const geometry = async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     return Promise.all([page.locator('[data-file-path=""]'), page.locator('[data-file-path="one"]'), filter, footer].map(async row => {
@@ -24,13 +32,14 @@ export async function verifyFileNoticesUi({ page, ui, output, report, check }) {
     const relative = `zz-notice-communications-service-long-path-${name}`, directory = join(ui.project, relative);
     await mkdir(directory);
     try {
-      await page.getByText('↻ Refresh', { exact: true }).click();
+      await page.getByRole('button', { name: '↻ Refresh', exact: true }).click();
       const entry = page.locator(`[data-file-path="${relative}"]`);
       await entry.waitFor({ timeout: 15000 }); await entry.click();
       await pause(500);
       await filter.focus();
       const before = await geometry();
       await rmdir(directory);
+      await returnToFiles();
       await notice.waitFor({ timeout: 15000 });
       assert.equal(await page.getByTestId('files-notice-details').count(), 0, 'background errors never open a dialog');
       assert.equal(await filter.evaluate(element => element === document.activeElement), true, 'background errors preserve input focus');
@@ -52,23 +61,24 @@ export async function verifyFileNoticesUi({ page, ui, output, report, check }) {
       stationary(before, await geometry(), `${name} refresh recovers`);
       check(`${name}: actual ENOENT keeps file rows, footer geometry and input focus stable; keyboard details and refresh recover normally`);
 
-      // Repeat the same filesystem failure, then leave polling active after dismissal.
-      await filter.focus(); await rmdir(directory); await notice.waitFor({ timeout: 15000 });
+      // Repeat the same failure on return, then revalidate the dismissed error.
+      await filter.focus(); await rmdir(directory); await returnToFiles(); await notice.waitFor({ timeout: 15000 });
       if (name === 'desktop') await page.getByRole('button', { name: 'Dismiss file notice', exact: true }).click();
       else { await notice.click(); await page.getByRole('button', { name: 'Dismiss', exact: true }).click(); }
       await notice.waitFor({ state: 'detached' });
-      await pause(6500);
-      assert.equal(await notice.count(), 0, 'polling never resurfaces an ignored diagnostic');
+      await returnToFiles();
+      await pause(600);
+      assert.equal(await notice.count(), 0, 'returning to the file tree does not resurface an ignored diagnostic');
       stationary(before, await geometry(), `${name} notice dismissed`);
       check(`${name}: inline and detail dismissal survive repeated background checks without changing file layout`);
     } finally {
       if (await page.getByTestId('files-notice-details').isVisible()) await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await mkdir(directory, { recursive: true });
-      await page.getByText('↻ Refresh', { exact: true }).click();
+      await page.getByRole('button', { name: '↻ Refresh', exact: true }).click();
       const entry = page.locator(`[data-file-path="${relative}"]`);
       if (await entry.isVisible() && await entry.getByRole('button').getAttribute('aria-expanded') === 'true') await entry.click();
       await rmdir(directory);
-      await page.getByText('↻ Refresh', { exact: true }).click();
+      await page.getByRole('button', { name: '↻ Refresh', exact: true }).click();
       await entry.waitFor({ state: 'detached', timeout: 15000 });
     }
   }

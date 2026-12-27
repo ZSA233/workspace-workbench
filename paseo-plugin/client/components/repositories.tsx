@@ -1,3 +1,4 @@
+import { Icon } from "../native-components";
 import { IconButton } from "./icon-button";
 import {
 type PluginAgentPanelProps,
@@ -395,12 +396,13 @@ export function RepositoryRow({
   const statusTone = status === "unknown" && repository.issues.length === 0
     ? theme.colors.foregroundMuted : statusColor(status, theme);
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.repositoryRow, selected && styles.repositoryRowActive]}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={({ hovered, pressed }: any) => [styles.repositoryRow, (hovered || pressed) && styles.rowHover, selected && styles.repositoryRowActive]}>
       <View style={[styles.repositoryDot, { backgroundColor: statusTone }]} />
       <View style={styles.repositoryCopy}>
         <View style={styles.repositoryLineRow}>
-          <Text numberOfLines={1} style={styles.repositoryName}>{repository.name}</Text>
-          <Text numberOfLines={1} style={styles.repositoryBranch}>{repositoryBranchLabel(repository, copy)}</Text>
+          <Text numberOfLines={1} style={[styles.repositoryName, selected && { fontWeight: "600" }]}>{repository.name}</Text>
+          <Icon name="GitBranch" size={14} color={selected ? theme.colors.foreground : theme.colors.foregroundMuted}/>
+          <Text numberOfLines={1} style={[styles.repositoryBranch, selected && { color: theme.colors.foreground }]}>{repositoryBranchLabel(repository, copy)}</Text>
         </View>
       </View>
       <View style={styles.repositoryMetrics}>

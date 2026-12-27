@@ -22,8 +22,8 @@ export function FilesStatusBar({ children, messages, onRefresh, zh, theme, dense
   const action = (text: string, onPress: () => void) => <Pressable accessibilityRole="button" accessibilityLabel={text} onPress={onPress} style={{ paddingHorizontal: 10, paddingVertical: 8 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{text}</Text></Pressable>;
 
   return <>
-    <View testID="files-status-bar" style={{ height: Math.max(dense ? 20 : 30, Math.ceil(14 * fontScale) + 6), flexShrink: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 7, gap: 6, overflow: 'hidden' }}>
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, lineHeight: 14, color: c.foregroundMuted, fontSize: 10 }}>{children}</Text>
+    <View testID="files-status-bar" style={{ height: Math.max(dense ? 20 : 30, Math.ceil(14 * fontScale) + 6), flexShrink: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 6, overflow: 'hidden', borderTopColor: c.border, borderTopWidth: 1 }}>
+      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, lineHeight: 14, color: c.foregroundMuted, fontSize: 11 }}>{children}</Text>
       {notices.length ? <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0 }}>
         <Pressable testID="files-notice" accessibilityRole="button" accessibilityLabel={zh ? '查看文件提示' : 'View file notice'} {...(Platform.OS === 'web' ? { title: zh ? '查看文件提示详情' : 'View file notice details' } : {})} onPress={() => setDetails(notices)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4, alignSelf: 'stretch', justifyContent: 'center' }}>
           <GeometricIcon name="CircleAlert" size={12} color={warning}/>

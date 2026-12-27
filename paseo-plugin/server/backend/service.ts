@@ -6,6 +6,8 @@ import { integrationExperimentEnabled } from '../integration-experiment.mjs';
 import { existsSync } from '../io/fs.ts';
 import { join } from 'node:path';
 import { WORKSPACE_ACTIVITY_PROTOCOL } from "../../shared/workspace-activity.ts";
+import { TEST_OBSERVATION_PROTOCOL } from '../../shared/test-observation.ts';
+import { observeWorkspaceTests } from './test-observation.ts';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage.ts';
 import { workspaceMaterials } from './production-coverage.ts';
 import {organizerVersions} from './organizer-versions.ts';
@@ -86,6 +88,10 @@ export class Service {
     this.cache.onProduced = scope => this.observation.scheduler.published(scope);
     this.files = new WorkspaceFiles(this.workspaces, this.cache, (id, paths) => { this.cacheManagement.noteWorkspaceActivity(id); this.observation.scheduler.filesChanged(id, paths); }, this.observation.status, this.observation.diffContent.syntax);
   }
+  private get testProtocol() {
+    const mode = this.config.testObservationMode;
+    return mode === 'enabled' || mode === 'auto' ? TEST_OBSERVATION_PROTOCOL : undefined;
+  }
   health() {
     const caps = this.workspaces.capabilities();
     return {
@@ -117,6 +123,8 @@ export class Service {
       cacheManagementProtocol: 1,
       basicSummaryProtocol: 1,
       workspaceActivityProtocol: WORKSPACE_ACTIVITY_PROTOCOL,
+      testObservationProtocol: this.testProtocol,
+      testObservationMode: this.config.testObservationMode,
       demandObservationProtocol:1,
       workspaceActivity: this.observation.activity.health(),
       fileStatistics: this.observation.statistics.health(),
@@ -220,10 +228,24 @@ export class Service {
         if (params.titleAssociations) return this.workspaces.observationRecords.request('titleAssociations', params.titleAssociations);
         const result = await this.observation.list(params, signal);
         this.files.reconcile(result.workspaces);
+        if (params.includeTestCapability === true) return { ...result, testObservationProtocol: this.testProtocol };
         return result;
       }
       case "workspace.activity":
         return this.observation.activityRequest(params);
+      case "workspace.tests": {
+        const mode = this.config.testObservationMode;
+        if (!this.testProtocol)
+          throw new WorkbenchError('test_observation_disabled', 'Test observation is unavailable in this project');
+        const id = String(params.workspaceId || "");
+        const result = await observeWorkspaceTests(this.workspaces.get(id), params, signal);
+        if (mode !== this.config.testObservationMode)
+          throw new WorkbenchError('test_observation_changed', 'Test observation settings changed during the read');
+        const current = this.workspaces.get(id);
+        if (current.state !== 'active' || workspaceInstanceKey(current as any) !== result.instanceKey)
+          throw new WorkbenchError('workspace_identity_changed', 'Workspace was replaced during observation');
+        return result;
+      }
       case "workspace.orphan.preview":
         return this.workspaces.orphanPreview(String(params.workspaceId || ""), signal);
       case "workspace.detail": {

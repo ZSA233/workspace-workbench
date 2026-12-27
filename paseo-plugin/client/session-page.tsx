@@ -3,6 +3,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Text,View} from 'react-native';
 import type {PluginWorkspacePanelProps} from '@getpaseo/plugin/client';
 import {useQueryClient} from '@tanstack/react-query';
+import { EmptyState } from './components/empty-state';
 import {ScrollView,Icon} from './native-components';
 import {Button,CommunicationsTheme,Label,Row,Toggle,useColors} from './extensions/project-communications/ui';
 import {useOrganizer} from './use-organizer';
@@ -119,7 +120,8 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   const lastWrite=managed?target.history.at(-1)?.at:undefined;
   const suggestion=previewState==='ready'&&session?.preview?.title!==target?.currentTitle?session?.preview?.title:undefined;
   const divider={borderBottomWidth:1,borderBottomColor:c.border} as const;
-  if(!hostWorkspaceId)return <View style={{padding:12}}><Label muted>打开一个会话以查看关联工作区</Label></View>;
+  if(!hostWorkspaceId)return <EmptyState colors={c} icon="MessageSquare" title="当前未打开会话"
+    detail="打开一个会话以查看关联工作区"/>;
   if(!data)return <View testID="workbench-session-tab" style={{padding:12,gap:8}}>
     {organizer.snapshot.isError?<Row>
       <Label warning>未能读取关联工作区</Label>
@@ -130,7 +132,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
     <ScrollView contentContainerStyle={{paddingBottom:16,paddingHorizontal:16}}>
       <View style={{paddingVertical:14,gap:6,...divider}}>
         <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-          <Text selectable numberOfLines={3} style={{flex:1,minWidth:0,color:c.foreground,fontSize:17,fontWeight:'600',lineHeight:25}}>{title}</Text>
+          <Text selectable numberOfLines={3} style={{flex:1,minWidth:0,color:c.foreground,fontSize:18,fontWeight:'600',lineHeight:25}}>{title}</Text>
           {rows.length?<Button variant="outline" icon="Eye" disabled={!scope.modelRows.length||busy} onPress={()=>{void preview();}}>预览标题</Button>:null}
         </View>
         <SessionProgress job={activity} lastWrite={lastWrite} foreground={foreground} error={failure||undefined} call={organizer.call}

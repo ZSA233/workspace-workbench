@@ -3,6 +3,10 @@
 Workspace Workbench 用于查看和管理包含多个 Git 仓库的项目。它提供 Workspace
 列表、提交历史、文件变化、文件预览，以及原生 Paseo 会话的资料投递与标题维护。
 
+项目可以通过[只读测试观测适配器](docs/design/workspace-test-observation.md)提供执行记录和选测核对。
+工作台在发现报告后显示「测试」页。项目也可显式开启或关闭入口。会话概览可查看最近运行，
+点击进入当前工作区核对失败、变更测试和缺少执行证据的项目。Workbench 不替项目运行测试。
+
 仓库也包含独立的 [Paseo Pocket Android App](android-app/README.md) 和
 [网页资源工具](web-assets/README.md)。App 使用本地 Paseo 网页和系统 WebView，
 与 Workbench 插件分别构建、维护版本；无需启用插件即可使用。

@@ -12,6 +12,7 @@ import { IconButton } from "./icon-button";
 import { ObservationIndicator } from './observation-indicator';
 
 import { GraphCanvas } from "../graph/canvas";
+import { localMinute } from "../local-time";
 import { commitReferenceNames,formatCommitTime } from "../graph/commit-details";
 import { GRAPH_LANE_WIDTH,GRAPH_ROW_HEIGHT } from "../graph/constants";
 import { graphLaneColor } from "../graph/palette";
@@ -401,13 +402,17 @@ export const GraphCommitRow = memo(function GraphCommitRow({
     >
       <View style={{ width: railWidth }} />
       <View style={styles.graphRowCopy}>
+        <Text numberOfLines={1} style={[styles.graphSha, { marginRight: 6 }]}>{row.node.shortSha}</Text>
         <Text numberOfLines={1} style={styles.graphSubject}>
-          <Text style={styles.graphSha}>{row.node.shortSha}</Text>
-          {`  ${row.node.subject || (row.node.isBase ? copy.graphBaseLabel : row.node.shortSha)}`}
+          {row.node.subject || (row.node.isBase ? copy.graphBaseLabel : row.node.shortSha)}
         </Text>
+        {tags.map((tag, index) => <MiniTag key={`${tag.label}-${index}`} label={tag.label} color={tag.color} styles={styles} />)}
+        <View style={styles.graphFacts}>
+          <Text numberOfLines={1} style={[styles.graphFact, { width: 108 }]}>{row.node.author}</Text>
+          <Text numberOfLines={1} style={[styles.graphFact, { width: 124, textAlign: "right" }]}>{localMinute(row.node.authoredAt)}</Text>
+        </View>
         {onCompare ? <Pressable accessibilityRole="button" accessibilityLabel="提交比较操作" onPress={event=>{event.stopPropagation();setMenu(value=>!value);}}><Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted}/></Pressable>:null}
         {menu&&onCompare?<Modal open onOpenChange={setMenu} title={`${row.node.shortSha} · 比较`}><Modal.Content style={{padding:16}}>{(['from','to'] as const).map(role=><Pressable key={role} onPress={event=>{event.stopPropagation();setMenu(false);onCompare(row.node.sha,role);}}><Text style={styles.graphSha}>{role==='from'?'设为比较起点':'与起点比较'}　</Text></Pressable>)}</Modal.Content></Modal>:null}
-        {tags.map((tag, index) => <MiniTag key={`${tag.label}-${index}`} label={tag.label} color={tag.color} styles={styles} />)}
       </View>
     </Pressable>
   );

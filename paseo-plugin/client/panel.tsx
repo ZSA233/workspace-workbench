@@ -270,8 +270,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const openLayoutMenu = useCallback(() => { setStatusMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(false); setLayoutMenuOpen(true); }, []);
   const openStorageMenu = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setRuntimeSettingsOpen(false); setStorageMenuOpen(true); }, []);
   const openRuntimeSettings = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(true); }, []);
-  const narrowEnglishTabs = locale !== 'zh-CN' && panelWidth > 0 && panelWidth < 435;
-  const compact = layout.compact || (panelWidth > 0 && panelWidth < 480);
+  // Start with the sidebar layout until we have a non-zero measurement.
+  const narrowEnglishTabs = locale !== 'zh-CN' && panelWidth < 435;
+  const compact = layout.compact || panelWidth < 480;
   const roomy = panelWidth >= 910;
   const styles = useMemo(() => makeStyles(theme, compact, roomy), [theme, compact, roomy]);
   let preferences: ReturnType<typeof useObserverPreferences>;
@@ -659,6 +660,28 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const BodyContainer = tab === "workspace" && allocation.outerScroll ? ScrollView : View;
   const filterPanelBounds=useRef<any>(null);
   const attachFilterBounds=useCallback((node:any)=>{filterPanelBounds.current=node;activity.ref(node);},[activity.ref]);
+  // Host tabs stay mounted while hidden. Their zero width is not a resize.
+  // On web the host's compact flag describes the window, not this sidebar.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const node = filterPanelBounds.current;
+    if (!node) return;
+    if (node.clientWidth > 0) { setPanelWidth(node.clientWidth); return; }
+    // A different session can resize the sidebar while this one is hidden.
+    // Observe only the hiding element until the host restores our tab.
+    const view = node.ownerDocument?.defaultView;
+    if (!view?.MutationObserver) return;
+    let hidden = node;
+    while (hidden && view.getComputedStyle(hidden).display !== 'none') hidden = hidden.parentElement;
+    if (!hidden) return;
+    const observer = new view.MutationObserver(() => {
+      if (!node.clientWidth) return;
+      observer.disconnect();
+      setPanelWidth(node.clientWidth);
+    });
+    observer.observe(hidden, { attributeFilter: ['class', 'style', 'hidden'] });
+    return () => observer.disconnect();
+  }, [hostWorkspaceId, foreground]);
   return (
     <View
       testID="workbench-project-panel"
@@ -666,8 +689,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       style={styles.screen}
       accessibilityLabel={localizedCopy.productName}
       onLayout={(event) => {
-        const width = event.nativeEvent.layout.width;
-        if (Math.abs(width - panelWidth) > 1) setPanelWidth(width);
+        const width = Math.round(event.nativeEvent.layout.width);
+        if (width > 0) setPanelWidth(width);
       }}
     >
       <FileFilterBoundsContext.Provider value={filterPanelBounds}>

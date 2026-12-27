@@ -413,6 +413,7 @@ export function ChangeCounts({
   );
 }
 
+type WebTabLabel = { getBoundingClientRect(): { width: number } };
 type TabItem = { icon: string; active: boolean; label: string; shortLabel?: string; onPress(): void };
 
 export function WorkbenchTabs({ items, width, compact, roomy, narrow, theme, styles }: {
@@ -424,6 +425,18 @@ export function WorkbenchTabs({ items, width, compact, roomy, narrow, theme, sty
     const text = narrow && item.shortLabel || item.label;
     return { ...item, text, key: (narrow ? 12 : styles.tabText.fontSize) + ':' + text };
   });
+  // Measure new labels together before the first web paint. onLayout still
+  // handles native text metrics and subsequent font / accessibility changes.
+  const labels = useRef(new Map<string, WebTabLabel>());
+  useLayoutEffect(() => {
+    if (!width || !labels.current.size) return;
+    const measured: Record<string, number> = {};
+    for (const [key, node] of labels.current) {
+      const size = Math.ceil(node.getBoundingClientRect?.().width ?? 0);
+      if (size > 0) measured[key] = size;
+    }
+    if (Object.keys(measured).length) setSizes(old => ({ ...old, ...measured }));
+  });
   const { showIcons, pad, gap } = tabLayout(width, tabs.map(item => sizes[item.key] ?? 0), compact, roomy, narrow);
   return <ScrollView testID="workbench-tabs" horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll}
     contentContainerStyle={[styles.tabs, { gap }]}>
@@ -434,7 +447,10 @@ export function WorkbenchTabs({ items, width, compact, roomy, narrow, theme, sty
           { flexDirection: 'row', alignItems: 'center', gap: tabIconGap, paddingHorizontal: pad },
           !active && (hovered || pressed) && { borderBottomColor: theme.colors.foregroundMuted }]}>
         {showIcons && <Icon name={icon} size={tabIconSize} color={active ? observerAccent(theme) : theme.colors.foregroundMuted}/>}
-        <Text key={key} numberOfLines={1} onLayout={event => {
+        <Text key={key} numberOfLines={1} ref={Platform.OS === 'web' && !sizes[key] ? node => {
+          if (node) labels.current.set(key, node as unknown as WebTabLabel);
+          else labels.current.delete(key);
+        } : undefined} onLayout={event => {
           const size = Math.ceil(event.nativeEvent.layout.width);
           if (size > 0) setSizes(old => old[key] === size ? old : { ...old, [key]: size });
         }} style={[styles.tabText, { flexShrink: 0 }, narrow && { fontSize: 12 }, active && styles.tabTextActive]}>{text}</Text>

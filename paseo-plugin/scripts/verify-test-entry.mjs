@@ -25,6 +25,25 @@ export async function verifyTestEntry({ page, ui, out, report, check }) {
     await panel.screenshot({ path: join(out, name), animations: 'disabled' });
     report.screenshots.push(name);
   };
+  const verifyTabs = async extra => {
+    const bar = panel.getByTestId('workbench-tabs');
+    const previous = await panel.getAttribute('style');
+    try {
+      for (const width of [390, 540, 620, 720]) {
+        await panel.evaluate((el, w) => Object.assign(el.style, { width: w+'px', minWidth: w+'px',
+          maxWidth: w+'px', alignSelf: 'flex-start' }), width);
+        await page.waitForFunction(({ width, extra }) => {
+          const el = [...document.querySelectorAll('[data-testid=workbench-tabs]')].find(e => e.clientWidth);
+          const tabs = el?.querySelectorAll('[role=tab]');
+          if (!el || Math.abs(el.clientWidth - width) > 3 || tabs.length < 5 + extra) return false;
+          return [...tabs].every(t => !!t.querySelector('svg') === (width >= 540)) && el.scrollWidth <= el.clientWidth + 1;
+        }, { width, extra }, {timeout: 5000});
+        if (width === 540) await bar.screenshot({path: join(out, 'tabs-' + extra + '.png')});
+      }
+    } finally {
+      await panel.evaluate((el, style) => style === null ? el.removeAttribute('style') : el.setAttribute('style', style), previous);
+    }
+  };
   const configure = async enabled => {
     const next = { ...JSON.parse(original), observations: { tests: { enabled, adapter: 'local-report-v1' } } };
     writeFileSync(config, enabled === 'auto' ? original : JSON.stringify(next));
@@ -37,6 +56,7 @@ export async function verifyTestEntry({ page, ui, out, report, check }) {
   };
   await panel.getByText('one', { exact: true }).filter({ visible: true }).first().waitFor();
   assert.equal(await tab.count(), 0);
+  await verifyTabs(0);
   appendFileSync(join(repo, '.git/info/exclude'), '\n/output/\n');
   mkdirSync(folder, { recursive: true });
   writeFileSync(recent, JSON.stringify({ ...source, runs: [{
@@ -47,9 +67,32 @@ export async function verifyTestEntry({ page, ui, out, report, check }) {
   await tab.click();
   await body.getByTestId('test-run-one-job').waitFor();
   assert.doesNotMatch(await body.innerText(), /变更测试|项目选测|用例去重|尚无版本复核/);
+  await verifyTabs(1);
+  check('the whole navigation row adapts to available width with and without the test entry');
   await shot('tests-activity-only.png');
   check('automatic discovery hides an unconnected project and detects the first report on refresh without optional panels');
 
+  const other = join(ui.project, 'two');
+  const local = join(other, '.local/workbench/tests');
+  appendFileSync(join(other, '.git/info/exclude'), '\n/.local/\n');
+  mkdirSync(local, { recursive: true });
+  const otherHead = execFileSync('git', ['-C', other, 'rev-parse', 'HEAD'], {encoding:'utf8'}).trim();
+  const second = { ...source, provider: 'Server', runs: [{
+    ...JSON.parse(readFileSync(recent, 'utf8')).runs[0],
+    version: { ...version, repositories: [{path: 'two', head: otherHead, dirty: false}] },
+    startedAt: '2026-01-02T10:00:00Z', finishedAt: '2026-01-02T10:00:01Z', name: 'Server test', id: 'second-job',
+  }] };
+  writeFileSync(join(local, 'recent.json'), JSON.stringify(second));
+  await refresh();
+  await body.getByTestId('test-run-second-job').waitFor();
+  assert.equal(await body.getByTestId('test-run-one-job').count(), 0);
+  await body.getByTestId('test-source-one').click();
+  await body.getByTestId('test-run-one-job').waitFor();
+  await shot('tests-multiple.png');
+  await body.getByTestId('test-source-two').click();
+  await body.getByTestId('test-run-second-job').waitFor();
+  unlinkSync(join(local, 'recent.json'));
+  check('multiple repositories open on the latest activity and expose independent histories');
   await git.click();
   unlinkSync(recent);
   await refresh();
@@ -59,7 +102,7 @@ export async function verifyTestEntry({ page, ui, out, report, check }) {
   await refresh();
   await tab.click();
   await body.getByTestId('test-metric-executed').waitFor();
-  assert.match(await body.innerText(), /包含重试/);
+  await body.getByText(/包含重试/).waitFor();
   assert.doesNotMatch(await body.innerText(), /变更测试|项目选测|运行记录|用例去重/);
   await body.getByRole('button', { name: '来源、版本与统计口径' }).click();
   assert.match(await body.innerText(), /每次尝试单独计入/);

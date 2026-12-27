@@ -336,3 +336,36 @@ test('long evidence labels preserve complete case identities and leave opaque na
   const opaque = 'A long label that does not have any provider-specific qualifiers';
   assert.deepEqual(evidenceParts(opaque), { prefix: '', body: opaque });
 });
+
+import { selectedSource } from '../client/test-observation.ts';
+
+test('local fallback preserves repository isolation, output priority and selection after refresh', async () => {
+  const f = fixture();
+  try {
+    const folder = join(f.repo, '.local/workbench/tests');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'recent.json'), JSON.stringify({ ...base, runs: [f.run] }));
+    writeFileSync(join(folder, 'review.json'), JSON.stringify({ ...f.review, unit: 'packages' }));
+    const query = (options = {}) => observeWorkspaceTests(f.workspace, { ...f.params, ...options });
+    assert.equal((await query({ discover: true })).discovered, true);
+    const [local] = (await query()).sources;
+    assert.equal(local.review?.unit, 'packages');
+    assert.equal((await query({ compact: true })).sources[0].runs[0].id, f.run.id);
+    writeFileSync(f.recent, JSON.stringify({ ...base, provider: 'Other', runs: [] }));
+    const [primary] = (await query()).sources;
+    assert.equal(primary.provider, 'Other');
+    assert.equal(primary.review, null);
+    const other = { ...primary, repository: 'second' };
+    assert.equal(selectedSource([other, local]), local);
+    assert.equal(selectedSource([other, local], other.repository), other);
+    assert.equal(selectedSource([local], other.repository), local);
+    assert.equal(selectedSource([]), undefined);
+    rmSync(f.recent);
+    writeFileSync(f.snapshot, JSON.stringify(f.review));
+    assert.equal((await query({ compact: true })).sources.flatMap(s => s.runs).length, 0);
+    rmSync(f.snapshot);
+    renameSync(join(f.repo, '.local'), join(f.root, 'linked'));
+    symlinkSync(join(f.root, 'linked'), join(f.repo, '.local'));
+    assert.equal((await query({ discover: true })).discovered, false);
+  } finally { f.remove(); }
+});

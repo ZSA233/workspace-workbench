@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Text, View, type ScrollView as ScrollHandle } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View, type ScrollView as ScrollHandle } from 'react-native';
 import { useRpc, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { observerQuery } from '../shared/observer';
 import type { TestObservation, TestSource } from '../shared/test-observation';
 import { Icon, ScrollView } from './native-components';
 import { EmptyState } from './components/empty-state';
 import { useRefreshOnForeground } from './foreground-refresh';
-import { matchLabel, methodText, numberLabel, runsInScope, testSections, timestamp, type Review } from './test-observation';
+import { matchLabel, methodText, numberLabel, runsInScope, selectedSource, testSections, timestamp, type Review } from './test-observation';
 import { Details, figures, grow, Info, line, testUI, Version, type UI } from './test-ui';
 import { ChangedTests, Expectations } from './test-review';
 import { FailureList, History, RunStrip, StripDetail, type RunFocus } from './test-runs';
@@ -22,6 +22,7 @@ export default function TestPage({ project, workspace, instance, enabled, refres
   const scroll = useRef<ScrollHandle>(null);
   const [data, set] = useState<TestObservation | null>();
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [provider, setProvider] = useState<string>();
   const [focus, setFocus] = useState(0);
   const previous = useRef({ refresh, focus });
   useRefreshOnForeground(enabled && !!workspace && !!instance, () => setFocus(n => n + 1));
@@ -49,6 +50,7 @@ export default function TestPage({ project, workspace, instance, enabled, refres
   if (!data) return <EmptyState colors={c} icon="CircleAlert" warning title={zh ? '无法读取测试记录' : 'Test records unavailable'}
     detail={zh ? '请刷新工作区重试。' : 'Refresh the workspace to try again.'}/>;
   const ui = testUI(c, zh, size.width, size.height);
+  const current = selectedSource(data.sources, provider);
   return <ScrollView ref={scroll} testID="workbench-tests" style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
@@ -57,14 +59,43 @@ export default function TestPage({ project, workspace, instance, enabled, refres
     {data.truncated && <Text style={{ color: ui.tones.warn, padding: 12 }}>{zh ? '已达到读取上限，部分来源未显示。' : 'Some sources could not be shown.'}</Text>}
     {!data.sources.length && <EmptyState colors={c} icon="FlaskConical"
       title={zh ? '未收到测试记录' : 'No test records received'}
-      detail={zh ? '项目尚未上报，或命令未被采集。暂时无法判断是否做过测试。' :
+      detail={zh ? '没有记录，无法判断是否做过测试。' :
         'The project or command may not be connected. Test execution is unknown.'}/>}
-    {data.sources.map(source => <Source key={source.repository} source={source} ui={ui}
-      jump={y => scroll.current?.scrollTo({ y, animated: false })}/>)}
+    {current && data.sources.length > 1 &&
+      <SourcePicker ui={ui} sources={data.sources} current={current} select={setProvider}/>}
+    {current && <Source key={current.repository} source={current} ui={ui} multi={data.sources.length > 1}
+      jump={y => scroll.current?.scrollTo({ y, animated: false })}/>}
   </ScrollView>;
 }
 
-function Metadata({ ui, source, scope }: { ui: UI; source: TestSource; scope: ReturnType<typeof runsInScope> }) {
+function SourcePicker({ ui, sources, current, select }: {
+  ui: UI; sources: TestSource[]; current: TestSource; select(repository: string): void;
+}) {
+  const { c, text, meta, pad, tones, zh } = ui;
+  return <View style={{ ...line, flexWrap: 'wrap', gap: 5, paddingHorizontal: pad, paddingTop: 8, paddingBottom: 4 }}>
+    {sources.map(source => {
+      const active = current === source;
+      const name = sources.some(other => other !== source && other.provider === source.provider) ?
+        source.repository : source.provider;
+      const scope = runsInScope(source.runs, false);
+      const alert = source.invalid.length || scope.failed || source.review?.counts.failed;
+      const label = name + (source.review ? ' · ' + source.review.scope : '');
+      return <Pressable key={source.repository} testID={'test-source-' + source.repository}
+        accessibilityRole="button" accessibilityState={{ selected: active }} accessibilityLabel={label +
+          (alert ? zh ? '，有异常' : ', issues' : '')} onPress={() => select(source.repository)}
+        style={({ hovered, pressed }: any) => ({ ...line, gap: 7, maxWidth: '100%', minHeight: ui.touch ? 44 : 32,
+          paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: active ? tones.blue : tones.line,
+          backgroundColor: active ? tones.selected : hovered || pressed ? tones.hover : 'transparent' })}>
+        <Text numberOfLines={1} style={[text, { flexShrink: 1, fontWeight: active ? '600' : '500',
+          color: active ? c.foreground : c.foregroundMuted }]}>{label}</Text>
+        {!!scope.runs.length && <Text style={[meta, figures]}>{scope.runs.length}</Text>}
+        {!!alert && <Icon name="CircleAlert" size={14} color={tones.bad}/>}
+      </Pressable>;
+    })}
+  </View>;
+}
+
+function Metadata({ ui, source, scope, multi }: { ui: UI; source: TestSource; multi: boolean; scope: ReturnType<typeof runsInScope> }) {
   const [info, toggle] = useState(false);
   const { provider, review, repository, invalid } = source;
   const { text, meta, c, zh, tones, pad, phone } = ui;
@@ -84,13 +115,14 @@ function Metadata({ ui, source, scope }: { ui: UI; source: TestSource; scope: Re
   ].filter((v): v is string => !!v);
   return <View style={{ paddingHorizontal: pad, paddingVertical: phone ? 1 : 6 }}>
     <View style={{ ...line, gap: phone ? 9 : 14, minHeight: 34 }}>
-      <Text style={[text, { maxWidth: phone ? '33%' : '19%', fontWeight: '600' }]} numberOfLines={1}>{provider}</Text>
-      {(!phone || !review) && repository !== provider.toLowerCase() && <Text style={[meta, { flexShrink: 1, maxWidth: '15%' }]} numberOfLines={1}>{repository}</Text>}
+      {!multi && <Text style={[text, { maxWidth: phone ? '33%' : '19%', fontWeight: '600' }]} numberOfLines={1}>{provider}</Text>}
+      {(!phone || !review) && !multi && repository !== provider.toLowerCase() && <Text style={[meta, { flexShrink: 1, maxWidth: '15%' }]} numberOfLines={1}>{repository}</Text>}
+      {multi && !review && <Text style={meta} numberOfLines={1}>{repository}</Text>}
       {review && <>
-        {divider}
+        {!multi && <>{divider}
         <Text style={[text, { flexShrink: 1, maxWidth: phone ? '24%' : '18%', color: c.foregroundMuted }]} numberOfLines={1}>{review.scope}</Text>
-        {divider}
-        {!phone && <Icon name="GitBranch" size={15} color={c.foregroundMuted}/>}
+        {divider}</>}
+        {(!phone || multi) && <Icon name="GitBranch" size={15} color={c.foregroundMuted}/>}
         <Text style={[text, { flexShrink: 1, maxWidth: phone ? '35%' : '21%' }]} numberOfLines={1}>{review.baseRef}</Text>
         {ui.width >= 720 && <>
           {divider}
@@ -102,7 +134,9 @@ function Metadata({ ui, source, scope }: { ui: UI; source: TestSource; scope: Re
       {review && ui.width >= 910 && !!review.executions &&
         <Text style={[meta, figures, { flexShrink: 1 }]} numberOfLines={1}>{summary ? summary + ' · ' : ''}
           {review.executions}{zh ? ' 次纳入复核' : review.executions === 1 ? ' run reviewed' : ' runs reviewed'}</Text>}
-      {review && !phone && <View style={{ ...line, gap: 7, flexShrink: 0 }}>
+      {review && multi && ui.width >= 480 && ui.width < 910 && !!summary &&
+        <Text style={[meta, {flexShrink: 1}]} numberOfLines={1}>{summary}</Text>}
+      {review && (!phone || multi) && <View style={{ ...line, gap: 7, flexShrink: 0 }}>
         <Icon name="Clock" size={15} color={c.foregroundMuted}/>
         <Text style={[text, figures]}>{timestamp(review.asOf).slice(5, 16)}</Text>
       </View>}
@@ -132,8 +166,10 @@ function Metadata({ ui, source, scope }: { ui: UI; source: TestSource; scope: Re
 function Metrics({ ui, review, split }: { ui: UI; review: Review; split: boolean }) {
   const { c, tones, width, phone, zh } = ui;
   const { passed, failed, skipped, not_run } = review.counts;
+  const executed = review.unit === 'packages' ? (zh ? '已测包' : 'Packages') :
+    review.unit === 'checks' ? (zh ? '已检查' : 'Checks') : (zh ? '已执行' : 'Executed');
   const stats = [
-    { key: 'executed', label: zh ? '已执行' : 'Executed', value: passed + failed, color: c.foreground, icon: 'Play' },
+    { key: 'executed', label: executed, value: passed + failed, color: c.foreground, icon: 'Play' },
     { key: 'passed', label: zh ? '通过' : 'Passed', value: passed, color: tones.good, icon: 'Check' },
     { key: 'failed', label: zh ? '失败' : 'Failed', value: failed, color: tones.bad, icon: 'CircleX' },
     { key: 'skipped', label: zh ? '跳过' : 'Skipped', value: skipped, color: tones.warn, icon: 'CircleMinus' },
@@ -162,9 +198,8 @@ function Metrics({ ui, review, split }: { ui: UI; review: Review; split: boolean
   </View>;
 }
 
-function Source({ ui, source, jump }: { ui: UI; source: TestSource; jump(y: number): void }) {
-  // Relative offsets keep the jump scoped to this source, even after a
-  // previous provider expands or the host changes the width of the panel.
+function Source({ ui, source, jump, multi }: { ui: UI; source: TestSource; multi: boolean; jump(y: number): void }) {
+  // Account for the provider selector and changes to the panel width.
   const offsets = useRef({ source: 0, body: 0, history: 0 });
   const [history, setHistory] = useState(false);
   const [selected, select] = useState<RunFocus['selected']>();
@@ -183,7 +218,7 @@ function Source({ ui, source, jump }: { ui: UI; source: TestSource; jump(y: numb
   const toHistory = () => jump(offsets.current.source + offsets.current.body + offsets.current.history);
   return <View style={{ borderBottomWidth: 1, borderBottomColor: tones.line }}
     onLayout={event => { offsets.current.source = event.nativeEvent.layout.y; }}>
-    <Metadata ui={ui} source={source} scope={scope}/>
+    <Metadata ui={ui} source={source} scope={scope} multi={multi}/>
     {(!!review?.executions || showStrip) && <View style={{
       flexDirection: split ? 'row' : 'column', paddingHorizontal: pad, paddingTop: ui.roomy ? 16 : 10,
       paddingBottom: ui.phone ? 6 : ui.roomy ? 22 : 18, gap: split ? 0 : 14, alignItems: split ? 'center' : 'stretch',

@@ -3,6 +3,7 @@ import { bindCommunicationsSkills } from './workspace-skills/communications.ts';
 import type { WorkbenchExtensions } from './extensions.ts';
 import { bindWorkspaceSkills } from './workspace-skills/service.ts';
 import { ProjectSkills } from './workspace-skills/project.ts';
+import { withoutSessionTools } from './project-command-path.ts';
 import { bindSessionEnvironment, bindSessionRuntime } from './session-environment.ts';
 import { sessionChanged } from "./session-observation.ts";
 import { randomUUID } from "node:crypto";
@@ -39,11 +40,16 @@ type SessionOpen = PluginBeforeRequests["agent.session_open"] & {
   appendSystemPrompt?: string[];
 };
 
+function unbound<T extends { env?: Record<string, string> }>(request: T): T {
+  if (!request.env?.WORKBENCH_SESSION_TOOLS) return request;
+  return { ...request, env: withoutSessionTools(request.env) };
+}
+
 export function registerAgentIntegration(server: PluginServerContext, extensions?: WorkbenchExtensions): () => void {
   const cleanups = [server.before("agent.create", async ({ request }) => {
-    if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return request;
+    if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return unbound(request);
     let project;
-    try { project = resolveProject({ directory: request.config.cwd }); } catch { return request; }
+    try { project = resolveProject({ directory: request.config.cwd }); } catch { return unbound(request); }
     request = {...request,...await bindSessionRuntime(project,request.config,request.env || {})};
     if (!bridgeEnabled(project.configPath)) return request;
     const token = randomUUID();
@@ -78,11 +84,12 @@ export function registerAgentIntegration(server: PluginServerContext, extensions
       ...mcpConfig,
     } };
   }), server.before("agent.session_open", async ({ request }) => {
-    if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return request;
-    if (request.purpose !== "interactive") return request;
-    try { const project=resolveProject({directory:request.cwd}); request={...request,env:await bindSessionEnvironment(project,request.cwd,request.env || {})}; } catch {}
+    if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return unbound(request);
+    if (request.purpose !== "interactive") return unbound(request);
     let project;
-    try { project = resolveProject({ directory: request.cwd }); } catch { return request; }
+    try { project = resolveProject({ directory: request.cwd }); } catch { return unbound(request); }
+    try { request = { ...request, env: await bindSessionEnvironment(project, request.cwd, request.env || {}) }; }
+    catch { request = unbound(request); }
     try {
       const local = localSkillInstructions(project,request.cwd);
       if (local.length) {

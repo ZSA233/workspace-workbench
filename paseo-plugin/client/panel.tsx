@@ -53,7 +53,7 @@ observationTimingFromWire
 import { observerQuery } from "../shared/observer";
 import { projectsQuery,type ProjectInfo } from "../shared/projects";
 import { projectBackendStart,projectStorageQuery } from "../shared/setup";
-import { isMainWorkspace,makeStyles,resultOf,TabButton,workspaceIdFromProps } from "./components/ui";
+import { isMainWorkspace,makeStyles,resultOf,WorkbenchTabs,workspaceIdFromProps } from "./components/ui";
 import { usePanelForeground } from "./foreground-activity";
 import { panelTextTheme } from "./theme";
 import { useRefreshOnForeground } from "./foreground-refresh";
@@ -271,7 +271,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const openStorageMenu = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setRuntimeSettingsOpen(false); setStorageMenuOpen(true); }, []);
   const openRuntimeSettings = useCallback(() => { setStatusMenuOpen(false); setLayoutMenuOpen(false); setStorageMenuOpen(false); setRuntimeSettingsOpen(true); }, []);
   const narrowEnglishTabs = locale !== 'zh-CN' && panelWidth > 0 && panelWidth < 435;
-  const showTabIcons = panelWidth >= (locale === "zh-CN" ? 675 : 770);
   const compact = layout.compact || (panelWidth > 0 && panelWidth < 480);
   const roomy = panelWidth >= 910;
   const styles = useMemo(() => makeStyles(theme, compact, roomy), [theme, compact, roomy]);
@@ -793,16 +792,21 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         theme={theme}
         styles={styles}
       />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs}>
-        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "GitBranch" : undefined} active={tab === "workspace"} label={localizedCopy.tabWorkspace} onPress={() => setTab("workspace")} theme={theme} styles={styles} />
-        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "File" : undefined} active={tab === "files"} label={locale === "zh-CN" ? "文件" : "Files"} onPress={() => setTab("files")} theme={theme} styles={styles} />
-        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "MessageSquare" : undefined} active={tab==='session'} label={locale==='zh-CN'?'会话':'Session'} onPress={()=>{closeWorkspaceSelector();setTab('session');}} theme={theme} styles={styles}/>
-        {testEntry && <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "FlaskConical" : undefined} active={tab === 'tests'} label={locale === 'zh-CN' ? '测试' : 'Tests'}
-          onPress={() => { closeWorkspaceSelector(); setTab('tests'); }} theme={theme} styles={styles}/>}
-        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "Hash" : undefined} active={tab==='communications'} label={locale === 'zh-CN' ? '话题' : 'Topics'} onPress={()=>{closeWorkspaceSelector();setTab('communications');}} theme={theme} styles={styles}/>
-        {cacheCapable ? <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "Layers" : undefined} active={tab === 'cache'} label={locale === 'zh-CN' ? '资源' : 'Resources'} onPress={() => { closeWorkspaceSelector(); if(tab!=='cache')setUsageLink(undefined); setTab('cache'); }} theme={theme} styles={styles} /> : null}
-        <TabButton narrow={narrowEnglishTabs} icon={showTabIcons ? "Wrench" : undefined} active={tab === 'tools'} shortLabel="Tools" label={locale === 'zh-CN' ? '工具与技能' : 'Tools & Skills'} onPress={() => { closeWorkspaceSelector(); setTab('tools'); }} theme={theme} styles={styles} />
-      </ScrollView>
+      <WorkbenchTabs width={panelWidth} narrow={narrowEnglishTabs} compact={compact} roomy={roomy} theme={theme} styles={styles}
+        items={[
+          { icon: 'GitBranch', active: tab === 'workspace', label: localizedCopy.tabWorkspace, onPress: () => setTab('workspace') },
+          { icon: 'File', active: tab === 'files', label: locale === 'zh-CN' ? '文件' : 'Files', onPress: () => setTab('files') },
+          { icon: 'MessageSquare', active: tab === 'session', label: locale === 'zh-CN' ? '会话' : 'Session',
+            onPress: () => { closeWorkspaceSelector(); setTab('session'); } },
+          ...(testEntry ? [{ icon: 'FlaskConical', active: tab === 'tests', label: locale === 'zh-CN' ? '测试' : 'Tests',
+            onPress: () => { closeWorkspaceSelector(); setTab('tests'); } }] : []),
+          { icon: 'Hash', active: tab === 'communications', label: locale === 'zh-CN' ? '话题' : 'Topics',
+            onPress: () => { closeWorkspaceSelector(); setTab('communications'); } },
+          ...(cacheCapable ? [{ icon: 'Layers', active: tab === 'cache', label: locale === 'zh-CN' ? '资源' : 'Resources',
+            onPress: () => { closeWorkspaceSelector(); if (tab !== 'cache') setUsageLink(undefined); setTab('cache'); } }] : []),
+          { icon: 'Wrench', active: tab === 'tools', shortLabel: 'Tools', label: locale === 'zh-CN' ? '工具与技能' : 'Tools & Skills',
+            onPress: () => { closeWorkspaceSelector(); setTab('tools'); } },
+        ]}/>
       <View
         style={styles.bodyShell}
         onLayout={(event) => {

@@ -34,6 +34,12 @@ export function matchLabel(match: TestVersionMatch, zh: boolean) {
   }[match][zh ? 0 : 1];
 }
 
+export function selectedSource(sources: TestSource[], selected?: string) {
+  const activity = (source: TestSource) => Date.parse(source.runs[0]?.startedAt || source.review?.asOf || '') || 0;
+  return sources.find(s => s.repository === selected) ??
+    sources.reduce<TestSource | undefined>((best, s) => !best || activity(s) > activity(best) ? s : best, undefined);
+}
+
 export function latestRun(sources: TestSource[]) {
   return sources.flatMap(s => s.runs).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
 }

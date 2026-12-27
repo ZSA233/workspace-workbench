@@ -45,35 +45,48 @@ const absent = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
 
 export const localTestFiles: TestObservationAdapter = {
   async read(checkout, compact, discover) {
-    let path = checkout.worktreePath;
-    for (const segment of ['output', 'workbench', 'tests']) {
-      path = join(path, segment);
-      try {
-        const meta = await lstat(path);
-        if (!meta.isDirectory()) return null;
-      } catch (error) {
-        if (absent(error)) return null;
-        throw error;
-      }
-    }
-    if (await realpath(path) !== path) throw Error('linked_directory');
-    const invalid: TestSource['invalid'] = [];
-    let recent, review = null;
-    try { recent = recentTests.parse(await readFile(path, 'recent.json')); }
-    catch (error) { if (!absent(error)) invalid.push('recent'); }
-    if (!compact || (discover && !recent)) {
-      try {
-        const candidate = testReview.parse(await readFile(path, 'review.json'));
-        if (recent && candidate.provider !== recent.provider) throw Error('provider_mismatch');
-        review = candidate;
-      } catch (error) { if (!absent(error)) invalid.push('review'); }
-    }
-    if (!recent && !review && !invalid.length) return null;
-    const runs = (recent?.runs ?? []).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-    return { provider: recent?.provider ?? review?.provider ?? checkout.repoPath, invalid, review,
-      runs: compact ? runs.slice(0, 1) : runs };
+    // Select a single report family per repository. Never pair a review
+    // from one location with activity from another location.
+    return await readProjection(checkout, 'output', compact, discover)
+      ?? await readProjection(checkout, '.local', compact, discover);
   },
 };
+
+async function readProjection(checkout: Checkout, directory: 'output' | '.local', compact: boolean, discover?: boolean) {
+  let path = checkout.worktreePath;
+  for (const segment of [directory, 'workbench', 'tests']) {
+    path = join(path, segment);
+    try {
+      const meta = await lstat(path);
+      if (!meta.isDirectory()) return null;
+    } catch (error) {
+      if (absent(error)) return null;
+      throw error;
+    }
+  }
+  if (await realpath(path) !== path) throw Error('linked_directory');
+  const invalid: TestSource['invalid'] = [];
+  let recent, review = null;
+  try { recent = recentTests.parse(await readFile(path, 'recent.json')); }
+  catch (error) { if (!absent(error)) invalid.push('recent'); }
+  if (!compact || (discover && !recent)) {
+    try {
+      const candidate = testReview.parse(await readFile(path, 'review.json'));
+      if (recent && candidate.provider !== recent.provider) throw Error('provider_mismatch');
+      review = candidate;
+    } catch (error) { if (!absent(error)) invalid.push('review'); }
+  }
+  if (!recent && !review && !invalid.length) {
+    // Don't read the review body in the compact path. Presence alone keeps
+    // a review-only primary directory from picking up an unrelated history.
+    if (!compact || discover || directory !== 'output') return null;
+    try { await lstat(join(path, 'review.json')); }
+    catch (error) { if (absent(error)) return null; throw error; }
+  }
+  const runs = (recent?.runs ?? []).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  return { provider: recent?.provider ?? review?.provider ?? checkout.repoPath, invalid, review,
+    runs: compact ? runs.slice(0, 1) : runs };
+}
 
 type Fact = { head: string; dirty: boolean };
 async function currentVersion(repo: Checkout, deadline: number, signal?: AbortSignal): Promise<Fact | null> {

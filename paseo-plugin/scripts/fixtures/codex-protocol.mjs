@@ -1,4 +1,5 @@
 /** Deterministic local Codex app-server protocol fixture. Never calls a model. */
+import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -57,6 +58,10 @@ createInterface({ input: process.stdin }).on("line", line => {
       if (process.env.WORKBENCH_PROTOCOL_FIXTURE_SUCCEED === '1') {
         current.requestedModel = params.model;
         current.creationOptions={approvalPolicy:params.approvalPolicy,sandbox:params.sandbox};
+      }
+      if (process.env.WORKBENCH_LIVE_UI === '1') {
+        current.sessionTool = process.env.WORKBENCH_SESSION_TOOLS
+          ? spawnSync('wb-fixture-session-tool', [], {cwd: params.cwd, encoding:'utf8', timeout:1000}).stdout : null;
       }
       captureMcp(method, params); save(current); return reply({ thread: current, model: current.requestedModel || "recovery-fixture", ...workflow() });
     }

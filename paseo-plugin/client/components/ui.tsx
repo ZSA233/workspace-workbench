@@ -6,6 +6,7 @@ import { createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type
 import { ActivityIndicator,PanResponder,Platform,Pressable,StyleSheet,Text,View,type ScrollViewProps,type ViewStyle } from "react-native";
 import { copy,formatCopyFrom,type WorkbenchCopy } from "../../shared/copy";
 import { Icon,ScrollView } from "../native-components";
+import { tabIconGap, tabIconSize, tabLayout } from "../tab-layout";
 import { compactRefLabel } from "../repository-reference";
 export { compactRefLabel,repositoryBranchLabel,repositoryCurrentRefDetail,repositoryRefMismatch } from "../repository-reference";
 
@@ -412,14 +413,33 @@ export function ChangeCounts({
   );
 }
 
-export function TabButton({ active, label, badge, icon, narrow, shortLabel, onPress, theme, styles }: { narrow?: boolean; shortLabel?: string; icon?: string; active: boolean; label: string; badge?: number; onPress: () => void; theme: PanelProps["theme"]; styles: ReturnType<typeof makeStyles> }) {
-  return (
-    <Pressable accessibilityRole="tab" aria-selected={active} accessibilityLabel={badge ? `${label} ${badge} 条未读` : label} accessibilityState={{ selected: active }} onPress={onPress} style={({hovered,pressed}:any)=>[styles.tabButton, narrow && { paddingHorizontal: 3 }, active && styles.tabButtonActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }, !active&&(hovered||pressed)&&{borderBottomColor:theme.colors.foregroundMuted}]}>
-      {icon && <Icon name={icon} size={18} color={active ? observerAccent(theme) : theme.colors.foregroundMuted}/>}
-      <Text numberOfLines={1} style={[styles.tabText, narrow && { fontSize: 12 }, active && styles.tabTextActive]}>{narrow && shortLabel ? shortLabel : label}</Text>
-      {badge ? <View style={{ minWidth: 16, height: 16, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: theme.colors.statusDanger }}><Text style={{ fontSize: 10, lineHeight: 14, color: '#fff' }}>{badge}</Text></View> : null}
-    </Pressable>
-  );
+type TabItem = { icon: string; active: boolean; label: string; shortLabel?: string; onPress(): void };
+
+export function WorkbenchTabs({ items, width, compact, roomy, narrow, theme, styles }: {
+  items: TabItem[]; width: number; compact: boolean; roomy: boolean; narrow: boolean;
+  theme: PanelProps["theme"]; styles: ReturnType<typeof makeStyles>;
+}) {
+  const [sizes, setSizes] = useState<Record<string, number>>({});
+  const tabs = items.map(item => {
+    const text = narrow && item.shortLabel || item.label;
+    return { ...item, text, key: (narrow ? 12 : styles.tabText.fontSize) + ':' + text };
+  });
+  const { showIcons, pad, gap } = tabLayout(width, tabs.map(item => sizes[item.key] ?? 0), compact, roomy, narrow);
+  return <ScrollView testID="workbench-tabs" horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll}
+    contentContainerStyle={[styles.tabs, { gap }]}>
+    {tabs.map(({ icon, active, label, text, key, onPress }) =>
+      <Pressable key={icon} accessibilityRole="tab" aria-selected={active} accessibilityLabel={label}
+        accessibilityState={{ selected: active }} onPress={onPress}
+        style={({ hovered, pressed }: any) => [styles.tabButton, active && styles.tabButtonActive,
+          { flexDirection: 'row', alignItems: 'center', gap: tabIconGap, paddingHorizontal: pad },
+          !active && (hovered || pressed) && { borderBottomColor: theme.colors.foregroundMuted }]}>
+        {showIcons && <Icon name={icon} size={tabIconSize} color={active ? observerAccent(theme) : theme.colors.foregroundMuted}/>}
+        <Text key={key} numberOfLines={1} onLayout={event => {
+          const size = Math.ceil(event.nativeEvent.layout.width);
+          if (size > 0) setSizes(old => old[key] === size ? old : { ...old, [key]: size });
+        }} style={[styles.tabText, { flexShrink: 0 }, narrow && { fontSize: 12 }, active && styles.tabTextActive]}>{text}</Text>
+      </Pressable>)}
+  </ScrollView>;
 }
 
 export function MiniTag({ label, color, styles }: { label: string; color: string; styles: ReturnType<typeof makeStyles> }) {
@@ -496,8 +516,8 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     workspaceOptionAction: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 4, borderWidth: 1, height: 24, justifyContent: "center", width: 24 },
     workspaceOptionActionText: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12, fontWeight: "700" },
     tabsScroll: { alignSelf: "stretch", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexGrow: 0, flexShrink: 0 },
-    tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, minWidth: compact ? "100%" : undefined, justifyContent: compact ? "space-between" : "flex-start", paddingHorizontal: compact ? 7 : 10, gap: compact ? 3 : roomy ? 18 : 8 },
-    tabButton: { borderBottomColor: "transparent", borderBottomWidth: 2, flexShrink: 0, paddingHorizontal: compact ? 5 : roomy ? 20 : 11, minHeight: compact || Platform.OS !== "web" ? 44 : roomy ? 45 : 42, justifyContent: "center" },
+    tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, minWidth: compact ? "100%" : undefined, justifyContent: compact ? "space-between" : "flex-start", paddingHorizontal: compact ? 7 : 10 },
+    tabButton: { borderBottomColor: "transparent", borderBottomWidth: 2, flexShrink: 0, minHeight: compact || Platform.OS !== "web" ? 44 : roomy ? 45 : 42, justifyContent: "center" },
     tabButtonActive: { borderBottomColor: accent },
     tabText: { color: theme.colors.foreground, opacity: 0.78, fontSize: compact ? 13 : roomy ? 15 : 14, fontWeight: "500" },
     tabTextActive: { color: theme.colors.foreground, opacity: 1, fontWeight: "600" },

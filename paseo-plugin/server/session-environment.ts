@@ -1,6 +1,7 @@
 import { lstat,readFile,realpath } from './io/fs-promises.ts';
 import { delimiter,isAbsolute,join,relative } from 'node:path';
 import { publishEnvironmentSnapshot } from './backend/environment-snapshots.ts';
+import { withSessionTools, withoutSessionTools } from './project-command-path.ts';
 import { queryObserver } from './observer.ts';
 import { withProject,type ProjectRoute } from './projects.ts';
 
@@ -85,18 +86,28 @@ async function previousEnvironment(explicit: Record<string, string>) {
 /** Optional startup defaults, independent of MCP readiness and execution permissions. */
 export async function bindSessionRuntime<T extends {provider:string;cwd:string;providerOptions?:any}>(project: ProjectRoute, config:T, explicit: Record<string, string> = {}) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  explicit = withoutSessionTools(explicit);
   const fallback = {config,env:explicit};
   const deadline = Date.now() + 1900;
   const binding = (async () => {
-  try {
-    const location = relative(await realpath(project.treesRoot), await realpath(config.cwd));
-    if (location.startsWith('..') || isAbsolute(location)) return fallback;
-    const previous = await previousEnvironment(explicit);
-    if(previous && !Array.isArray(previous.binding?.defaultKeys))bindingCounters.legacySnapshots++;
-    if (Date.now() >= deadline) return fallback;
-    const response = await withProject({ projectConfig: project.configPath }, () => queryObserver({ method: 'workspace.environment', params: { cwd:config.cwd, environmentDeadline:deadline } }));
-    return response.ok ? {config:await cacheExecutionConfig(config,response.result),env:await publishSessionEnvironment(project.stateRoot,response.result,sessionOverrides(explicit, previous, response.result))} : fallback;
-  } catch { return fallback; }
+    let bound = fallback;
+    let explicitPath = Object.hasOwn(explicit, 'PATH');
+    try {
+      const location = relative(await realpath(project.treesRoot), await realpath(config.cwd));
+      if (!location.startsWith('..') && !isAbsolute(location)) {
+        const previous = await previousEnvironment(explicit);
+        if(previous && !Array.isArray(previous.binding?.defaultKeys))bindingCounters.legacySnapshots++;
+        if (Date.now() >= deadline) return fallback;
+        const response = await withProject({ projectConfig: project.configPath }, () => queryObserver({ method: 'workspace.environment', params: { cwd:config.cwd, environmentDeadline:deadline } }));
+        if (response.ok) {
+          const overrides = sessionOverrides(explicit, previous, response.result);
+          explicitPath = Object.hasOwn(overrides, 'PATH');
+          bound = {config:await cacheExecutionConfig(config,response.result),
+            env:await publishSessionEnvironment(project.stateRoot,response.result,overrides)};
+        }
+      }
+    } catch { /* Project tools work independently of runtime preparation. */ }
+    return { ...bound, env: await withSessionTools(project, config.cwd, bound.env, explicitPath) };
   })();
   return Promise.race([binding,new Promise<typeof fallback>(resolve => {timer=setTimeout(()=>{bindingCounters.timeouts++;resolve(fallback);},2_000);})]).finally(()=>clearTimeout(timer));
 }

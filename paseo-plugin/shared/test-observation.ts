@@ -79,6 +79,7 @@ const expectation = statistics.extend({
 export const testReview = envelope.extend({
   asOf: time, version, baseRef: label, bases: z.array(repository).max(32).refine(uniquePaths),
   scope: label, executions: count, counts, methods: methods.optional(),
+  unit: z.enum(['packages', 'cases', 'checks']).optional(),
   changes: changes.nullish().transform(value => value ?? null),
   expectations: z.array(expectation).max(32).nullish().transform(value => value ?? null),
   limits: z.array(label).max(12).default([]),

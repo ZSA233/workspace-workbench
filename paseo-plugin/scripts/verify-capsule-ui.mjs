@@ -1,6 +1,7 @@
 /** Real isolated Paseo/HTTP MCP, real temporary Git and local Codex protocol fixture. No model. */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -25,10 +26,20 @@ try{
  const pluginId='workspace-workbench-paseo',config=join(ui.project,'project.json');
  const query=async(method,params)=>{const value=await client.invokePluginRpc(pluginId,'workspace.workbench.query',{projectConfig:config,method,params});assert.ok(value.ok,JSON.stringify(value));return value.result;};
  const created=await query('workspace.create',{name:'capsule-isolated-check',repositories:['one'],purpose:'diagnostic'});
+ const hash=value=>createHash('sha256').update(value).digest('hex');
+ const pack=join(ui.project,'..','session-tools',hash(config)),command='#!/bin/sh\nprintf scoped';
+ mkdirSync(join(pack,'bin'),{recursive:true,mode:0o700});
+ writeFileSync(join(pack,'bin/wb-fixture-session-tool'),command,{mode:0o700});
+ writeFileSync(join(pack,'manifest.json'),JSON.stringify({schema:'workbench.session-tools/v1',config,source:ui.project,
+   trees:join(ui.project,'workspaces/trees'),files:{'bin/wb-fixture-session-tool':hash(command)}}),{mode:0o600});
  const make=async(title,directory)=>{const agent=await client.createAgent({config:{provider:'codex',cwd:directory,modeId:'auto'},title,initialPrompt:'Inspect this isolated verification workspace. Do not edit files.'});
   const row=await wait(async()=>{const value=(await client.fetchAgent({agentId:agent.id})).agent;return value.status!=='running'&&value.workspaceId?value:null;});return row;};
  const a=await make('Workbench 胶囊验证',join(created.treePath,'one')),b=await make('独立会话验证',join(ui.project,'..','b'));
  report.nativeAgents=[a.id,b.id];
+ const sessionTool=agent=>JSON.parse(readFileSync(join(ui.project,'..','codex-protocol',agent.runtimeInfo.sessionId+'.json'),'utf8')).sessionTool;
+ assert.equal(sessionTool(a),'scoped');
+ assert.equal(sessionTool(b),null);
+ check('newly created checkout receives an installed command in the native provider process, independent project does not');
  const sid=a.runtimeInfo.sessionId;
  assert.match(sid,/^[a-f0-9-]{36}$/);
  const folder=resolve(ui.project,'../codex-home/sessions/2026/12/15');

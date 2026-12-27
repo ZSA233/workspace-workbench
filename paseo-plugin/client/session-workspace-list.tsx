@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { productionLabels, requirementState, type WorkspaceAnalysis } from '../shared/organizer';
 import { isIntegrationCarrier, readWorkspaceUsage, purposeLabels } from '../shared/workspace-usage';
 import { Button, Label, useColors } from './extensions/project-communications/ui';
@@ -14,7 +14,13 @@ function shortDate(iso?: string | null) {
   return date.getMonth() + 1 + '月' + date.getDate() + '日';
 }
 
-function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; selected: boolean; onPress(): void }) {
+function WorkspaceRow({ row, selected, opening, failed, onPress }: {
+  row: SessionWorkspaceRow;
+  opening: boolean;
+  failed: boolean;
+  selected: boolean;
+  onPress(): void;
+}) {
   const c = useColors(),
     w = row.analysis,
     m = w.material;
@@ -51,7 +57,7 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
     <Pressable
       testID={'session-workspace-' + row.id}
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, busy: opening }}
       accessibilityLabel={(retired ? '查看摘要：' : '打开工作区：') + m.name}
       onPress={onPress}
       style={({ hovered, pressed }: any) => ({
@@ -109,9 +115,11 @@ function WorkspaceRow({ row, selected, onPress }: { row: SessionWorkspaceRow; se
         ) : null}
       </View>
       <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
-        {retired ? <Text style={{ color: c.accent, fontSize: 12 }}>查看摘要</Text>
+        {failed ? <Text style={{ color: c.statusWarning, fontSize: 12 }}>重试</Text>
+          : retired ? <Text style={{ color: c.accent, fontSize: 12 }}>查看摘要</Text>
           : <Text style={{ color: c.foregroundMuted, fontSize: 12, fontVariant: ['tabular-nums'] }}>{shortDate(row.changedAt)}</Text>}
-        <Icon name="ChevronRight" size={14} color={retired ? c.accent : c.foregroundMuted} />
+        {opening ? <ActivityIndicator testID="linked-workspace-opening" size="small" color={c.accent} />
+          : <Icon name="ChevronRight" size={14} color={retired ? c.accent : c.foregroundMuted} />}
       </View>
     </Pressable>
   );
@@ -125,6 +133,8 @@ type Props = {
   issue?: string;
   onVerify(key: string): Promise<void>;
   onManage(): void;
+  foreground: boolean;
+  onLoad(id: string, key: string): Promise<boolean>;
   onSelect(id: string): void;
 };
 export function SessionWorkspaceList({
@@ -135,10 +145,40 @@ export function SessionWorkspaceList({
   issue,
   onVerify,
   onManage,
+  foreground,
+  onLoad,
   onSelect,
 }: Props) {
   const c = useColors();
   const [detail, setDetail] = useState<string>();
+  const [opening, setOpening] = useState<{ key: string; from: string; failed?: boolean }>();
+  const requested = opening && rows.find(row => row.analysis.key === opening.key);
+  // Wait for the selector to render the same instance. Selecting against its old
+  // roster would trigger the missing-workspace fallback and persist "main".
+  useEffect(() => {
+    if (!opening) return;
+    if (!foreground || (opening.from && selectedId !== opening.from) || !requested || requested.state === 'removed') {
+      setOpening(undefined);
+    } else if (!opening.failed && requested.inRoster) {
+      setOpening(undefined);
+      onSelect(requested.id);
+    }
+  }, [opening, foreground, requested, selectedId, onSelect]);
+
+  function open(row: SessionWorkspaceRow) {
+    if (row.state === 'removed' || row.inRoster) {
+      setOpening(undefined);
+      if (row.state === 'removed') setDetail(row.analysis.key);
+      else onSelect(row.id);
+      return;
+    }
+    if (opening?.key === row.analysis.key && !opening.failed) return;
+    const intent = { key: row.analysis.key, from: selectedId };
+    setOpening(intent);
+    void onLoad(row.id, intent.key).catch(() => false).then(found => {
+      if (!found) setOpening(current => current === intent ? { ...intent, failed: true } : current);
+    });
+  }
   const summary = detail
     ? rows.find((row) => row.state === 'removed' && row.analysis.key === detail)?.analysis
     : undefined;
@@ -160,12 +200,12 @@ export function SessionWorkspaceList({
           {rows.length ? '关联工作区 ' + rows.length : pending ? '读取关联中…' : '尚未关联工作区'}
         </Text>
         {live ? (
-          <Button variant="link" onPress={() => setDetail('all')}>
+          <Button variant="link" onPress={() => { setOpening(undefined); setDetail('all'); }}>
             上线依据
           </Button>
         ) : null}
         <View style={{ flex: 1 }} />
-        <Button variant="link" label="关联工作区" icon="Link" onPress={onManage}>
+        <Button variant="link" label="关联工作区" icon="Link" onPress={() => { setOpening(undefined); onManage(); }}>
           {rows.length ? '管理关联' : '关联工作区'}
         </Button>
       </View>
@@ -174,7 +214,9 @@ export function SessionWorkspaceList({
           key={row.analysis.key}
           row={row}
           selected={row.state !== 'removed' && row.id === selectedId}
-          onPress={() => (row.state === 'removed' ? setDetail(row.analysis.key) : onSelect(row.id))}
+          opening={requested === row && !opening?.failed}
+          failed={requested === row && !!opening?.failed}
+          onPress={() => open(row)}
         />
       ))}
       {issue ? (

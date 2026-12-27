@@ -13,6 +13,7 @@ import type {WorkspaceSummary} from './model';
 import {associationRosterChanged,sessionWorkspaceRows,sessionRosterStamp} from './session-workspace-order';
 import {SessionAssociationsDialog} from './session-associations-dialog';
 import {SessionProgress} from './session-progress';
+import {loadLinkedWorkspace} from './session-workspace-navigation';
 import {SessionWorkspaceList} from './session-workspace-list';
 import {currentSessionJob} from '../shared/session-progress';
 import {SessionTitlePreview} from './session-title-preview';
@@ -34,7 +35,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   const demandInput=useRef({foreground,rosterStamp,organizer,workspaces});demandInput.current={foreground,rosterStamp,organizer,workspaces};
   const syncRoster=useCallback(async(view:SessionAssociations)=>{
     if(!associationRosterChanged(view,demandInput.current.workspaces))return;
-    await cache.invalidateQueries({queryKey:['workspace-workbench',projectConfig,'workspace-list'],exact:true});
+    await cache.invalidateQueries({queryKey:['workspace-workbench',projectConfig,'workspace-list'],exact:true},{cancelRefetch:false});
   },[cache,projectConfig]);
   const releaseDemand=useCallback((id:string|undefined)=>{if(id)void demandInput.current.organizer.call({action:'session.observe',targetId:hostWorkspaceId,requestId:id,active:false}).catch(()=>{});},[hostWorkspaceId]);
   const observe=useCallback(async(manual=false)=>{
@@ -144,6 +145,7 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
         {session?.paused&&session.paused!=='当前会话暂无关联工作区'?<Row><Icon name="CircleAlert" size={13} color={c.statusWarning}/><Label warning>{session.paused}</Label></Row>:null}
       </View>
       <SessionWorkspaceList rows={rows} workspaces={data.workspaces} selectedId={selectedWorkspaceId}
+        foreground={foreground} onLoad={(id,key)=>loadLinkedWorkspace(cache,projectConfig,id,key)}
         onVerify={async workspaceKey=>{await organizer.mutate({action:'session.coverage',targetId:hostWorkspaceId,workspaceKey});}}
         pending={!!active||checking} onSelect={onSelect} issue={scope.issues.find(message=>!message.endsWith('载体独立改动尚未核对'))}
         onManage={()=>setAssociationWorkspace({id:selectedWorkspaceId,instanceKey:workspaces.find(row=>row.id===selectedWorkspaceId)?.instanceKey})}/>

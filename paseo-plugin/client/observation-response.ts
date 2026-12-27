@@ -55,7 +55,19 @@ export function classifyObservationResponse(response: ObserverResponse | undefin
   if (!response) return null;
   const metadata = observationMetadata(response);
   const state = responseObservationState(response);
-  if (metadata.refreshing && state === "ready") return "refreshing";
+  if (metadata.refreshing && state === "ready") {
+    // workspace.list returns authoritative membership even while the separate
+    // directory discovery / orphan scans refresh. Keep the follow-up signal,
+    // but do not hide new or retired workspaces behind an older snapshot.
+    const list = response.result as {
+      workspaces?: unknown;
+      observation?: { validationKey?: string; cacheState?: string; readTask?: unknown };
+    } | undefined;
+    const meta = list?.observation;
+    if (meta?.validationKey === 'roster' && Array.isArray(list?.workspaces) &&
+        !meta.readTask && meta.cacheState !== 'refreshing') return 'ready';
+    return 'refreshing';
+  }
   return state === "ready" ? "ready" : state === "partial" ? "degraded" : "unavailable";
 }
 

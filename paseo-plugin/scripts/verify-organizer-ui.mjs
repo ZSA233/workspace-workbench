@@ -11,6 +11,7 @@ import {chromium} from 'playwright';
 import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import {createPaseoApi} from '@getpaseo/client';
 import WebSocket from 'ws';
+import {verifyLinkedWorkspaceUI} from './verify-linked-workspace-ui.mjs';
 import {openIsolatedWorkbench} from './ui-project-selection.mjs';
 import {startArchiveFixture} from '../tests/helpers/archive-service.ts';
 const plugin=resolve(import.meta.dirname,'..'),output=process.env.WORKBENCH_VERIFY_OUTPUT||mkdtempSync(join(tmpdir(),'wb-session-ui-'));
@@ -312,6 +313,7 @@ try{
  check('cleanup retains the association and opens a historical summary. Preview and cancel never re-enable title updates or rewrite the title');
  await verifySessionOrder();
  }
+ await verifyLinkedWorkspaceUI({page,config,makeAgent,nativeOpen,query,organize,check});
  assert.deepEqual(report.pageErrors,[]);assert.equal(await page.locator('vite-error-overlay,#webpack-dev-server-client-overlay').count(),0);report.identity={url:page.url(),title:await page.title()};report.ok=true;report.modelCalls=calls;report.modelData=replay?'real YUVA output replay in HTTP fixture':'HTTP fixture';console.log(JSON.stringify(report,null,2));writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2));
 }catch(error){if(page){await page.screenshot({path:join(output,'failure.png'),fullPage:true}).catch(()=>{});writeFileSync(join(output,'failure-dom.txt'),await page.locator('body').innerText().catch(()=>''));}writeFileSync(join(output,'host.log'),logs,{mode:0o600});report.ok=false;report.error=error.stack;console.error(JSON.stringify(report,null,2));process.exitCode=1;
 }finally{await browser?.close();await client?.close().catch(()=>{});await archive?.close();await new Promise(r=>model.close(r));if(ui){writeFileSync(ui.continueFile,'continue');await Promise.race([exited,pause(30000)]);}if(child.exitCode===null)child.kill('SIGTERM');}

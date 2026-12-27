@@ -118,3 +118,29 @@ test('title association reads allow ten seconds and bypass the ordinary roster T
   assert.deepEqual(timeouts,[5000,10000,10000]);
  }finally{await f.close();}
 });
+
+test('an older list cannot mask a newly created Workspace or overwrite the post-create cache', async () => {
+  let release!: (socket: Socket) => void;
+  const started = new Promise<Socket>(resolve => { release = resolve; });
+  let reads = 0;
+  const f = await fixture(socket => {
+    if (++reads === 1) release(socket);
+    else socket.write(JSON.stringify({ok:true,result:{generation:reads}})+'\n');
+  });
+  try {
+    const list = () => f.bridge.call({method:'workspace.list',params:{includeRemoved:true}});
+    const before = list();
+    const first = await started;
+    const created = await f.bridge.call({method:'workspace.create',params:{name:'fresh-checkout'}});
+    assert.equal(created.ok,true);
+    const after = list();
+    assert.equal(f.bridge.health().activeRequests,2);
+    assert.equal(((await after).result as {generation:number}).generation,3);
+    assert.equal(f.bridge.health().activeRequests,1);
+    first.write(JSON.stringify({ok:true,result:{generation:1}})+'\n');
+    assert.equal((await before).ok,true);
+    assert.equal(f.bridge.health().activeRequests,0);
+    assert.equal(((await list()).result as {generation:number}).generation,3);
+    assert.equal(f.calls(),3);
+  } finally { await f.close(); }
+});

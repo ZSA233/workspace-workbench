@@ -46,6 +46,8 @@ test('a lagging roster uses saved creation/activity, and reused IDs cannot borro
   const rows=sessionWorkspaceRows([old.key,fresh.key,fresh.key],[old,fresh],[summary('reused',{instanceKey:'reused:two'})]);
   assert.deepEqual(rows.map(w=>w.id),['fresh']);assert.equal(rows[0].needsVerification,true);
   assert.equal(rows[0].createdAt,'2026-12-09T10:00:00Z');
+  assert.equal(rows[0].inRoster,false);
+  assert.equal(sessionWorkspaceRows([fresh.key],[fresh],[summary('fresh')])[0].inRoster,true);
 });
 
 test('selector attention order handles pending cached dates, checked empty repositories and stable ties',()=>{

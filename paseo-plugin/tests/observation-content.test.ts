@@ -42,3 +42,26 @@ test('confirmed removal updates retained roster rows even while the last list re
  const data=client.getQueryData<ObserverResponse>(key)!;
  assert.equal(data.ok,false);assert.equal((displayedObservation(data)!.result as any).workspaces[0].state,'removed');assert.equal((displayedObservation(data)!.result as any).workspaces[1].state,'active');client.clear();
 });
+
+test('a ready roster publishes creates and removals while supplementary scans refresh', async () => {
+  const client = new QueryClient(), queryKey = ['workspace-workbench','p','workspace-list'];
+  const read = (ids: string[], meta: Record<string, unknown>) => client.fetchQuery({
+    queryKey, ...observationQueryOptions, staleTime: 0,
+    queryFn: async () => ({ok:true, result:{
+      workspaces:ids.map(id=>({id})),
+      observation:{state:'ready', validationKey:'roster', ...meta},
+    }}),
+  });
+  try {
+    await read(['main','old'], {});
+    const changed = await read(['main','new'], {refreshing:true});
+    assert.deepEqual(displayedObservation(changed)?.result, {
+      workspaces:[{id:'main'},{id:'new'}],
+      observation:{state:'ready',validationKey:'roster',refreshing:true},
+    });
+    for (const meta of [{cacheState:'refreshing'}, {refreshing:true, readTask:{state:'running'}}]) {
+      await read([], meta);
+      assert.deepEqual(displayedObservation(client.getQueryData<ObserverResponse>(queryKey)), changed);
+    }
+  } finally { client.clear(); }
+});

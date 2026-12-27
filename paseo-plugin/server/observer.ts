@@ -192,6 +192,9 @@ export class ObserverBridge {
   private sequence = 0;
   private readonly cancellations = new Set<() => void>();
   private readonly inFlight = new Map<string, Promise<ObserverResponse>>();
+  // Detached reads still count against the concurrency budget until they settle.
+  private readonly supersededRosters = new Set<Promise<ObserverResponse>>();
+  private get activeRequests() { return this.inFlight.size + this.supersededRosters.size; }
   private readonly cache = new Map<string, { expiresAt: number; response: ObserverResponse; bytes: number }>();
   private readonly methodStats = new Map<string, { requests: number; completed: number; failures: number; maxMs: number }>();
   private totalRequests = 0;
@@ -218,7 +221,7 @@ export class ObserverBridge {
 
   health(): Json {
     return {
-      activeRequests: this.inFlight.size,
+      activeRequests: this.activeRequests,
       cacheEntries: this.cache.size,
       totalRequests: this.totalRequests,
       completedRequests: this.completedRequests,
@@ -311,12 +314,12 @@ export class ObserverBridge {
     if (active) {ioReuse('connection','backend request','joined');return active;}
     const control = ["observer.health", "observer.versions", 'organizer.versions', 'cache.task'].includes(input.method) || ["observer.refresh", "repository.diff.read", "workspace.prepare.task"].includes(input.method) && ["status", "release"].includes(String(input.params.action))
       || input.method === "workspace.activity" && ["view", "status", "cancel"].includes(String(input.params.action));
-    if (this.inFlight.size >= (control ? 64 : BRIDGE_IN_FLIGHT))
+    if (this.activeRequests >= (control ? 64 : BRIDGE_IN_FLIGHT))
       return { ok: false, error: { code: "observer_busy", message: "observer request limit reached; retry" } };
     const request: SocketRequest = { id: `${process.pid}:${++this.sequence}`, method: input.method, params, io:ioEnvelope() };
     const timeout = titleRead ? 10_000 : configuredBridgeTimeoutMs(input.method);
     if (READ_METHODS.has(input.method)) request.deadline = boundedDeadline(undefined, timeout - OBSERVATION_TIMING_DEFAULTS.cleanupReserveMs);
-    const pending = this.request(request, timeout)
+    const pending: Promise<ObserverResponse> = this.request(request, timeout)
       .then((response) => {
         this.completedRequests++;
         stats.completed++;
@@ -328,9 +331,16 @@ export class ObserverBridge {
         stats.maxMs = Math.max(stats.maxMs, Date.now() - startedAt);
         if (response.ok && mutationMethods.has(input.method)) {
           for (const cachedKey of this.cache.keys()) if (cachedKey.startsWith(projectPrefix)) this.cache.delete(cachedKey);
+          // A list started before creation can finish after the write. Its
+          // original callers may finish, but later readers must not join it.
+          for (const [readKey, read] of this.inFlight) {
+            if (!readKey.startsWith(projectPrefix + 'workspace.list:')) continue;
+            this.inFlight.delete(readKey);
+            this.supersededRosters.add(read);
+          }
         }
         if (!titleRead && !versionedMethods.has(input.method) && !mutationMethods.has(input.method) && (!input.method.startsWith("workspace.") || !["workspace.orphan.preview", "workspace.runtime"].includes(input.method))) {
-          if (cacheable(response)) {
+          if (!this.supersededRosters.has(pending) && cacheable(response)) {
             const bytes = Buffer.byteLength(JSON.stringify(response));
             if (bytes <= BRIDGE_CACHE_BYTES) {
               this.cache.set(key, { response, bytes, expiresAt: Date.now() + OBSERVATION_TIMING_DEFAULTS.bridgeResponseCacheTtlMs });
@@ -351,7 +361,9 @@ export class ObserverBridge {
           return { ok: false, error: { code: "request_uncertain_retry_same_identity", message: "Response unavailable; reconcile the saved operation before retrying", details: { method: input.method, requestId: input.params.requestId, stage: error.stage, dispatched: error.stage !== "connect", ...(input.method === "workspace.prepare.task" ? { status: { method: "workspace.prepare.task", action: "status", requestId: input.params.requestId, operationId: input.params.operationId, workspaceId: input.params.workspaceId } } : {}) } } };
         throw error;
       })
-      .finally(() => this.inFlight.delete(key));
+      .finally(() => {
+        if (!this.supersededRosters.delete(pending)) this.inFlight.delete(key);
+      });
     this.inFlight.set(key, pending);
     return pending;
   }
@@ -359,6 +371,7 @@ export class ObserverBridge {
   close(): void {
     for (const cancel of this.cancellations) cancel();
     this.inFlight.clear();
+    this.supersededRosters.clear();
     this.cache.clear();
   }
 }

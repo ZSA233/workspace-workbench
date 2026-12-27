@@ -1,8 +1,13 @@
 import type {SessionAssociations,WorkspaceAnalysis} from '../shared/organizer.ts';
 import {sortWorkspacesForAttention,workspaceChangeTime,type WorkspaceSummary} from './model.ts';
 
+export function selectableInstance(workspace: WorkspaceSummary | undefined, key: string) {
+  return workspace?.instanceKey === key && workspace.state === 'active';
+}
+
 export type SessionWorkspaceRow = WorkspaceSummary & {
   analysis: WorkspaceAnalysis;
+  inRoster: boolean;
   needsVerification: boolean;
   changedAt: string | null;
 };
@@ -48,7 +53,7 @@ export function sessionWorkspaceRows(
       createdAt:workspace?.createdAt||material.createdAt,
       latestCommitAt:workspace?.latestCommitState==='ready' ? workspace.latestCommitAt??null : workspace?.latestCommitAt||material.latestCommitAt||null,
       ...(analysis.retired?{state:'removed'}:{}),
-      analysis,needsVerification,changedAt:null,
+      analysis,inRoster:selectableInstance(workspace,key),needsVerification,changedAt:null,
     };
     const changed=workspaceChangeTime(row,material.activityAt,dirty?analysis.workingActivityAt:undefined);
     row.changedAt=changed===null?null:new Date(changed).toISOString();

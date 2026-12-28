@@ -39,9 +39,19 @@ journal. A lost HTTP response permits receipt queries only, never another POST.
 Planning sessions cannot submit. Local uploads are bounded to regular files in
 the exact session directory; symlinks and escaping paths are rejected.
 
-Online edits use JSONML and expectedRevision. Markdown supports online creation
-and append; Markdown and Excel originals can be uploaded without conversion.
-No automatic background synchronization or unrelated UI redesign is included.
+Online edits use JSONML and expectedRevision. Markdown supports online creation,
+append and same-link sync. The shared Skill and the child-session instructions
+point to `documents.attach` for native body attachments. Check the service
+capability before creating a document for delivery. Only attach after a
+verified create and use its document URL. The attachment receipt must prove
+that the bound account downloaded the original bytes. See the
+[acceptance record](../verification/dingtalk-doc-attachments-20261228.md)
+for sync limits and client checks.
+
+After upgrading Communications and the plugin, reopening a session updates an
+enabled project's unmodified package once. The project keeps its account,
+default folder and write settings. A project without an enabled Skill remains
+disabled. Updating a Skill alone cannot add provider or host support.
 
 ## Validation
 

@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { buffer } from 'node:stream/consumers';
 import yazl from 'yazl';
+import { skillPackage } from '../server/workspace-skills/packages.ts';
 import { ProjectSkills } from '../server/workspace-skills/project.ts';
 import { SkillInstallations,hash } from '../server/workspace-skills/installations.ts';
 import { WorkspaceSkills,skillBindingKey } from '../server/workspace-skills/service.ts';
@@ -88,6 +89,40 @@ test('migration removes only owned unchanged child copies, preserving edits, ext
   assert.equal(existsSync(join(clean.cwd,'.agents')),false);assert.equal(readFileSync(join(userSkill,'SKILL.md'),'utf8'),'mine');assert.equal(readFileSync(join(base(extras.cwd),'custom.md'),'utf8'),'extra');
   assert.equal(readFileSync(join(base(edited.cwd),'SKILL.md'),'utf8'),'my edit');assert.equal(project.resolve(edited)?.enabled,false);assert.equal(readFileSync(join(outside,'sentinel'),'utf8'),'outside');assert.equal(store.integrity(store.read(foreign.cwd,'dingtalk-resources')),'intact');
   assert.equal(project.resolve(clean)?.configuration?.defaultFolderUrl,folder);assert.equal(store.integrity(store.read(project.area,'dingtalk-resources')),'intact');assert.deepEqual(project.retireCopies().removed,[]);
+ }finally{if(previous===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=previous;await s.close();}
+});
+
+test('project preparation upgrades the shared DingTalk Skill once and preserves account and write policy',async()=>{
+ const s=await fixture(),previous=process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;
+ try{
+  const config=join(s.root,'.workspace-workbench/project.json');
+  mkdirSync(join(s.root,'.workspace-workbench'));
+  writeFileSync(config,JSON.stringify({sourceRoot:'..',stateRoot:'state',workspaceRoot:'..'}));
+  process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=join(s.root,'registry.json');
+  writeFileSync(process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY,JSON.stringify({configs:[config]}));
+  const route=resolveProject({projectConfig:config}),project=new ProjectSkills(route);
+  const store=new SkillInstallations(route.stateRoot),bundle=skillPackage('dingtalk-resources');
+  const legacy={...bundle,version:'1.3.0',files:{
+   'SKILL.md':Buffer.from('legacy instructions'),
+   'references/resources.md':Buffer.from('legacy reference'),
+   'scripts/call.mjs':Buffer.from('// legacy caller'),
+  }};
+  const old=store.install(project.owner,bundle.id,undefined,legacy);
+  assert.equal(project.prepare(),null);
+  const policy=project.save(0,true,{...s.config,allowWrites:false});
+  const updated=project.prepare()!;
+  assert.equal(updated.version,bundle.version);
+  assert.equal(updated.revision,old.revision+1);
+  assert.equal(project.prepare()?.revision,updated.revision);
+  assert.deepEqual(project.read(),policy);
+  assert.deepEqual(updated.configuration,policy.configuration);
+  const root=store.location(project.area,bundle.id);
+  for(const [name,data] of Object.entries(bundle.files))assert.deepEqual(readFileSync(join(root,name)),data);
+  assert.match(project.instructions(),/documents\.attach/);
+  assert.match(readFileSync(join(root,'SKILL.md'),'utf8'),/documents\.attach/);
+  assert.match(readFileSync(join(root,'references/resources.md'),'utf8'),/dws_media_download/);
+  assert.equal(existsSync(join(s.cwd,'.agents')),false);
+  assert.equal(s.state.writes,0);
  }finally{if(previous===undefined)delete process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY;else process.env.WORKSPACE_WORKBENCH_PROJECT_REGISTRY=previous;await s.close();}
 });
 

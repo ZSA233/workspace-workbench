@@ -241,6 +241,9 @@ try{
  const protocolRoot=join(dirname(ui.project),'codex-protocol'),launch=readdirSync(protocolRoot).filter(name=>name.endsWith('.json')).map(name=>JSON.parse(readFileSync(join(protocolRoot,name),'utf8'))).find(thread=>thread.cwd===target.cwd);
  assert.ok(launch?.skillInstructions?.includes(join(skillRoot,'SKILL.md')),JSON.stringify({launch,expected:skillRoot}));
  assert.ok(launch.skillInstructions.includes(join(localRoot,'SKILL.md')));
+ assert.ok(launch.skillInstructions.includes('documents.attach'));
+ assert.match(readFileSync(join(skillRoot,'SKILL.md'),'utf8'),/documents\.attach/);
+ assert.match(readFileSync(join(skillRoot,'references/resources.md'),'utf8'),/dws_media_download/);
  await local.getByRole('button',{name:'停用',exact:true}).click();
  await local.getByText('未启用',{exact:true}).waitFor();
  assert.ok(!existsSync(join(localRoot,'SKILL.md')));

@@ -22,7 +22,7 @@ WW 从刷新后的 4386b6e 创建独立工作区，合并提交 a02be1b 引入 5
 | 层次 | 验收结果 |
 | --- | --- |
 | 官方二进制离线预演 | 从[官方发布页](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/tag/v1.0.74)取得 Darwin arm64 包并比对 checksums.txt。临时 HOME 下用 dry-run 验证创建、插入、下载路径、范围更新。22 字节脚本识别为 application/octet-stream，含脚本的 ZIP 识别为 application/zip。未执行平台写入或下载。 |
-| WW 单测 | 类型检查和 81 项 Node 测试通过。覆盖 Markdown 交付、已有文档、真实 ZIP 字节、权限与执行模式、越界文件、符号链接、旧服务、错名暂存、伪造摘要、掉线、换编号防重、原回执恢复。npm pack 预演含技能和宿主实现。 |
+| WW 单测 | 类型检查和 82 项 Node 测试通过。覆盖 Markdown 交付、已有文档、真实 ZIP 字节、权限与执行模式、越界文件、符号链接、旧服务、错名暂存、伪造摘要、掉线、换编号防重、原回执恢复。npm pack 预演含技能和宿主实现。 |
 | 隔离真实宿主 | 实际 Paseo 加载当前插件及共享 Skill，安装后调用器经会话网关提交脚本并校验模拟回执。11 项检查通过，页面错误为空，宿主退出码 0。Agent、Communications、钉钉均为夹具。 |
 | Communications | 真实 Go 暂存、SQLite 回执和子进程适配器调用模拟 DWS。33 个顶层用例及定向 go vet 通过。权限申请 PostgreSQL 子例因无隔离配置跳过。覆盖拒绝下载、同长度篡改、错误块、部分插入、范围更新丢回执、附件被替换及恢复回归。 |
 | 真实平台 | 未验收编辑者写入、租户文件类型策略、客户端卡片渲染、其他读者下载或生产升级。 |
@@ -33,6 +33,14 @@ node --experimental-strip-types --test --test-concurrency=4 paseo-plugin/tests/{
 node --experimental-strip-types paseo-plugin/scripts/verify-workspace-skills-ui.mjs
 (cd paseo-plugin && npm pack --dry-run --json)
 ```
+
+## 项目级 Skill 同步
+
+2026-12-28 复核时，两个仓库的 origin/main 均未包含附件提交。本机安装的 WW 0.57.2 随附 dingtalk-resources 1.3.0，当前 WW 工程没有启用该项目 Skill。未改生产插件或项目开关。
+
+使用本机插件的 1.3.0 原始包文件与调用器，在临时项目中通过项目所有者安装并升级至 1.5.0。逐字节比对 SKILL.md、references/resources.md 和 scripts/call.mjs，复查时没有重复升级。模拟账号、默认目录和只读策略保持不变。新增回归覆盖未启用项目不自动安装。隔离 Paseo 在子仓启动会话时，实际注入的指令包含 documents.attach 和共享 SKILL.md 路径，项目根目录的包也包含附件下载校验说明。Agent 和服务使用夹具。
+
+正式升级顺序为 Communications 服务、WW 插件、重新打开已启用项目的会话。需确认服务声明 documents.attach 且会话绑定为新版本。仅修改技能说明不能提供新写入能力。
 
 ## 后续真实验收条件
 

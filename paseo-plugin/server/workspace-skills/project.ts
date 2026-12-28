@@ -74,7 +74,7 @@ export class ProjectSkills{
  prepare(){const row=this.provision();if(row)this.retireCopies();return row;}
  instructions(){
   const path=join(this.area,'.agents','skills','dingtalk-resources','SKILL.md');
-  return `<!-- workbench:project-skill:${hash(this.route.configPath)} -->\n工作区域共享 dingtalk-resources Skill 可读取和下载钉钉资料，上传原件，同步或追加在线正文，管理文件夹或申请访问权限。\n需要这项能力时先读取 ${JSON.stringify(path)}，再按其中说明操作。子仓和新 Workspace 共用这一个 Skill。运行技能脚本时保持当前会话的实际工作目录。`;
+  return `<!-- workbench:project-skill:${hash(this.route.configPath)} -->\n工作区域共享 dingtalk-resources Skill 可读取和下载钉钉资料，上传原件，同步或追加在线正文，管理文件夹或申请访问权限。需要在文档正文插入可下载附件或随 Markdown 交付脚本、ZIP 时，先核对该技能的 documents.attach 能力。\n需要这项能力时先读取 ${JSON.stringify(path)}，再按其中说明操作。子仓和新 Workspace 共用这一个 Skill。运行技能脚本时保持当前会话的实际工作目录。`;
  }
 }
 

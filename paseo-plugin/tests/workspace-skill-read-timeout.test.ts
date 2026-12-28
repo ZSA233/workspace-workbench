@@ -78,7 +78,7 @@ test('bundled caller waits past one SDK deadline by polling and keeps applicatio
  const helper=new URL('../skill-packages/host-call.mjs',import.meta.url).href;
  // Node can also write startup warnings to stderr, e.g. for the environment proxy.
  const marker='workbench-fixture-trace=';
- for(const action of ['read','original','access.submit']){
+ for(const action of ['read','original','write.receipt','access.submit']){
   const fixture=`
    const calls=[];let now=0,polls=0;Date.now=()=>now;
    globalThis.setTimeout=(callback,ms)=>{now+=ms===1000?35000:ms;queueMicrotask(callback);return 1;};

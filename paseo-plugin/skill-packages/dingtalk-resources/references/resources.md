@@ -20,7 +20,7 @@
 
 提示 `skill_access_requires_execution_mode` 时，当前宿主处于规划模式或不能证明可执行；请用户通过原生界面选择执行后再提交已确认的草稿，不替用户切换模式。只读操作仍可继续。
 
-资料读取与原件下载的单次服务等待为75秒，通用调用器会有界等待结果（最多180秒），不会重复发起读取。其余操作保持原有等待时间。出现限流诊断时保留 retryAfterMs，不立即循环重试。提示 `skill_package_update_required` 时，更新 Workbench 后重新打开原会话；不要改用旧调用器绕过。
+资料读取与原件下载的单次服务等待为75秒，通用调用器会有界等待结果（最多180秒），不会重复发起读取。写入、上传和 write.receipt 也使用有界等待。出现限流诊断时保留 retryAfterMs，不立即循环重试。提示 `skill_package_update_required` 时，更新 Workbench 后重新打开原会话；不要改用旧调用器绕过。
 
 # 编辑与上传
 
@@ -34,6 +34,9 @@
 - 上传原文件：`upload`，input 为 `{requestId,filePath:"reports/report.xlsx",url:"<文件夹链接>"}`。支持 Markdown、Excel 等，20MiB 上限，字节不转换。创建新文件，不自动覆盖同名文件。知识库文件夹若未返回 workspaceId，可在 input.input 传 workspaceId。
 - 移动文件或文件夹时，在 capabilities 声明 files.move 后用 `write`，input 为 `{requestId,operation:"files.move",url:"<源节点链接>",input:{destinationUrl:"<目标父文件夹链接>",workspaceId?}}`。
 - 修改文件名或文件夹名时，在 capabilities 声明 files.rename 后用 `write`，input 为 `{requestId,operation:"files.rename",url:"<源节点链接>",input:{name}}`。名称最多 200 个字符。移动和重命名都必须提供源链接。
-- 查询写入结果：`write.receipt`，input 为 `{requestId}`。只查询原服务回执；断线、重启或404都不应换编号重发。
+- 查询写入结果：`write.receipt`，input 为 `{requestId}`。先按原编号查询。执行模式且允许写入时，服务可对 uncertain 回执回读原目标，不会重发原操作。缺失、仍在发送、无权或核对不一致时保留未确认状态。断线、重启或 404 都不应换编号重发。
+- 仅当 documents.create 缺少结果且已明确知道候选在线文档时，可在 write.receipt 的 input 增加 observedUrl。服务核对父目录、标题、创建时间及正文，不能只凭同名文件认定创建成功。
+- 已中断的 documents.sync 若经正文核对恢复，result.verification.observedOnly 为 true。只确认当前完整正文匹配，不能据此声称找回了历史恢复点。仍为 uncertain 时，保留原请求编号并报告具体阻塞。
+- 服务提供 independentFolderChildren 时，同目录不同名的独立新建或上传可继续。同名、未知名称和仍在发送的任务保持拦截。不通过改名重做结果未知的操作。
 
 contentFile/filePath 必须是当前会话目录内的普通文件，不接受符号链接。写入可返回 verified、failed 或 uncertain。failed 的诊断表明已拒绝或未发送，uncertain 时只查询回执。在线文档创建、追加和同步最多 256 KiB UTF-8。同步以本地正文为准，JSONML 编辑才支持 expectedRevision 原子版本校验。

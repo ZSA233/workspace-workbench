@@ -74,12 +74,12 @@ Workbench 的设置菜单新增「工作区技能」。选择目标 Workspace �
 
 Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认证，保留 endpoint 中的网关前缀，使用 `/v2/archive/` envelope 适配服务的 archive API。服务拥有 DWS 登录、当前来源账号、文档读取/下载、平台权限查询与申请、持久操作回执。Workbench 不导入外部服务代码。
 
-仅直接 `read` / `original` 的服务 HTTP 等待设为75秒，适配服务端60秒总预算与逐次准入最多20秒的组合读取；保留 `diagnostic.retryAfterMs`，不自动重读。现有宿主 SDK 单次调用上限60秒，因此调用器先获得属于原会话的短期读取 ID，再通过原网关查询本地结果，最多180秒；查询不重新发起远端读取。每次取回仍核验原 token、Agent、cwd、工作区实例、安装/配置修订与连接有效性。最多4个在途读取、32个保留结果，180秒过期，显式取消或插件卸载会撤销读取；结果只含原材料标识与有界摘要。其他操作的 HTTP40秒、宿主调用时限以及申请提交/未知回执规则不扩大。工作区需更新能力包到1.0.2并重新打开会话；旧调用器会明确要求更新，不把中间读取 ID 当成成功材料。
+读取和下载的服务 HTTP 等待为 75 秒。保留 `diagnostic.retryAfterMs`，不自动重读。读取、下载、写入、上传和 `write.receipt` 通过原网关取回短期任务，最多等待 180 秒。轮询只取本机结果，不重新发起远端请求。取回时核验原 token、Agent、cwd、工作区实例、安装和配置修订以及连接状态。最多 4 个在途任务和 32 个保留结果。权限申请单独处理，提交不重发。
 
 下面路径相对 `libraries/{lib}/sources/{sourceId}`：
 
 - GET `dingtalk/capabilities`：当前 sourceAccountId、available、operations、inputSchema；只在设置核验或能力调用时读取，不访问文档。
-- POST `dingtalk/read`：宿主固定 sourceAccountId，Agent 传 url、operation、input。只接受 inspect/fetch/elements/access_info、sheets.list/read_range、tables.list/describe、records.list/read 十个只读操作。表格范围最多 10,000 单元格、记录分页最多100等具体输入由服务返回的 schema 和服务验证负责；Agent 按需选取操作和范围。
+- POST `dingtalk/read`：宿主固定 sourceAccountId，Agent 传 url、operation、input。只接受 documents.inspect/fetch/elements/access_info、folders.list、sheets.list/read_range、tables.list/describe、records.list/read 十一个只读操作。表格范围最多 10,000 单元格、记录分页最多100等具体输入由服务返回的 schema 和服务验证负责；Agent 按需选取操作和范围。
 - GET `dingtalk/original`：传 URL/固定账号，最多20 MiB，按原始字节保存，不向模型暴露签名下载地址或请求头。
 - POST `dingtalk/access-requests`：独立申请，不能经 read 绕过。
 - GET `libraries/{lib}/capability-operations/{id}`：已知 operationId 时只读查询原操作回执。
@@ -90,6 +90,17 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 每次 read 冻结返回的原始 JSON（包括失败状态），每次 original 冻结字节，保存在 stateRoot 下按配置/账号/Agent 隔离的材料目录。返回 materialId、摘要、哈希、原 URL、sourceId、sourceAccountId、节点、version/updateTime、观察时间和业务状态。正文摘要有界，大材料通过 `material` 按 ID 读取最多24 KiB base64 分块；没有任意路径读取。材料是源证据，不混入模型解读；刷新新读产生新 materialId，不扩展已有材料选择。可由采集 Agent 关联到蓝湖任务或通过通用文件工具解析原件。
 
 `state/readable/diagnostic/nextAction` 决定结果：permission_required 是文档访问问题，app_permission_required 是应用缺权，login_required 是来源登录失效，unsupported_type 保留未支持缺口，file_available/textAvailable=false 需下载原件。HTTP 200 本身不代表已读。缺口不阻止处理其他材料；获权后重新读取原链接补齐，旧证据保留。
+
+## 写入回执恢复
+
+`dingtalk-resources` 1.4.0 配合 communications-service 的审查记录 0187。升级顺序为服务、Workbench、项目共享技能。项目升级后按当前会话授权重新打开。未声明 `independentFolderChildren` 的服务保持原目录限制。
+
+1. 同请求编号须匹配原身份，超时不得另起一次写入。用 `write.receipt` 查原编号。宿主先通过 `dingtalk/writes` 取得服务回执，逐项比对资料库、来源、账号、编号、操作、链接与原始参数。404、身份变化或仍在执行时不调用核对接口。
+2. 若为 uncertain，宿主在允许写入的执行会话中调用原操作的 `capability-operations/{id}/reconcile`。此请求只回读资料和更新回执。原始写入接口不会被重放。仅创建文档可以明确提供候选 observedUrl。服务仍负责核对位置、时间、名称及正文。
+3. 完整同步丢失结果时，服务比较原链接的完整 Markdown。若返回 `verification.observedOnly`，只能证明当前正文匹配。不能推断恢复点已保存。新授权的不同正文同步会先尝试确认原操作，确认不了则返回原编号并停止。
+4. 原目录仍有待确认的创建或上传时，仅允许名称明确、与待确认子项不同的独立任务。进行中的请求、同名和未知名称继续拦截。晚到的响应不能把已归档的终态恢复为待处理。
+
+回退前先用原编号核对待处理请求，保留回执目录及服务侧待确认名称记录。旧服务不识别这些名称记录，因此在仍有此类记录时先停用相关写入。不要手动删除记录或重发不确定的请求。
 
 ## 独立权限申请
 

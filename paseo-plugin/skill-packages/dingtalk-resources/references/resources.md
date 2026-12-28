@@ -29,7 +29,7 @@
 - 创建文件夹：确认 capabilities 的 writeOperations 包含 folders.create，再用 `write`，input 为 `{requestId,operation:"folders.create",url:"<父文件夹链接>",input:{name,workspaceId?}}`。名称最多 50 个字符。省略 url 时使用项目默认位置。workspaceId 以服务返回的 schema 和目标范围为准。旧服务缺少此能力时，仍可按其已声明的能力编辑和上传。
 - 创建在线文档：`write`，input 为 `{requestId,operation:"documents.create",url:"<文件夹链接>",input:{name,content}}`，或用 `contentFile:"相对路径.md"` 代替 content。省略 url 时使用项目默认位置。
 - 追加 Markdown：`write`，input 为 `{requestId,operation:"documents.append",url:"<在线文档链接>",input:{content}}`，也支持 contentFile。追加前后会读回核对原内容和新增内容。
-- 同步覆盖在线文档：从 capabilities 确认 documents.sync。用 `write`，input 为 `{requestId,operation:"documents.sync",url:"<已有在线文档链接>",contentFile:"报告.md"}`，或传 `input:{content}`。对同一个在线文档保存恢复点，再用本地 Markdown 全文替换正文，保留链接。线上独有的正文也会被替换。若目标链接未给出，先在目录中定位唯一的已有在线文档。目标未找到、有歧义或服务没有 documents.sync 时说明实际情况，等待明确目标或指示。
+- 同步覆盖在线文档：从 capabilities 确认 documents.sync。用 `write`，input 为 `{requestId,operation:"documents.sync",url:"<已有在线文档链接>",contentFile:"报告.md"}`，或传 `input:{content}`。对同一个在线文档保存恢复点，再用本地 Markdown 全文替换正文，保留链接。线上独有的正文也会被替换。含附件时先看下节的保护条件。若目标链接未给出，先在目录中定位唯一的已有在线文档。目标未找到、有歧义或服务没有 documents.sync 时说明实际情况，等待明确目标或指示。
 - 保留富文本结构的局部编辑：先用 `read` 的 documents.elements 读取 material 中的完整 JSONML 与 revision。编辑本地 JSON 后 `write`，input 为 `{requestId,operation:"documents.update",url,input:{expectedRevision},contentFile:"编辑后的.json"}`。文件为 `{jsonml:[...]}`，也可直接传 jsonml。单次 JSONML 上限 24 KB，仅改预期节点并保留未知属性。平台版本冲突时，重新读取并审阅差异后再提交新操作。
 - 上传原文件：`upload`，input 为 `{requestId,filePath:"reports/report.xlsx",url:"<文件夹链接>"}`。支持 Markdown、Excel 等，20MiB 上限，字节不转换。创建新文件，不自动覆盖同名文件。知识库文件夹若未返回 workspaceId，可在 input.input 传 workspaceId。
 - 移动文件或文件夹时，在 capabilities 声明 files.move 后用 `write`，input 为 `{requestId,operation:"files.move",url:"<源节点链接>",input:{destinationUrl:"<目标父文件夹链接>",workspaceId?}}`。
@@ -40,3 +40,16 @@
 - 服务提供 independentFolderChildren 时，同目录不同名的独立新建或上传可继续。同名、未知名称和仍在发送的任务保持拦截。不通过改名重做结果未知的操作。
 
 contentFile/filePath 必须是当前会话目录内的普通文件，不接受符号链接。写入可返回 verified、failed 或 uncertain。failed 的诊断表明已拒绝或未发送，uncertain 时只查询回执。在线文档创建、追加和同步最多 256 KiB UTF-8。同步以本地正文为准，JSONML 编辑才支持 expectedRevision 原子版本校验。
+
+## 正文附件
+
+先确认用户授权写入、项目允许编辑、会话处于执行模式、capabilities 声明 `documents.attach`。此操作只向指定在线文档正文插入一个原件，文件来自当前会话目录，最多 20 MiB。只需已有文档时，先 inspect 确认目标为 adoc，再执行第二步。随 Markdown 新建交付时，先确认同时支持 `documents.create`，分两次写入，各用一个稳定的请求编号。
+
+1. 用 `{"action":"write","input":{"operation":"documents.create","requestId":"plant-doc-1","contentFile":"plant.md","input":{"name":"植物测试"}}}` 创建正文。等到 `state=verified`，取回执的 `result.url`。已有文档更新时改用 `documents.sync` 和已有链接。
+2. 将下例链接替换为该在线文档实际链接。用 `{"action":"write","input":{"operation":"documents.attach","requestId":"plant-script-1","url":"https://alidocs.dingtalk.com/i/nodes/DOC_ID","filePath":"plant_sample.py"}}`。需要交付 ZIP 时改用用户选定的 ZIP 原件。不要自行更改后缀或把文件传入正文参数。
+
+只在附件回执 `state=verified` 且 `result.verification.source=dws_media_download` 时报告已核对正文块及当前账号下载的原始字节。保留 blockId、resourceId、文件名、bytes 和 sha256。clientVisibility=unknown，其他读者的查看与下载权限需单独验收。只给用户文档链接，不分享临时资源地址，不自动改权限或对外发送。
+
+任一步超时都用该步原编号查 `write.receipt`。正文已成功时不得重建文档。插入结果不明或下载不符时明确报告未确认，禁止重新插入。缺写入或下载权限时按权限流程处理。旧服务没有此能力时，可明确建议用户在钉钉编辑器中手动插入本地文件，再从读者端下载核对。目录上传加链接是单独的非原生替代，需另获同意。
+
+后续同步先读完整 `documents.elements`。支持 `documents.attach` 的服务会保护文末连续的原生附件，只替换前面正文。遇到嵌套、夹在段落间或无法识别的附件布局时停止覆盖，保留原件。不要用强制覆盖或重传绕开保护。旧服务不得直接全文同步带附件的文档。

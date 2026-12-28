@@ -1,5 +1,6 @@
 /** Actual plugin in the existing isolated-home harness. Service/Agent responses are fixtures. */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { digest } from '../server/session-state.ts';
@@ -16,6 +17,8 @@ import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
 const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
 const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false,mismatchVersion=false;const receipts=new Map();
+const sample=readFileSync(join(plugin,'tests/fixtures/dingtalk-doc-attachments/plant_sample.py'));
+const sampleDigest=createHash('sha256').update(sample).digest('hex');
 const centralRequests=[],centralReceipts=new Map();
 const fixtureTools=Array.from({length:35},(_,index)=>'fixture.'+index);
 Object.assign(archive.state.groups[0],{allowedTools:fixtureTools,topicMode:'collect',mentionReplies:true,replyMode:'restrained'});
@@ -109,11 +112,22 @@ const service=createServer(async(req,res)=>{
  }
  if(/\/sources$/.test(url)){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{items:[{id:'dingtalk:fixture',provider:'dingtalk',name:'示例钉钉账号',enabled:true,status:{authenticated:true,identity:{profile:'fixture-account'}}}]}}));return;}
  if(url.includes('/dingtalk/')){
-  if(url.endsWith('/capabilities')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',available:true,writeOperations:['documents.create','documents.append','documents.update','files.upload'].map(operation=>({operation,readOnly:false})),operations:['documents.inspect','documents.fetch','documents.access_info'].map(operation=>({operation,readOnly:true,inputSchema:{type:'object'}}))}}));return;}
+  if(url.endsWith('/capabilities')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',available:true,writeOperations:['documents.create','documents.append','documents.update','files.upload','documents.attach'].map(operation=>({operation,readOnly:false})),operations:['documents.inspect','documents.fetch','documents.access_info'].map(operation=>({operation,readOnly:true,inputSchema:{type:'object'}}))}}));return;}
   if(url.endsWith('/read')){let raw='';for await(const chunk of req)raw+=chunk;const input=JSON.parse(raw);assert.equal(input.sourceAccountId,'fixture-account');res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:0,data:{sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',nodeId:'fixture-node',...(input.operation==='documents.access_info'?{state:'access_info',requestable:true,availableRoles:[{roleId:'READER'}],approvers:[{userId:'fixture-owner',name:'示例审批人',canNotify:true}]}:{state:'permission_required',readable:false,nextAction:'inspect_access',diagnostic:{code:'document_permission_denied'}})}}));return;}
-  if(url.endsWith('/write')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);writes++;const receipt={id:'fixture-write-'+writes,libraryId:'default',sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',requestId:body.requestId,url:body.url,operation:body.operation,request:body,state:'verified',result:{nodeId:'fixture-node',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',verified:true}};receipts.set(body.requestId,receipt);if(dropWrite){req.socket.destroy();return;}res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data:receipt}));return;}
+  if(url.endsWith('/write')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);writes++;const receipt={id:'fixture-write-'+writes,libraryId:'default',sourceId:'dingtalk:fixture',sourceAccountId:'fixture-account',requestId:body.requestId,url:body.url,operation:body.operation,request:body,state:'verified',result:{nodeId:'fixture-node',url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',verified:true}};
+   if(body.operation==='documents.attach'){
+    assert.equal(body.url,receipt.result.url);
+    assert.deepEqual(body.input,{fileId:'fixture-script'});
+    Object.assign(receipt.result,{fileName:'plant_sample.py',blockId:'fixture-block',resourceId:'fixture-resource',clientVisibility:'unknown',
+      verification:{verified:true,source:'dws_media_download',bytes:sample.length,sha256:sampleDigest}});
+   }
+   receipts.set(body.requestId,receipt);if(dropWrite){req.socket.destroy();return;}res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data:receipt}));return;}
   if(url.includes('/writes?')){const query=new URL(url,'http://fixture'),receipt=receipts.get(query.searchParams.get('requestId'));res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data:receipt}));return;}
-  if(url.endsWith('/files')){const chunks=[];for await(const chunk of req)chunks.push(chunk);assert.ok(Buffer.concat(chunks).includes(Buffer.from([0x50,0x4b,0,1,255])));res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data:{id:'fixture-staged',bytes:5,sha256:(await import('node:crypto')).createHash('sha256').update(Buffer.from([0x50,0x4b,0,1,255])).digest('hex')}}));return;}
+  if(url.endsWith('/files')){const chunks=[];for await(const chunk of req)chunks.push(chunk);if(Buffer.concat(chunks).includes(sample)){
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({code:0,data:{id:'fixture-script',name:'plant_sample.py',bytes:sample.length,sha256:sampleDigest}}));return;
+   }
+   assert.ok(Buffer.concat(chunks).includes(Buffer.from([0x50,0x4b,0,1,255])));res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data:{id:'fixture-staged',bytes:5,sha256:(await import('node:crypto')).createHash('sha256').update(Buffer.from([0x50,0x4b,0,1,255])).digest('hex')}}));return;}
   if(url.endsWith('/access-requests'))submits++;
   res.statusCode=400;res.end('no mutations in UI verification');return;
  }
@@ -297,6 +311,12 @@ try{
  assert.equal((await caller('write',input)).result.state,'unknown');assert.equal(writes,1);assert.equal((await caller('write.receipt',{requestId:'ui-write'})).result.state,'verified');assert.equal(writes,1);
  writeFileSync(join(target.cwd,'fixture.xlsx'),Buffer.from([0x50,0x4b,0,1,255]));const uploaded=await caller('upload',{requestId:'ui-upload',filePath:'fixture.xlsx'});assert.equal(uploaded.result.state,'verified');assert.equal(writes,2);
  check('installed caller uses actual session gateway for bounded reads, lost-write GET recovery without resubmission, and original Excel upload through default destination');
+ writeFileSync(join(target.cwd,'plant_sample.py'),sample);
+ const attachment=await caller('write',{operation:'documents.attach',url:input.url,requestId:'ui-attach',filePath:'plant_sample.py'});
+ assert.equal(attachment.result.state,'verified');
+ assert.equal(attachment.result.result.verification.sha256,sampleDigest);
+ assert.equal(writes,3);
+ check('installed Skill stages a local script and binds the simulated attachment download receipt to the existing document');
  const prepared=await caller('access.prepare',{url:'https://alidocs.dingtalk.com/i/nodes/fixture-node',requestId:'ui-request',role:'READER',approverIds:['fixture-owner'],reason:'核对隔离夹具'});assert.equal(prepared.result.state,'pending');
  await skills.getByRole('button',{name:'刷新技能',exact:true}).click();
  await skills.getByText('审批人 示例审批人',{exact:true}).waitFor();

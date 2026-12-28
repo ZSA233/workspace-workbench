@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import { buffer } from 'node:stream/consumers';
+import yazl from 'yazl';
 import { ProjectSkills } from '../server/workspace-skills/project.ts';
 import { SkillInstallations,hash } from '../server/workspace-skills/installations.ts';
 import { WorkspaceSkills,skillBindingKey } from '../server/workspace-skills/service.ts';
@@ -15,23 +17,28 @@ import { CommunicationsConnection } from '../server/communications-connection.ts
 import { resolveProject,withProject } from '../server/projects.ts';
 import { writeState } from '../server/session-state.ts';
 
+const plant=join(import.meta.dirname,'fixtures','dingtalk-doc-attachments');
 const folder='https://alidocs.dingtalk.com/i/nodes/folder',document='https://alidocs.dingtalk.com/i/nodes/document';
 async function fixture(){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'wb-project-dingtalk-'))),cwd=join(root,'workspace');mkdirSync(cwd);
- const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,fileManagement:false,documentSync:false,receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
+ const state={writes:0,stages:0,drop:false,available:true,account:'account',folderWrites:false,fileManagement:false,documentSync:false,attachmentName:'',receipts:new Map<string,any>(),lastBody:null as any,lastRead:null as any,original:Buffer.from([0x50,0x4b,0,1,255])};
  const server=createServer(async(req,res)=>{
   const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));const bytes=Buffer.concat(chunks),url=new URL(req.url!,'http://fixture');
   const send=(data:unknown)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({code:0,data}));};
   if(url.pathname.endsWith('/sources'))return send({items:[{id:'source',name:'项目钉钉',provider:'dingtalk',enabled:true,status:{authenticated:true,identity:{profile:state.account}}}]});
-  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[]),...(state.fileManagement?['files.move','files.rename']:[]),...(state.documentSync?['documents.sync']:[])].map(operation=>({operation,readOnly:false}))});
+  if(url.pathname.endsWith('/capabilities'))return send({sourceId:'source',sourceAccountId:state.account,available:state.available,operations:state.folderWrites?[{operation:'folders.list',readOnly:true}]:[],writeOperations:['documents.create','documents.append','documents.update','files.upload',...(state.folderWrites?['folders.create']:[]),...(state.fileManagement?['files.move','files.rename']:[]),...(state.documentSync?['documents.sync']:[]),...(state.attachmentName?['documents.attach']:[])].map(operation=>({operation,readOnly:false}))});
   if(url.pathname.endsWith('/read')){
    state.lastRead=JSON.parse(bytes.toString());
    return send({sourceId:'source',sourceAccountId:'account',state:'readable',readable:true,nodeId:'folder',items:[{name:'交付',type:'folder'}],cursor:'next-page'});
   }
-  if(url.pathname.endsWith('/files')){state.stages++;assert.ok(bytes.includes(state.original));return send({id:'staged',sha256:hash(state.original),bytes:state.original.length});}
+  if(url.pathname.endsWith('/files')){state.stages++;assert.ok(bytes.includes(state.original));return send({id:'staged',name:state.attachmentName,sha256:hash(state.original),bytes:state.original.length});}
   if(url.pathname.endsWith('/write')){
    state.writes++;const body=JSON.parse(bytes.toString());state.lastBody=body;
    const receipt={id:'operation-'+state.writes,libraryId:'default',sourceId:'source',sourceAccountId:'account',requestId:body.requestId,url:body.url,operation:body.operation,request:body,state:'verified',result:{nodeId:'written',url:document,verified:true}};
+   if(body.operation==='documents.attach')Object.assign(receipt.result,{
+    nodeId:'document',blockId:'block',resourceId:'resource',fileName:state.attachmentName,clientVisibility:'unknown',
+    verification:{verified:true,source:'dws_media_download',sha256:hash(state.original),bytes:state.original.length},
+   });
    state.receipts.set(body.requestId,receipt);if(state.drop){req.socket.destroy();return;}return send(receipt);
   }
   if(url.pathname.endsWith('/writes')){const receipt=state.receipts.get(url.searchParams.get('requestId')!);if(receipt)return send(receipt);res.statusCode=404;return send({});}
@@ -269,4 +276,84 @@ test('skill settings paginate past 1000 sessions and reject a repeated cursor',a
   cycle=true;pages=0;
   await assert.rejects(manager.status(route,target,'dingtalk-resources',api),/skill_sessions_incomplete/);
  }finally{manager.close();await s.close();}
+});
+
+test('Markdown delivery attaches the exact local file to the verified online node and recovers a lost response',async()=>{
+ const s=await fixture();
+ try{
+  const name='plant_sample.py',report=readFileSync(join(plant,'plant.md'),'utf8');
+  s.state.original=readFileSync(join(plant,name));
+  writeFileSync(join(s.cwd,name),s.state.original);
+  writeFileSync(join(s.cwd,'plant.md'),report);
+  const resource=s.resource(),create={operation:'documents.create',requestId:'report',contentFile:'plant.md',input:{name:'Plant'}};
+  await assert.rejects(resource.request('write',{...create,filePath:name}),/attachment_requires_separate_write/);
+  const created=await resource.request('write',create) as any;
+  assert.equal(created.state,'verified');
+  assert.deepEqual(s.state.lastBody.input,{name:'Plant',content:report});
+  const attach={operation:'documents.attach',requestId:'script',url:created.url,filePath:name};
+  await assert.rejects(resource.request('write',attach),/operation_unavailable/);
+  await assert.rejects(resource.request('upload',attach),/attachment_requires_separate_write/);
+  s.state.attachmentName=name;
+  await assert.rejects(resource.request('write',{...attach,url:undefined}),/source_url_required/);
+  await assert.rejects(resource.request('write',{...attach,input:{fileId:'foreign'}}),/attachment_input_invalid/);
+  await assert.rejects(resource.request('write',{...attach,filePath:'../outside'}),/outside_session/);
+  symlinkSync(join(s.cwd,name),join(s.cwd,'link'));
+  await assert.rejects(resource.request('write',{...attach,filePath:'link'}),/symlink/);
+  assert.equal(s.state.stages,0);
+  s.state.drop=true;
+  assert.equal((await resource.request('write',attach) as any).state,'unknown');
+  assert.equal(s.state.lastBody.url,document);
+  assert.equal(s.state.lastBody.operation,'documents.attach');
+  assert.deepEqual(s.state.lastBody.input,{fileId:'staged'});
+  assert.equal((await s.resource().request('write',attach) as any).state,'unknown');
+  await assert.rejects(resource.request('write',{...attach,requestId:'replacement'}),/pending_do_not_resubmit/);
+  await assert.rejects(resource.request('write',{operation:'documents.append',requestId:'append',url:document,input:{content:'More'}}),/pending_do_not_resubmit/);
+  const receipt=s.state.receipts.get(s.state.lastBody.requestId),proof=receipt.result.verification;
+  for(const change of [{verification:undefined},{verification:{...proof,sha256:hash('tampered')}},{blockId:''},{url:folder,nodeId:'folder'}]){
+   const original=receipt.result;
+   receipt.result={...original,...change};
+   const pending=await resource.request('write.receipt',{requestId:'script'}) as any;
+   assert.equal(pending.state,'unknown');
+   assert.equal(pending.diagnostic,'skill_attachment_readback_invalid');
+   receipt.result=original;
+  }
+  const done=await resource.request('write.receipt',{requestId:'script'}) as any;
+  assert.equal(done.state,'verified');
+  assert.equal(done.url,document);
+  assert.equal(done.result.clientVisibility,'unknown');
+  assert.equal(done.result.verification.sha256,hash(s.state.original));
+  writeFileSync(join(s.cwd,name),'changed');
+  await assert.rejects(resource.request('write',attach),/request_conflict/);
+  assert.equal(s.state.stages,1);
+  assert.equal(s.state.writes,2);
+ }finally{await s.close();}
+});
+
+test('attachment staging and insertion require project permission and current execution mode',async()=>{
+ const s=await fixture();
+ try{
+  const filePath='plant_sample.zip';
+  const zip=new yazl.ZipFile();
+  zip.addBuffer(readFileSync(join(plant,'plant_sample.py')),'plant_sample.py');
+  zip.end();
+  s.state.original=await buffer(zip.outputStream);
+  s.state.attachmentName=filePath;
+  writeFileSync(join(s.cwd,filePath),s.state.original);
+  const attach={operation:'documents.attach',requestId:'existing',url:document,filePath};
+  s.config.allowWrites=false;
+  await assert.rejects(s.resource().request('write',attach),/writes_disabled/);
+  s.config.allowWrites=true;
+  let checks=0;
+  const resource=s.resource('scope',async()=>{if(++checks===2)throw Error('planning');});
+  await assert.rejects(resource.request('write',attach),/planning/);
+  assert.equal(s.state.writes,0);
+  s.state.attachmentName='different.zip';
+  await assert.rejects(s.resource().request('write',attach),/staging_changed/);
+  assert.equal(s.state.writes,0);
+  s.state.attachmentName=filePath;
+  const completed=await s.resource().request('write',attach) as any;
+  assert.equal(completed.state,'verified');
+  assert.equal(completed.result.fileName,filePath);
+  assert.equal(s.state.writes,1);
+ }finally{await s.close();}
 });

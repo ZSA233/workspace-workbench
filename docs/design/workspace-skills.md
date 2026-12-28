@@ -91,6 +91,14 @@ Workbench 复用 `CommunicationsConnection`、现有档案连接与 Bearer 认�
 
 `state/readable/diagnostic/nextAction` 决定结果：permission_required 是文档访问问题，app_permission_required 是应用缺权，login_required 是来源登录失效，unsupported_type 保留未支持缺口，file_available/textAvailable=false 需下载原件。HTTP 200 本身不代表已读。缺口不阻止处理其他材料；获权后重新读取原链接补齐，旧证据保留。
 
+## 在线文档正文附件
+
+项目级 `dingtalk-resources` 1.5.0 在服务声明 `documents.attach` 时支持附件。使用既有 `write` 动作，指定在线文档 URL、稳定的 requestId 和本地 filePath。上传到目录仍由 `upload` 负责。创建 Markdown 和插入原件各有回执，前一步验证成功后才使用其链接执行下一步。用户只需要分享该在线文档链接。安装、身份、执行模式、写入授权和文件上限保持不变。
+
+服务按文档、正文块和资源标识定位附件，使用绑定账号回下载。宿主核对服务请求与原账号、原链接及暂存 ID，再将文件名、下载字节数和摘要与暂存前的本地身份比对。服务没有声明能力时不尝试上传。超时按下节查询原回执。不能确认的附件写入会拦截同文档的其他写入。
+
+`documents.sync` 对可识别的文末连续附件保留原块，使用版本快照和正文范围替换，回读正文及附件标识。嵌套或夹在正文间的附件须人工处理。旧服务与单独的 `documents.update` 不具备此项同步保护。升级与回退前核对未决写入，避免旧服务全文覆盖带附件文档。见[接口、限制和验收记录](../verification/dingtalk-doc-attachments-20261228.md)。
+
 ## 写入回执恢复
 
 `dingtalk-resources` 1.4.0 配合 communications-service 的审查记录 0187。升级顺序为服务、Workbench、项目共享技能。项目升级后按当前会话授权重新打开。未声明 `independentFolderChildren` 的服务保持原目录限制。

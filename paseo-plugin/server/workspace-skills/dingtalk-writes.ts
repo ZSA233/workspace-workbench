@@ -15,6 +15,7 @@ function validateName(value:unknown,max:number){
 }
 function validateWrite(operation:string,args:Record<string,unknown>,upload:boolean){
  if(args.workspaceId!==undefined&&(typeof args.workspaceId!=='string'||!/^[-A-Za-z0-9_]{1,128}$/.test(args.workspaceId)))throw Error('skill_write_workspace_invalid');
+ if(operation==='documents.attach'&&upload)return;
  if(operation==='files.upload'){if(!upload&&(typeof args.fileId!=='string'||!args.fileId))throw Error('skill_write_file_required');return;}
  if(operation==='folders.create'){validateName(args.name,50);return;}
  if(operation==='files.rename'){validateName(args.name,200);return;}
@@ -113,6 +114,17 @@ export class DingTalkWrites{
  accept(row:Attempt,receipt:any){
   const r=this.r;
   if(typeof receipt?.id!=='string'||!/^[-A-Za-z0-9_]{1,128}$/.test(receipt.id)||!['dispatching','uncertain','failed','verified'].includes(receipt.state)||receipt.sourceId!==r.config.sourceId||receipt.sourceAccountId!==row.sourceAccountId||receipt.libraryId!==(r.connection.config.libraryId||'default')||receipt.requestId!==row.serviceRequestId||receipt.operation!==row.body.operation||receipt.url!==row.body.url||identity(receipt.request)!==identity(row.body)||row.receipt?.id&&row.receipt.id!==receipt.id)throw Error('skill_write_receipt_scope_changed');
+  if(row.body.operation==='documents.attach'&&receipt.state==='verified'){
+   // Bind the downloaded digest to the local identity captured before staging.
+   const result=receipt.result,proof=result?.verification;
+   const id=(value:unknown)=>typeof value==='string'&&/^[-A-Za-z0-9_]{1,128}$/.test(value);
+   const local={fileName:result?.fileName,fileBytes:proof?.bytes,fileSHA256:proof?.sha256};
+   if(!id(result?.nodeId)||!id(result?.blockId)||!id(result?.resourceId)||
+      result.url!=='https://alidocs.dingtalk.com/i/nodes/'+result.nodeId||
+      (result.url!==row.body.url&&'https://alidocs.dingtalk.com/i/nodes/'+result.requestedNodeId!==row.body.url)||
+      result.clientVisibility!=='unknown'||result.verified!==true||proof?.source!=='dws_media_download'||proof.verified!==true||
+      identity({...row.body,input:local})!==row.identity)throw Error('skill_attachment_readback_invalid');
+  }
   row.receipt=receipt;row.state='received';delete row.diagnostic;
  }
  private finish(row:Attempt){
@@ -172,13 +184,18 @@ export class DingTalkWrites{
   if(r.config.allowWrites!==true)throw Error('skill_writes_disabled');
   await r.beforeSubmit();r.current();
   const cap=await r.capabilities();if(!cap.available)throw Error('skill_source_unavailable_authorize_source');
+  if(action==='upload'&&input.operation==='documents.attach')throw Error('skill_attachment_requires_separate_write');
   const operation=action==='upload'?'files.upload':text(input.operation);
   if(!cap.writeOperations?.some((item:any)=>item.operation===operation&&item.readOnly===false))throw Error('skill_write_operation_unavailable');
   const explicitSource=operation==='files.move'||operation==='files.rename';
-  const requiresUrl=explicitSource||operation==='documents.sync';
+  const attach=operation==='documents.attach';
+  const stage=action==='upload'||attach;
+  const requiresUrl=explicitSource||operation==='documents.sync'||attach;
   if(requiresUrl&&(typeof input.url!=='string'||!input.url.trim()))throw Error('skill_write_source_url_required');
   const target=url(requiresUrl?input.url:input.url||r.config.defaultFolderUrl);
   const supplied=(input.input||{}) as Record<string,unknown>;
+  if(attach&&(input.contentFile!==undefined||Object.keys(supplied).length||new URL(target).port))throw Error('skill_attachment_input_invalid');
+  if((!stage&&input.filePath!==undefined) || input.attachments!==undefined || supplied.attachments!==undefined)throw Error('skill_attachment_requires_separate_write');
   if(operation==='documents.sync'&&(supplied.expectedRevision!==undefined||supplied.force!==undefined))throw Error('skill_sync_overwrite_parameters_invalid');
   // Send only the fields supported by these operations.
   const args:Record<string,unknown>=operation==='folders.create'?{name:supplied.name,workspaceId:supplied.workspaceId}
@@ -187,21 +204,21 @@ export class DingTalkWrites{
    :operation==='documents.sync'?{content:supplied.content}
    :{...supplied};
   let local:ReturnType<typeof skillLocalFile>|undefined;
-  if(action==='upload'){
+  if(stage){
    local=skillLocalFile(r.cwd,input.filePath);args.fileSHA256=hash(local.bytes);args.fileName=local.name;args.fileBytes=local.bytes.length;
   }else if(!explicitSource&&operation!=='folders.create'&&input.contentFile!==undefined){
    local=skillLocalFile(r.cwd,input.contentFile,MAX_CONTENT);
    const content=new TextDecoder('utf-8',{fatal:true}).decode(local.bytes);
    if(operation==='documents.update'){const doc=JSON.parse(content);args.jsonml=doc.jsonml;}else args.content=content;
   }
-  validateWrite(operation,args,action==='upload');
+  validateWrite(operation,args,stage);
   const prior=this.load(id);
   const serviceRequestId=prior?.serviceRequestId || 'workbench-'+hash(JSON.stringify([this.scope,id]));
   const body={url:target,sourceAccountId:r.config.sourceAccountId,requestId:serviceRequestId,operation,input:args};
   // Local identity covers the immutable bytes before staging; service identity includes fileId.
   const localIdentity=identity(body);
   if(prior){if(prior.identity!==localIdentity)throw Error('skill_write_request_conflict');return this.view(prior);}
-  const uploadName=action==='upload'?local?.name:undefined;
+  const uploadName=stage?local?.name:undefined;
   // Older services serialize the entire parent. Avoid dispatching a rejected
   // sibling write for which such a service would never issue a receipt.
   const child=cap.independentFolderChildren===true?childName(operation,args,uploadName):'';
@@ -214,11 +231,12 @@ export class DingTalkWrites{
       original.body.input.content===args.content || !settled(await this.refresh(original)))
     throw Error('skill_write_receipt_pending_do_not_resubmit '+pending.requestId);
   }
-  if(action==='upload'&&local){
+  if(stage&&local){
    const form=new FormData();for(const [key,value]of Object.entries({sourceAccountId:r.config.sourceAccountId,requestId:serviceRequestId,name:local.name,sha256:hash(local.bytes),bytes:local.bytes.length}))form.append(key,String(value));
    form.append('file',new NodeFile([local.bytes],local.name,{type:'application/octet-stream'}));
    const staged=await r.connection.archive<any>(r.path('files'),'POST',form,{timeoutMs:75000,signal:r.readSignal});r.current();
-   if(typeof staged.id!=='string'||staged.sha256!==args.fileSHA256||staged.bytes!==args.fileBytes)throw Error('skill_upload_staging_changed');
+   if(typeof staged.id!=='string'||staged.sha256!==args.fileSHA256||staged.bytes!==args.fileBytes||
+      (attach&&(!/^[-A-Za-z0-9_]{1,128}$/.test(staged.id)||staged.name!==local.name)))throw Error('skill_upload_staging_changed');
    delete args.fileSHA256;delete args.fileName;delete args.fileBytes;args.fileId=staged.id;
   }
   await r.beforeSubmit();r.current();

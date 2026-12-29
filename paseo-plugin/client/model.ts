@@ -263,6 +263,7 @@ export type RepositorySummary = {
   ahead: number | null;
   behind: number | null;
   pushed: boolean | null;
+  unpushed?: boolean | null;
   upstream?: string;
   branchScopeAvailable?: boolean;
   changes: ChangeSummary | null;

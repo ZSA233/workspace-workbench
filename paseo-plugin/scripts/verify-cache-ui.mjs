@@ -103,6 +103,20 @@ try {
   await page.getByTestId('workspace-view-list').waitFor();
   await page.getByText('Unchecked first · Recent changes ↓', { exact: true }).waitFor();
   await waitFor(ids, value => value[0] === 'cache-child' && value[1] === 'recent-proof');
+  const pickerSearch = page.getByPlaceholder('Search workspaces…');
+  assert.ok(await pickerSearch.evaluate(el => document.activeElement === el));
+  const searchWidth = (await pickerSearch.boundingBox()).width;
+  await pickerSearch.fill('recent-proof');
+  await waitFor(ids, value => value.length === 1 && value[0] === 'recent-proof');
+  assert.equal((await pickerSearch.boundingBox()).width, searchWidth);
+  await page.keyboard.press('Escape');
+  assert.equal(await pickerSearch.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'hidden' });
+  assert.ok(await selector.evaluate(el => document.activeElement === el));
+  await selector.click();
+  await waitFor(ids, value => value[0] === 'cache-child' && value[1] === 'recent-proof');
+  report.checks.push('search starts focused with stable width, Escape clears first and then returns to the picker trigger');
   const sorted = await ids();
   await selector.click(); await selector.click();
   assert.deepEqual((await ids()).slice(0, 4), sorted.slice(0, 4), 'opening uses the existing commit snapshot immediately');
@@ -110,7 +124,9 @@ try {
   await waitFor(ids, value => value[0] === 'cache-family' && value[1] === 'cache-child');
   report.checks.push('list defaults, newest commit order, stable reopen and source tree grouping');
   await page.getByTestId('workspace-view-list').click();
-  await page.getByTestId('workspace-option-recent-proof').locator('[role="button"]').first().click();
+  await pickerSearch.fill('recent-proof');
+  await pickerSearch.press('Enter');
+  await selector.getByText('recent-proof', {exact:true}).waitFor();
   await selector.click();
   commit(recent, '2031-01-01T00:00:00Z');
   // Close before any scan started with the new HEAD; reopen must discover it inside TTL.

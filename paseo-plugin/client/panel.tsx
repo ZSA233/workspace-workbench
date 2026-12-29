@@ -104,7 +104,8 @@ function reportNativeRenderError(phase: string, error: unknown): void {
 
 import { CreateWorkspace } from "./components/create-workspace";
 import { IconButton } from "./components/icon-button";
-import { AnchoredMenu,LayoutMenu,WorkspaceSelector } from "./components/navigation";
+import { AnchoredMenu,LayoutMenu } from "./components/navigation";
+import { WorkspaceSelector } from "./components/workspace-selector";
 import { ProjectRuntimeMenu } from "./components/project-runtime";
 import { ProjectSetup } from "./components/project-setup";
 import { ProjectStorageMenu } from "./components/project-storage";
@@ -416,7 +417,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const onWorkspaceSelected=useCallback(()=>{setFileView(null);setSelectedRepoPath("");setTab(current => current === "files" || current === 'cache' || current === 'communications' || current === 'session' || current === 'tools' || current === 'tests' ? current : "workspace");},[]);
   const onWorkspaceSelectionLost=useCallback(()=>{setSelectedRepoPath("");setSelectedCommit("");setSelectedFile("");scopeRepositoryIdentity.current="";},[]);
   const activityCapable = backendQuery.data?.readCapabilities?.workspaceActivityProtocol === WORKSPACE_ACTIVITY_PROTOCOL;
-  const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible&&!usageVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
+  const {selectionResolved, selectorOpen, fullActivityScan, activityCommandBusy, noteVisibleWorkspaces, noteWorkspaceScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace}=useWorkspaceSelection({projectConfig,foreground,observeActivity:!ioVisible&&!usageVisible,backendReady,activityCapable,rpc,preferences,selectionScopeKey,workspaceDirectory,observationTiming,localizedCopy,onProjectReady:props.onProjectReady,refreshArea,onSelect:onWorkspaceSelected,onSelectionLost:onWorkspaceSelectionLost});
   const communications=useTopics(projectConfig,foreground,tab==='communications'||communicationsSettingsOpen,props.host.id,tab==='tools');
   const cacheCapable = backendQuery.data?.readCapabilities?.cacheManagementProtocol === 1;
   const cacheManagement = useCacheManagement({ project: projectConfig, workspaceId: selectedWorkspaceId, enabled: cacheCapable && backendReady && listReady && !ioVisible&&!usageVisible, foreground, visible: tab === 'cache' && resourceView === 'space', watching: selectorOpen, rpc });
@@ -782,7 +783,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
           onPress={() => { setLayoutMenuOpen(false); setStatusMenuOpen(false); refreshAll(); }} onLongPress={()=>{setLayoutMenuOpen(false);setStatusMenuOpen(true);}} />}
         workspaces={allWorkspaces}
         historyWorkspaces={historyWorkspaces}
-        visibleWorkspaces={visibleWorkspaces}
+        key={projectConfig}
+        project={projectConfig}
+        compact={compact}
         orphanCandidates={listResult?.orphanCandidates}
         selectedWorkspace={selectorWorkspace}
         selectedWorkspaceId={selectedWorkspaceId}

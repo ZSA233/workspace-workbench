@@ -1,4 +1,5 @@
-import { Platform, Text } from 'react-native';
+import { Text } from 'react-native';
+import { touchInput } from '../input-mode';
 import { workbenchTones } from '../theme';
 import { TabStrip } from './tab-strip';
 
@@ -14,7 +15,7 @@ type Props<T extends string> = {
 
 /** Reserve the underline for top-level navigation. */
 export function SectionTabs<T extends string>({ label, colors, items, value, onChange, testID, idPrefix }: Props<T>) {
-  const touch = Platform.OS !== 'web' || Boolean((globalThis as any).matchMedia?.('(pointer: coarse)').matches);
+  const touch = touchInput();
   const tones = workbenchTones(colors);
   return (
     <TabStrip

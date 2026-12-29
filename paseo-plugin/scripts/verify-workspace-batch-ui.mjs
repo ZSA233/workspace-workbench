@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { openGlobalWorkbench } from './ui-project-selection.mjs';
+import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { backendRequest } from '../server/backend-supervisor.ts';
 const plugin = resolve(import.meta.dirname, '..');
 const output = process.env.WORKBENCH_VERIFY_OUTPUT || '/tmp/workbench-batch-ui';
@@ -22,6 +22,7 @@ const ready = new Promise((resolve, reject) => {
 const report = { checks: [], pageErrors: [] };
 try {
   ui = await ready;
+  assert.match(ui.project, /^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);
   for (const name of ['batch-target-a','batch-target-b', ...Array.from({ length: 12 }, (_, i) => `batch-spare-${String(i).padStart(2,'0')}`)]) {
     const result = await backendRequest(join(ui.project, 's.sock'), 'workspace.create', { name, repositories: ['one'] }, 30000);
     assert.ok(result.ok, JSON.stringify(result));
@@ -30,12 +31,7 @@ try {
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 1050 } });
   page.on('pageerror', error => report.pageErrors.push(error.message));
-  await page.goto(ui.url);
-  await page.getByText('Add project', { exact: true }).first().click();
-  await page.getByText('Search for directory', { exact: true }).click();
-  await page.getByPlaceholder('Search directories or enter a path...').fill(ui.project);
-  await page.getByText('Open this path', { exact: true }).click();
-  await openGlobalWorkbench(page, 'a');
+  await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByTestId('workbench-graph-content').waitFor({ timeout: 30000 });
   const button = name => page.getByRole('button', { name, exact: true });
   const search = page.getByPlaceholder('Search workspaces…');

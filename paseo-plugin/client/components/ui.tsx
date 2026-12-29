@@ -7,6 +7,7 @@ import { ActivityIndicator,PanResponder,Platform,Pressable,StyleSheet,Text,View,
 import { copy,formatCopyFrom,type WorkbenchCopy } from "../../shared/copy";
 import { Icon,ScrollView } from "../native-components";
 import { TabStrip } from "./tab-strip";
+import { touchInput } from "../input-mode";
 import { tabIconGap, tabIconSize, tabLayout } from "../tab-layout";
 import { compactRefLabel } from "../repository-reference";
 export { compactRefLabel,repositoryBranchLabel,repositoryCurrentRefDetail,repositoryRefMismatch } from "../repository-reference";
@@ -148,7 +149,8 @@ export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCop
   }
   if (workspace.repositoryCount > 1) parts.push(formatCopyFrom(strings, "repoCountLabel", [workspace.repositoryCount]));
   if (branchLabel) parts.push(branchLabel);
-  if (workspace.currentRefState === "uniform" && workspace.currentRef) parts.push(compactRefLabel(workspace.currentRef));
+  if (workspace.currentRefState === "uniform" && workspace.currentRef &&
+      workspace.currentRef !== workspace.workspaceBranchLabel) parts.push(compactRefLabel(workspace.currentRef));
   parts.push(...workspaceSignals(workspace, strings));
   const claim = workspaceClaim(workspace);
   if (claim) parts.push(claim);
@@ -486,6 +488,7 @@ export function StatusPill({ status, label, theme, styles }: { status: string; l
 export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy = false) {
   const accent = observerAccent(theme);
   const tones = workbenchTones(theme.colors);
+  const touch = touchInput();
   return StyleSheet.create({
     screen: { backgroundColor: theme.colors.surface0, flex: 1 },
     panelHeader: { alignItems: "center", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", justifyContent: "space-between", minHeight: 58, paddingHorizontal: compact ? 13 : 15 },
@@ -498,13 +501,13 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     layoutMenuButtonText: { color: theme.colors.foregroundMuted, fontSize: 18, lineHeight: 18, marginTop: -4 },
     layoutMenuContent: { gap: 6, padding: 2 },
     layoutMenuHint: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginBottom: 3 },
-    layoutMenuItem: { flexDirection: "row", alignItems: "center", gap: 11, borderRadius: 5, minHeight: Platform.OS === "web" && !(globalThis as any).matchMedia?.("(pointer: coarse)").matches ? 34 : 44, paddingHorizontal: 11, paddingVertical: 6 },
+    layoutMenuItem: { flexDirection: "row", alignItems: "center", gap: 11, borderRadius: 5, minHeight: touch ? 44 : 34, paddingHorizontal: 11, paddingVertical: 6 },
     layoutMenuHover: { backgroundColor: tones.hover },
     layoutMenuDivider: { height: 1, marginVertical: 6, marginHorizontal: 4, backgroundColor: theme.colors.border },
     layoutMenuItemText: { color: theme.colors.foreground, fontSize: 13, lineHeight: 19 },
     layoutMenuCancel: { alignItems: "center", minHeight: 30, justifyContent: "center", marginTop: 2 },
     layoutMenuCancelText: { color: theme.colors.foregroundMuted, fontSize: 11 },
-    selector: { backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, paddingHorizontal: 16, paddingVertical: 4 },
+    selector: { maxHeight: "80%", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, paddingHorizontal: 16, paddingVertical: 4 },
     selectorButton: { alignItems: "center", flexDirection: "row", gap: 8 },
     selectorCopy: { flex: 1, minWidth: 0 },
     selectorValueRow: { alignItems: "center", flexDirection: "row", gap: 6 },
@@ -512,7 +515,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     selectorMeta: { color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 },
     selectorFailure: { color: theme.colors.statusWarning, fontSize: 10, lineHeight: 14, marginTop: 4 },
     selectorChevron: { alignItems: "center", height: 20, justifyContent: "center", width: 20 },
-    selectorExpanded: { marginTop: 6 },
+    selectorExpanded: { marginTop: 10, minHeight: 0, flexShrink: 1 },
     filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
     filterButton: { alignItems: "center", minHeight: 27, borderColor: tones.line, borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 4, paddingHorizontal: 7, paddingVertical: 4 },
     filterButtonActive: { backgroundColor: tones.selected, borderColor: accent },
@@ -520,7 +523,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     filterButtonTextActive: { color: accent },
     filterCount: { color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"], fontSize: 11 },
     filterCountActive: { color: accent },
-    selectorListHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginTop: 11, paddingBottom: 4 },
+    selectorListHeader: { alignItems: "center", flexDirection: "row", gap: 9, marginTop: 6, paddingBottom: 6 },
     selectorListLabel: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" },
     selectorListCount: { color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"], fontSize: 12 },
     workspaceOptionList: { flexGrow: 0, flexShrink: 1, maxHeight: 320, minHeight: 0 },
@@ -531,8 +534,8 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     workspaceOptionTitle: { color: theme.colors.foreground, fontSize: 13, lineHeight: 17, fontWeight: "500" },
     workspaceOptionMeta: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginTop: 1 },
     workspaceOptionState: { flexShrink: 1, fontSize: 11, maxWidth: compact ? 82 : 110 },
-    workspaceOptionActions: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 3 },
-    workspaceOptionAction: { alignItems: "center", borderColor: theme.colors.border, borderRadius: 4, borderWidth: 1, height: 24, justifyContent: "center", width: 24 },
+    workspaceOptionActions: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 2 },
+    workspaceOptionAction: { alignItems: "center", borderRadius: 5, height: touch ? 38 : 29, justifyContent: "center", width: touch ? 38 : 29 },
     workspaceOptionActionText: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12, fontWeight: "700" },
     tabsScroll: { alignSelf: "stretch", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexGrow: 0, flexShrink: 0 },
     tabs: { flexDirection: "row", flexGrow: 0, flexShrink: 0, minWidth: compact ? "100%" : undefined, justifyContent: compact ? "space-between" : "flex-start", paddingHorizontal: compact ? 7 : 10 },

@@ -4,7 +4,7 @@ import type { WorkbenchCopy } from '../shared/copy';
 import type { ObservationTiming } from '../shared/observation-timing';
 import type { ObserverMethod, ObserverResponse } from '../shared/observer';
 import { queryFailureForDisplay, resultOf } from './components/ui';
-import { applyWorkspaceActivity, matchesWorkspaceFilter, resolveWorkspaceSelection, sortWorkspacesForAttention, type ListResult, type WorkspaceFilter } from './model';
+import { applyWorkspaceActivity, resolveWorkspaceSelection, sortWorkspacesForAttention, type ListResult, type WorkspaceFilter } from './model';
 import { reportNativeDiagnostic } from './native-diagnostics';
 import { initialContentState, useLastSuccessfulResponse } from './observation';
 import { observationQueryOptions } from './observation-content';
@@ -81,8 +81,6 @@ export function useWorkspaceSelection({ projectConfig, foreground, observeActivi
     }, [listReady, listResult?.workspaces, snapshot, activity.publication, projectConfig]);
     const allWorkspaces = useMemo(() => observedWorkspaces.filter((workspace) => workspace.state !== "removed"), [observedWorkspaces]);
     const historyWorkspaces = useMemo(() => observedWorkspaces.filter((workspace) => workspace.state === "removed"), [observedWorkspaces]);
-    const workspacePool = workspaceFilter === "history" ? historyWorkspaces : allWorkspaces;
-    const visibleWorkspaces = useMemo(() => workspacePool.filter((workspace) => matchesWorkspaceFilter(workspace, workspaceFilter)), [workspacePool, workspaceFilter]);
     const identifyQuery = useQuery({
         queryKey: ["workspace-workbench", projectConfig, "identify", workspaceDirectory],
         queryFn: () => rpc({ method: "workspace.identify", params: { directory: workspaceDirectory } }),
@@ -159,5 +157,5 @@ export function useWorkspaceSelection({ projectConfig, foreground, observeActivi
         closeWorkspaceSelector();
     }
     const selectCreatedWorkspace = (id: string) => { newlyCreatedWorkspace.current={scope:selectionScopeKey,id};selectWorkspace(id); };
-    return { selectionResolved, selectorOpen, fullActivityScan: activity.fullScan, activityCommandBusy: activity.commandBusy, noteVisibleWorkspaces: activity.noteVisible, noteWorkspaceScroll: activity.noteScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, visibleWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace };
+    return { selectionResolved, selectorOpen, fullActivityScan: activity.fullScan, activityCommandBusy: activity.commandBusy, noteVisibleWorkspaces: activity.noteVisible, noteWorkspaceScroll: activity.noteScroll, cancelFullActivity, workspaceFilter, setWorkspaceFilter, listQuery, listState, listResult, listFailure, listReady, listContentState, listUnavailable, observedWorkspaces, allWorkspaces, historyWorkspaces, closeWorkspaceSelector, openWorkspaceSelector, refreshWorkspaceActivity, identifyQuery, selectWorkspace, selectCreatedWorkspace };
 }

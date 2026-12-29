@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { openGlobalWorkbench } from './ui-project-selection.mjs';
+import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { backendRequest } from '../server/backend-supervisor.ts';
 const plugin = resolve(import.meta.dirname, '..');
 const output = process.env.WORKBENCH_VERIFY_OUTPUT || '/tmp/workbench-lineage-ui';
@@ -23,6 +23,7 @@ const ready = new Promise((resolve, reject) => {
 const report = { checks: [], pageErrors: [] };
 try {
   ui = await ready;
+  assert.match(ui.project, /^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);
   const call = async (method, params = {}) => {
     const response = await backendRequest(join(ui.project,'s.sock'),method,params,30000);
     assert.ok(response.ok, JSON.stringify(response));return response.result;
@@ -38,12 +39,7 @@ try {
   await call('workspace.create',{ name:'standalone',repositories:['one'] });
   browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1280,height:1050}});
   page.on('pageerror',error=>report.pageErrors.push(error.message));
-  await page.goto(ui.url);
-  await page.getByText('Add project',{exact:true}).first().click();
-  await page.getByText('Search for directory',{exact:true}).click();
-  await page.getByPlaceholder('Search directories or enter a path...').fill(ui.project);
-  await page.getByText('Open this path',{exact:true}).click();
-  await openGlobalWorkbench(page,'a');
+  await openIsolatedWorkbench(page, ui.url, 'a');
   await page.getByTestId('workbench-graph-content').waitFor({timeout:30000});
   const button=name=>page.getByRole('button',{name,exact:true});
   const search=page.getByPlaceholder('Search workspaces…');
@@ -79,7 +75,7 @@ try {
   assert.equal(created.repositories[0].head,head);assert.equal(created.workspace.lineage.parent.id,'family-root');
   report.checks.push('Actual creation dialog automatically grouped a base-branch-only request; legacy saved branch grouped without manual setup');
   await button('Open Workbench layout menu').click();assert.equal(await button('Set source').count(),0);
-  await page.getByText('Creation source: family-root',{exact:true}).waitFor();await page.keyboard.press('Escape');
+  await button('Workspace info').click();await page.getByText('Creation source · family-root',{exact:true}).waitFor();await page.keyboard.press('Escape');
   await page.getByText('family-ui',{exact:true}).first().click();
   await search.fill('family');
   await button('Manage multiple').click();await button('Select group family-root').click();await button('Move to history').click();await button('Confirm operation').click();
@@ -95,12 +91,18 @@ try {
   if(confirmationLabel==='Continue to confirmation') await button('Permanently delete and discard data').click();
   await page.getByTestId('workspace-option-family-root').waitFor({state:'detached',timeout:30000});
   await page.getByRole('button',{name:/^All \d+$/}).click();await search.fill('family');
-  await button('Expand or collapse family-root').waitFor();assert.equal(await page.getByTestId('workspace-option-family-root').count(),0);
-  await page.getByTestId('workspace-option-family-child').waitFor();
-  report.checks.push('Group remove/restore reuse batch execution; deleting parent leaves descendants and virtual source row');
+  await button('Expand or collapse family-child').waitFor();
+  assert.equal(await button('Expand or collapse family-root').count(),0);
+  assert.equal(await page.getByTestId('workspace-option-family-root').count(),0);
+  const survivor=page.getByTestId('workspace-option-family-child');
+  await survivor.getByText(/Source: family-root/).waitFor();
+  await page.getByTestId('workspace-option-family-grandchild').waitFor();
+  await page.getByTestId('workspace-option-family-ui').waitFor();
+  report.checks.push('Removing and restoring a group preserves provenance. A permanently deleted parent leaves only surviving rows');
   const surface=page.locator('[aria-label="Workspace Workbench"]').filter({has:page.getByTestId('workbench-workspace-list')}).last();
   await surface.evaluate(element=>Object.assign(element.style,{width:'390px',maxWidth:'390px',height:'844px',maxHeight:'844px',alignSelf:'flex-start'}));
-  await button('Manage multiple').click();await button('Select group family-root').click();
+  await button('Manage multiple').click();await button('Select group family-child').click();
+  await page.getByText('Selected 2', {exact:true}).waitFor();
   await page.screenshot({path:join(output,'source-tree-narrow.png'),animations:'disabled'});
   assert.ok(Math.abs((await surface.boundingBox()).width-390)<2);report.checks.push('390px real-host panel layout; not native-device evidence');
   assert.equal(report.pageErrors.length,0);report.ok=true;

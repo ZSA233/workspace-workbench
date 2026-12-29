@@ -59,7 +59,7 @@ try {
   const panel = page.getByTestId('workbench-project-panel').filter({ visible: true }).last();
   const selector = panel.getByTestId('workbench-workspace-selector-toggle'); if (!(await selector.innerText()).includes('integration-target')) { await selector.click(); await panel.getByTestId('workspace-option-' + a.id).getByRole('button').first().click(); }
   assert.equal(await panel.getByText('⚠ 开发分支包含测试范围的额外提交 · 查看依据', { exact: true }).count(), 0);
-  const open = async () => { await panel.getByRole('button', { name: /^(Open Workbench layout menu|打开 Workbench 布局菜单)$/ }).click(); await page.getByRole('button', { name: '合并与来源记录（实验）', exact: true }).filter({ visible: true }).click(); await page.getByTestId('workspace-integration').waitFor(); };
+  const open = async () => { await panel.getByRole('button', { name: /^(Open Workbench layout menu|打开 Workbench 布局菜单)$/ }).click(); await page.getByRole('button', { name: /^(合并与来源记录（实验）|Integration and sources \(experimental\))$/ }).filter({ visible: true }).click(); await page.getByTestId('workspace-integration').waitFor(); };
   await open(); const dialog = page.getByTestId('workspace-integration'); await dialog.getByRole('checkbox', { name: '合并来源：integration-source', exact: true }).click(); await dialog.getByTestId('integration-start').click(); await dialog.getByText('冲突待处理', { exact: true }).first().waitFor({ timeout: 30000 });
   assert.equal(git(ap, 'rev-parse', 'HEAD'), original); assert.equal(git(ap, 'status', '--porcelain'), '');
   await dialog.screenshot({ path: join(out, 'desktop-conflict.png') }); report.screenshots.push('desktop-conflict.png'); check('actual UI starts a staged conflict while the target branch and worktree remain unchanged');

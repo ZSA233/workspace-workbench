@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { WorkbenchCopy } from '../shared/copy';
 import type { ObservationTiming } from '../shared/observation-timing';
@@ -9,6 +10,7 @@ import { RECOVERABLE_FAILURE_GRACE_MS, useLastSuccessfulResponse } from './obser
 import { useQueryContinuity } from './query-continuity';
 import { displayedObservation, observationQueryOptions } from './observation-content';
 import { hydrateRepositorySummaries } from './observation-publication';
+import { workspaceWithSignals } from './workspace-filter';
 import { queryDiagnosticDetails } from './panel/observation-display';
 import { repositoryObservationActive } from './repository-observation-policy';
 import { refreshRegionFeedback } from './repository-refresh-client';
@@ -62,9 +64,8 @@ export function useRepositoryObservation({ projectConfig, selectedWorkspaceId, s
     const displayDetail = listReady && detail?.workspace.id === selectedWorkspaceId
         ? hydrateRepositorySummaries(queryClient, projectConfig, detail)
         : null;
-    const selectorWorkspace = selectedWorkspace && displayDetail
-        ? { ...selectedWorkspace, ...displayDetail.workspace }
-        : selectedWorkspace;
+    const selectorWorkspace = useMemo(() => selectedWorkspace && workspaceWithSignals(selectedWorkspace, displayDetail),
+        [selectedWorkspace, displayDetail]);
     const selectedRepository = displayDetail?.workspace.id === selectedWorkspaceId
         ? displayDetail.repositories.find((repository) => repository.repoPath === selectedRepoPath)
         : undefined;

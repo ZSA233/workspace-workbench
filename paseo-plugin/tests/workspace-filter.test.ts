@@ -1,0 +1,107 @@
+import { QueryClient } from '@tanstack/react-query';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { matchesWorkspaceFilter, type DetailResult, type RepositorySummary, type WorkspaceSummary } from '../client/model.ts';
+import {
+  cachedWorkspaceSignals,
+  filterPending,
+  workspaceCategories,
+  workspaceWithSignals,
+} from '../client/workspace-filter.ts';
+
+const row: WorkspaceSummary = {
+  id: 'A',
+  instanceKey: 'A:2',
+  state: 'active',
+  repositoryCount: 2,
+  description: '',
+  dirty: null,
+  dirtyRepositoryCount: null,
+  unpushed: null,
+  blockerCount: 0,
+  claim: null,
+  activityScope: 'scope',
+};
+const detail = (...repositories: Partial<RepositorySummary>[]): DetailResult => ({
+  workspace: { ...row, attentionReasons: ['dirty', 'unpushed'] },
+  repositories: repositories as RepositorySummary[],
+});
+
+test('the picker and header use the same confirmed signals, including partially observed workspaces', () => {
+  const known = workspaceWithSignals(row, detail({ dirty: true, unpushed: false }, { observationPending: true }));
+  assert.equal(known.dirtyRepositoryCount, 1);
+  assert.equal(known.dirty, true);
+  assert.equal(known.unpushed, null);
+  assert.equal(matchesWorkspaceFilter(known, 'dirty'), true);
+  assert.equal(matchesWorkspaceFilter(known, 'attention'), true);
+  assert.equal(filterPending(known, 'attention'), false);
+  assert.equal(filterPending(known, 'unpushed'), true);
+  const ahead = workspaceWithSignals(row, detail({ dirty: false, unpushed: true }, { observationStale: true }));
+  assert.equal(ahead.dirty, null);
+  assert.equal(ahead.dirtyRepositoryCount, null);
+  assert.equal(ahead.unpushed, true);
+  assert.equal(filterPending(ahead, 'dirty'), true);
+  assert.equal(filterPending(ahead, 'all'), false);
+  const clean = workspaceWithSignals(row, detail({ dirty: false, unpushed: false }, { dirty: false, unpushed: false }));
+  assert.equal(clean.dirty, false);
+  assert.equal(filterPending(clean, 'dirty'), false);
+  assert.equal(matchesWorkspaceFilter(clean, 'attention'), false);
+  assert.equal(row.dirty, null);
+});
+
+test('the roster owns identity, scope, lifecycle, ordering and non-Git warnings', () => {
+  const data = detail({ dirty: true }, { dirty: true });
+  for (const change of [
+    { instanceKey: 'A:3' },
+    { state: 'removed' },
+    { state: 'deletion_pending' },
+    { activityScope: 'other' },
+    { id: 'B' },
+    { repositoryCount: 3 },
+  ]) {
+    const updated = { ...row, ...change };
+    assert.strictEqual(workspaceWithSignals(updated, data), updated);
+  }
+  assert.strictEqual(workspaceWithSignals(row, { ...data, observationStale: true }), row);
+  const clean = detail({ dirty: false, unpushed: false }, { dirty: false, unpushed: false });
+  const newer = { ...row, latestCommitAt: '2026-12-21', attentionReasons: ['review'] };
+  const visible = workspaceWithSignals(newer, clean);
+  assert.equal(matchesWorkspaceFilter(visible, 'attention'), true);
+  assert.equal(visible.latestCommitAt, newer.latestCommitAt);
+});
+
+test('opening a picker reads only successful, current project entries and never fetches missing data', async () => {
+  const client = new QueryClient();
+  const key = ['workspace-workbench', 'p', 'workspace-detail', 'A'];
+  try {
+    client.setQueryData(key, { ok: true, result: detail({ dirty: true }, { dirty: false }) });
+    const next = { ...row, id: 'B' };
+    const list = cachedWorkspaceSignals(client, 'p', [row, next]);
+    assert.equal(list[0].dirty, true);
+    assert.strictEqual(list[1], next);
+    assert.strictEqual(cachedWorkspaceSignals(client, 'other', [row])[0], row);
+    await client.invalidateQueries({ queryKey: key, refetchType: 'none' });
+    assert.strictEqual(cachedWorkspaceSignals(client, 'p', [row])[0], row);
+    client.setQueryData(key, { ok: false });
+    assert.strictEqual(cachedWorkspaceSignals(client, 'p', [row])[0], row);
+    assert.equal(client.getQueryCache().getAll().length, 1);
+    assert.equal(client.isFetching(), 0);
+  } finally {
+    client.clear();
+  }
+});
+
+test('filter counts, unknown totals and results share one creator scope without dropping history', () => {
+  const creator = { agentId: 'session-a', recordedAt: '2026-12-16T04:00:00Z' };
+  const changed = { ...row, creator, dirty: true };
+  const pending = { ...row, creator, id: 'B' };
+  const other = { ...row, id: 'C', dirty: true };
+  const old = { ...row, id: 'D', state: 'removed', creator };
+  const list = workspaceCategories([changed, pending, other], [old], 'dirty', creator.agentId);
+  assert.deepEqual(list.counts, { all: 2, history: 1, attention: 1, dirty: 1, unpushed: 0 });
+  assert.deepEqual(list.pending, { all: 0, history: 0, attention: 1, dirty: 1, unpushed: 2 });
+  assert.deepEqual(list.visible, [changed]);
+  assert.equal(list.total, 2);
+  assert.deepEqual(workspaceCategories([changed], [old], 'history', creator.agentId).visible, [old]);
+  assert.equal(workspaceCategories([changed, pending, other], [old], 'attention', null).counts.attention, 2);
+});

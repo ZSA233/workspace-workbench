@@ -1,0 +1,93 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { ObserverResponse } from '../shared/observer.ts';
+import { createdInSession } from '../shared/workspace-creator.ts';
+import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
+import { matchesWorkspaceFilter, type DetailResult, type WorkspaceFilter, type WorkspaceSummary } from './model.ts';
+
+/**
+ * Roster reads intentionally skip Git. Use details for the same checkout only.
+ * A positive observation is enough to include a row. An unknown repository
+ * prevents an all-clean conclusion, even if its siblings are clean.
+ */
+export function workspaceWithSignals(row: WorkspaceSummary, detail?: DetailResult | null): WorkspaceSummary {
+  if (
+    !detail?.workspace ||
+    !Array.isArray(detail.repositories) ||
+    row.state !== 'active' ||
+    detail.workspace.state !== row.state ||
+    row.id !== detail.workspace.id ||
+    workspaceInstanceKey(row) !== workspaceInstanceKey(detail.workspace) ||
+    (row.activityScope && detail.workspace.activityScope && row.activityScope !== detail.workspace.activityScope) ||
+    row.repositoryCount !== detail.repositories.length ||
+    detail.observationStale
+  )
+    return row;
+
+  let changed = 0,
+    ahead = false,
+    unknownChanges = false,
+    unknownPush = false;
+  for (const repo of detail.repositories) {
+    if (repo.observationPending || repo.observationStale) {
+      unknownChanges = unknownPush = true;
+      continue;
+    }
+    if (repo.dirty === true) changed++;
+    else if (repo.dirty !== false) unknownChanges = true;
+    if (repo.unpushed === true) ahead = true;
+    else if (repo.unpushed !== false) unknownPush = true;
+  }
+  const summary = detail.workspace;
+  const dirty = changed > 0 ? true : unknownChanges ? null : false;
+  return {
+    ...row,
+    currentRef: summary.currentRef,
+    currentRefState: summary.currentRefState,
+    dirty,
+    dirtyRepositoryCount: dirty === null ? null : changed,
+    unpushed: ahead ? true : unknownPush ? null : false,
+    blockerCount: Math.max(row.blockerCount, summary.blockerCount),
+    // A leaf refresh may already have resolved an earlier dirty/ahead flag.
+    attentionReasons: [...new Set([...(row.attentionReasons ?? []), ...(summary.attentionReasons ?? [])])].filter(
+      (reason) => reason !== 'dirty' && reason !== 'unpushed',
+    ),
+  };
+}
+
+/** Snapshot previously visited checkouts on open. No subscriptions or Git work per row. */
+export function cachedWorkspaceSignals(client: QueryClient, project: string, rows: WorkspaceSummary[]) {
+  return rows.map((row) => {
+    const cached = client.getQueryState<ObserverResponse>(['workspace-workbench', project, 'workspace-detail', row.id]);
+    if (!cached?.data?.ok || cached.isInvalidated || cached.status !== 'success') return row;
+    return workspaceWithSignals(row, cached.data.result as DetailResult);
+  });
+}
+
+export function filterPending(row: WorkspaceSummary, filter: WorkspaceFilter) {
+  if (filter === 'all' || filter === 'history' || matchesWorkspaceFilter(row, filter)) return false;
+  if (filter === 'dirty') return row.dirty == null;
+  if (filter === 'unpushed') return row.unpushed == null;
+  return row.dirty == null || row.unpushed == null;
+}
+
+/** Counts respect creator scope. Text search only narrows the visible results. */
+export function workspaceCategories(
+  active: WorkspaceSummary[],
+  history: WorkspaceSummary[],
+  category: WorkspaceFilter,
+  creator: string | null,
+) {
+  const scope = creator ? active.filter((row) => createdInSession(row, creator)) : active;
+  const past = creator ? history.filter((row) => createdInSession(row, creator)) : history;
+  const counts = { all: scope.length, history: past.length, dirty: 0, unpushed: 0, attention: 0 };
+  const pending = { all: 0, history: 0, dirty: 0, unpushed: 0, attention: 0 };
+  for (const row of scope) {
+    for (const key of ['dirty', 'unpushed', 'attention'] as const) {
+      if (matchesWorkspaceFilter(row, key)) counts[key]++;
+      else if (filterPending(row, key)) pending[key]++;
+    }
+  }
+  const visible =
+    category === 'history' ? past : category === 'all' ? scope : scope.filter((row) => matchesWorkspaceFilter(row, category));
+  return { visible, counts, pending, total: category === 'history' ? past.length : scope.length };
+}

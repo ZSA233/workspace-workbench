@@ -63,3 +63,14 @@ export function sessionWorkspaceRows(
   history.sort((a,b)=>(Date.parse(b.analysis.retired?.at||'')||0)-(Date.parse(a.analysis.retired?.at||'')||0));
   return [...sortWorkspacesForAttention(live,row=>({unverified:row.needsVerification,activityAt:row.changedAt})),...history];
 }
+
+/** Filtering a long conversation changes only its visible rows. Ordering,
+ * selected instances and the set used for preview and delivery stay intact. */
+export function filterSessionWorkspaces(rows: readonly SessionWorkspaceRow[], query: string) {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return rows;
+  return rows.filter(({ id, analysis }) => {
+    const { material, digest, manual, title } = analysis;
+    return [id, material.name, manual ? title : digest?.title].some(value => value?.toLocaleLowerCase().includes(needle));
+  });
+}

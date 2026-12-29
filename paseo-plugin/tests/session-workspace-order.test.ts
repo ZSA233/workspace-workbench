@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {associationRosterChanged,sessionWorkspaceRows,sessionRosterStamp} from '../client/session-workspace-order.ts';
+import {associationRosterChanged,filterSessionWorkspaces,sessionWorkspaceRows,sessionRosterStamp} from '../client/session-workspace-order.ts';
 import {sortWorkspacesForAttention,type WorkspaceSummary} from '../client/model.ts';
 import type {WorkspaceAnalysis} from '../shared/organizer.ts';
 
@@ -94,4 +94,21 @@ test('retired associations stay below live work, never adopt a replacement and o
   assert.equal(associationRosterChanged(view,[summary('active'),summary('archive')]),true);
   assert.equal(associationRosterChanged(view,[summary('active'),summary('archive',{state:'removed'})]),false);
   assert.equal(associationRosterChanged(view,[summary('active',{instanceKey:'active:replacement'})]),true);
+});
+
+test('filtering a large session preserves association identity, order and the original scope', () => {
+  const rows = Array.from({length:21}, (_, i) => analysis('stats-'+i));
+  rows[1].material.name = '按小时查询';
+  rows[2].manual = true;
+  rows[2].title = '人工设置的标题';
+  rows[3].retired = {historyOnly:true};
+  const list = sessionWorkspaceRows(rows.map(r=>r.key),rows,[]);
+  const before = list.map(r=>r.id);
+  assert.strictEqual(filterSessionWorkspaces(list, '  '), list);
+  assert.deepEqual(filterSessionWorkspaces(list, ' STATS-2 ').map(r=>r.id), before.filter(id=>id.startsWith('stats-2')));
+  assert.equal(filterSessionWorkspaces(list, '小时')[0].id, 'stats-1');
+  assert.equal(filterSessionWorkspaces(list, '设置')[0].id, 'stats-2');
+  assert.equal(filterSessionWorkspaces(list, 'stats-3')[0].state, 'removed');
+  assert.equal(filterSessionWorkspaces(list, 'absent').length, 0);
+  assert.deepEqual(list.map(r=>r.id), before);
 });

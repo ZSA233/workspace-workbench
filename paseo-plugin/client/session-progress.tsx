@@ -28,6 +28,7 @@ export function SessionProgress({job,lastWrite,foreground,error,call,onRetry,onC
     {completed&&timestamp?<View style={{flexDirection:'row',alignItems:'center',gap:8,minWidth:0}}>
       <Icon name="Clock" size={14} color={c.foregroundMuted}/>
       <Text style={{fontSize:12,color:c.foregroundMuted,fontVariant:['tabular-nums']}}>{resultLabel} {when}</Text>
+      <View style={{flex:1}}/>
       {job?<Button variant="link" trailingIcon="ChevronRight" onPress={()=>setOpen(true)}>查看过程</Button>:null}
     </View>:<View style={{flexDirection:'row',alignItems:'center',gap:7,minWidth:0}}>{running?<ActivityIndicator size="small" color={c.accent}/>:<Icon name={error||job?.state==='failed'||job?.result?.previewStale?'CircleAlert':job?.result?.previewReady?'CircleCheck':'Info'} size={14} color={color}/>}<Text style={{fontSize:12,color:c.foreground,flex:1,minWidth:0}}>{view?.label||'上次处理未完成'}</Text>{view?<Text style={{fontSize:11,color:c.foregroundMuted,fontVariant:['tabular-nums']}}>{view.seconds} 秒</Text>:null}<Button variant="link" onPress={()=>setOpen(true)}>查看过程</Button></View>}
     {running&&view?.detail?<Text numberOfLines={2} style={{fontSize:11,lineHeight:17,color:c.foregroundMuted}}>{view.detail}</Text>:null}

@@ -278,6 +278,20 @@ try{
  const manyPreview=await organize({action:'session.refresh',targetId:many.id,preview:true});await wait(async()=>{const j=await organize({action:'job',jobId:manyPreview.id});if(j.state==='failed')throw Error(j.error);return j.state==='complete'&&j.result.previewReady;},90000);
  const manyBefore=await organize({action:'snapshot',hostWorkspaceId:many.id});writeFileSync(join(output,'many-initial.json'),JSON.stringify({snapshot:manyBefore,inputs:inputs.slice(-6)}));assert.equal(manyBefore.targets[0].workspaceKeys.length,21);assert.equal((await api.workspaces.ref(many.id).refresh()).title,many.title);
  await nativeOpen(many.title);panel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();await panel.getByRole('tab',{name:/^(会话|Session)$/,exact:true}).click();session=page.getByTestId('workbench-session-tab').filter({visible:true}).last();await session.getByText('关联工作区 21',{exact:true}).waitFor();await wait(async()=>!(await organize({action:'snapshot',hostWorkspaceId:many.id})).jobs.some(j=>j.hostWorkspaceId===many.id&&['running','queued'].includes(j.state)));
+ const filterLinked=session.getByRole('textbox',{name:'筛选关联工作区',exact:true});
+ await filterLinked.fill('MANY-title-20');
+ await session.getByRole('button',{name:'打开工作区：many-title-20',exact:true}).waitFor();
+ const matching=session.getByRole('button',{name:/^打开工作区：/});
+ assert.equal(await matching.count(),1);
+ await session.getByText('关联工作区 21',{exact:true}).waitFor();
+ await shot('session-filtered',session);
+ await filterLinked.fill('missing-linked-workspace');
+ await session.getByText('没有匹配的工作区',{exact:true}).waitFor();
+ await filterLinked.press('Escape');
+ await wait(async()=>await matching.count()===21);
+ assert.equal(await filterLinked.inputValue(),'');
+ assert.equal((await organize({action:'snapshot',hostWorkspaceId:many.id})).targets[0].workspaceKeys.length,21);
+ check('filtering 21 links keeps scope intact and Escape restores the complete list');
  let manyCached=await organize({action:'snapshot',hostWorkspaceId:many.id});writeFileSync(join(output,'many-before.json'),JSON.stringify(manyCached));
  // Opening Git may finish the first background activity scan and refine its
  // ordering metadata. Prepare an actually valid preview before timing reuse.

@@ -131,16 +131,16 @@ function SessionContent({projectConfig,hostWorkspaceId,selectedWorkspaceId,foreg
   </View>;
   return <View testID="workbench-session-tab" style={{flex:1,minWidth:0,minHeight:0}}>
     <ScrollView contentContainerStyle={{paddingBottom:16,paddingHorizontal:16}}>
-      <View style={{paddingVertical:14,gap:6,...divider}}>
+      <View style={{paddingTop:14,paddingBottom:10,gap:6,...divider}}>
         <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
           <Text selectable numberOfLines={3} style={{flex:1,minWidth:0,color:c.foreground,fontSize:18,fontWeight:'600',lineHeight:25}}>{title}</Text>
           {rows.length?<Button variant="outline" icon="Eye" disabled={!scope.modelRows.length||busy} onPress={()=>{void preview();}}>预览标题</Button>:null}
         </View>
+        {suggestion?<View style={{flexDirection:'row',alignItems:'baseline',gap:9}}>
+          <Label muted>建议标题</Label><Text numberOfLines={2} style={{flex:1,color:c.foreground,fontSize:13,lineHeight:20}}>{suggestion}</Text>
+        </View>:null}
         <SessionProgress job={activity} lastWrite={lastWrite} foreground={foreground} error={failure||undefined} call={organizer.call}
           onRetry={()=>{void start(false,true);}} onCancel={()=>{if(active)void organizer.mutate({action:'cancel',jobId:active.id});}}/>
-        {suggestion?<View style={{flexDirection:'row',alignItems:'baseline',gap:9}}>
-          <Label muted>建议标题</Label><Text numberOfLines={2} style={{flex:1,color:c.accent,fontSize:13,lineHeight:20}}>{suggestion}</Text>
-        </View>:null}
         {rows.length?<Toggle label="按需更新标题" labelFirst checked={automaticChoice??session?.enabled===true} disabled={!scope.modelRows.length} onChange={toggle}/>:null}
         {session?.paused&&session.paused!=='当前会话暂无关联工作区'?<Row><Icon name="CircleAlert" size={13} color={c.statusWarning}/><Label warning>{session.paused}</Label></Row>:null}
       </View>

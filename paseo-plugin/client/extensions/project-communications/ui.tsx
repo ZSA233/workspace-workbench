@@ -79,7 +79,7 @@ export function Count({ value }: { value: number }) {
 export function Toggle({ label, checked, onChange, disabled = false,hideLabel=false,labelFirst=false }: { label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;hideLabel?:boolean;labelFirst?:boolean }) {
   const c = useColors(), touch = useTouch();
   return <Pressable accessibilityRole="switch" accessibilityLabel={label} aria-checked={checked} accessibilityState={{ checked, disabled }} disabled={disabled} onPress={() => onChange(!checked)}
-    style={{ minHeight: touch ? 44 : 32, flexDirection: labelFirst?'row-reverse':'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', opacity: disabled ? 0.45 : 1 }}>
+    style={{ minHeight: touch ? 44 : 32, flexDirection: labelFirst?'row-reverse':'row', alignItems: 'center', gap: 10, alignSelf: labelFirst ? 'stretch' : 'flex-start', justifyContent: labelFirst ? 'space-between' : 'flex-start', opacity: disabled ? 0.45 : 1 }}>
     <View style={{ width: 35, height: 21, borderRadius: 11, backgroundColor: checked ? c.accent : c.foregroundMuted }}><View style={{ position: 'absolute', left: checked ? 16 : 2, top: 2, width: 17, height: 17, borderRadius: 9, backgroundColor: '#fff' }} /></View>
     {!hideLabel?<Label>{label}</Label>:null}
   </Pressable>;

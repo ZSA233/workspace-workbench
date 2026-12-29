@@ -17,7 +17,10 @@ export async function verifySessionTypography(page, nativeOpen, titles) {
           const header = label('[data-testid="workbench-workspace-selector-toggle"]');
           const tab = label('[data-testid="workbench-tabs"] [role="tab"]');
           if (!header || !tab) continue;
-          const size = [el.clientWidth, getComputedStyle(header).fontSize, getComputedStyle(tab).fontSize];
+          const selector = el.querySelector('[data-testid="workbench-workspace-header"]');
+          if (!selector) continue;
+          const size = [el.clientWidth, getComputedStyle(header).fontSize, getComputedStyle(tab).fontSize,
+            selector.getBoundingClientRect().height, tab.getBoundingClientRect().top - el.getBoundingClientRect().top];
           const values = frames.get(el) || [];
           values.push(size);
           frames.set(el, values);
@@ -40,9 +43,10 @@ export async function verifySessionTypography(page, nativeOpen, titles) {
     assert.ok(sizes.length >= 2, 'panel must render across multiple frames');
     const last = sizes.at(-1);
     for (const frame of sizes) if (frame[0] === last[0]) {
-      assert.deepEqual(frame, last, 'font sizes must stay stable at the same panel width');
+      assert.deepEqual(frame, last, 'selector height, tab position and fonts must stay stable at the same panel width');
     }
-    metrics.push({width:last[0],header:last[1],tab:last[2],frames:sizes.length});
+    assert.ok(last[3] > 0 && last[3] <= 37, 'the desktop selector must fit a single row');
+    metrics.push({width:last[0],header:last[1],tab:last[2],barHeight:last[3],frames:sizes.length});
   }
   return metrics;
 }

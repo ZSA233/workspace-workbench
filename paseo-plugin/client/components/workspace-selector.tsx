@@ -1,7 +1,8 @@
+import { controlTitle } from './control-title';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PluginAgentPanelProps, PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { useMemo, useRef, useState, useLayoutEffect, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { ActivityIndicator, Platform, Pressable, Text, View, type ViewToken } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, Pressable, Text, View, type ViewToken } from 'react-native';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage';
 import type { CacheListResult } from '../../shared/cache-management';
 import { formatCopyFrom } from '../../shared/copy';
@@ -10,12 +11,13 @@ import { anchoredOffset } from '../graph/continuity';
 import { useWorkbenchCopy, useWorkbenchLocale } from '../i18n';
 import { touchInput } from '../input-mode';
 import { matchesWorkspaceSearch, type WorkspaceFilter, type WorkspaceSummary } from '../model';
-import { FlatList, Icon } from '../native-components';
+import { FlatList, Icon, useToast } from '../native-components';
 import { workbenchTones } from '../theme';
 import { batchEligible, type BatchAction } from '../workspace-batch';
 import { useWorkspaceChecks, type CheckWorkspaceStatus } from '../use-workspace-checks';
 import { applyStatusCheck, cachedWorkspaceSignals, workspaceCategories, workspaceCheckScope } from '../workspace-filter';
 import {
+  pickerOrder,
   workspaceForest,
   workspaceTreeRows,
   workspaceListRows,
@@ -50,6 +52,7 @@ type SelectorProps = {
   onRetry?: () => void;
   retrying?: boolean;
   onOpen: () => void;
+  refreshRevision: number;
   checkStatus?: CheckWorkspaceStatus;
   onFilter: (filter: WorkspaceFilter) => void;
   onSelect: (id: string) => void;
@@ -99,50 +102,54 @@ export function WorkspaceSelector(props: SelectorProps) {
   const selectedWorkspace = selected && applyStatusCheck(selected, checks.results?.get(selected.id));
   const name = workspaceDisplayName(selectedWorkspace, localizedCopy);
   const meta = selectedWorkspace && workspaceMeta(selectedWorkspace, localizedCopy);
+  const detail = failure && !selectedWorkspace ? failure : meta?.title;
+  const summary = meta?.changed?.split('/').pop() || meta?.signal;
+  const title = detail ? name + ' · ' + detail : name;
   const trigger = useRef<View>(null);
+  const toast = useToast();
+  useLayoutEffect(() => {
+    if (!open || Platform.OS === 'web') return;
+    const sub = BackHandler?.addEventListener?.('hardwareBackPress', () => {
+      onOpen();
+      return true;
+    });
+    return () => sub?.remove();
+  }, [open, onOpen]);
   const [creatorFilter, setCreatorFilter] = useState<string | null>(null);
   const [collapsedSources, setCollapsedSources] = useState<Set<string>>(new Set());
+  const dismiss = () => {
+    onOpen();
+    trigger.current?.focus();
+  };
   return (
-    <View style={styles.selector}>
-      <View testID="workbench-workspace-header" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <>
+      <View testID="workbench-workspace-header" style={styles.selector}>
         <Pressable
-          ref={trigger}
+          ref={controlTitle(title, trigger)}
           testID="workbench-workspace-selector-toggle"
           aria-expanded={open}
           accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
+          accessibilityState={{ expanded: open, busy: loading }}
+          accessibilityLabel={title}
+          onLongPress={touchInput() ? () => toast.show(title) : undefined}
           onPress={onOpen}
-          style={[styles.selectorButton, { flex: 1, minHeight: touchInput() ? 44 : 38 }]}
+          style={({ hovered, pressed, focused }: any) => [
+            styles.selectorButton,
+            (hovered || pressed || focused || open) && styles.rowHover,
+          ]}
         >
-          <View style={styles.selectorCopy}>
-            <View style={styles.selectorValueRow}>
-              <Text numberOfLines={1} style={styles.selectorValue} {...(Platform.OS === 'web' ? { title: name } : {})}>
-                {name}
-              </Text>
-              <Icon name={open ? 'ChevronUp' : 'ChevronDown'} size={15} color={theme.colors.foregroundMuted} />
-              <InlineRefresh visible={refreshing} theme={theme} styles={styles} />
-            </View>
-            {loading ? (
-              <Text numberOfLines={1} style={styles.selectorMeta}>
-                {localizedCopy.text_80bf719ff7}
-              </Text>
-            ) : null}
-            {!loading && !selectedWorkspace && failure ? (
-              <Text numberOfLines={2} style={styles.selectorFailure}>
-                {failure}
-              </Text>
-            ) : null}
-            {!loading && meta ? (
-              <Text numberOfLines={1} style={styles.selectorMeta} {...(Platform.OS === 'web' ? { title: meta.title } : {})}>
-                {meta.label}
-              </Text>
-            ) : null}
-            {ready && !loading && !selectedWorkspace ? (
-              <Text numberOfLines={1} style={styles.selectorMeta}>
-                {formatCopyFrom(localizedCopy, 'text_2e046dd497', [workspaces.length])}
-              </Text>
-            ) : null}
-          </View>
+          <Text numberOfLines={1} style={styles.selectorValue}>
+            {loading && !selectedWorkspace ? localizedCopy.text_80bf719ff7 : name}
+          </Text>
+          <Icon name={open ? 'ChevronUp' : 'ChevronDown'} size={15} color={theme.colors.foregroundMuted} />
+          {meta?.changed && <Icon name="GitBranch" size={13} color={styles.selectorSignal.color} />}
+          {summary ? (
+            <Text numberOfLines={1} style={styles.selectorSignal}>
+              {summary}
+            </Text>
+          ) : null}
+          {failure && !selectedWorkspace ? <Icon name="CircleAlert" size={15} color={styles.selectorSignal.color} /> : null}
+          <InlineRefresh visible={refreshing} theme={theme} styles={styles} />
         </Pressable>
         {!ready && failure && onRetry ? (
           <Pressable
@@ -163,7 +170,8 @@ export function WorkspaceSelector(props: SelectorProps) {
             accessibilityRole="button"
             accessibilityLabel={localizedCopy.text_1744b62533}
             aria-expanded={layoutMenuOpen}
-            {...(Platform.OS === 'web' ? { title: localizedCopy.text_1744b62533, 'aria-haspopup': 'menu' as const } : {})}
+            ref={controlTitle(localizedCopy.text_1744b62533)}
+            {...(Platform.OS === 'web' ? { 'aria-haspopup': 'menu' as const } : {})}
             onPress={onOpenLayoutMenu}
             style={({ hovered, pressed }: any) => [
               styles.layoutMenuButton,
@@ -176,20 +184,27 @@ export function WorkspaceSelector(props: SelectorProps) {
         ) : null}
       </View>
       {open ? (
-        <WorkspacePicker
-          {...props}
-          checks={checks}
-          creatorFilter={creatorFilter}
-          setCreatorFilter={setCreatorFilter}
-          collapsedSources={collapsedSources}
-          setCollapsedSources={setCollapsedSources}
-          dismiss={() => {
-            onOpen();
-            trigger.current?.focus();
-          }}
-        />
+        <View style={styles.selectorOverlay}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={localizedCopy.text_4d0b4688c7}
+            testID="workspace-picker-dismiss"
+            {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})}
+            onPress={dismiss}
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+          />
+          <WorkspacePicker
+            {...props}
+            checks={checks}
+            creatorFilter={creatorFilter}
+            setCreatorFilter={setCreatorFilter}
+            collapsedSources={collapsedSources}
+            setCollapsedSources={setCollapsedSources}
+            dismiss={dismiss}
+          />
+        </View>
       ) : null}
-    </View>
+    </>
   );
 }
 
@@ -200,6 +215,7 @@ function WorkspacePicker({
   workspaces: roster,
   checks,
   checkStatus,
+  refreshRevision,
   historyWorkspaces,
   selectedWorkspace,
   selectedWorkspaceId,
@@ -247,11 +263,22 @@ function WorkspacePicker({
   const client = useQueryClient();
   const touch = touchInput(),
     rowHeight = touch ? 48 : 42;
-  const snapshot = useMemo(() => cachedWorkspaceSignals(client, project, roster), [client, project, roster]);
+  const [order, setOrder] = useState<Set<string> | null>(null);
+  const snapshot = useMemo(
+    () => cachedWorkspaceSignals(client, project, order ? pickerOrder(order, roster) : roster),
+    [client, project, order, roster],
+  );
+  useLayoutEffect(() => {
+    if (order && snapshot.some((row) => !order.has(workspaceInstanceKey(row))))
+      setOrder(new Set(snapshot.map(workspaceInstanceKey)));
+  }, [order, snapshot]);
   const workspaces = useMemo(
     () =>
       snapshot.map((row) => {
-        const current = selectedWorkspace && workspaceInstanceKey(row) === workspaceInstanceKey(selectedWorkspace) ? selectedWorkspace : row;
+        const current =
+          selectedWorkspace && workspaceInstanceKey(row) === workspaceInstanceKey(selectedWorkspace)
+            ? selectedWorkspace
+            : row;
         return applyStatusCheck(current, checks.results?.get(row.id));
       }),
     [snapshot, selectedWorkspace, checks.results],
@@ -260,7 +287,7 @@ function WorkspacePicker({
     () => workspaceCategories(workspaces, historyWorkspaces, filter, creatorFilter),
     [workspaces, historyWorkspaces, filter, creatorFilter],
   );
-  const { visible: scopedVisible, total: workspaceTotal } = categories;
+  const { visible: scopedVisible } = categories;
   const pending = categories.pending[filter];
   const [batchMode, setBatchMode] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -271,7 +298,7 @@ function WorkspacePicker({
   useLayoutEffect(() => cancel, [search, filter, batchMode, creatorFilter, cancel]);
   const canCheck = !!checkStatus && !batchMode;
   const checkScope = useMemo(
-    () => canCheck ? workspaceCheckScope(categories.scope, filter, search) : undefined,
+    () => (canCheck ? workspaceCheckScope(categories.scope, filter, search) : undefined),
     [canCheck, filter, categories.scope, search],
   );
   const listRef = useRef<import('react-native').FlatList<PickerRow>>(null);
@@ -360,9 +387,12 @@ function WorkspacePicker({
   );
   const rowIds = useMemo(() => choices.map(rowKey), [choices]);
   useLayoutEffect(() => {
+    setOrder(null);
+  }, [scope, refreshRevision]);
+  useLayoutEffect(() => {
     const ids = rowIds,
       old = previousRows.current;
-    if (previousScope.current === scope && old.length) {
+    if (previousScope.current === scope && old.length && scrollY.current > 0) {
       const offset = anchoredOffset(old, ids, scrollY.current, rowHeight);
       if (offset !== scrollY.current) {
         scrollY.current = offset;
@@ -386,11 +416,17 @@ function WorkspacePicker({
     else dismiss();
   };
   return (
-    <View style={styles.selectorExpanded} {...(Platform.OS === 'web' ? { onKeyDownCapture: escape } : {})}>
+    <View
+      testID="workspace-picker"
+      style={styles.selectorExpanded}
+      {...(Platform.OS === 'web' ? { onKeyDownCapture: escape } : {})}
+    >
       <WorkspaceFilters
         theme={theme}
         styles={styles}
         compact={compact}
+        viewMode={viewMode}
+        onViewMode={onViewMode}
         ready={ready}
         roster={roster}
         historyWorkspaces={historyWorkspaces}
@@ -482,13 +518,9 @@ function WorkspacePicker({
         </View>
       ) : null}
       <WorkspaceListHeader
-        viewMode={viewMode}
-        onViewMode={onViewMode}
         checks={checks}
         scope={checkScope}
-        pending={pending}
         shown={searchedWorkspaces.length}
-        total={search ? scopedVisible.length : workspaceTotal}
         ready={ready}
         theme={theme}
         styles={styles}
@@ -498,7 +530,9 @@ function WorkspacePicker({
         ref={listRef}
         onScroll={(event) => {
           const offset = event.nativeEvent.contentOffset.y;
-          if (offset !== scrollY.current) onScrollActivity?.();
+          if (offset === scrollY.current) return;
+          if (offset > 0 && !order) setOrder(new Set(roster.map(workspaceInstanceKey)));
+          onScrollActivity?.();
           scrollY.current = offset;
         }}
         onViewableItemsChanged={onViewableItemsChanged}
@@ -622,7 +656,7 @@ function WorkspacePicker({
                     )
                   }
                   style={styles.workspaceOptionAction}
-                  {...(Platform.OS === 'web' ? { title: localizedCopy.sourceSelectGroup } : {})}
+                  ref={controlTitle(localizedCopy.sourceSelectGroup)}
                 >
                   <Icon name="SquareCheck" size={16} color={tones.blue} />
                 </Pressable>
@@ -633,15 +667,17 @@ function WorkspacePicker({
         showsVerticalScrollIndicator={choices.length > 5}
         style={styles.workspaceOptionList}
         windowSize={7}
-        ListEmptyComponent={ready && !loading && !orphans.length ? (
-          <WorkspaceListEmpty
-            checks={checks}
-            scope={checkScope}
-            pending={pending}
-            fallback={creatorFilter ? localizedCopy.creatorFilterEmpty : localizedCopy.workspaceSearchEmpty}
-            styles={styles}
-          />
-        ) : null}
+        ListEmptyComponent={
+          ready && !loading && !orphans.length ? (
+            <WorkspaceListEmpty
+              checks={checks}
+              scope={checkScope}
+              pending={pending}
+              fallback={creatorFilter ? localizedCopy.creatorFilterEmpty : localizedCopy.workspaceSearchEmpty}
+              styles={styles}
+            />
+          ) : null
+        }
       />
     </View>
   );

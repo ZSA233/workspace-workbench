@@ -1,7 +1,8 @@
-import { Platform, Pressable, Text, View } from 'react-native';
+import { controlTitle } from './control-title';
+import { Pressable, Text, View } from 'react-native';
 import { useWorkbenchCopy, useWorkbenchLocale } from '../i18n';
 import { touchInput } from '../input-mode';
-import { Icon } from '../native-components';
+import { Icon, useToast } from '../native-components';
 import { workbenchTones } from '../theme';
 import type { useWorkspaceChecks } from '../use-workspace-checks';
 import type { workspaceCheckScope } from '../workspace-filter';
@@ -30,100 +31,94 @@ export function WorkspaceListEmpty({ checks, scope, pending, fallback, styles }:
   return <Text style={styles.emptyText}>{text()}</Text>;
 }
 
+export function WorkspaceViewMode({
+  value,
+  onChange,
+  theme,
+  compact,
+}: {
+  value: Mode;
+  onChange(mode: Mode): void;
+  theme: Parameters<typeof makeStyles>[0];
+  compact: boolean;
+}) {
+  const zh = useWorkbenchLocale() === 'zh-CN';
+  const touch = touchInput();
+  const toast = useToast();
+  const tones = workbenchTones(theme.colors);
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 6, backgroundColor: theme.colors.surface0 }}>
+      {(['list', 'tree'] as const).map((mode) => {
+        const active = value === mode;
+        const label = mode === 'list' ? (zh ? '列表' : 'List') : zh ? '层级' : 'Tree';
+        const order =
+          mode === 'list'
+            ? zh
+              ? '待核对优先 · 最近改动 ↓'
+              : 'Unchecked first · Recent changes ↓'
+            : zh
+              ? '按组待核对 · 最近改动 ↓'
+              : 'Attention in group · Recent changes ↓';
+        const color = active ? tones.blue : theme.colors.foregroundMuted;
+        return (
+          <Pressable
+            key={mode}
+            testID={'workspace-view-' + mode}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityHint={order}
+            accessibilityState={{ selected: active }}
+            aria-pressed={active}
+            ref={controlTitle(label + ' · ' + order)}
+            onLongPress={touch && compact ? () => toast.show(label + ' · ' + order) : undefined}
+            onPress={() => onChange(mode)}
+            style={({ hovered, pressed, focused }: any) => ({
+              minWidth: touch ? 44 : compact ? 30 : 42,
+              minHeight: touch ? 44 : 32,
+              borderRadius: 5,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: active ? tones.selected : hovered || pressed || focused ? tones.hover : 'transparent',
+            })}
+          >
+            {compact ? (
+              <Icon name={mode === 'list' ? 'List' : 'FolderTree'} size={16} color={color} />
+            ) : (
+              <Text style={{ fontSize: 12, fontWeight: '500', color }}>{label}</Text>
+            )}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function WorkspaceListHeader({
-  viewMode,
-  onViewMode,
   scope,
   checks,
-  pending,
   shown,
-  total,
   ready,
   theme,
   styles,
-}: Common & {
-  viewMode: Mode;
-  onViewMode?(mode: Mode): void;
+}: Pick<Common, 'checks' | 'scope' | 'styles'> & {
   shown: number;
-  total: number;
   ready: boolean;
   theme: Parameters<typeof makeStyles>[0];
 }) {
-  const zh = useWorkbenchLocale() === 'zh-CN';
-  const localizedCopy = useWorkbenchCopy();
-  const touch = touchInput();
-  const tones = workbenchTones(theme.colors);
-  const order =
-    viewMode === 'list'
-      ? zh
-        ? '待核对优先 · 最近改动 ↓'
-        : 'Unchecked first · Recent changes ↓'
-      : zh
-        ? '按组待核对 · 最近改动 ↓'
-        : 'Attention in group · Recent changes ↓';
-  const sortLabel = pending ? (zh ? pending + ' 个待核对' : pending + ' unchecked') : order;
-  const targetCount = scope?.total ?? total;
+  const strings = useWorkbenchCopy();
+  if (!ready || !scope?.targets.length) return null;
   return (
     <View style={styles.selectorListHeader}>
-      {onViewMode && (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 2,
-            backgroundColor: theme.colors.surface0,
-            borderRadius: 5,
-            padding: 2,
-          }}
-        >
-          {(['list', 'tree'] as const).map((mode) => {
-            const active = mode === viewMode;
-            return (
-              <Pressable
-                key={mode}
-                testID={'workspace-view-' + mode}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                aria-pressed={active}
-                onPress={() => onViewMode(mode)}
-                style={{
-                  minHeight: touch ? 40 : 25,
-                  paddingHorizontal: 8,
-                  borderRadius: 4,
-                  justifyContent: 'center',
-                  backgroundColor: active ? tones.selected : 'transparent',
-                }}
-              >
-                <Text style={[styles.filterButtonText, active && styles.filterButtonTextActive]}>
-                  {mode === 'list' ? (zh ? '列表' : 'List') : zh ? '层级' : 'Tree'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-      {scope?.targets.length ? (
-        <StatusCheckControl
-          count={scope.targets.length}
-          unavailable={shown ? scope.unavailable : 0}
-          checks={checks}
-          onPress={checks.progress?.running ? checks.cancel : () => void checks.verify(scope.targets)}
-          theme={theme}
-        />
-      ) : (
-        <Text
-          numberOfLines={1}
-          style={[styles.selectorListLabel, { flex: 1, minWidth: 0, fontSize: 11 }]}
-          {...(Platform.OS === 'web' ? { title: sortLabel } : {})}
-        >
-          {sortLabel}
-        </Text>
-      )}
-      {ready && (
-        <Text testID="workspace-results-count" style={styles.selectorListCount}>
-          {shown + localizedCopy.text_42099b4af0 + targetCount}
-        </Text>
-      )}
+      <StatusCheckControl
+        count={scope.targets.length}
+        unavailable={shown ? scope.unavailable : 0}
+        checks={checks}
+        onPress={checks.progress?.running ? checks.cancel : () => void checks.verify(scope.targets)}
+        theme={theme}
+      />
+      <Text testID="workspace-results-count" style={styles.selectorListCount}>
+        {shown + strings.text_42099b4af0 + scope.total}
+      </Text>
     </View>
   );
 }
@@ -167,7 +162,7 @@ function StatusCheckControl({
         testID="workspace-check-status"
         accessibilityRole="button"
         accessibilityLabel={label}
-        {...(Platform.OS === 'web' ? { title: label } : {})}
+        ref={controlTitle(label)}
         onPress={onPress}
         style={({ hovered, pressed, focused }: any) => ({
           flexDirection: 'row',

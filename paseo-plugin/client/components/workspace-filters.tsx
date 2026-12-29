@@ -1,11 +1,13 @@
+import { controlTitle } from './control-title';
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { workspaceCreator, workspaceCreators } from '../../shared/workspace-creator';
 import { useWorkbenchCopy, useWorkbenchLocale } from '../i18n';
 import { touchInput } from '../input-mode';
 import type { WorkspaceFilter, WorkspaceSummary } from '../model';
-import { FlatList, Icon } from '../native-components';
+import { FlatList, Icon, useToast } from '../native-components';
 import { workbenchTones } from '../theme';
+import { WorkspaceViewMode } from './workspace-list-header';
 import { FilterInput } from './filter-input';
 import { isMainWorkspace, makeStyles } from './ui';
 
@@ -21,6 +23,8 @@ type Props = {
   setCreatorFilter(id: string | null): void;
   creatorPickerOpen: boolean;
   setCreatorPickerOpen: Dispatch<SetStateAction<boolean>>;
+  viewMode: 'list' | 'tree';
+  onViewMode?(mode: 'list' | 'tree'): void;
   batchMode: boolean;
   onBatch?: () => void;
   filter: WorkspaceFilter;
@@ -43,6 +47,8 @@ export function WorkspaceFilters({
   setCreatorFilter,
   creatorPickerOpen,
   setCreatorPickerOpen,
+  viewMode,
+  onViewMode,
   batchMode,
   onBatch,
   filter,
@@ -56,6 +62,7 @@ export function WorkspaceFilters({
   const localizedCopy = useWorkbenchCopy();
   const zh = useWorkbenchLocale() === 'zh-CN';
   const { colors } = theme;
+  const toast = useToast();
   const tones = workbenchTones(colors),
     touch = touchInput();
   const creators = useMemo(() => workspaceCreators([...roster, ...historyWorkspaces]), [roster, historyWorkspaces]);
@@ -71,6 +78,7 @@ export function WorkspaceFilters({
   const sameCreatorActive = Boolean(currentCreator && selectedCreator === currentCreator);
   const sameCreatorCount = creators.find((creator) => creator.agentId === currentCreator)?.count || 0;
 
+  const batchLabel = batchMode ? localizedCopy.batchExit : localizedCopy.batchManage;
   const creatorTitle = selectedCreator ? creatorLabel(selectedCreator) : localizedCopy.creatorFilter;
   const filters: { id: WorkspaceFilter; label: string }[] = [
     { id: 'all', label: localizedCopy.text_778fc8f994 },
@@ -81,11 +89,12 @@ export function WorkspaceFilters({
   ];
   return (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 4 : 6 }}>
         <FilterInput
           colors={colors}
           label={localizedCopy.workspaceSearchPlaceholder}
-          placeholder={localizedCopy.workspaceSearchPlaceholder}
+          testID="workspace-picker-search"
+          placeholder={compact && touch ? (zh ? '搜索' : 'Search') : localizedCopy.workspaceSearchPlaceholder}
           clearLabel={localizedCopy.workspaceSearchClear}
           focusOnOpen
           value={search}
@@ -98,11 +107,12 @@ export function WorkspaceFilters({
           accessibilityState={{ selected: !!selectedCreator, expanded: creatorPickerOpen }}
           aria-pressed={!!selectedCreator}
           aria-expanded={creatorPickerOpen}
-          {...(Platform.OS === 'web' ? { title: creatorTitle } : {})}
+          ref={controlTitle(creatorTitle)}
+          onLongPress={touch && compact ? () => toast.show(creatorTitle) : undefined}
           onPress={() => setCreatorPickerOpen((value) => !value)}
           style={({ hovered, pressed }: any) => [
             styles.filterButton,
-            { minHeight: touch ? 44 : 32 },
+            { minHeight: touch ? 44 : 32, minWidth: touch ? 44 : 32, justifyContent: 'center' },
             (hovered || pressed) && styles.rowHover,
             (selectedCreator || creatorPickerOpen) && styles.filterButtonActive,
           ]}
@@ -113,23 +123,35 @@ export function WorkspaceFilters({
               {localizedCopy.creatorFilter}
             </Text>
           )}
-          <Icon name={creatorPickerOpen ? 'ChevronUp' : 'ChevronDown'} size={12} color={colors.foregroundMuted} />
+          {!compact && (
+            <Icon name={creatorPickerOpen ? 'ChevronUp' : 'ChevronDown'} size={12} color={colors.foregroundMuted} />
+          )}
         </Pressable>
+        {onViewMode && <WorkspaceViewMode value={viewMode} onChange={onViewMode} theme={theme} compact={compact} />}
         {onBatch && (
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={batchLabel}
+            ref={controlTitle(batchLabel)}
+            onLongPress={touch && compact ? () => toast.show(batchLabel) : undefined}
             aria-pressed={batchMode}
             onPress={onBatch}
             style={({ hovered, pressed }: any) => [
               styles.filterButton,
-              { minHeight: touch ? 44 : 32 },
+              { minHeight: touch ? 44 : 32, minWidth: touch ? 44 : 32, justifyContent: 'center' },
               (hovered || pressed) && styles.rowHover,
               batchMode && styles.filterButtonActive,
             ]}
           >
-            <Text style={[styles.filterButtonText, batchMode && styles.filterButtonTextActive]}>
-              {batchMode ? localizedCopy.batchExit : localizedCopy.batchManage}
-            </Text>
+            {compact ? (
+              <Icon
+                name={batchMode ? 'X' : 'SquareCheck'}
+                size={16}
+                color={batchMode ? tones.blue : colors.foregroundMuted}
+              />
+            ) : (
+              <Text style={[styles.filterButtonText, batchMode && styles.filterButtonTextActive]}>{batchLabel}</Text>
+            )}
           </Pressable>
         )}
       </View>
@@ -208,7 +230,10 @@ export function WorkspaceFilters({
         </View>
       ) : null}
       <View
-        style={[styles.filterRow, { gap: 2, marginTop: 6, justifyContent: compact && zh ? 'space-between' : 'flex-start' }]}
+        style={[
+          styles.filterRow,
+          { gap: 2, marginTop: 5, marginBottom: 4, justifyContent: compact && zh ? 'space-between' : 'flex-start' },
+        ]}
       >
         {filters.map((item) => {
           const active = filter === item.id;

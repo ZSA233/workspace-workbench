@@ -47,7 +47,20 @@ try {
     await button('Confirm operation').click(); await page.getByText(new RegExp(`^Succeeded ${count} · Failed 0`)).waitFor({ timeout: 30000 });
     await button('Close').last().click(); assert.ok(await search.isVisible()); assert.equal(await search.inputValue(), 'batch-target');
   };
+  const bar = page.getByTestId('workbench-workspace-header');
+  const tabs = page.getByTestId('workbench-tabs');
+  const initial = await tabs.boundingBox();
+  assert.ok((await bar.boundingBox()).height <= 37);
   await page.getByText('Main workspace', { exact: true }).first().click();
+  await search.waitFor();
+  assert.deepEqual(await tabs.boundingBox(), initial, 'the open picker must not push down the tabs');
+  const picker = page.getByTestId('workspace-picker');
+  assert.ok((await picker.boundingBox()).width <= 590);
+  const outside = page.getByTestId('workspace-picker-dismiss');
+  await outside.click({position:{x:12, y:(await outside.boundingBox()).height - 12}});
+  await picker.waitFor({state:'hidden'});
+  assert.ok(await page.getByTestId('workbench-workspace-selector-toggle').evaluate(node => node === document.activeElement));
+  await page.getByTestId('workbench-workspace-selector-toggle').click();
   await verifyWorkspaceStatus({page,project:ui.project,output,report});
   await search.fill('batch-target'); await button('Manage multiple').click();
   await run('Move to history', 2);
@@ -95,6 +108,13 @@ try {
   await button('Exit selection').click();
   const workspaceList = page.getByTestId('workbench-workspace-list');
   await workspaceList.evaluate(element => { element.scrollTop = 100; element.dispatchEvent(new Event('scroll', { bubbles: true })); });
+  const firstRow = () => workspaceList.evaluate(root => {
+    const top = root.getBoundingClientRect().top;
+    const row = [...root.querySelectorAll('[data-testid^=workspace-option-]')].find(node=>node.getBoundingClientRect().bottom>top+1);
+    return row && { id: row.dataset.testid, delta: row.getBoundingClientRect().top-top };
+  });
+  const beforeRow = await firstRow();
+  assert.ok(beforeRow);
   const beforeScroll = await workspaceList.evaluate(element => element.scrollTop);
   assert.ok(beforeScroll > 0);
   const rowId = await workspaceList.evaluate(element => {
@@ -106,6 +126,8 @@ try {
   await page.getByTestId(rowId).waitFor({ state: 'detached' });
   assert.ok(await search.isVisible());
   assert.ok(Math.abs(await workspaceList.evaluate(element => element.scrollTop) - beforeScroll) < 3);
+  assert.deepEqual(await firstRow(), beforeRow, 'same workspace at the same visible pixel after removal');
+  assert.deepEqual(await tabs.boundingBox(), initial);
   report.checks.push('Single removal retains the scrolled list anchor without closing it');
   // The host replaces its global plugin surface with the mobile home at 390px.
   // Constrain the real mounted plugin instead; its onLayout drives compact layout.

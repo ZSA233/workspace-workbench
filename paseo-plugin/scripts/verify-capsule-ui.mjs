@@ -136,8 +136,15 @@ try{
    await phonePanel.evaluate(el=>Object.assign(el.style,{height:'445px',maxHeight:'445px',width:'320px',maxWidth:'320px',flex:'none'}));
    const refresh=await phonePanel.getByTestId('workbench-refresh').boundingBox();
    assert.ok(refresh.width>=44 && refresh.height>=44);
+   const top = await phonePanel.getByTestId('workbench-workspace-header').boundingBox();
+   const beforeTabs = await phonePanel.getByTestId('workbench-tabs').boundingBox();
+   assert.ok(top.height >= 44 && top.height <= 45);
    await picker.tap();
-   const query=phonePanel.getByPlaceholder('搜索工作区…');
+   await phonePanel.getByTestId('workspace-picker').waitFor();
+   assert.deepEqual(await phonePanel.getByTestId('workbench-tabs').boundingBox(),beforeTabs);
+   const query=phonePanel.getByTestId('workspace-picker-search');
+   assert.equal(await query.getAttribute('placeholder'),'搜索');
+   assert.equal(await query.getAttribute('aria-label'),'搜索工作区…');
    assert.ok(await query.evaluate(el=>el!==document.activeElement));
    const choices=phonePanel.getByTestId('workbench-workspace-list');
    const unclaimed=choices.getByRole('button',{name:'待认领 legacy',exact:true});

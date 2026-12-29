@@ -101,7 +101,9 @@ try {
   await fullCheck();
   await selector.click();
   await page.getByTestId('workspace-view-list').waitFor();
-  await page.getByText('Unchecked first · Recent changes ↓', { exact: true }).waitFor();
+  const listMode = page.getByTestId('workspace-view-list');
+  assert.equal(await listMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(await listMode.getAttribute('title'), 'List · Unchecked first · Recent changes ↓');
   await waitFor(ids, value => value[0] === 'cache-child' && value[1] === 'recent-proof');
   const pickerSearch = page.getByPlaceholder('Search workspaces…');
   assert.ok(await pickerSearch.evaluate(el => document.activeElement === el));
@@ -159,7 +161,10 @@ try {
   report.checks.push('manual commit refresh preserves the first visible Workspace and its pixel position');
   await page.getByTestId('workspace-view-tree').click(); await selector.click();
   await page.reload(); await openGlobalWorkbench(page, 'a'); await selector.click();
-  await page.getByText('Attention in group · Recent changes ↓', { exact: true }).waitFor();
+  const treeMode = page.getByTestId('workspace-view-tree');
+  await treeMode.waitFor();
+  assert.equal(await treeMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(await treeMode.getAttribute('title'), 'Tree · Attention in group · Recent changes ↓');
   await page.getByTestId('workspace-view-list').click();
   const screenshot = async name => { await page.screenshot({ path: join(output, name), animations: 'disabled' }); report.screenshots.push(name); };
   await screenshot('selector-list-light.png');

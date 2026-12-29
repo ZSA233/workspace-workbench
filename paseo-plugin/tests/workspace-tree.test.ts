@@ -1,7 +1,7 @@
 import {createdInSession,workspaceCreators} from '../shared/workspace-creator.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workspaceForest, workspaceTreeRows, workspaceListRows, workspaceIndent } from '../client/workspace-tree.ts';
+import { pickerOrder, workspaceForest, workspaceTreeRows, workspaceListRows, workspaceIndent } from '../client/workspace-tree.ts';
 import { sortWorkspacesForAttention } from '../client/model.ts';
 import { workspaceSource } from '../shared/workspace-lineage.ts';
 import type { WorkspaceSummary } from '../client/model.ts';
@@ -108,4 +108,15 @@ test('invalid or absent creator records are never inferred from workspace identi
    assert.equal(createdInSession(candidate,'creator-a'),false);
    assert.deepEqual(workspaceCreators([candidate]),[]);
  }
+});
+
+test('an open picker keeps visible identities while late observations replace their data', () => {
+  const a = workspace('a'), b = workspace('b'), c = workspace('c');
+  const order = new Set([a.instanceKey!, b.instanceKey!, c.instanceKey!]);
+  const checked = {...a, latestCommitState:'ready' as const, latestCommitAt:'2026-12-27T08:54:00Z'};
+  assert.deepEqual(pickerOrder(order, [c, b, checked]), [checked, b, c]);
+  assert.deepEqual(pickerOrder(order, [c, checked]), [checked, c]);
+  const replacement = {...b, instanceKey:'b:next'};
+  assert.deepEqual(pickerOrder(order, [replacement, c, checked]), [replacement, checked, c]);
+  assert.deepEqual(pickerOrder(new Set(), [c, b, checked]), [c, b, checked]);
 });

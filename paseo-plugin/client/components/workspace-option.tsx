@@ -1,3 +1,4 @@
+import { controlTitle } from './control-title';
 import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 import { formatCopyFrom } from '../../shared/copy';
 import { readWorkspaceLineage } from '../../shared/workspace-lineage';
@@ -57,7 +58,7 @@ export function WorkspaceOption({
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      {...(Platform.OS === 'web' ? { title: label } : {})}
+      ref={controlTitle(label)}
       disabled={busy}
       onPress={() => run(workspace)}
       style={({ hovered, pressed, focused }: any) => [
@@ -97,11 +98,7 @@ export function WorkspaceOption({
   ].filter(Boolean);
   const source = readWorkspaceLineage(workspace.lineage)?.parent;
   const count = repositoryCountLabel(workspace.repositoryCount, localizedCopy);
-  const meta = [
-    count,
-    ...workspaceDates,
-    source ? `${zh ? '来源' : 'Source'}: ${source.displayName || source.id}` : null,
-  ]
+  const meta = [count, ...workspaceDates, source ? `${zh ? '来源' : 'Source'}: ${source.displayName || source.id}` : null]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -115,7 +112,7 @@ export function WorkspaceOption({
         {...(Platform.OS === 'web' ? (checkbox ? { 'aria-checked': checked } : { 'aria-current': selected }) : {})}
         disabled={selectionDisabled}
         onPress={() => onSelect(workspace.id)}
-        {...(Platform.OS === 'web' ? { title: [workspaceDisplayName(workspace, localizedCopy), ...signals, meta].join(' · ') } : {})}
+        ref={controlTitle([workspaceDisplayName(workspace, localizedCopy), ...signals, meta].join(' · '))}
         style={{ alignItems: 'center', alignSelf: 'stretch', flex: 1, flexDirection: 'row', gap: 7, minWidth: 0 }}
       >
         {checkbox ? (

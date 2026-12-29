@@ -263,6 +263,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [panelHeight, setPanelHeight] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [pickerRefresh, setPickerRefresh] = useState(0);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [sessionRefresh,setSessionRefresh]=useState({busy:false,failed:false});
   const onSessionRefreshState=useCallback((busy:boolean,failed:boolean)=>setSessionRefresh(old=>old.busy===busy&&old.failed===failed?old:{busy,failed}),[]);
@@ -783,6 +784,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       </Modal> : null}
       {createOpen ? <CreateWorkspace agentId={agentId} projectKey={projectConfig} currentRepo={selectedRepository?.repoPath || ""} parentSources={listResult?.capabilities?.lineage ? observedWorkspaces.filter(workspace => workspace.managed && !workspace.layout && ["active","removed"].includes(workspace.state)) : []} linkedSources={allWorkspaces.filter(workspace => workspace.kind === "linked-live")} preferredSourceId={selectedWorkspace?.kind === "linked-live" ? selectedWorkspace.id : ""} rpc={rpc} onClose={() => setCreateOpen(false)} onCreated={async (id) => { await refreshArea("workspace-list"); selectCreatedWorkspace(id); setCreateOpen(false); }} styles={styles} /> : null}
       <WorkspaceSelector
+        refreshRevision={pickerRefresh}
         checkStatus={foreground && listReady && backendQuery.data?.readCapabilities?.workspaceStatusProtocol === WORKSPACE_STATUS_PROTOCOL
           ? targets => rpc({ method: 'workspace.git-status', params: { targets }, io: { source: 'workspace', trigger: 'manual' } })
           : undefined}
@@ -794,7 +796,12 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         statusControl={<IconButton touch={touchInput()} testID="workbench-refresh" label={observationLabel} icon={observationIcon}
           busy={refreshBusy}
           color={observationColor}
-          onPress={() => { setLayoutMenuOpen(false); setStatusMenuOpen(false); refreshAll(); }} onLongPress={()=>{setLayoutMenuOpen(false);setStatusMenuOpen(true);}} />}
+          onPress={() => {
+            setLayoutMenuOpen(false);
+            setStatusMenuOpen(false);
+            if (selectorOpen) setPickerRefresh(value => value + 1);
+            refreshAll();
+          }} onLongPress={()=>{setLayoutMenuOpen(false);setStatusMenuOpen(true);}} />}
         workspaces={allWorkspaces}
         historyWorkspaces={historyWorkspaces}
         key={projectConfig}

@@ -126,12 +126,14 @@ try{
   git(path, 'switch', '-qc', other);
   await refresh.click();
   await checkout(other).waitFor({timeout:15000});
-  await wait(async () => (await selector.innerText()).includes(other), 5000);
+  await wait(async () => (await selector.innerText()).includes('hotfix'), 5000);
+  assert.ok((await selector.getAttribute('title')).includes(other));
   git(path, 'switch', '-q', original);
   assert.equal(git(path, 'rev-parse', 'HEAD'), currentHead);
   await refresh.click();
   await checkout(original).waitFor({timeout:15000});
-  await wait(async () => !(await selector.innerText()).includes(other), 5000);
+  await wait(async () => !(await selector.innerText()).includes('hotfix'), 5000);
+  assert.ok(!(await selector.getAttribute('title')).includes(other));
   check('one refresh follows both a same-prefix branch and a switch back at the same commit');
   assert.deepEqual(report.pageErrors,[]);report.ok=true;
 }catch(error){report.ok=false;report.error=error.stack||String(error);if(page)await page.screenshot({path:join(output,'failure.png'),fullPage:true}).catch(()=>{});process.exitCode=1;}

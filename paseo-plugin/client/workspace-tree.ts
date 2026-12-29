@@ -5,6 +5,23 @@ export type WorkspaceTreeNode = {
   children: WorkspaceTreeNode[]; members: WorkspaceSummary[]; rank: number;
 };
 export type WorkspaceTreeRow = { node: WorkspaceTreeNode; depth: number };
+// Pin identities after scrolling, never the row data. Checking visible
+// HEADs changes their sort group; applying that order halfway through a
+// pointer gesture can put another checkout under the cursor.
+export function pickerOrder(order: ReadonlySet<string>, rows: WorkspaceSummary[]): WorkspaceSummary[] {
+  if (!order.size || !rows.length) return rows;
+  const current = new Map(rows.map(row => [workspaceInstanceKey(row), row]));
+  if (current.size !== rows.length) return rows;
+  const kept: WorkspaceSummary[] = [];
+  for (const key of order) {
+    const row = current.get(key);
+    if (row) kept.push(row);
+  }
+  // New instances keep their natural position, even when an ID is reused.
+  let index = 0;
+  return rows.map(row => order.has(workspaceInstanceKey(row)) ? kept[index++] : row);
+}
+
 export function workspaceListRows(workspaces: readonly WorkspaceSummary[]): WorkspaceTreeRow[] {
   return workspaces.map((workspace, rank) => ({ depth: 0, node: { key: workspaceInstanceKey(workspace), source: workspaceSource(workspace), workspace,
     match: true, children: [], members: [workspace], rank } }));

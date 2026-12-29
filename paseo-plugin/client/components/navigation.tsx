@@ -24,7 +24,8 @@ matchesWorkspaceSearch,
 type WorkspaceFilter,
 type WorkspaceSummary,
 } from "../model";
-import { observerAccent } from "../theme";
+import { observerAccent, workbenchTones } from "../theme";
+import { focusIndex } from "../navigation-keys";
 import { InlineRefresh,LayoutMenuItem,isMainWorkspace,makeStyles,repositoryCountLabel,workspaceDisplayName,workspaceMeta } from "./ui";
 
 type PanelProps = PluginWorkspacePanelProps | PluginAgentPanelProps;
@@ -150,7 +151,7 @@ export function LayoutMenu({
   ];
   const hasWorkspace=!!selectedWorkspace||!!fullActivity||workspace.some(([, ,action])=>action);
   const hasSettings=!!runtimeNotice||settings.some(([, ,action])=>action);
-  return <AnchoredMenu open={open} onClose={onClose} theme={theme} width={hasWorkspace||hasSettings?266:196}>
+  return <AnchoredMenu commands open={open} onClose={onClose} theme={theme} width={hasWorkspace||hasSettings?266:196}>
     <ScrollView style={{maxHeight:560,flexShrink:1}} keyboardShouldPersistTaps="handled">
       {commands(workspace)}
       {fullActivity?<View>
@@ -187,24 +188,70 @@ export function LayoutMenu({
   </AnchoredMenu>;
 }
 
-export function AnchoredMenu({ open, onClose, theme, children, width = 190 }: { open: boolean; onClose(): void; theme: PanelProps["theme"]; children: ReactNode; width?: number }) {
+export function AnchoredMenu({ open, onClose, theme, children, width = 190, commands = false }: {
+  open: boolean;
+  onClose(): void;
+  theme: PanelProps["theme"];
+  children: ReactNode;
+  width?: number;
+  commands?: boolean;
+}) {
   const localizedCopy = useWorkbenchCopy();
-  useEffect(() => {
+  const close = useRef(onClose);
+  close.current = onClose;
+  const root = useRef<View>(null);
+  useLayoutEffect(() => {
     if (!open) return;
-    const subscription = BackHandler?.addEventListener?.("hardwareBackPress", () => { onClose(); return true; });
-    const web = globalThis as unknown as { document?: { addEventListener(type: string, fn: (e: { key: string }) => void): void; removeEventListener(type: string, fn: (e: { key: string }) => void): void } };
-    const keydown = (event: { key: string }) => { if (event.key === "Escape") onClose(); };
-    if (Platform.OS === "web") web.document?.addEventListener("keydown", keydown);
-    return () => {
-      subscription?.remove();
-      if (Platform.OS === "web") web.document?.removeEventListener("keydown", keydown);
+    if (Platform.OS !== 'web') {
+      const subscription = BackHandler?.addEventListener?.('hardwareBackPress', () => { close.current(); return true; });
+      return () => subscription?.remove();
+    }
+    const el = root.current as any;
+    const doc = el?.ownerDocument;
+    if (!doc) return;
+    const previous = doc.activeElement;
+    const enabled = () => [...el.querySelectorAll('[role="button"]:not([aria-disabled="true"])')]
+      .filter(item => item.tabIndex >= 0 && item.getClientRects().length);
+
+    // Only the command list owns arrows. Storage and runtime popovers can
+    // contain editable text, whose cursor and selection must stay native.
+    if (commands) enabled()[0]?.focus({ preventScroll: true });
+    const keydown = (event: any) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const inside = el.contains(doc.activeElement);
+      if (!inside && doc.activeElement !== previous && doc.activeElement !== doc.body) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close.current();
+        return;
+      }
+      if (!commands || !inside || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName)) return;
+      const items = enabled();
+      const next = focusIndex(event, items.indexOf(doc.activeElement), items.length, 'vertical');
+      if (next === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      items[next].focus();
     };
-  }, [open, onClose]);
+    doc.addEventListener('keydown', keydown, true);
+    return () => {
+      doc.removeEventListener('keydown', keydown, true);
+      if (commands && previous?.isConnected && (el.contains(doc.activeElement) || doc.activeElement === doc.body)) {
+        previous.focus?.({ preventScroll: true });
+      }
+    };
+  }, [open, commands]);
   if (!open) return null;
+  const tones = workbenchTones(theme.colors);
   return (
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, elevation: 20 }}>
       <Pressable accessibilityLabel={localizedCopy.text_4d0b4688c7} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
-      <View accessibilityRole="menu" style={{ position: "absolute", top: 40, right: 10, width, maxWidth: '94%', maxHeight: '88%', padding: 6, borderRadius: 8, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1 }}>
+      <View ref={root} accessibilityRole="menu" style={{
+        position: "absolute", top: 40, right: 10, width, maxWidth: '94%', maxHeight: '88%',
+        padding: 6, borderRadius: 9, backgroundColor: theme.colors.surface1, borderColor: tones.line, borderWidth: 1,
+        ...(Platform.OS === 'web' ? { boxShadow: '0 6px 20px rgba(0, 0, 0, 0.18)' } : {}),
+      }}>
         {children}
       </View>
     </View>
@@ -237,6 +284,7 @@ export function WorkspaceSelector({
   lifecycleBusyWorkspaceIds,
   onBatch, batchBusy = false, batchAvailable = false, onBatchResults,
   onOpenLayoutMenu,
+  layoutMenuOpen,
   latestCommitProgress,
   onVisibleWorkspaces,
   onScrollActivity,
@@ -271,6 +319,7 @@ export function WorkspaceSelector({
   onBatch?: (targets: WorkspaceSummary[], action: BatchAction) => void;
   batchBusy?: boolean; batchAvailable?: boolean; onBatchResults?: () => void;
   onOpenLayoutMenu?: () => void;
+  layoutMenuOpen?: boolean;
   latestCommitProgress?: { completed: number; total: number } | null;
   onVisibleWorkspaces?: (ids: string[]) => void;
   onScrollActivity?: () => void;
@@ -360,7 +409,9 @@ export function WorkspaceSelector({
       </Pressable>
       {!ready && failure && onRetry ? <Pressable accessibilityRole="button" disabled={retrying} accessibilityState={{disabled:retrying,busy:retrying}} onPress={onRetry} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{retrying ? localizedCopy.observationRefreshing : localizedCopy.setupRetry}</Text></Pressable> : null}
       {statusControl}
-      {onOpenLayoutMenu ? <Pressable accessibilityRole="button" accessibilityLabel={localizedCopy.text_1744b62533} onPress={onOpenLayoutMenu} style={({hovered,pressed}:any)=>[styles.layoutMenuButton, { width: 34, height: 36 },(hovered||pressed)&&styles.layoutMenuHover]}><Icon name="Ellipsis" size={18} color={theme.colors.foregroundMuted} /></Pressable> : null}
+      {onOpenLayoutMenu ? <Pressable accessibilityRole="button" accessibilityLabel={localizedCopy.text_1744b62533} aria-expanded={layoutMenuOpen}
+        {...(Platform.OS === 'web' ? { title: localizedCopy.text_1744b62533, 'aria-haspopup': 'menu' as const } : {})}
+        onPress={onOpenLayoutMenu} style={({hovered,pressed}:any)=>[styles.layoutMenuButton, { width: 34, height: 36 },(hovered||pressed)&&styles.layoutMenuHover]}><Icon name="Ellipsis" size={18} color={theme.colors.foregroundMuted} /></Pressable> : null}
       </View>
       {open ? (
         <View style={styles.selectorExpanded}>

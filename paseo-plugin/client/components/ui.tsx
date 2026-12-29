@@ -6,6 +6,7 @@ import { createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type
 import { ActivityIndicator,PanResponder,Platform,Pressable,StyleSheet,Text,View,type ScrollViewProps,type ViewStyle } from "react-native";
 import { copy,formatCopyFrom,type WorkbenchCopy } from "../../shared/copy";
 import { Icon,ScrollView } from "../native-components";
+import { TabStrip } from "./tab-strip";
 import { tabIconGap, tabIconSize, tabLayout } from "../tab-layout";
 import { compactRefLabel } from "../repository-reference";
 export { compactRefLabel,repositoryBranchLabel,repositoryCurrentRefDetail,repositoryRefMismatch } from "../repository-reference";
@@ -221,8 +222,9 @@ export function LayoutMenuItem({
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} accessibilityState={{ disabled, expanded }} onPress={onPress}
-      style={({hovered,pressed}:any)=>[styles.layoutMenuItem,(hovered||pressed)&&styles.layoutMenuHover,disabled&&{opacity:0.5}]}>
-      {icon?<Icon name={icon} size={16} color={styles.layoutMenuItemText.color}/>:null}
+      aria-expanded={expanded}
+      style={({hovered,pressed,focused}:any)=>[styles.layoutMenuItem,(hovered||pressed||focused)&&styles.layoutMenuHover,disabled&&{opacity:0.5}]}>
+      {icon?<Icon name={icon} size={16} color={styles.layoutMenuHint.color}/>:null}
       <Text style={[styles.layoutMenuItemText,{flex:1}]}>{label}</Text>
       {expanded!==undefined?<Icon name={expanded?'ChevronUp':'ChevronDown'} size={13} color={styles.layoutMenuHint.color}/>:null}
     </Pressable>
@@ -438,14 +440,15 @@ export function WorkbenchTabs({ items, width, compact, roomy, narrow, theme, sty
     if (Object.keys(measured).length) setSizes(old => ({ ...old, ...measured }));
   });
   const { showIcons, pad, gap } = tabLayout(width, tabs.map(item => sizes[item.key] ?? 0), compact, roomy, narrow);
-  return <ScrollView testID="workbench-tabs" horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll}
-    contentContainerStyle={[styles.tabs, { gap }]}>
-    {tabs.map(({ icon, active, label, text, key, onPress }) =>
-      <Pressable key={icon} accessibilityRole="tab" aria-selected={active} accessibilityLabel={label}
-        accessibilityState={{ selected: active }} onPress={onPress}
-        style={({ hovered, pressed }: any) => [styles.tabButton, active && styles.tabButtonActive,
-          { flexDirection: 'row', alignItems: 'center', gap: tabIconGap, paddingHorizontal: pad },
-          !active && (hovered || pressed) && { borderBottomColor: theme.colors.foregroundMuted }]}>
+  const copy = useWorkbenchCopy();
+  return <TabStrip label={copy.text_6cea90adcf} testID="workbench-tabs" style={styles.tabsScroll}
+    contentStyle={[styles.tabs, { gap }]}
+    itemStyle={(active, highlighted, focused) => [styles.tabButton, active && styles.tabButtonActive,
+      { flexDirection: 'row', alignItems: 'center', gap: tabIconGap, paddingHorizontal: pad },
+      !active && (highlighted || focused) && styles.rowHover]}
+    items={tabs.map(({ icon, active, label, text, key, onPress }) => ({
+      id: icon, active, label, onPress,
+      content: <>
         {showIcons && <Icon name={icon} size={tabIconSize} color={active ? observerAccent(theme) : theme.colors.foregroundMuted}/>}
         <Text key={key} numberOfLines={1} ref={Platform.OS === 'web' && !sizes[key] ? node => {
           if (node) labels.current.set(key, node as unknown as WebTabLabel);
@@ -454,8 +457,8 @@ export function WorkbenchTabs({ items, width, compact, roomy, narrow, theme, sty
           const size = Math.ceil(event.nativeEvent.layout.width);
           if (size > 0) setSizes(old => old[key] === size ? old : { ...old, [key]: size });
         }} style={[styles.tabText, { flexShrink: 0 }, narrow && { fontSize: 12 }, active && styles.tabTextActive]}>{text}</Text>
-      </Pressable>)}
-  </ScrollView>;
+      </>,
+    }))} />;
 }
 
 export function MiniTag({ label, color, styles }: { label: string; color: string; styles: ReturnType<typeof makeStyles> }) {
@@ -495,8 +498,8 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     layoutMenuButtonText: { color: theme.colors.foregroundMuted, fontSize: 18, lineHeight: 18, marginTop: -4 },
     layoutMenuContent: { gap: 6, padding: 2 },
     layoutMenuHint: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginBottom: 3 },
-    layoutMenuItem: { flexDirection: "row", alignItems: "center", gap: 11, borderRadius: 5, minHeight: Platform.OS === "web" ? 33 : 44, paddingHorizontal: 11, paddingVertical: 6 },
-    layoutMenuHover: { backgroundColor: theme.colors.surface2 },
+    layoutMenuItem: { flexDirection: "row", alignItems: "center", gap: 11, borderRadius: 5, minHeight: Platform.OS === "web" && !(globalThis as any).matchMedia?.("(pointer: coarse)").matches ? 34 : 44, paddingHorizontal: 11, paddingVertical: 6 },
+    layoutMenuHover: { backgroundColor: tones.hover },
     layoutMenuDivider: { height: 1, marginVertical: 6, marginHorizontal: 4, backgroundColor: theme.colors.border },
     layoutMenuItemText: { color: theme.colors.foreground, fontSize: 13, lineHeight: 19 },
     layoutMenuCancel: { alignItems: "center", minHeight: 30, justifyContent: "center", marginTop: 2 },

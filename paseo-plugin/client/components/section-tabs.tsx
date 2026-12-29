@@ -1,6 +1,6 @@
-import { Platform, Pressable, Text, View } from 'react-native';
-import { ScrollView } from '../native-components';
+import { Platform, Text } from 'react-native';
 import { workbenchTones } from '../theme';
+import { TabStrip } from './tab-strip';
 
 type Props<T extends string> = {
   label: string;
@@ -12,58 +12,38 @@ type Props<T extends string> = {
   onChange(value: T): void;
 };
 
-/** Secondary destinations share one treatment, below the primary tab underline. */
+/** Reserve the underline for top-level navigation. */
 export function SectionTabs<T extends string>({ label, colors, items, value, onChange, testID, idPrefix }: Props<T>) {
   const touch = Platform.OS !== 'web' || Boolean((globalThis as any).matchMedia?.('(pointer: coarse)').matches);
   const tones = workbenchTones(colors);
   return (
-    <View
-      accessibilityRole="tablist"
-      accessibilityLabel={label}
+    <TabStrip
+      label={label}
       testID={testID}
-      style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
-    >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ flexGrow: 0 }}
-        contentContainerStyle={{ paddingHorizontal: 12, alignItems: 'center', gap: 8 }}
-      >
-        {items.map(([key, title]) => {
-          const selected = value === key;
-          return (
-            <Pressable
-              key={key}
-              testID={idPrefix ? idPrefix + key : undefined}
-              accessibilityRole="tab"
-              accessibilityLabel={title}
-              accessibilityState={{ selected }}
-              aria-selected={selected}
-              onPress={() => onChange(key)}
-              style={({ hovered, pressed }: any) => ({
-                borderBottomColor: selected ? tones.blue : 'transparent',
-                borderBottomWidth: 2,
-                paddingHorizontal: 9,
-                minHeight: touch ? 44 : 37,
-                justifyContent: 'center',
-                backgroundColor: hovered || pressed ? tones.hover : 'transparent',
-              })}
-            >
-              <Text
-                numberOfLines={1}
-                style={{
-                  fontSize: 13,
-                  lineHeight: 18,
-                  fontWeight: selected ? '600' : '500',
-                  color: selected ? colors.foreground : colors.foregroundMuted,
-                }}
-              >
-                {title}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
+      style={{ flexGrow: 0, flexShrink: 0, borderBottomWidth: 1, borderBottomColor: colors.border }}
+      contentStyle={{ paddingHorizontal: 12, paddingVertical: touch ? 3 : 6, alignItems: 'center', gap: 4 }}
+      itemStyle={(active, highlighted, focused) => ({
+        paddingHorizontal: 10,
+        minHeight: touch ? 44 : 29,
+        justifyContent: 'center',
+        borderRadius: 6,
+        backgroundColor: active ? tones.selected : highlighted || focused ? tones.hover : 'transparent',
+      })}
+      items={items.map(([key, title]) => ({
+        id: key,
+        testID: idPrefix ? idPrefix + key : undefined,
+        label: title,
+        active: value === key,
+        onPress: () => onChange(key),
+        content: (
+          <Text numberOfLines={1} style={{
+            fontSize: 13, lineHeight: 18, fontWeight: value === key ? '600' : '500',
+            color: value === key ? tones.blue : colors.foregroundMuted,
+          }}>
+            {title}
+          </Text>
+        ),
+      }))}
+    />
   );
 }

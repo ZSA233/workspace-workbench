@@ -774,6 +774,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         viewMode={preferences.workspaceView}
         onViewMode={preferences.setWorkspaceView}
         cacheInventory={cacheManagement.data}
+        layoutMenuOpen={layoutMenuOpen}
         onOpenLayoutMenu={() => { if (selectorOpen) closeWorkspaceSelector(); openLayoutMenu(); }}
         statusControl={<IconButton testID="workbench-refresh" label={observationLabel} icon={observationIcon}
           busy={refreshBusy}

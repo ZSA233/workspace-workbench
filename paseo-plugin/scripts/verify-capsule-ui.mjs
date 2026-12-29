@@ -146,6 +146,21 @@ try{
    assert.equal(await query.getAttribute('placeholder'),'搜索');
    assert.equal(await query.getAttribute('aria-label'),'搜索工作区…');
    assert.ok(await query.evaluate(el=>el!==document.activeElement));
+   const tree = phonePanel.getByTestId('workspace-view-tree');
+   const initialMode = await tree.getAttribute('aria-pressed');
+   assert.ok(initialMode === 'true' || initialMode === 'false');
+   await tree.tap();
+   assert.equal(await tree.getAttribute('aria-pressed'), initialMode === 'true' ? 'false' : 'true');
+   await tree.tap();
+   assert.equal(await tree.getAttribute('aria-pressed'), initialMode);
+   for (const width of [260, 320]) {
+     await phonePanel.evaluate((el,w) => { el.style.width = el.style.maxWidth = w + 'px'; }, width);
+     await query.fill('lega');
+     await phonePanel.getByRole('button',{name:'待认领 legacy',exact:true}).waitFor();
+     assert.ok(await query.evaluate(field => field.clientWidth - parseFloat(getComputedStyle(field).paddingRight) >= 48));
+     await phonePanel.getByRole('button', {name:'清除搜索',exact:true}).tap();
+     assert.equal(await query.inputValue(), '');
+   }
    const choices=phonePanel.getByTestId('workbench-workspace-list');
    const unclaimed=choices.getByRole('button',{name:'待认领 legacy',exact:true});
    await unclaimed.scrollIntoViewIfNeeded();

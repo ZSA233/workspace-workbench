@@ -44,11 +44,20 @@ export function WorkspaceViewMode({
 }) {
   const zh = useWorkbenchLocale() === 'zh-CN';
   const touch = touchInput();
+  const toggleTree = compact && touch;
+  const modes: Mode[] = toggleTree ? ['tree'] : ['list', 'tree'];
   const toast = useToast();
   const tones = workbenchTones(theme.colors);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 6, backgroundColor: theme.colors.surface0 }}>
-      {(['list', 'tree'] as const).map((mode) => {
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderRadius: 6,
+        backgroundColor: toggleTree ? 'transparent' : theme.colors.surface0,
+      }}
+    >
+      {modes.map((mode) => {
         const active = value === mode;
         const label = mode === 'list' ? (zh ? '列表' : 'List') : zh ? '层级' : 'Tree';
         const order =
@@ -59,6 +68,7 @@ export function WorkspaceViewMode({
             : zh
               ? '按组待核对 · 最近改动 ↓'
               : 'Attention in group · Recent changes ↓';
+        const hint = toggleTree && active ? (zh ? '切换到列表' : 'Switch to list') : order;
         const color = active ? tones.blue : theme.colors.foregroundMuted;
         return (
           <Pressable
@@ -66,16 +76,18 @@ export function WorkspaceViewMode({
             testID={'workspace-view-' + mode}
             accessibilityRole="button"
             accessibilityLabel={label}
-            accessibilityHint={order}
+            accessibilityHint={hint}
             accessibilityState={{ selected: active }}
             aria-pressed={active}
-            ref={controlTitle(label + ' · ' + order)}
-            onLongPress={touch && compact ? () => toast.show(label + ' · ' + order) : undefined}
-            onPress={() => onChange(mode)}
+            ref={controlTitle(label + ' · ' + hint)}
+            onLongPress={toggleTree ? () => toast.show(label + ' · ' + hint) : undefined}
+            onPress={() => onChange(toggleTree && active ? 'list' : mode)}
             style={({ hovered, pressed, focused }: any) => ({
               minWidth: touch ? 44 : compact ? 30 : 42,
               minHeight: touch ? 44 : 32,
-              borderRadius: 5,
+              borderRadius: toggleTree ? 6 : 5,
+              borderWidth: toggleTree ? 1 : 0,
+              borderColor: active ? tones.blue : tones.line,
               alignItems: 'center',
               justifyContent: 'center',
               backgroundColor: active ? tones.selected : hovered || pressed || focused ? tones.hover : 'transparent',

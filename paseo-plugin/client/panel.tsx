@@ -784,6 +784,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       </Modal> : null}
       {createOpen ? <CreateWorkspace agentId={agentId} projectKey={projectConfig} currentRepo={selectedRepository?.repoPath || ""} parentSources={listResult?.capabilities?.lineage ? observedWorkspaces.filter(workspace => workspace.managed && !workspace.layout && ["active","removed"].includes(workspace.state)) : []} linkedSources={allWorkspaces.filter(workspace => workspace.kind === "linked-live")} preferredSourceId={selectedWorkspace?.kind === "linked-live" ? selectedWorkspace.id : ""} rpc={rpc} onClose={() => setCreateOpen(false)} onCreated={async (id) => { await refreshArea("workspace-list"); selectCreatedWorkspace(id); setCreateOpen(false); }} styles={styles} /> : null}
       <WorkspaceSelector
+        width={panelWidth}
         refreshRevision={pickerRefresh}
         checkStatus={foreground && listReady && backendQuery.data?.readCapabilities?.workspaceStatusProtocol === WORKSPACE_STATUS_PROTOCOL
           ? targets => rpc({ method: 'workspace.git-status', params: { targets }, io: { source: 'workspace', trigger: 'manual' } })

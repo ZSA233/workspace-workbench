@@ -14,6 +14,7 @@ import { isMainWorkspace, makeStyles } from './ui';
 type Props = {
   theme: Parameters<typeof makeStyles>[0];
   styles: ReturnType<typeof makeStyles>;
+  width: number;
   compact: boolean;
   ready: boolean;
   roster: WorkspaceSummary[];
@@ -38,6 +39,7 @@ type Props = {
 export function WorkspaceFilters({
   theme,
   styles,
+  width,
   compact,
   ready,
   roster,
@@ -78,6 +80,12 @@ export function WorkspaceFilters({
   const sameCreatorActive = Boolean(currentCreator && selectedCreator === currentCreator);
   const sameCreatorCount = creators.find((creator) => creator.agentId === currentCreator)?.count || 0;
 
+  // When the status filters already wrap, let the mode control share that
+  // second row instead of squeezing the search field down to its clear icon.
+  const wrapMode = width > 0 && width < (touch ? 296 : 280);
+  const modeControl = onViewMode && (
+    <WorkspaceViewMode value={viewMode} onChange={onViewMode} theme={theme} compact={compact} />
+  );
   const batchLabel = batchMode ? localizedCopy.batchExit : localizedCopy.batchManage;
   const creatorTitle = selectedCreator ? creatorLabel(selectedCreator) : localizedCopy.creatorFilter;
   const filters: { id: WorkspaceFilter; label: string }[] = [
@@ -94,7 +102,7 @@ export function WorkspaceFilters({
           colors={colors}
           label={localizedCopy.workspaceSearchPlaceholder}
           testID="workspace-picker-search"
-          placeholder={compact && touch ? (zh ? '搜索' : 'Search') : localizedCopy.workspaceSearchPlaceholder}
+          placeholder={compact && (touch || wrapMode) ? (zh ? '搜索' : 'Search') : localizedCopy.workspaceSearchPlaceholder}
           clearLabel={localizedCopy.workspaceSearchClear}
           focusOnOpen
           value={search}
@@ -127,7 +135,7 @@ export function WorkspaceFilters({
             <Icon name={creatorPickerOpen ? 'ChevronUp' : 'ChevronDown'} size={12} color={colors.foregroundMuted} />
           )}
         </Pressable>
-        {onViewMode && <WorkspaceViewMode value={viewMode} onChange={onViewMode} theme={theme} compact={compact} />}
+        {!wrapMode && modeControl}
         {onBatch && (
           <Pressable
             accessibilityRole="button"
@@ -265,6 +273,7 @@ export function WorkspaceFilters({
             </Pressable>
           );
         })}
+        {wrapMode && modeControl}
       </View>
     </>
   );

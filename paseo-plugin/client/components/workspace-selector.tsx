@@ -39,6 +39,7 @@ type SelectorProps = {
   workspaces: WorkspaceSummary[];
   historyWorkspaces: WorkspaceSummary[];
   project: string;
+  width: number;
   compact: boolean;
   orphanCandidates?: OrphanCandidate[];
   selectedWorkspace?: WorkspaceSummary;
@@ -214,6 +215,7 @@ export function WorkspaceSelector(props: SelectorProps) {
 // Search results, source trees and batch state only exist while the picker is open.
 function WorkspacePicker({
   project,
+  width,
   compact,
   workspaces: roster,
   checks,
@@ -436,6 +438,7 @@ function WorkspacePicker({
       {...(Platform.OS === 'web' ? { onKeyDownCapture: onPickerKey } : {})}
     >
       <WorkspaceFilters
+        width={width}
         theme={theme}
         styles={styles}
         compact={compact}

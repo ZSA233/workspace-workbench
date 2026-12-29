@@ -80,6 +80,18 @@ try{
   const selector = panel.getByTestId('workbench-workspace-selector-toggle');
   const dirtyLabel = /^(dirty|有变更)$/;
   assert.match(await selector.innerText(), /dirty|有变更/);
+  // Long names may truncate, but the short status must keep its own width.
+  const originalWidth = await panel.evaluate(el => el.style.maxWidth);
+  try {
+    await panel.evaluate(el => { el.style.maxWidth = '246px'; });
+    const badge = selector.getByText(dirtyLabel);
+    await badge.waitFor();
+    assert.ok(await badge.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1));
+    assert.ok((await selector.boundingBox()).width <= 160);
+    assert.ok((await selector.getAttribute('title')).includes('Main workspace'));
+  } finally {
+    await panel.evaluate((el, width) => { el.style.maxWidth = width; }, originalWidth);
+  }
   await selector.click();
   const main = panel.getByTestId('workspace-option-main');
   await main.getByText(dirtyLabel).waitFor({timeout:5000});

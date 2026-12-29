@@ -817,7 +817,6 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         onScrollActivity={noteWorkspaceScroll}
         ready={listReady}
         loading={listContentState === 'loading'}
-        refreshing={manualRefreshing}
         failure={listUnavailable ? localizedCopy.workspaceListUnavailable : listFailure}
         retrying={listQuery.isFetching}
         onRetry={listUnavailable ? () => {

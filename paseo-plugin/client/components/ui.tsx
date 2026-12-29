@@ -498,7 +498,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
       borderBottomColor: theme.colors.border, borderBottomWidth: 1 },
     selectorButton: { flex: 1, minWidth: 0, paddingHorizontal: 4, height: selectorHeight - 1, flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 4 },
     selectorValue: { color: theme.colors.foreground, fontSize: compact ? 15 : roomy ? 17 : 16, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
-    selectorSignal: { color: tones.warn, fontSize: 11, lineHeight: 16, maxWidth: "37%" },
+    selectorSignal: { color: tones.warn, fontSize: 11, lineHeight: 16, maxWidth: "37%", flexShrink: 0 },
     selectorOverlay: { position: "absolute", top: selectorHeight, bottom: 0, left: 0, right: 0, zIndex: 80, elevation: 15,
       paddingHorizontal: 6, paddingBottom: 8, alignItems: "flex-start" },
     selectorExpanded: { width: "100%", maxWidth: 590, maxHeight: "100%", minHeight: 0, flexShrink: 1,

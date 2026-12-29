@@ -2,7 +2,7 @@ import { controlTitle } from './control-title';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PluginAgentPanelProps, PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { useMemo, useRef, useState, useLayoutEffect, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { ActivityIndicator, BackHandler, Platform, Pressable, Text, View, type ViewToken } from 'react-native';
+import { BackHandler, Platform, Pressable, Text, View, type ViewToken } from 'react-native';
 import { workspaceInstanceKey } from '../../shared/workspace-lineage';
 import type { CacheListResult } from '../../shared/cache-management';
 import { formatCopyFrom } from '../../shared/copy';
@@ -27,7 +27,7 @@ import {
 import { WorkspaceListHeader, WorkspaceListEmpty } from './workspace-list-header';
 import { WorkspaceOption } from './workspace-option';
 import { WorkspaceFilters } from './workspace-filters';
-import { InlineRefresh, isMainWorkspace, makeStyles, repositoryCountLabel, workspaceDisplayName, workspaceMeta } from './ui';
+import { makeStyles, repositoryCountLabel, workspaceDisplayName, workspaceMeta } from './ui';
 
 type PanelProps = PluginWorkspacePanelProps | PluginAgentPanelProps;
 
@@ -47,7 +47,6 @@ type SelectorProps = {
   open: boolean;
   loading: boolean;
   ready?: boolean;
-  refreshing: boolean;
   failure: string | null;
   onRetry?: () => void;
   retrying?: boolean;
@@ -85,7 +84,6 @@ export function WorkspaceSelector(props: SelectorProps) {
     selectedWorkspace: selected,
     open,
     onOpen,
-    refreshing,
     loading,
     ready = true,
     failure,
@@ -149,7 +147,6 @@ export function WorkspaceSelector(props: SelectorProps) {
             </Text>
           ) : null}
           {failure && !selectedWorkspace ? <Icon name="CircleAlert" size={15} color={styles.selectorSignal.color} /> : null}
-          <InlineRefresh visible={refreshing} theme={theme} styles={styles} />
         </Pressable>
         {!ready && failure && onRetry ? (
           <Pressable

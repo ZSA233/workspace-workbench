@@ -16,6 +16,7 @@ import { fileBytes } from './files-transfer-panel';
 import { localMinute } from './local-time';
 import { workbenchTones } from './theme';
 import { FilesToolbar } from './files-toolbar';
+import { touchInput } from './input-mode';
 import { FilesStatusBar } from './files-status-bar';
 import { GeometricIcon } from './geometric-icon';
 import { fileGitColor, fileGitDescription, fileGitPalette, fileTreeIcon } from './files-decoration-display';
@@ -29,8 +30,8 @@ const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastInd
 export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, refreshNonce = 0, onOpenDocument, onSendFiles, onPrepareNativeFile, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativePreview }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; refreshNonce?:number; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; onPrepareNativeFile?:(target:NativeFileTarget)=>Promise<OutboundEntry>; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativePreview?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
   const { fontScale, height } = useWindowDimensions();
-  const dense = Platform.OS === 'web' && !(globalThis as any).matchMedia?.('(pointer: coarse)').matches;
-  const rowHeight = Math.max(dense ? 22 : 30, Math.ceil(16 * fontScale) + 6), indent = dense ? 12 : 15;
+  const dense = !touchInput();
+  const rowHeight = Math.max(dense ? 24 : 40, Math.ceil(16 * fontScale) + 6), indent = dense ? 12 : 15;
   const clipboard = useSyncExternalStore(subscribeFileClipboard, getFileClipboard);
   const tree = useMemo(() => filesTreeState(scope, workspace.id), [scope, workspace.id]);
   useLayoutEffect(() => tree.setBaseDirectory(workspace.fileRoot), [tree, workspace.fileRoot]);
@@ -65,6 +66,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   const longPressClick = useRef<{ id: number; x: number; y: number; until: number } | null>(null);
   const rootRef = useRef<any>(null), listRef = useRef<any>(null), hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), busy = useRef(false), anchor = useRef('');
   const rows = useMemo(() => tree.rows(filter), [tree, tree.structureRevision, tree.navigationRevision, filter]);
+  const shownCount = useMemo(() => filter ? rows.reduce((n, row) => n + Number(!!row.entry), 0) : 0, [filter, rows]);
   const decorationPaths = [...new Set(['', ...rows.slice(Math.max(0, visibleStart-8), visibleStart + Math.ceil(listHeight/rowHeight)+16).filter(row => !row.more).map(row => row.path)])];
   const decorationPathsKey = JSON.stringify(decorationPaths), decorationPathsRef = useRef(decorationPaths);
   decorationPathsRef.current = decorationPaths;
@@ -239,8 +241,9 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     // React portal events still reach this tree. Let text selections in dialogs
     // use the system clipboard instead of triggering file Copy and closing them.
     if (menu !== null || dialog !== null || preview !== null) return;
-    if (event.target?.closest?.('[data-testid="files-status-bar"], [data-testid="files-notice-dialog"]')) return;
-    if (/input|textarea/i.test(event.target?.tagName || '')) return;
+    // Do not turn Enter on a toolbar control into Open on a selected file.
+    if (event.target !== event.currentTarget && !event.target?.closest?.('[data-file-path]')) return;
+    if (event.defaultPrevented || event.nativeEvent?.isComposing || /input|textarea/i.test(event.target?.tagName || '')) return;
     if ((event.ctrlKey || event.metaKey) && ['c','x','v','a'].includes(event.key.toLowerCase())) {
       event.preventDefault(); const key = event.key.toLowerCase();
       if (key === 'c') copy('copy'); else if (key === 'x' && !readOnly) copy('move'); else if (key === 'v') paste(targetPath); else if (key === 'a') { selectionGeneration.current++; tree.nativeSelection = false; onDismissNativeFile?.(); tree.selected = new Set(rows.filter(r => r.entry).map(r => r.path)); tree.emit('view'); }
@@ -283,7 +286,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     const details = [rowReadOnly ? (zh ? '内部数据，只读查看' : 'Internal data · read only') : '', decorationsEnabled ? fileGitDescription(decoration, zh, record?.freshness !== 'fresh') : '', directory && entry && filter ? zh ? '原地展开或收起目录，保留筛选' : 'Expand or collapse in place; keep the filter' : ''].filter(Boolean).join('\n');
     const label = entry?.name || (tree.root ? tree.root.slice(tree.root.lastIndexOf('/')+1) : workspace.displayName || workspace.id);
     const color = rowReadOnly ? palette.ignored : fileGitColor(decoration, palette, c.foreground), iconColor = rowReadOnly || decoration?.ignored ? palette.ignored : c.foregroundMuted;
-    const content = <Pressable accessibilityRole="button" accessibilityLabel={row.path || workspace.displayName || workspace.id} accessibilityHint={details} accessibilityState={{ selected: selectedRow, ...(directory ? { expanded: !!row.expanded } : {}) }} onPress={Platform.OS === "web" ? undefined : e => { selection(row.path, e); open(row); }} onLongPress={() => { if (Platform.OS === 'web' && !touching.current) return; if (Platform.OS === 'web') longPressClick.current = { ...pointer.current, until: Infinity }; if (!tree.selected.has(row.path)) selection(row.path); setMenu(row.path); }} style={({ hovered, pressed }: any) => ({
+    const content = <Pressable accessibilityRole="button" accessibilityLabel={row.path || workspace.displayName || workspace.id} accessibilityHint={details} aria-pressed={selectedRow} aria-expanded={directory ? !!row.expanded : undefined} accessibilityState={{ selected: selectedRow, ...(directory ? { expanded: !!row.expanded } : {}) }} onPress={Platform.OS === "web" ? undefined : e => { selection(row.path, e); open(row); }} onLongPress={() => { if (Platform.OS === 'web' && !touching.current) return; if (Platform.OS === 'web') longPressClick.current = { ...pointer.current, until: Infinity }; if (!tree.selected.has(row.path)) selection(row.path); setMenu(row.path); }} style={({ hovered, pressed }: any) => ({
         height: rowHeight, width: '100%', paddingRight: inset, paddingLeft: inset + row.depth * indent,
         flexDirection: 'row', alignItems: 'center', gap,
         backgroundColor: landing || selectedRow ? tones.selected : hovered || pressed ? tones.hover : 'transparent',
@@ -345,7 +348,7 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
     <FlatList ref={listRef} style={{ flex: 1, minHeight: 160 }} data={rows} renderItem={renderRow} keyExtractor={row => row.key} getItemLayout={(_, i) => ({ length: rowHeight, offset: rowHeight*i, index: i })} initialNumToRender={45} maxToRenderPerBatch={30} windowSize={7} onLayout={event => setListHeight(event.nativeEvent.layout.height)} onScroll={event => { tree.scroll = event.nativeEvent.contentOffset.y; setVisibleStart(Math.floor(tree.scroll / rowHeight)); }} scrollEventThrottle={100} ListEmptyComponent={<Text style={{ color: c.foregroundMuted, padding: 10 }}>{zh ? '目录为空' : 'Empty directory'}</Text>} ListFooterComponent={!rows.some(row => row.entry) && (filter || tree.expanded.has(tree.root) && tree.pages.has(tree.root) && !tree.pages.get(tree.root)?.entries.length) ? <Text style={{ color: c.foregroundMuted, padding: 10, fontSize: 12 }}>{filter ? zh ? '未找到匹配的文件或目录（仅筛选已加载内容）' : 'No matching files or folders (loaded entries only)' : zh ? '目录为空' : 'Empty directory'}</Text> : null} />
     <FilesStatusBar key={tree.key} messages={[dialog ? '' : error, tree.error]} onRefresh={refresh} zh={zh} theme={theme} dense={dense}>
       {nativeStatus || (nativeFile ? zh ? '会话文件已选中' : 'Chat file selected' : '')}{nativeStatus || nativeFile ? ' · ' : ''}
-      {drop !== null ? `${zh ? '放到' : 'Drop into'} ${workspace.displayName || workspace.id}:/${drop}` : <>{readOnly ? workspace.kind === 'linked-live' ? (zh ? '聚合工作区只读' : 'Aggregate workspace · read only') : (zh ? '内部数据 · 只读查看' : 'Internal data · read only') : targetReadOnly ? (zh ? '所选目录只读' : 'Selected folder · read only') : entries.size + (zh ? ' 项 · ' : ' loaded · ') + interactionHint}{gitPending ? zh ? ' · Git 状态待更新' : ' · Git status pending update' : ''}{selected.length ? ` · ${selected.length} ${zh ? '项已选' : 'selected'}` : ''}{clipboard?.scope === scope ? ` · ${clipboard.entries.length} ${clipboard.operation === 'copy' ? zh ? '项已复制' : 'copied' : zh ? '项已剪切' : 'cut'}` : ''}</>}
+      {drop !== null ? `${zh ? '放到' : 'Drop into'} ${workspace.displayName || workspace.id}:/${drop}` : <>{readOnly ? workspace.kind === 'linked-live' ? (zh ? '聚合工作区只读' : 'Aggregate workspace · read only') : (zh ? '内部数据 · 只读查看' : 'Internal data · read only') : targetReadOnly ? (zh ? '所选目录只读' : 'Selected folder · read only') : filter ? (zh ? '显示 ' + shownCount + ' 项 · 已加载 ' + entries.size : 'Showing ' + shownCount + ' · ' + entries.size + ' loaded') : entries.size + (zh ? ' 项 · ' : ' loaded · ') + interactionHint}{gitPending ? zh ? ' · Git 状态待更新' : ' · Git status pending update' : ''}{selected.length ? ` · ${selected.length} ${zh ? '项已选' : 'selected'}` : ''}{clipboard?.scope === scope ? ` · ${clipboard.entries.length} ${clipboard.operation === 'copy' ? zh ? '项已复制' : 'copied' : zh ? '项已剪切' : 'cut'}` : ''}</>}
     </FilesStatusBar>
     <Modal open={menu !== null && dialog === null} title={zh ? '文件操作' : 'File actions'} onOpenChange={open => { if (!open) setMenu(null); }}><Modal.Content scrollable style={{ maxHeight: height * 0.75 }} contentContainerStyle={{ padding: 10 }}>
       <View testID="files-menu-selection" style={{ padding: 9, gap: 5 }}>

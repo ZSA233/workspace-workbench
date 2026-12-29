@@ -19,7 +19,16 @@ export async function verifyFileWorkspacesUi({ page, ui, created, rpc, output, r
   await page.locator('[data-file-path="one"]').waitFor();
   assert.equal(await filter.inputValue(), 'one');
   assert.equal(await page.locator('[data-file-path="two"]').count(), 0);
-  await filter.fill('');
+  await filter.press('Escape');
+  assert.equal(await filter.inputValue(), '');
+  assert.ok(await filter.evaluate(el => el === document.activeElement));
+  await filter.fill('one');
+  const clear = page.getByRole('button', {name: 'Clear file filter'});
+  await clear.press('Enter');
+  assert.equal(await filter.inputValue(), '');
+  assert.ok(await filter.evaluate(el => el === document.activeElement));
+  await page.locator('[data-file-path="one"]').waitFor();
+  check('file search clears with Escape and keyboard activation without opening or collapsing a tree row');
   check('file-only main/selected switching preserves the selected Workspace and each file tree filter');
   await choose('Main workspace');
   await toggle.click(); await page.getByRole('button', { name: 'File directory settings…', exact: true }).click();

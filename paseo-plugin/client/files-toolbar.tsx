@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
-import { Icon, TextInput } from './native-components';
+import { Icon } from './native-components';
+import { FilterInput } from './components/filter-input';
 
 type Props = {
   colors: PluginWorkspacePanelProps['theme']['colors'];
@@ -52,7 +53,7 @@ export function FilesToolbar({
       {...(Platform.OS === 'web' ? { title: name } : {})}
       onPress={onPress}
       disabled={disabled}
-      style={({ hovered, pressed }: any) => ({
+      style={({ hovered, pressed, focused }: any) => ({
         flexDirection: 'row',
         justifyContent: 'center',
         alignItems: 'center',
@@ -62,7 +63,7 @@ export function FilesToolbar({
         paddingHorizontal: caption ? 7 : 4,
         borderRadius: 5,
         opacity: disabled ? 0.42 : 1,
-        backgroundColor: !disabled && (hovered || pressed) ? c.surface2 : 'transparent',
+        backgroundColor: !disabled && (hovered || pressed || focused) ? c.surface2 : 'transparent',
       })}
     >
       <Icon name={icon} size={15} color={c.foreground} />
@@ -70,26 +71,14 @@ export function FilesToolbar({
     </Pressable>
   );
   const search = (
-    <TextInput
-      value={filter}
-      onChangeText={onFilter}
+    <FilterInput
+      colors={c}
+      label={zh ? '筛选已加载的文件或目录' : 'Filter loaded files or folders'}
       placeholder={zh ? '筛选文件或目录' : 'Filter files or folders'}
-      placeholderTextColor={c.foregroundMuted}
-      accessibilityLabel={zh ? '筛选已加载的文件或目录' : 'Filter loaded files or folders'}
-      style={{
-        flex: 1,
-        minWidth: 62,
-        height: Math.max(dense ? 30 : 38, Math.ceil(16 * fontScale) + 6),
-        marginHorizontal: 3,
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        fontSize: 12,
-        color: c.foreground,
-        backgroundColor: c.surface1,
-        borderWidth: 1,
-        borderColor: c.border,
-        borderRadius: 5,
-      }}
+      clearLabel={zh ? '清除文件筛选' : 'Clear file filter'}
+      value={filter}
+      onChange={onFilter}
+      height={Math.max(dense ? 32 : 44, Math.ceil(16 * fontScale) + 6)}
     />
   );
   return (
@@ -98,14 +87,14 @@ export function FilesToolbar({
       onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}
       style={{
         paddingHorizontal: dense ? 11 : 6,
-        paddingVertical: 4,
+        paddingVertical: 6,
         flexDirection: compact ? 'column' : 'row',
         gap: 4,
         borderBottomWidth: 1,
         borderBottomColor: c.border,
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
         {start}
         {compact ? search : null}
       </View>

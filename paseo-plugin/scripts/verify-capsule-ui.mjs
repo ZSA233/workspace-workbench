@@ -138,7 +138,15 @@ try{
    assert.ok(refresh.width>=44 && refresh.height>=44);
    const top = await phonePanel.getByTestId('workbench-workspace-header').boundingBox();
    const beforeTabs = await phonePanel.getByTestId('workbench-tabs').boundingBox();
-   assert.ok(top.height >= 44 && top.height <= 45);
+   assert.equal(top.height, 53, 'the touch header must retain the two-line layout');
+   const nameRow = await picker.getByTestId('workspace-selector-name').boundingBox();
+   const subtitle = picker.getByTestId('workspace-selector-subtitle');
+   const detailRow = await subtitle.boundingBox();
+   assert.ok((await subtitle.innerText()).trim().length);
+   assert.equal(detailRow.x, nameRow.x);
+   assert.equal(detailRow.y, nameRow.y + nameRow.height + 2);
+   assert.ok(detailRow.y + detailRow.height <= top.y + top.height);
+   assert.equal((await picker.boundingBox()).height, 44);
    await picker.tap();
    await phonePanel.getByTestId('workspace-picker').waitFor();
    assert.deepEqual(await phonePanel.getByTestId('workbench-tabs').boundingBox(),beforeTabs);

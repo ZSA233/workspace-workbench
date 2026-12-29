@@ -126,18 +126,27 @@ export function workspaceDisplayName(workspace: WorkspaceSummary | undefined, st
 }
 
 export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCopy = copy) {
-  const signals = workspaceSignals(workspace, strings);
+  const parts = workspaceSignals(workspace, strings);
   const branch = workspace.workspaceBranchLabel;
   const ref = workspace.currentRefState === "uniform" ? workspace.currentRef : null;
   const managed = !isMainWorkspace(workspace);
-  const changed = managed && ref && ref !== branch && !workspace.currentRefRegistered ? ref : undefined;
-  // A normal branch and a repository count do not need a permanent second line.
-  const detail = [...signals, repositoryCountLabel(workspace.repositoryCount, strings)];
-  if (changed) detail.push(`${strings.workspaceCurrentBranch} ${changed}`);
-  if (branch) detail.push(`${strings.workspaceBranchLabel} ${branch}`);
+  const count = repositoryCountLabel(workspace.repositoryCount, strings);
+  if (managed && workspace.repositoryCount > 1) parts.push(count);
+  // Keep the actual checkout visible first. Even a ref with the same prefix
+  // can differ from the registered branch. Retain both full names on hover.
+  const changed = managed && ref && ref !== branch && !workspace.currentRefRegistered;
+  const detail = [...parts];
+  if (changed) {
+    parts.push(`${strings.workspaceCurrentBranch} ${compactRefLabel(ref)}`);
+    detail.push(`${strings.workspaceCurrentBranch} ${ref}`);
+  }
+  if (branch) {
+    if (!changed) parts.push(`${strings.workspaceBranchLabel} ${compactRefLabel(branch)}`);
+    detail.push(`${strings.workspaceBranchLabel} ${branch}`);
+  }
   const claim = managed && workspaceClaim(workspace);
-  if (claim) detail.push(claim);
-  return { signal: signals[0], changed, title: detail.join(" · ") };
+  if (claim) { parts.push(claim); detail.push(claim); }
+  return { label: parts.join(" · ") || count, title: detail.join(" · ") || count };
 }
 
 export function repositoryCountLabel(count: number, strings: WorkbenchCopy = copy): string {
@@ -474,7 +483,11 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
   const accent = observerAccent(theme);
   const tones = workbenchTones(theme.colors);
   const touch = touchInput();
-  const selectorHeight = touch ? 45 : 37;
+  // Keep the name and its secondary line mounted at their final height,
+  // including during session restoration. The picker starts below the border.
+  const selectorContentHeight = touch ? 44 : 38;
+  const selectorPadding = 4;
+  const selectorHeight = selectorContentHeight + 2 * selectorPadding + 1;
   return StyleSheet.create({
     screen: { backgroundColor: theme.colors.surface0, flex: 1 },
     panelHeader: { alignItems: "center", backgroundColor: theme.colors.surface1, borderBottomColor: theme.colors.border, borderBottomWidth: 1, flexDirection: "row", justifyContent: "space-between", minHeight: 58, paddingHorizontal: compact ? 13 : 15 },
@@ -493,12 +506,14 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     layoutMenuItemText: { color: theme.colors.foreground, fontSize: 13, lineHeight: 19 },
     layoutMenuCancel: { alignItems: "center", minHeight: 30, justifyContent: "center", marginTop: 2 },
     layoutMenuCancelText: { color: theme.colors.foregroundMuted, fontSize: 11 },
-    selector: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, height: selectorHeight,
-      paddingLeft: compact ? 8 : 12, paddingRight: compact ? 8 : 12, backgroundColor: theme.colors.surface1,
+    selector: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8, height: selectorHeight,
+      paddingHorizontal: 16, paddingVertical: selectorPadding, backgroundColor: theme.colors.surface1,
       borderBottomColor: theme.colors.border, borderBottomWidth: 1 },
-    selectorButton: { flex: 1, minWidth: 0, paddingHorizontal: 4, height: selectorHeight - 1, flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 4 },
+    selectorButton: { flex: 1, minWidth: 0, height: selectorContentHeight, justifyContent: "center", borderRadius: 4 },
+    selectorValueRow: { alignItems: "center", flexDirection: "row", gap: 6 },
     selectorValue: { color: theme.colors.foreground, fontSize: compact ? 15 : roomy ? 17 : 16, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
-    selectorSignal: { color: tones.warn, fontSize: 11, lineHeight: 16, maxWidth: "37%", flexShrink: 0 },
+    selectorMeta: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginTop: 2 },
+    selectorFailure: { color: theme.colors.statusWarning },
     selectorOverlay: { position: "absolute", top: selectorHeight, bottom: 0, left: 0, right: 0, zIndex: 80, elevation: 15,
       paddingHorizontal: 6, paddingBottom: 8, alignItems: "flex-start" },
     selectorExpanded: { width: "100%", maxWidth: 590, maxHeight: "100%", minHeight: 0, flexShrink: 1,

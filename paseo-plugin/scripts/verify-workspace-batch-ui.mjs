@@ -50,7 +50,9 @@ try {
   const bar = page.getByTestId('workbench-workspace-header');
   const tabs = page.getByTestId('workbench-tabs');
   const initial = await tabs.boundingBox();
-  assert.ok((await bar.boundingBox()).height <= 37);
+  assert.equal((await bar.boundingBox()).height, 47);
+  await bar.getByTestId('workspace-selector-name').filter({ hasText: /^Main workspace$/ }).waitFor();
+  await bar.getByTestId('workspace-selector-subtitle').filter({ hasText: /^3 repo\(s\)$/ }).waitFor();
   await page.getByText('Main workspace', { exact: true }).first().click();
   await search.waitFor();
   assert.deepEqual(await tabs.boundingBox(), initial, 'the open picker must not push down the tabs');

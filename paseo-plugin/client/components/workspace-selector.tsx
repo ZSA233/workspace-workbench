@@ -103,9 +103,15 @@ export function WorkspaceSelector(props: SelectorProps) {
   const selectedWorkspace = selected && applyStatusCheck(selected, checks.results?.get(selected.id));
   const name = workspaceDisplayName(selectedWorkspace, localizedCopy);
   const meta = selectedWorkspace && workspaceMeta(selectedWorkspace, localizedCopy);
-  const detail = failure && !selectedWorkspace ? failure : meta?.title;
-  const summary = meta?.changed?.split('/').pop() || meta?.signal;
-  const title = detail ? name + ' · ' + detail : name;
+  const failed = !selectedWorkspace && !loading && !!failure;
+  const subtitle =
+    meta?.label ??
+    (failed
+      ? failure
+      : ready && !loading
+        ? formatCopyFrom(localizedCopy, 'text_2e046dd497', [workspaces.length])
+        : localizedCopy.text_80bf719ff7);
+  const title = name + ' · ' + (meta?.title ?? subtitle);
   const trigger = useRef<View>(null);
   const toast = useToast();
   useLayoutEffect(() => {
@@ -139,17 +145,19 @@ export function WorkspaceSelector(props: SelectorProps) {
             (hovered || pressed || focused || open) && styles.rowHover,
           ]}
         >
-          <Text numberOfLines={1} style={styles.selectorValue}>
-            {loading && !selectedWorkspace ? localizedCopy.text_80bf719ff7 : name}
-          </Text>
-          <Icon name={open ? 'ChevronUp' : 'ChevronDown'} size={15} color={theme.colors.foregroundMuted} />
-          {meta?.changed && <Icon name="GitBranch" size={13} color={styles.selectorSignal.color} />}
-          {summary ? (
-            <Text numberOfLines={1} style={styles.selectorSignal}>
-              {summary}
+          <View style={styles.selectorValueRow}>
+            <Text testID="workspace-selector-name" numberOfLines={1} style={styles.selectorValue}>
+              {name}
             </Text>
-          ) : null}
-          {failure && !selectedWorkspace ? <Icon name="CircleAlert" size={15} color={styles.selectorSignal.color} /> : null}
+            <Icon name={open ? 'ChevronUp' : 'ChevronDown'} size={15} color={theme.colors.foregroundMuted} />
+          </View>
+          <Text
+            testID="workspace-selector-subtitle"
+            numberOfLines={1}
+            style={[styles.selectorMeta, failed && styles.selectorFailure]}
+          >
+            {subtitle}
+          </Text>
         </Pressable>
         {!ready && failure && onRetry ? (
           <Pressable

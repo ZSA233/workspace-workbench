@@ -47,7 +47,7 @@ const allowedMethods = new Set<string>(observerMethods);
 // Private bridge only: deliberately absent from the public observer RPC enum.
 allowedMethods.add('integration.request');
 allowedMethods.add('html.locate');
-const versionedMethods = new Set<string>(["notes.read", "notes.write", "notes.feedback", "notes.manage", "workspace.environment", "workspace.prepare.task", "observer.versions", "workspace.activity", "workspace.detail", "workspace.operation.status", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
+const versionedMethods = new Set<string>(["notes.read", "notes.write", "notes.feedback", "notes.manage", "workspace.environment", "workspace.prepare.task", "observer.versions", "workspace.activity", "workspace.git-status", "workspace.detail", "workspace.operation.status", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
 versionedMethods.add('integration.request');
 for (const method of ['cache.list', 'cache.scan', 'cache.task', 'cache.cleanup']) versionedMethods.add(method);
 versionedMethods.add('files.request');
@@ -78,7 +78,7 @@ const READ_METHODS = new Set<string>([
   'cache.list', 'cache.task',
   "notes.read",
   "organizer.versions", "organizer.materials",
-  "observer.versions", "workspace.list", "workspace.skill-targets", "workspace.activity", "workspace.detail", "workspace.identify",
+  "observer.versions", "workspace.list", "workspace.skill-targets", "workspace.activity", "workspace.git-status", "workspace.detail", "workspace.identify",
   "workspace.operation.status",
   "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary",
 ]);
@@ -91,7 +91,7 @@ const READ_METHODS = new Set<string>([
 // process itself.
 const SERVER_BUILD_ID = "observer-bridge-v2";
 // Environment preparation uses a durable, declaration-scoped request identity.
-const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.skill-targets", "workspace.activity", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
+const replayableMethods = new Set<string>(["workspace.environment", "observer.health", "observer.versions", "workspace.list", "workspace.skill-targets", "workspace.activity", "workspace.git-status", "workspace.detail", "workspace.identify", "workspace.operation.status", "workspace.orphan.preview", "repository.compare", "repository.graph", "repository.changes", "repository.diff", "repository.diff.read", "observer.refresh", "repository.summary"]);
 replayableMethods.add('cache.list'); replayableMethods.add('cache.task'); replayableMethods.add('html.locate');
 replayableMethods.add('workspace.tests');
 replayableMethods.add('workflow.settings.get'); replayableMethods.add('workspace.usage.get'); replayableMethods.add('organizer.versions'); replayableMethods.add('organizer.materials');

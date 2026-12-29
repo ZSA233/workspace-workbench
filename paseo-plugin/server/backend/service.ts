@@ -5,6 +5,8 @@ import { WorkspaceIntegration } from './workspace-integration.ts';
 import { integrationExperimentEnabled } from '../integration-experiment.mjs';
 import { existsSync } from '../io/fs.ts';
 import { join } from 'node:path';
+import { WORKSPACE_STATUS_PROTOCOL } from '../../shared/workspace-status.ts';
+import { checkWorkspaceStatus } from './workspace-status.ts';
 import { WORKSPACE_ACTIVITY_PROTOCOL } from "../../shared/workspace-activity.ts";
 import { TEST_OBSERVATION_PROTOCOL } from '../../shared/test-observation.ts';
 import { observeWorkspaceTests } from './test-observation.ts';
@@ -123,6 +125,7 @@ export class Service {
       cacheManagementProtocol: 1,
       basicSummaryProtocol: 1,
       workspaceActivityProtocol: WORKSPACE_ACTIVITY_PROTOCOL,
+      workspaceStatusProtocol: WORKSPACE_STATUS_PROTOCOL,
       testObservationProtocol: this.testProtocol,
       testObservationMode: this.config.testObservationMode,
       demandObservationProtocol:1,
@@ -231,6 +234,8 @@ export class Service {
         if (params.includeTestCapability === true) return { ...result, testObservationProtocol: this.testProtocol };
         return result;
       }
+      case 'workspace.git-status':
+        return checkWorkspaceStatus(this.observation, params, signal);
       case "workspace.activity":
         return this.observation.activityRequest(params);
       case "workspace.tests": {

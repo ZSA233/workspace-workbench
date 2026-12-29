@@ -3,6 +3,35 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { observationTimingSchema } from "./observation-timing.ts";
 
+// Setup, runtime recovery and the status panel must agree on optional reader capabilities.
+const readCapabilities = z.object({
+  protocol: z.number(),
+  refreshProtocol: z.number().optional(),
+  contextProtocol: z.number().optional(),
+  prepareProtocol: z.number().optional(),
+  environmentProtocol: z.number().optional(),
+  basicSummaryProtocol: z.number().optional(),
+  cacheManagementProtocol: z.number().optional(),
+  workspaceActivityProtocol: z.number().optional(),
+  workspaceStatusProtocol: z.number().optional(),
+  testObservationProtocol: z.number().optional(),
+  testObservationMode: testObservationMode.optional(),
+  demandObservationProtocol: z.number().optional(),
+  documentPreviewProtocol: z.number().optional(),
+  htmlPreviewProtocol: z.number().optional(),
+  workspaceIntegrationProtocol: z.number().optional(),
+  workspaceIntegrationRecords: z.boolean().optional(),
+  syntaxHighlightProtocol: z.number().optional(),
+  fileDecorationsProtocol: z.number().optional(),
+  downloadSelectionProtocol: z.number().optional(),
+  fileReadWindowProtocol: z.number().optional(),
+  directoryListingProtocol: z.number().optional(),
+  pluginBuild: z.string(),
+  pluginGeneration: z.string(),
+  backendBuild: z.string(),
+  backendGeneration: z.string(),
+});
+
 const setupRepository = z.object({
   id: z.string(),
   name: z.string(),
@@ -56,7 +85,7 @@ export const projectSetupSave = defineRpc({
       socketPath: z.string().optional(),
       timing: observationTimingSchema.optional(),
       instanceId: z.string().optional(),
-    readCapabilities: z.object({ protocol: z.number(), refreshProtocol: z.number().optional(), contextProtocol:z.number().optional(), prepareProtocol: z.number().optional(), environmentProtocol: z.number().optional(), basicSummaryProtocol: z.number().optional(), cacheManagementProtocol: z.number().optional(), workspaceActivityProtocol: z.number().optional(), testObservationProtocol: z.number().optional(), testObservationMode: testObservationMode.optional(), demandObservationProtocol:z.number().optional(), documentPreviewProtocol:z.number().optional(), htmlPreviewProtocol:z.number().optional(), workspaceIntegrationProtocol:z.number().optional(), workspaceIntegrationRecords:z.boolean().optional(), syntaxHighlightProtocol:z.number().optional(), fileDecorationsProtocol: z.number().optional(), downloadSelectionProtocol: z.number().optional(), fileReadWindowProtocol: z.number().optional(), directoryListingProtocol: z.number().optional(), pluginBuild: z.string(), pluginGeneration: z.string(), backendBuild: z.string(), backendGeneration: z.string() }).optional(),
+      readCapabilities: readCapabilities.optional(),
       lastSuccessfulAt: z.string().optional(),
       failureSince: z.string().optional(),
     }),
@@ -94,7 +123,7 @@ export const projectBackendStart = defineRpc({
     socketPath: z.string().optional(),
     timing: observationTimingSchema.optional(),
     instanceId: z.string().optional(),
-    readCapabilities: z.object({ protocol: z.number(), refreshProtocol: z.number().optional(), contextProtocol:z.number().optional(), prepareProtocol: z.number().optional(), environmentProtocol: z.number().optional(), basicSummaryProtocol: z.number().optional(), cacheManagementProtocol: z.number().optional(), workspaceActivityProtocol: z.number().optional(), testObservationProtocol: z.number().optional(), testObservationMode: testObservationMode.optional(), demandObservationProtocol:z.number().optional(), documentPreviewProtocol:z.number().optional(), htmlPreviewProtocol:z.number().optional(), workspaceIntegrationProtocol:z.number().optional(), workspaceIntegrationRecords:z.boolean().optional(), syntaxHighlightProtocol:z.number().optional(), fileDecorationsProtocol: z.number().optional(), downloadSelectionProtocol: z.number().optional(), fileReadWindowProtocol: z.number().optional(), directoryListingProtocol: z.number().optional(), pluginBuild: z.string(), pluginGeneration: z.string(), backendBuild: z.string(), backendGeneration: z.string() }).optional(),
+    readCapabilities: readCapabilities.optional(),
     lastSuccessfulAt: z.string().optional(),
     failureSince: z.string().optional(),
     hostTransport: z.object({ state: z.string(), active: z.number(), reconnects: z.number(), failures: z.number(), lastSuccessfulAt: z.string().nullable(), lastFailure: z.string().nullable() }).optional(),
@@ -111,7 +140,7 @@ export const projectBackendStatus = defineRpc({
     socketPath: z.string().optional(),
     timing: observationTimingSchema.optional(),
     instanceId: z.string().optional(),
-    readCapabilities: z.object({ protocol: z.number(), refreshProtocol: z.number().optional(), contextProtocol:z.number().optional(), prepareProtocol: z.number().optional(), environmentProtocol: z.number().optional(), basicSummaryProtocol: z.number().optional(), cacheManagementProtocol: z.number().optional(), workspaceActivityProtocol: z.number().optional(), testObservationProtocol: z.number().optional(), testObservationMode: testObservationMode.optional(), demandObservationProtocol:z.number().optional(), documentPreviewProtocol:z.number().optional(), htmlPreviewProtocol:z.number().optional(), workspaceIntegrationProtocol:z.number().optional(), workspaceIntegrationRecords:z.boolean().optional(), syntaxHighlightProtocol:z.number().optional(), fileDecorationsProtocol: z.number().optional(), downloadSelectionProtocol: z.number().optional(), fileReadWindowProtocol: z.number().optional(), directoryListingProtocol: z.number().optional(), pluginBuild: z.string(), pluginGeneration: z.string(), backendBuild: z.string(), backendGeneration: z.string() }).optional(),
+    readCapabilities: readCapabilities.optional(),
     lastSuccessfulAt: z.string().optional(),
     failureSince: z.string().optional(),
     hostTransport: z.object({ state: z.string(), active: z.number(), reconnects: z.number(), failures: z.number(), lastSuccessfulAt: z.string().nullable(), lastFailure: z.string().nullable() }).optional(),

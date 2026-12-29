@@ -11,6 +11,7 @@ export const observerMethods = [
   "workspace.list",
   "workspace.skill-targets",
   "workspace.activity",
+  "workspace.git-status",
   "workspace.tests",
   "workspace.detail",
   "workspace.identify",

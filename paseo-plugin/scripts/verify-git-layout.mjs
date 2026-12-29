@@ -68,6 +68,23 @@ export async function verifyTouchGitLayout(page, output, report, check) {
   assert.equal(await changes.getByText('settings.toml', { exact: true }).count(), 0);
   check('a folded change summary stays above Transfers and reopens on a tap or explicit commit selection');
 
+  // Keep the outer scroller mounted across both resizes. A boolean
+  // transition into scroll mode alone does not cover the second resize.
+  for (const [width, height] of [[320, 385], [280, 360]]) {
+    await size(width, height);
+    const visible = await panel.evaluate(async root => {
+      for (let i = 0; i < 30; i++) {
+        await new Promise(done => requestAnimationFrame(done));
+        const list = root.querySelector('[data-testid="workbench-section-changes"]')?.getBoundingClientRect();
+        const queue = root.querySelector('[aria-label="Transfers"]').getBoundingClientRect();
+        if (list && list.height >= 30 && list.bottom <= queue.top) return true;
+      }
+      return false;
+    });
+    assert.ok(visible, `first file clipped at ${width} × ${height}`);
+  }
+  check('consecutive short resizes keep the selected commit file above Transfers');
+
   await size(380, 764);
   await graph.getByText('Long file list', { exact: true }).tap();
   await changes.getByRole('button', { name: 'history/000.md' }).waitFor();

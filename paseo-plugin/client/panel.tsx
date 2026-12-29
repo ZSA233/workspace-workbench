@@ -673,7 +673,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
     if (!scrollSections || !selectedCommit) return;
     const frame = requestAnimationFrame(() => sectionScroll.current?.scrollToEnd({ animated: false }));
     return () => cancelAnimationFrame(frame);
-  }, [scrollSections, selectedCommit, preferences.sectionLayout.changes.collapsed]);
+  }, [scrollSections, selectedCommit, preferences.sectionLayout.changes.collapsed, panelHeight]);
   const filterPanelBounds=useRef<any>(null);
   const attachFilterBounds=useCallback((node:any)=>{filterPanelBounds.current=node;activity.ref(node);},[activity.ref]);
   // Host tabs stay mounted while hidden. Their zero width is not a resize.

@@ -15,7 +15,8 @@ import { createPaseoApi } from '@getpaseo/client';
 import WebSocket from 'ws';
 import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { startArchiveFixture } from '../tests/helpers/archive-service.ts';
-const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
+const plugin=resolve(import.meta.dirname,'..'),output=process.env.WORKBENCH_VERIFY_OUTPUT||mkdtempSync(join(tmpdir(),'wb-skills-ui-'));
+mkdirSync(output,{recursive:true});
 const archive=await startArchiveFixture();let submits=0,writes=0,dropWrite=false,mismatchVersion=false;const receipts=new Map();
 const sample=readFileSync(join(plugin,'tests/fixtures/dingtalk-doc-attachments/plant_sample.py'));
 const sampleDigest=createHash('sha256').update(sample).digest('hex');
@@ -142,7 +143,7 @@ const report={output,kind:'actual-isolated-host-project-dingtalk-ui',browser:'Pl
 const check=value=>{report.checks.push(value);console.log(JSON.stringify({check:value}));};
 function executable(){if(existsSync(chromium.executablePath()))return chromium.executablePath();const root=join(homedir(),'Library/Caches/ms-playwright');for(const name of readdirSync(root).filter(name=>name.startsWith('chromium_headless_shell-')).sort().reverse()){const path=join(root,name,'chrome-headless-shell-mac-arm64/chrome-headless-shell');if(existsSync(path))return path;}throw Error('Playwright executable unavailable');}
 try{
- ui=await ready;report.url=ui.url;
+ ui=await ready;assert.match(ui.project,/^\/(?:private\/)?tmp\/wb-live-[^/]+\/a$/);report.url=ui.url;
  client=new DaemonClient({url:ui.url.replace('http:','ws:')+'/ws',clientId:'skills-ui-verification',clientType:'mcp',reconnect:{enabled:false},webSocketFactory:(url,options)=>new WebSocket(url,options?.protocols,{headers:options?.headers})});await client.connect();
  const projectConfig=join(ui.project,'project.json'),rpc=(name,input)=>client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.'+name,{projectConfig,...input});
  await rpc('communications-connection',{extensionId:'project-communications',action:'configure',revision:1,connection:{endpoint,projectId:'fixture',libraryId:'default'},token:sourceEntryOnly?'expired-fixture-token':archive.token});

@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { localSkillsRpc, type LocalSkill } from '../shared/local-skills';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
+import { IconButton } from './components/icon-button';
+import { touchInput } from './input-mode';
 import { SkillHeader, SkillSummary } from './components/skill-rows';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Button, Card, Field, Label, Row, Section, Toggle, useColors } from './extensions/project-communications/ui';
@@ -12,9 +14,9 @@ const draftStatus: Record<SkillAccessDraft['state'], string> = {
   sending: '正在确认提交结果', unknown: '提交结果待确认', received: '已收到提交结果',
 };
 
-type Props = { projectConfig: string; foreground: boolean; connectionRevision?: number };
+type Props = { projectConfig: string; foreground: boolean; connectionRevision?: number; narrow: boolean };
 
-export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevision }: Props) {
+export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevision, narrow }: Props) {
   const call = useRpc(workspaceSkillsRpc);
   const localCall = useRpc(localSkillsRpc);
   const cache = useQueryClient();
@@ -97,11 +99,11 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
     : project?.error==='skill_source_account_changed' ? '来源账号已变更，请在 Communications 核对绑定。' : project?.error;
   return <View testID="workspace-skills-panel" style={{ gap: 0 }}>
     <SkillHeader title="内置技能" path={area}>
-      {busy ? <ActivityIndicator size="small" /> : null}
-      <Button variant="ghost" icon="RefreshCw" label="刷新技能" disabled={busy || localBusy} onPress={() => {void local.refetch();setRefresh(value => value + 1);}} />
+      <IconButton touch={touchInput()} icon="RefreshCw" label="刷新技能" color={c.foregroundMuted}
+        busy={busy || localBusy} disabled={busy || localBusy} onPress={() => {void local.refetch();setRefresh(value => value + 1);}} />
     </SkillHeader>
     {project ? <View testID="project-skill-dingtalk-resources" style={skillRow}>
-      <SkillSummary title="钉钉文档与文件" icon="FileText" enabled={project.enabled} warning={diagnostic}
+      <SkillSummary narrow={narrow} title="钉钉文档与文件" icon="FileText" enabled={project.enabled} warning={diagnostic}
         description={source ? [source.name, source.sourceAccountId, active?.allowWrites ? '允许直接写入' : '只读'].join(' · ') : undefined}>
         {project.enabled && active && canEnable && !editing ?
           <Button disabled={busy} onPress={()=>setEditing({...active})}>区域设置</Button> : null}
@@ -127,7 +129,7 @@ export function WorkspaceSkillsPanel({ projectConfig, foreground, connectionRevi
       {project.enabled && project.workspaces.some(item => item.state === 'reopen_required') ? <Label muted>已有会话重新打开后生效。</Label> : null}
     </View> : null}
     {local.data?.map(skill => <View key={skill.id} testID={'project-skill-'+skill.id} style={skillRow}>
-        <SkillSummary title={skill.name} enabled={skill.installed} modified={skill.installed && skill.modified}
+        <SkillSummary narrow={narrow} title={skill.name} enabled={skill.installed} modified={skill.installed && skill.modified}
           icon={skill.id === 'lanhu-mcp' ? 'FileImage' : 'Puzzle'} description={skill.description}>
           {skill.installed && skill.installedVersion!==skill.version ?
             <Button disabled={localBusy} onPress={()=>changeLocal.mutate({skill,action:'project.install'})}>更新</Button> : null}

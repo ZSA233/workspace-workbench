@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { View } from 'react-native';
 import { communicationsSkillsRpc } from '../shared/communications-skills';
 import type { InstallationPreview } from '../shared/skill-management';
 import { SkillActivity } from './skill-activity';
+import { IconButton } from './components/icon-button';
+import { touchInput } from './input-mode';
 import { SkillHeader } from './components/skill-rows';
 import { Icon } from './native-components';
 import { Badge, Button, Card, Label, Row, Section, useColors } from './extensions/project-communications/ui';
@@ -40,8 +42,13 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
   });
   const selections = list.data?.selections;
   const catalog = list.data?.catalog?.items ?? [];
-  const chosen = catalog.find(item => item.id === selected?.id);
-  const saved = selections?.items.find(item => item.id === selected?.id);
+  const lookup = useMemo(() => ({
+    catalog: new Map(list.data?.catalog?.items.map(item => [item.id, item])),
+    pinned: new Map(list.data?.selections?.items.map(item => [item.id, item])),
+    health: new Map(list.data?.health?.map(item => [item.id, item])),
+  }), [list.data]);
+  const chosen = selected && lookup.catalog.get(selected.id);
+  const saved = selected && lookup.pinned.get(selected.id);
   const details = useQuery({
     queryKey: [...key, selected?.id, selected?.version],
     enabled: foreground && Boolean(selected),
@@ -68,11 +75,11 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
     chosen?.version, ...(chosen?.versions.map(item => item.version) || []), saved?.version, selected.version,
   ].filter((version): version is string => Boolean(version)))] : [];
   const unavailable = list.isError || list.data?.catalogUnavailable;
-  const orphans = selections?.items.filter(item => !catalog.some(skill => skill.id === item.id)) || [];
+  const orphans = selections?.items.filter(item => !lookup.catalog.has(item.id)) || [];
   const installed = saved?.installed && saved.version === selected?.version;
   return <View style={{ gap: 8 }} testID="communications-skills-library">
     <SkillHeader title="Communications 技能库">
-      <Button variant="ghost" icon="RefreshCw" label="刷新技能库" disabled={list.isFetching} onPress={() => void cache.invalidateQueries({queryKey:key})} />
+      <IconButton touch={touchInput()} icon="RefreshCw" label="刷新技能库" color={colors.foregroundMuted} busy={list.isFetching} disabled={list.isFetching} onPress={() => void cache.invalidateQueries({queryKey:key})} />
     </SkillHeader>
     {unavailable ? <View style={{ flexDirection:'row', alignItems:'center', gap:8, paddingHorizontal:10, minHeight:32 }}>
       <Icon name="CircleAlert" size={15} color={colors.statusWarning}/><Label muted>技能目录暂不可用</Label>
@@ -80,8 +87,8 @@ export function CommunicationsSkillsPanel({ projectConfig, connectionRevision, f
       ? <Label muted>读取技能库…</Label> : !catalog.length && !orphans.length ? <Label muted>暂无共享技能</Label> : null}
     {list.data?.skipped ? <Label warning>有 {list.data.skipped} 项版本信息无效，已跳过。</Label> : null}
     {[...catalog, ...orphans].map(item => {
-      const pinned = selections?.items.find(skill => skill.id === item.id);
-      const health = list.data?.health?.find(skill=>skill.id===item.id);
+      const pinned = lookup.pinned.get(item.id);
+      const health = lookup.health.get(item.id);
       const ready = !unavailable && health?.state === 'ready';
       return <Card key={item.id} style={{ backgroundColor: colors.surface1, borderRadius: 4, paddingVertical: 9 }}>
         <Row>

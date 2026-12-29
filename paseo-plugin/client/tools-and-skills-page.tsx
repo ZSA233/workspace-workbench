@@ -1,11 +1,11 @@
 import { serviceEndpointKind } from '../shared/service-endpoint';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { observerQuery } from '../shared/observer';
 import type { WorkflowSettings } from '../shared/workspace-usage';
 import { mcpStatusQuery } from '../shared/diagnostics';
-import { View } from 'react-native';
+import { View, type ScrollView as NativeScrollView } from 'react-native';
 import { SkillHeader } from './components/skill-rows';
 import { SectionTabs } from './components/section-tabs';
 import { Button, Field, Label, Row, Toggle, useColors } from './extensions/project-communications/ui';
@@ -15,6 +15,7 @@ import { CommunicationsSkillsPanel } from './communications-skills-panel';
 import { WorkspaceSkillsPanel } from './workspace-skills-panel';
 
 type Props = {
+  width: number;
   projectConfig: string;
   client: TopicsClient;
   foreground: boolean;
@@ -23,9 +24,11 @@ type Props = {
   onManageSources(): void;
 };
 
-export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, workflowRevision, onManageSources }: Props) {
+export function ToolsAndSkillsPage({ width, projectConfig, client, foreground, locale, workflowRevision, onManageSources }: Props) {
   const colors=useColors();
   const [page, setPage] = useState<'skills' | 'mcp'>('skills');
+  const scroll = useRef<NativeScrollView>(null);
+  useLayoutEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
   const status = useRpc(mcpStatusQuery);
   const gateway = useQuery({
     queryKey: ['workbench-mcp-status', projectConfig],
@@ -33,24 +36,27 @@ export function ToolsAndSkillsPage({ projectConfig, client, foreground, locale, 
     enabled: foreground && page === 'mcp',
     refetchOnWindowFocus: false,
   });
+  const ready = !gateway.isError && gateway.data?.state === 'ready';
   return <View style={{ flex: 1, minHeight: 0 }} testID="tools-and-skills-page">
     <SectionTabs<'skills'|'mcp'> label="工具与技能" colors={colors} value={page} onChange={setPage}
       items={[['skills','Skills'],['mcp','MCP']]}/>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
+    <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
       {page === 'skills' ? <>
-        <WorkspaceSkillsPanel projectConfig={projectConfig} foreground={foreground} connectionRevision={client.connection?.revision} />
+        <WorkspaceSkillsPanel narrow={width < 632} projectConfig={projectConfig} foreground={foreground} connectionRevision={client.connection?.revision} />
         {client.connection?.hasToken ? <CommunicationsSkillsPanel key={client.connection.revision} projectConfig={projectConfig}
           connectionRevision={client.connection.revision} foreground={foreground} /> : null}
       </> : <View style={{gap:9}}>
-        <SkillHeader title="Workspace Workbench"/>
-        <Label muted>{locale === 'zh-CN' ? '原生会话由 Workbench 自动接入一个 HTTP MCP。' : 'Workbench supplies one HTTP MCP connection per native session.'}</Label>
-        <Row>
-          <View style={{ flex: 1, flexDirection: 'row', alignItems:'center', gap: 8 }}>
-            <Icon name={gateway.isFetching ? 'Clock' : gateway.data?.state === 'ready' ? 'CircleCheck' : 'CircleAlert'} size={16}
-              color={gateway.isFetching ? colors.foregroundMuted : gateway.data?.state === 'ready' ? colors.statusSuccess : colors.statusWarning}/>
-            <Label muted>{gateway.isFetching ? '检测中…' : gateway.data?.state === 'ready' ? '网关就绪' : '网关暂不可用'}</Label></View>
-          <Button disabled={gateway.isFetching} onPress={() => void gateway.refetch()}>检测网关</Button>
-        </Row>
+        <SkillHeader title="Workspace Workbench">
+          <Button variant="outline" disabled={gateway.isFetching} onPress={() => void gateway.refetch()}>检测网关</Button>
+        </SkillHeader>
+        <View style={{flexDirection:'row',paddingHorizontal:4,alignItems:'center',gap:9}}>
+          <Icon name={gateway.isFetching ? 'Clock' : ready ? 'CircleCheck' : 'CircleAlert'} size={17}
+            color={gateway.isFetching ? colors.foregroundMuted : ready ? colors.statusSuccess : colors.statusWarning}/>
+          <View style={{ flex:1,minWidth:0 }}>
+            <Label strong warning={!gateway.isFetching && !ready}>{gateway.isFetching ? '检测中…' : ready ? '网关就绪' : '网关暂不可用'}</Label>
+            <Label muted>{locale === 'zh-CN' ? '每个原生会话自动接入 1 个 HTTP MCP' : 'One HTTP MCP connection per native session'}</Label>
+          </View>
+        </View>
         <WorkflowGuidance projectConfig={projectConfig} foreground={foreground} revision={workflowRevision} />
       </View>}
       <CommunicationsSource key={client.connection?.revision} client={client} onManageSources={page === 'mcp' ? onManageSources : undefined} />
@@ -83,7 +89,7 @@ function WorkflowGuidance({ projectConfig, foreground, revision }: { projectConf
     onError: () => { void settings.refetch(); },
   });
   return <>
-    {settings.data ? <Toggle label="开发流程引导" checked={settings.data.enabled}
+    {settings.data ? <Toggle label="开发流程引导" labelFirst checked={settings.data.enabled}
       disabled={settings.isFetching || change.isPending} onChange={value => change.mutate(value)} /> : null}
     {settings.error || change.error ? <Label warning>{(change.error || settings.error)?.message}</Label> : null}
   </>;
@@ -92,31 +98,34 @@ function WorkflowGuidance({ projectConfig, foreground, revision }: { projectConf
 function CommunicationsSource({ client, onManageSources }: { client: TopicsClient; onManageSources?: () => void }) {
   const [endpoint, setEndpoint] = useState(client.connection?.connection.endpoint ?? '');
   const [token, setToken] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState<{text:string;failed:boolean}>();
   const [busy, setBusy] = useState(false);
   const connection = client.connection;
   async function run(operation: () => Promise<string>) {
     setBusy(true);
-    setFeedback('');
-    try { setFeedback(await operation()); }
-    catch (error) { setFeedback(error instanceof Error ? error.message : String(error)); }
+    setFeedback(undefined);
+    try { setFeedback({text:await operation(),failed:false}); }
+    catch (error) { setFeedback({text:error instanceof Error ? error.message : String(error),failed:true}); }
     finally { setBusy(false); }
   }
   const c=useColors();
-  return <View style={{gap:8,paddingTop:12,borderTopWidth:1,borderColor:c.border}}>
+  return <View style={{gap:10,paddingTop:onManageSources ? 0 : 12,borderTopWidth:onManageSources ? 0 : 1,borderColor:c.border}}>
+    {onManageSources && <SkillHeader title="Communications">
+      <Button variant="link" onPress={onManageSources}>管理来源</Button>
+    </SkillHeader>}
     {connection?.hasToken ? <Row>
       <Icon name="Link" size={17} color={c.foregroundMuted}/>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Label strong>Communications</Label>
+        {!onManageSources && <Label strong>Communications</Label>}
         <Label muted>{connection.connection.endpoint}</Label>
       </View>
-      <Button variant="outline" disabled={busy} onPress={() => void run(async () => {
+      <Button variant="outline" label="检测连接" disabled={busy} onPress={() => void run(async () => {
         const status = await client.checkConnection();
         if (!status.connected) throw Error(status.detail || '连接失败');
         return '连接正常';
-      })}>检测连接</Button>
+      })}>{busy ? '检测中…' : '检测连接'}</Button>
     </Row> : connection ? <>
-      <Label strong>Communications</Label>
+      {!onManageSources && <Label strong>Communications</Label>}
       <Field label="服务地址" value={endpoint} onChange={setEndpoint} />
       {serviceEndpointKind(endpoint.trim())==='lan' ? <Label warning>HTTP 会明文传输令牌和资料，仅在可信局域网使用。</Label> : null}
       <Field label="API Token" secret value={token} onChange={setToken} />
@@ -126,7 +135,9 @@ function CommunicationsSource({ client, onManageSources }: { client: TopicsClien
           return '连接已保存';
         })}>保存连接</Button></Row>
     </> : <Label muted>{client.refreshing ? '读取连接…' : client.error || '连接状态暂不可用'}</Label>}
-    {onManageSources ? <Row><Button onPress={onManageSources}>管理来源</Button></Row> : null}
-    {feedback ? <Label>{feedback}</Label> : null}
+    {feedback && <View accessibilityLiveRegion="polite" style={{flexDirection:'row',alignItems:'center',gap:8}}>
+      <Icon name={feedback.failed?'CircleAlert':'CircleCheck'} color={feedback.failed?c.statusWarning:c.statusSuccess} size={16} />
+      <Label warning={feedback.failed}>{feedback.text}</Label>
+    </View>}
   </View>;
 }

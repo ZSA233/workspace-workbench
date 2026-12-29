@@ -34,7 +34,8 @@ export function ProjectSetup({ directory, theme, onSaved }: {
   const [backendStatus, setBackendStatus] = useStateWithInitial<ProjectBackendStatus | null>(null);
   const data = scanQuery.data;
   const nested = data?.repositories.filter((repository) => repository.kind === "nested") || [];
-  const canSave = Boolean(data && selectedPaths.length && selectedPaths.every((path) => data.repositories.some((repository) => repository.repoPath === path && repository.valid)));
+  const folder = Boolean(data && !data.gitRoot && !selectedPaths.length);
+  const canSave = Boolean(data && (folder || selectedPaths.length) && selectedPaths.every((path) => data.repositories.some((repository) => repository.repoPath === path && repository.valid)));
   const accent = observerAccent(theme);
 
   async function saveProject(): Promise<void> {
@@ -42,7 +43,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
     setSaving(true);
     setError("");
     try {
-      const result = await save({ directory, repositories: selectedPaths, shareConfig });
+      const result = await save({ directory, repositories: selectedPaths, shareConfig: !folder && shareConfig });
       setBackendStatus(result.backend);
       if (result.backend.state === "ready") onSaved(result.project, result.backend);
     } catch (cause) {
@@ -79,14 +80,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
         <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>{copy.repositoryScanIncomplete}</Text>
       </SetupCard> : null}
 
-      {!scanQuery.isPending && data && !data.repositories.length ? (
-        <SetupCard theme={theme} borderColor={theme.colors.statusWarning}>
-          <Text style={{ color: theme.colors.statusWarning, fontSize: 13, fontWeight: "700" }}>{copy.setupNoGit}</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 16 }}>{copy.setupGitHint}</Text>
-        </SetupCard>
-      ) : null}
-
-      {data && data.repositories.length ? (
+      {data ? (
         <>
           <SetupCard theme={theme}>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontWeight: "700", textTransform: "uppercase" }}>{copy.setupProjectRoot}</Text>
@@ -94,7 +88,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
             <Text selectable style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 10 }}>{data.projectRoot}</Text>
           </SetupCard>
 
-          <SetupCard theme={theme}>
+          {data.repositories.length > 0 ? <SetupCard theme={theme}>
             <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "700" }}>{copy.setupRepositories}</Text>
             {data.repositories.filter((repository) => repository.kind === "root").map((repository) => (
               <RepositoryOption
@@ -123,7 +117,13 @@ export function ProjectSetup({ directory, theme, onSaved }: {
               />
             )) : null}
             {!nested.length ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{copy.setupNoNested}</Text> : null}
-          </SetupCard>
+          </SetupCard> : null}
+
+          {folder ? <SetupCard theme={theme}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "700" }}>{copy.setupNoGit}</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{copy.setupGitHint}</Text>
+            <ActionButton label={copy.mainRepositoryRescan} onPress={() => { void scanQuery.refetch(); }} disabled={saving || scanQuery.isFetching} theme={theme} />
+          </SetupCard> : null}
 
           <SetupCard theme={theme}>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, fontWeight: "700", textTransform: "uppercase" }}>{copy.setupStorage}</Text>
@@ -131,7 +131,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10 }}>{copy.setupSideEffect}</Text>
           </SetupCard>
 
-          <SetupCard theme={theme}>
+          {!folder ? <SetupCard theme={theme}>
             <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAdvanced }} onPress={() => setShowAdvanced((current) => !current)} style={{ paddingVertical: 2 }}>
               <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>{showAdvanced ? "⌄" : "›"} {copy.setupAdvanced}</Text>
             </Pressable>
@@ -144,7 +144,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
                 </View>
               </Pressable>
             ) : null}
-          </SetupCard>
+          </SetupCard> : null}
 
           {backendStatus && backendStatus.state !== "ready" ? (
             <SetupCard theme={theme} borderColor={theme.colors.statusWarning}>
@@ -154,7 +154,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
           ) : null}
 
           {error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 11, lineHeight: 15 }}>{error}</Text> : null}
-          <ActionButton label={saving ? copy.setupSaving : backendStatus ? copy.setupRetry : copy.setupSave} onPress={() => { void saveProject(); }} disabled={!canSave || saving} primary theme={theme} />
+          <ActionButton label={saving ? copy.setupSaving : backendStatus ? copy.setupRetry : folder ? copy.setupFolder : copy.setupSave} onPress={() => { void saveProject(); }} disabled={!canSave || saving} primary theme={theme} />
         </>
       ) : null}
     </ScrollView>

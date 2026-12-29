@@ -270,7 +270,7 @@ export class Service {
         return { ...status, ...(status.result?.usage ? { usage: status.result.usage } : {}), advisories: this.creationAdvisories(status.result) };
       }
       case "main.repositories.list":
-        return this.workspaces.mainCandidates();
+        return this.workspaces.mainCandidates(params.refresh === true);
       case "linked.workspaces.list":
         return this.workspaces.linkedCandidates();
       case "linked.workspace.preview":

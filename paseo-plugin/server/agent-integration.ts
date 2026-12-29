@@ -15,7 +15,7 @@ import { readState, writeState } from "./session-state.ts";
 import { agentContextQuery } from "../shared/session-context.ts";
 import { liveAgentIdentity, type AgentIdentity } from "./agent-identity.ts";
 import { getMcpGateway, mcpGatewayConfig } from "./mcp-gateway.ts";
-import { migrateLegacyProjectMcp, sessionMcpConfiguration } from './mcp-configuration.ts';
+import { isWorkbenchMcpServer, migrateLegacyProjectMcp, sessionMcpConfiguration } from './mcp-configuration.ts';
 
 function bridgeEnabled(configPath: string): boolean {
   try {
@@ -43,6 +43,24 @@ type SessionOpen = PluginBeforeRequests["agent.session_open"] & {
 function unbound<T extends { env?: Record<string, string> }>(request: T): T {
   if (!request.env?.WORKBENCH_SESSION_TOOLS) return request;
   return { ...request, env: withoutSessionTools(request.env) };
+}
+
+// A previously misrouted session may carry saved runtime contributions. Only
+// retire the binding recorded for this exact agent and cwd. Leave user MCPs alone.
+function unregisteredSession(request: SessionOpen) {
+  const unowned = unbound(request);
+  const token = request.env?.WORKBENCH_AGENT_TOKEN;
+  const projectConfig = request.env?.WORKBENCH_PROJECT_CONFIG;
+  if (!token || !projectConfig) return unowned;
+  try {
+    const prior = withProject({ projectConfig }, () => readState<AgentIdentity>(`context:${token}`));
+    if (!prior || prior.workspaceId || prior.agentId !== request.agentId || prior.cwd !== request.cwd) return unowned;
+    const env = { ...unowned.env };
+    for (const name of ["WORKBENCH_AGENT_TOKEN", "WORKBENCH_PROJECT_CONFIG", "WORKBENCH_AGENT_ID", "WORKBENCH_SKILL_GATEWAY"]) delete env[name];
+    const mcpServers = request.mcpServers && Object.fromEntries(Object.entries(request.mcpServers).filter(([, server]) =>
+      !isWorkbenchMcpServer(server) || !("headers" in server) || server.headers?.["X-Workbench-Project"] !== projectConfig));
+    return { ...unowned, env, ...(mcpServers ? { mcpServers } : {}) };
+  } catch { return unowned; }
 }
 
 export function registerAgentIntegration(server: PluginServerContext, extensions?: WorkbenchExtensions): () => void {
@@ -87,7 +105,7 @@ export function registerAgentIntegration(server: PluginServerContext, extensions
     if (request.env?.WORKBENCH_WORKER_WORKSPACE || request.env?.WORKBENCH_REVIEW_ONLY) return unbound(request);
     if (request.purpose !== "interactive") return unbound(request);
     let project;
-    try { project = resolveProject({ directory: request.cwd }); } catch { return unbound(request); }
+    try { project = resolveProject({ directory: request.cwd }); } catch { return unregisteredSession(request); }
     try { request = { ...request, env: await bindSessionEnvironment(project, request.cwd, request.env || {}) }; }
     catch { request = unbound(request); }
     try {

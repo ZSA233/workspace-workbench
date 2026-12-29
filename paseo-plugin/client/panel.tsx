@@ -51,6 +51,7 @@ import {
 observationTimingFromWire
 } from "../shared/observation-timing";
 import { observerQuery } from "../shared/observer";
+import { overviewProject } from "./workbench-overview";
 import { projectsQuery,type ProjectInfo } from "../shared/projects";
 import { projectBackendStart,projectStorageQuery } from "../shared/setup";
 import { isMainWorkspace,makeStyles,resultOf,WorkbenchTabs,workspaceIdFromProps } from "./components/ui";
@@ -79,19 +80,6 @@ type ObserverPanelContentProps = PanelProps & {
 };
 type ChangeTreeMode = "tree" | "files";
 
-
-function comparablePath(value: string): string {
-  const normalized = value.replaceAll("\\", "/").replace(/\/+$/, "") || "/";
-  // macOS may expose the same checkout through a symlink in the host surface
-  // and as a real path after the server resolves it.
-  return normalized.startsWith("/private/") ? normalized.slice("/private".length) : normalized;
-}
-
-function pathContains(root: string, directory: string): boolean {
-  const base = comparablePath(root);
-  const current = comparablePath(directory);
-  return current === base || current.startsWith(`${base}/`);
-}
 
 function reportNativeRenderError(phase: string, error: unknown): void {
   reportNativeDiagnostic(phase, {
@@ -181,7 +169,7 @@ export function ObserverPanelContent(props: ObserverPanelContentProps) {
   const [setupProject, setSetupProject] = useState<{ context: string; project: ProjectInfo } | null>(null);
   const contextKey = JSON.stringify([props.hostWorkspaceId, directory]);
   const chosen = chosenProject?.context === contextKey ? chosenProject.configPath : "";
-  const detected = directory ? projects.data?.filter((p) => [p.sourceRoot, p.workspaceRoot].some((root) => pathContains(root, directory))).sort((a, b) => b.sourceRoot.length - a.sourceRoot.length)[0] : undefined;
+  const detected = overviewProject(projects.data || [], directory || "");
   const active = (setupProject?.context === contextKey ? setupProject.project : undefined)
     || chooseProject(projects.data || [], detected, chosen, memory.saved, Boolean(directory), hostContextRequired);
   useEffect(() => {
@@ -448,6 +436,10 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const documentReturn=useDocumentReturn(filesScopeKey),handledDocumentReturn=useRef<typeof documentReturn>(undefined);
   useEffect(()=>{if(!foreground||!preferences.hydrated||!documentReturn||documentReturn.hostWorkspaceId&&documentReturn.hostWorkspaceId!==hostWorkspaceId||handledDocumentReturn.current===documentReturn||listResult?.observation?.state!=='ready')return;const workspace=observedWorkspaces.find(w=>w.id===documentReturn.workspaceId&&w.state!=='removed'&&w.state!=='record_invalid');if(workspace){handledDocumentReturn.current=documentReturn;if(workspace.id==='main'||workspace.id===selectedWorkspaceId)setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id:workspace.id});else{selectWorkspace(workspace.id);setFileView(null);}setTab('files');consumeDocumentReturn(filesScopeKey,documentReturn);}},[documentReturn,listResult?.observation?.state,observedWorkspaces,selectWorkspace,selectedWorkspaceId,selectionScopeKey,foreground,preferences.hydrated,hostWorkspaceId,filesScopeKey]);
   const selectedWorkspace = observedWorkspaces.find((workspace) => workspace.id === selectedWorkspaceId);
+  const folderOnly = selectedWorkspace?.id === "main" && selectedWorkspace.repositoryCount === 0;
+  useEffect(() => {
+    if (folderOnly && tab === "workspace") setTab("files");
+  }, [folderOnly, tab]);
   const testCapable = backendQuery.data?.readCapabilities?.testObservationProtocol === TEST_OBSERVATION_PROTOCOL;
   const testEntry = useTestEntry({
     project: projectConfig, workspace: selectedWorkspaceId,
@@ -846,7 +838,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       />
       <WorkbenchTabs width={panelWidth} narrow={narrowEnglishTabs} compact={compact} roomy={roomy} theme={theme} styles={styles}
         items={[
-          { icon: 'GitBranch', active: tab === 'workspace', label: localizedCopy.tabWorkspace, onPress: () => setTab('workspace') },
+          ...(!folderOnly ? [{ icon: 'GitBranch', active: tab === 'workspace', label: localizedCopy.tabWorkspace, onPress: () => setTab('workspace') }] : []),
           { icon: 'File', active: tab === 'files', label: locale === 'zh-CN' ? '文件' : 'Files', onPress: () => setTab('files') },
           { icon: 'MessageSquare', active: tab === 'session', label: locale === 'zh-CN' ? '会话' : 'Session',
             onPress: () => { closeWorkspaceSelector(); setTab('session'); } },
@@ -1019,20 +1011,20 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       {integrationOpen && selectedWorkspace ? <Suspense fallback={null}><WorkspaceIntegrationDialog key={projectConfig + ':' + hostWorkspaceId + ':' + selectedWorkspace.instanceKey} projectConfig={projectConfig} workspace={selectedWorkspace} workspaces={observedWorkspaces} enabled={backendQuery.data?.readCapabilities?.workspaceIntegrationProtocol === 1} agentId={agentId} hostWorkspaceId={hostWorkspaceId} theme={theme} onClose={()=>setIntegrationOpen(false)} onApplied={()=>{void Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);}} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined}/></Suspense> : null}
       <LayoutMenu
         onOpenIntegration={selectedWorkspace?.managed && selectedWorkspace.id !== 'main' && (backendQuery.data?.readCapabilities?.workspaceIntegrationProtocol === 1 || backendQuery.data?.readCapabilities?.workspaceIntegrationRecords) ? ()=>{setLayoutMenuOpen(false);setIntegrationOpen(true);} : undefined}
-        onOpenWorkflowSettings={()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'settings'});}}
+        onOpenWorkflowSettings={folderOnly ? undefined : ()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'settings'});}}
         onOpenWorkspaceUsage={selectedWorkspace?.managed&&selectedWorkspace.state==='active'?()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'usage',workspace:selectedWorkspace?{...selectedWorkspace,advisories:displayDetail?.workspace.id===selectedWorkspace.id?displayDetail.workspace.advisories:undefined}:undefined});}:undefined}
         onOpenFileDirectories={()=>{setLayoutMenuOpen(false);setFileDirectorySettingsOpen(true);}}
         onOpenModelSettings={()=>{setLayoutMenuOpen(false);setModelSettingsOpen(true);}}
         onOpenCreator={props.navigation ? id => { setLayoutMenuOpen(false); props.navigation?.openAgent({ agentId: id }); } : undefined}
         onSwitchProject={props.onSwitchProject ? () => { setLayoutMenuOpen(false); props.onSwitchProject?.(); } : undefined}
-        onCreate={listResult?.capabilities?.create ? () => { setLayoutMenuOpen(false); setCreateOpen(true); } : undefined}
+        onCreate={!folderOnly && listResult?.capabilities?.create ? () => { setLayoutMenuOpen(false); setCreateOpen(true); } : undefined}
         selectedWorkspace={selectedWorkspace}
         sourceAvailable={readWorkspaceLineage(selectedWorkspace?.lineage)?.parent ? observedWorkspaces.some(workspace => workspaceInstanceKey(workspace) === readWorkspaceLineage(selectedWorkspace?.lineage)!.parent!.instanceKey) : undefined}
         onAddRepositories={selectedWorkspace?.managed && selectedWorkspace.layout !== "gitlink" && !selectedWorkspaceBlocksTasks && listResult?.capabilities?.create ? () => { setLayoutMenuOpen(false); setAddRepositoriesOpen(true); } : undefined}
         onSelectMainRepositories={selectedWorkspaceId === "main" ? () => { setLayoutMenuOpen(false); setMainRepositoryFilter(""); setMainRepositoriesOpen(true); } : undefined}
-        onSelectLinkedWorkspaces={() => { setLayoutMenuOpen(false); setLinkedWorkspaceFilter(""); setLinkedWorkspacesOpen(true); }}
+        onSelectLinkedWorkspaces={folderOnly ? undefined : () => { setLayoutMenuOpen(false); setLinkedWorkspaceFilter(""); setLinkedWorkspacesOpen(true); }}
         onOpenStorage={openStorageMenu}
-        fullActivity={activityCapable && listReady ? { scan: fullActivityScan, busy: activityCommandBusy,
+        fullActivity={!folderOnly && activityCapable && listReady ? { scan: fullActivityScan, busy: activityCommandBusy,
           start: () => refreshWorkspaceActivity(true), cancel: cancelFullActivity } : undefined}
         runtimeNotice={(menuToolchain || displayDetail?.workspace.toolchain) && (menuToolchain || displayDetail?.workspace.toolchain).status !== 'not_applicable' ? <ToolchainNotice toolchain={menuToolchain || displayDetail!.workspace.toolchain} repositoryCount={displayDetail?.repositories.length || 0} styles={styles} onPrepare={!selectedWorkspaceIsMain ? prepareSelectedToolchain : undefined} preparing={preparingToolchain} progress={preparation.task?.state !== 'idle' ? preparationPhase : undefined} /> : undefined}
         onOpenRuntimeSettings={openRuntimeSettings}

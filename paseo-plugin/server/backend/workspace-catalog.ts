@@ -133,12 +133,13 @@ export class WorkspaceCatalog {
             return null;
         }
     }
-    async mainCandidates(): Promise<Json> {
+    async mainCandidates(refresh = false): Promise<Json> {
         const configured = this.deps.config().repositories.map((repo) => ({
             id: repo.id, name: repo.name, path: repositoryPath(this.deps.config(), repo),
             configured: true, exists: this.deps.files.existsSync(repositoryPath(this.deps.config(), repo)),
         }));
-        const scan = await this.discoverySnapshot(true, 250);
+        if (refresh) this.startDiscoveryScan(true, true);
+        const scan = await this.discoverySnapshot(true, refresh ? 1500 : 250);
         const found = scan.repositories.map((repo) => ({
             id: String(repo.id), name: String(repo.display_name || repo.id), path: canonical(String(repo.path)),
             configured: false, exists: this.deps.files.existsSync(String(repo.path)),

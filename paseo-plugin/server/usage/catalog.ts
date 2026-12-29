@@ -1,7 +1,7 @@
 import { readdir, readFile, lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { registeredProjects } from '../projects.ts';
+import { projectDirectory, registeredProjects, resolveProject } from '../projects.ts';
 import { mapBounded } from '../bounded-map.ts';
 import { OrganizerStore } from '../organizer/storage.ts';
 import { allAgentBindings } from '../legacy-session-links.ts';
@@ -50,8 +50,13 @@ export async function catalog() {
     try {
       main = JSON.parse(await readFile(project, 'utf8')).mainWorkspace?.displayName || main;
     } catch {}
-    const primary = { project, root: p.sourceRoot, wid: 'main', workspace: 'main', name: main };
+    const primary = { project, root: projectDirectory(p), wid: 'main', workspace: 'main', name: main };
     roots.push(primary);
+    for (const root of p.routing?.linked ?? []) {
+      try {
+        if (resolveProject({directory:root}, projects).configPath === project) roots.push({...primary, root});
+      } catch { /* A missing or ambiguous link cannot attribute sessions. */ }
+    }
     const files = await readdir(p.recordsRoot, { withFileTypes: true }).catch(() => []);
     const workspaces = await mapBounded(files, 4, async (file): Promise<Work | undefined> => {
       if (!file.isFile() || !file.name.endsWith('.json')) return;

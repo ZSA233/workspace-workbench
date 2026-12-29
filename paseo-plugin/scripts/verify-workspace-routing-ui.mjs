@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { selectGlobalWorkbenchProject } from "./ui-project-selection.mjs";
+import { configureIsolatedPluginConsent, selectGlobalWorkbenchProject } from "./ui-project-selection.mjs";
 
 const plugin = resolve(import.meta.dirname, "..");
 // Unix-domain sockets have a short path limit; macOS TMPDIR is often too long.
@@ -15,17 +15,21 @@ const tempRoot = existsSync("/tmp") ? "/tmp" : tmpdir();
 const root = realpathSync(mkdtempSync(join(tempRoot, "wb-routing-")));
 const paseoHome = join(root, "paseo"), registry = join(root, "projects.json");
 const registered = join(root, "registered"), unregistered = join(root, "unregistered");
-mkdirSync(paseoHome); mkdirSync(registered); mkdirSync(unregistered);
+const folder = join(root, "plain-folder");
+mkdirSync(paseoHome); mkdirSync(registered); mkdirSync(unregistered); mkdirSync(folder);
+writeFileSync(join(folder, "notes-fixture.md"), "# Local folder");
+writeFileSync(join(folder, ".gitignore"), "build/\n");
+mkdirSync(join(registered, ".workspace-workbench"));
 for (const [parent, names] of [[registered, ["existing"]], [unregistered, ["alpha", "beta"]]]) {
   for (const name of names) {
     const repo = join(parent, name); mkdirSync(repo);
     execFileSync("git", ["-C", repo, "init", "-q"]);
   }
 }
-const config = join(registered, "project.json");
-writeFileSync(config, JSON.stringify({ schemaVersion: 1, project: { id: "registered", displayName: "Registered fixture" }, sourceRoot: registered,
+const config = join(registered, ".workspace-workbench", "project.json");
+writeFileSync(config, JSON.stringify({ schemaVersion: 1, project: { id: "registered", displayName: "Registered fixture" }, sourceRoot: root,
   stateRoot: join(registered, "state"), workspaceRoot: join(registered, "workspaces"), socketPath: join(registered, "observer.sock"),
-  repositories: [{ id: "existing", path: "existing" }], discovery: { mode: "manual" }, management: { enabled: true } }));
+  repositories: [{ id: "existing", path: "registered/existing", displayName:"existing" }], discovery: { mode: "manual" }, management: { enabled: true } }));
 writeFileSync(registry, JSON.stringify({ configs: [config] }));
 const listener = createServer();
 await new Promise(resolveListen => listener.listen(0, "127.0.0.1", resolveListen));
@@ -56,21 +60,12 @@ try {
     catch { await delay(250); }
   }
   assert.ok(connected, "isolated Paseo API did not become ready");
-  for (const [path, title] of [[registered, "Registered workspace"], [unregistered, "Multi-repo workspace"]])
+  for (const [path, title] of [[registered, "Registered workspace"], [unregistered, "Multi-repo workspace"], [folder, "Folder workspace"]])
     await exec(cli, ["workspace", "create", "--isolation", "local", "--path", path, "--title", title, "--home", paseoHome, "--json"], { env, timeout: 10000 });
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await configureIsolatedPluginConsent(page, `http://127.0.0.1:${port}`);
   await page.goto(`http://127.0.0.1:${port}`);
-  await Promise.race([
-    page.getByText("Direct connection", { exact: true }).waitFor({ timeout: 10000 }),
-    page.getByRole("button", { name: "Workspace Workbench", exact: true }).waitFor({ timeout: 10000 }),
-  ]);
-  if (await page.getByText("Direct connection", { exact: true }).isVisible()) {
-    await page.getByText("Direct connection", { exact: true }).click();
-    await page.getByPlaceholder("localhost").fill("127.0.0.1");
-    await page.getByPlaceholder("6767").fill(String(port));
-    await page.getByText("Connect", { exact: true }).click();
-  }
   await page.getByRole("button", { name: "Workspace Workbench", exact: true }).first().click();
   await page.getByText(/The global entry cannot identify the current workspace/).waitFor();
   await page.getByText("Registered fixture", { exact: true }).waitFor();
@@ -102,7 +97,42 @@ try {
   await page.getByRole("button", { name: "Open Workspace Workbench", exact: true }).click();
   await page.getByText("alpha", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 });
   assert.equal(await page.getByText("existing", { exact: true }).filter({ visible: true }).count(), 0);
-  console.log(JSON.stringify({ ok: true, checks: ["global selection requires explicit choice", "non-Git workspace discovers and saves two repositories", "switching workspaces selects only their own project"] }));
+  await page.getByRole("button", { name: "Folder workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Open Workspace Workbench", exact: true }).click();
+  await page.getByText("Open as folder", {exact:true}).click({timeout:15000});
+  const panel = page.getByTestId("workbench-project-panel").filter({visible:true}).last();
+  await panel.getByText("notes-fixture.md", {exact:true}).first().waitFor({timeout:15000});
+  assert.equal(await panel.getByText("Git", {exact:true}).count(), 0);
+  assert.equal(existsSync(join(folder, ".git")),false);
+  assert.equal(readFileSync(join(folder, ".gitignore"),"utf8"), "build/\n");
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, ".workspace-workbench", "project.json"),"utf8")).repositories, []);
+  await panel.getByText("Session",{exact:true}).click();
+  await panel.getByText(/^Tools( & Skills)?$/).click();
+  await panel.getByText("Files",{exact:true}).click();
+  await panel.getByText("notes-fixture.md", {exact:true}).first().waitFor({timeout:10000});
+  const openMenu = panel.getByRole("button", {name:"Open Workbench layout menu"});
+  await openMenu.click();
+  assert.equal(await page.getByText("New Workspace", {exact:true}).filter({visible:true}).count(),0);
+  await page.getByText("Select repositories",{exact:true}).click();
+  await page.getByText("No Git repositories were found in the current scan scope.",{exact:true}).waitFor({timeout:10000});
+  const child = join(folder, "later-child");
+  mkdirSync(child);
+  execFileSync("git", ["-C", child, "init", "-q"]);
+  await page.getByText("Rescan",{exact:true}).click();
+  await page.getByRole("checkbox").filter({hasText:"later-child"}).click({timeout:10000});
+  await page.getByText("Save scope",{exact:true}).click();
+  await panel.getByText("Git", {exact:true}).click({timeout:10000});
+  await panel.getByText("later-child", {exact:true}).filter({visible:true}).first().waitFor({timeout:10000});
+  assert.equal(existsSync(join(child, ".workspace-workbench")),false);
+  await openMenu.click();
+  await page.getByText("Select repositories",{exact:true}).click();
+  const chosen = page.getByRole("checkbox").filter({hasText:"later-child"});
+  await chosen.filter({hasText:"✓"}).waitFor({timeout:10000});
+  await chosen.click();
+  await page.getByText("Save scope",{exact:true}).click();
+  await panel.getByText("Git",{exact:true}).waitFor({state:"detached",timeout:10000});
+  await panel.getByText("notes-fixture.md",{exact:true}).filter({visible:true}).first().waitFor({timeout:10000});
+  console.log(JSON.stringify({ ok: true, checks: ["new child discovered on rescan and Git view restored on selection", "folder-only project can browse local files and switch tabs without Git", "global selection requires explicit choice", "non-Git workspace discovers and saves two repositories", "switching workspaces selects only their own project"] }));
 } catch (error) {
   console.error(error.stack);
   if (page) console.error("BODY", (await page.locator("body").innerText().catch(() => "")).slice(0, 5000));

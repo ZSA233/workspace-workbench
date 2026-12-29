@@ -6,7 +6,7 @@ import type { ProjectRoute } from './projects.ts';
 import type { MaterialReference } from '../shared/material-reference.ts';
 import type { TopicTarget } from '../shared/extensions/project-communications/topics.ts';
 import { allAgentBindings } from './legacy-session-links.ts';
-import { withProject } from './projects.ts';
+import { resolveProject, withProject } from './projects.ts';
 import { actualPlanningState } from './session-planning.ts';
 import { digest } from './session-state.ts';
 import { resolveArtifactReference, resolvedArtifactImageAttachments, storedArtifactFileAttachment } from './artifacts.ts';
@@ -18,8 +18,11 @@ function inside(root: string, path: string) {
   catch { return false; }
 }
 function eligible(route: ProjectRoute, agent: PaseoAgent) {
-  return !agent.archivedAt && typeof agent.cwd === 'string' && inside(route.sourceRoot, agent.cwd)
-    && !/review|workspace-worker/.test(agent.labels?.['workspace-workbench.role'] || '');
+  if (agent.archivedAt || typeof agent.cwd !== 'string' || /review|workspace-worker/.test(agent.labels?.['workspace-workbench.role'] || '')) return false;
+  if (!route.routing) return inside(route.sourceRoot, agent.cwd);
+  if (![route.routing.area, route.treesRoot, ...route.routing.linked].some(root => inside(root, agent.cwd))) return false;
+  try { return resolveProject({directory:agent.cwd}).configPath === route.configPath; }
+  catch { return false; }
 }
 
 async function withWorkspaceTitles(context: AgentContext, targets: TopicTarget[]): Promise<TopicTarget[]> {

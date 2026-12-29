@@ -47,7 +47,7 @@ export const workspaceCreate = defineRpc({
 
 export const workspaceOperationStatus = defineRpc({
   name: "workspace.workbench.workspace-operation-status",
-  input: z.object({ projectConfig, operationId: z.string().trim().min(1) }),
+  input: z.object({ projectConfig, token: z.string().min(1).optional(), operationId: z.string().trim().min(1) }),
   output: z.object({
     ok: z.boolean(),
     operationId: z.string().optional(),
@@ -67,6 +67,7 @@ export const workspaceAddRepositories = defineRpc({
   name: "workspace.workbench.workspace-add-repositories",
   input: z.object({
     projectConfig,
+    token: z.string().min(1).optional(),
     workspaceId: z.string().trim().min(1),
     repositories: requiredRepositoryRefs,
     baseRefs,

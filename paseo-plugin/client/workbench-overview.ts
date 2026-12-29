@@ -20,6 +20,10 @@ const comparable = (path: string) => {
 };
 export function overviewProject(projects: ProjectInfo[], directory: string): ProjectInfo | undefined {
   if (!directory) return;
+  if (projects.some(project => project.matchedDirectory !== undefined)) {
+    return projects.length === 1 && projects[0].matchedDirectory === directory ? projects[0] : undefined;
+  }
+  // Older plugin servers returned the full registry without a directory match.
   const path = comparable(directory);
   const matches = projects.flatMap(project => {
     const roots = [project.sourceRoot, project.workspaceRoot].filter(Boolean).map(comparable)

@@ -354,6 +354,24 @@ try {
   });
   const health = [];
   if(!process.env.WORKBENCH_LIVE_PLUGIN_ROOT){
+    // A repository shared across two project areas requires a broad sourceRoot.
+    // It must not absorb unrelated host directories that sit underneath it.
+    const area = join(root, "scoped"), unrelated = join(root, "unregistered");
+    const scopedConfig = join(area, ".workspace-workbench", "project.json");
+    mkdirSync(resolve(scopedConfig, ".."), { recursive: true });
+    mkdirSync(unrelated);
+    writeFileSync(scopedConfig, JSON.stringify({ schemaVersion: 1, project: { id: "scoped" }, sourceRoot: root,
+      workspaceRoot: ".", stateRoot: "state", repositories: [{ id: "linked", path: "a/one" }] }));
+    const scopedProjects = directory => client.invokePluginRpc("workspace-workbench-paseo", "workspace.workbench.projects", { directory });
+    try {
+      writeFileSync(registry, JSON.stringify({ configs: [...configs, scopedConfig] }));
+      assert.deepEqual(await scopedProjects(unrelated), []);
+      assert.deepEqual((await scopedProjects(area)).map(p => p.configPath), [scopedConfig]);
+      assert.deepEqual((await scopedProjects(join(root,"a","one"))).map(p => p.configPath), [configs[0]]);
+      report.checks.push("project RPC excluded an unrelated sibling and retained the registered owner of a linked repository");
+    } finally {
+      writeFileSync(registry, JSON.stringify({ configs }));
+    }
     const usage=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.usage',{action:'query',projectConfig:configs[0],zone:'Asia/Shanghai',from:0,to:Date.now()});
     assert.ok(Array.isArray(usage.rows));
     report.checks.push('actual plugin usage worker returned SQLite summary');

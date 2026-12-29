@@ -3,11 +3,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from './io/fs.ts';
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve, isAbsolute } from "node:path";
+import { basename, dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 
 export type ProjectRoute = {
   configPath: string;
   sourceRoot: string;
+  // Cross-directory projects use sourceRoot as a repository path base only.
+  routing?: { area: string; linked: string[] };
   workspaceRoot: string;
   treesRoot: string;
   recordsRoot: string;
@@ -55,6 +57,11 @@ function canonicalRoot(path: string) {
   try { return realpathSync(path); } catch { return path; }
 }
 
+function contains(root: string, directory: string) {
+  const rel = relative(root, directory);
+  return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
+}
+
 function projectRoute(configPath: string): ProjectRoute | undefined {
   try {
     const value = JSON.parse(readFileSync(configPath, "utf8"));
@@ -69,7 +76,18 @@ function projectRoute(configPath: string): ProjectRoute | undefined {
       ? join(homedir(), ".config", "workspace-workbench", createHash("sha256").update(configPath).digest("hex").slice(0, 12) + ".sock")
       : socket.startsWith("~/") ? join(homedir(), socket.slice(2)) : resolve(base, socket);
     const displayName = value.project?.displayName || value.project?.id || "Workspace";
-    return { configPath, sourceRoot, stateRoot, workspaceRoot, recordsRoot, treesRoot, socketPath, displayName };
+    const route: ProjectRoute = { configPath, sourceRoot, stateRoot, workspaceRoot, recordsRoot, treesRoot, socketPath, displayName };
+    const area = dirname(base);
+    if (basename(base) === ".workspace-workbench" && area !== sourceRoot && contains(sourceRoot, area)) {
+      const linked: string[] = [];
+      for (const repo of Array.isArray(value.repositories) ? value.repositories : []) {
+        if (!repo?.path || typeof repo.path !== "string" || repo.enabled === false) continue;
+        const path = canonicalRoot(resolve(sourceRoot, repo.path));
+        if (path !== sourceRoot && contains(sourceRoot, path) && !contains(area, path)) linked.push(path);
+      }
+      route.routing = { area, linked };
+    }
+    return route;
   } catch { return; }
 }
 
@@ -83,6 +101,35 @@ export function registeredProjects(options: { directory?: string } = {}): Projec
     if (route) projects.set(configPath, route);
   }
   return [...projects.values()];
+}
+
+export function projectDirectory(project: ProjectRoute) {
+  return project.routing?.area ?? project.sourceRoot;
+}
+
+// A project home or managed worktree takes precedence over another project's
+// reference to one of its repositories. Equal claims never use registry order.
+function directoryOwner(path: string, projects: ProjectRoute[]) {
+  let directory: string;
+  try { directory = realpathSync(path); } catch { return; }
+  const matches = projects.flatMap(project => {
+    const roots = [projectDirectory(project), project.workspaceRoot, project.treesRoot];
+    const home = roots.filter(root => contains(root, directory));
+    const candidates = home.length ? home : project.routing?.linked.filter(root => contains(root, directory));
+    if (!candidates?.length) return [];
+    return [{ project, primary: Boolean(home.length), length: Math.max(...candidates.map(root => root.length)) }];
+  }).sort((a, b) => Number(b.primary) - Number(a.primary) || b.length - a.length);
+  const [first, second] = matches;
+  if (first && (!second || first.primary !== second.primary || first.length !== second.length)) return first.project;
+}
+
+// Scoped clients must never fall back to picking an unrelated registered project.
+// The global picker still lists every registered project.
+export function panelProjects(directory?: string) {
+  const projects = registeredProjects({ directory });
+  if (!directory) return projects;
+  const owner = directoryOwner(directory, projects);
+  return owner ? [{ ...owner, matchedDirectory: directory }] : [];
 }
 
 function includesConfig(paths: string[], configPath: string) {
@@ -115,10 +162,8 @@ export function resolveProject(input: { projectConfig?: string; directory?: stri
   }
   projects ??= registeredProjects({ directory: input.directory });
   if (input.directory) {
-    const directory = realpathSync(input.directory);
-    const contains = (root: string) => { const rel = relative(root, directory); return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)); };
-    const matches = projects.filter((p) => contains(p.sourceRoot) || contains(p.workspaceRoot)).sort((a, b) => b.sourceRoot.length - a.sourceRoot.length);
-    if (matches.length) return matches[0];
+    const owner = directoryOwner(input.directory, projects);
+    if (owner) return owner;
     throw new Error("project_not_registered");
   }
   if (projects.length === 1) return projects[0];

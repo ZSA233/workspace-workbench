@@ -2,9 +2,21 @@ import { creationSource } from './workspace-creator.ts';
 import { withProject } from "./projects.ts";
 import { handleObserver } from "./observer.ts";
 import type { ObserverResponse } from "../shared/observer.ts";
-import { issue } from "./backend/storage.ts";
+import { ownsSessionDirectory, type AgentIdentity } from "./agent-identity.ts";
+import { readState } from "./session-state.ts";
+import { issue, WorkbenchError } from "./backend/storage.ts";
 
 import type { WorkspaceAddRepositoriesInput, WorkspaceCreateInput, WorkspaceOperationStatusInput } from "../shared/workspace-operations.ts";
+
+// Git-only clients do not need a host session. If a saved interactive binding
+// exists, never use it for a different project, even when attribution is optional.
+function checkSessionProject(token?: string) {
+  if (!token) return;
+  const identity = readState<AgentIdentity>(`context:${token}`);
+  if (identity?.cwd && !identity.workspaceId && !ownsSessionDirectory(identity.cwd)) {
+    throw new WorkbenchError("session_project_mismatch", "当前会话目录不属于此项目，请重新打开工作台。");
+  }
+}
 
 function failed(error: unknown) {
   const value = issue(error);
@@ -32,6 +44,7 @@ function operationResult(operationId: string | undefined, response: ObserverResp
 export async function handleWorkspaceCreate(input: WorkspaceCreateInput) {
   try {
     return await withProject({ projectConfig: input.projectConfig }, async () => {
+      checkSessionProject(input.token);
       const source = creationSource(input);
       const response = await handleObserver({ method: "workspace.create", params: {
         ...(input.requestId ? { requestId: input.requestId } : {}),
@@ -62,6 +75,7 @@ export async function handleWorkspaceCreate(input: WorkspaceCreateInput) {
 export async function handleWorkspaceOperationStatus(input: WorkspaceOperationStatusInput) {
   try {
     return await withProject({ projectConfig: input.projectConfig }, async () => {
+      checkSessionProject(input.token);
       const response = await handleObserver({ method: "workspace.operation.status", params: { operationId: input.operationId } });
       return operationResult(input.operationId, response);
     });
@@ -71,6 +85,7 @@ export async function handleWorkspaceOperationStatus(input: WorkspaceOperationSt
 export async function handleWorkspaceAddRepositories(input: WorkspaceAddRepositoriesInput) {
   try {
     return await withProject({ projectConfig: input.projectConfig }, async () => {
+      checkSessionProject(input.token);
       const response = await handleObserver({
         method: "workspace.addRepositories",
         params: {

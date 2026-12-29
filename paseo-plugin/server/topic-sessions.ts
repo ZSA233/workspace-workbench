@@ -1,5 +1,5 @@
 import type { AgentContext } from './session-context.ts';
-import type { ProjectRoute } from './projects.ts';
+import { projectDirectory, type ProjectRoute } from './projects.ts';
 import type { MaterialReference } from '../shared/material-reference.ts';
 import type { TopicModel, TopicNewSession } from '../shared/extensions/project-communications/topics.ts';
 import type { TopicSessionIdentity } from './topic-targets.ts';
@@ -16,8 +16,8 @@ export async function topicModels(route: ProjectRoute, context: AgentContext): P
   for (let offset = 0; offset < providers.length; offset += 4) {
     const batch = providers.slice(offset, offset + 4);
     const values = await Promise.allSettled(batch.map(async item => {
-      const [models,modes]=await Promise.all([context.paseo.providers.listModels(item.provider,{cwd:route.sourceRoot}),
-        context.paseo.providers.listModes(item.provider,{cwd:route.sourceRoot}).catch(()=>({modes:[],error:'unavailable'}))]);
+      const [models,modes]=await Promise.all([context.paseo.providers.listModels(item.provider,{cwd:projectDirectory(route)}),
+        context.paseo.providers.listModes(item.provider,{cwd:projectDirectory(route)}).catch(()=>({modes:[],error:'unavailable'}))]);
       return {models,modes};
     }));
     values.forEach((value, index) => {
@@ -36,12 +36,12 @@ export async function topicModels(route: ProjectRoute, context: AgentContext): P
 export async function assertTopicModel(route: ProjectRoute, context: AgentContext, choice: TopicNewSession) {
   const available = await context.paseo.providers.listAvailable();
   if (available.error || !available.providers.some(item => item.available && item.provider === choice.provider)) throw Error('topic_model_unavailable');
-  const value = await context.paseo.providers.listModels(choice.provider, { cwd: route.sourceRoot });
+  const value = await context.paseo.providers.listModels(choice.provider, { cwd: projectDirectory(route) });
   const model=value.models?.find(model=>model.id===choice.model&&model.isSelectable!==false);
   if (value.error || !model) throw Error('topic_model_unavailable');
   if(choice.thinkingOptionId&&!model.thinkingOptions?.some(option=>option.id===choice.thinkingOptionId))throw Error('topic_effort_unavailable');
   if(choice.modeId){
-    const modes=await context.paseo.providers.listModes(choice.provider,{cwd:route.sourceRoot});
+    const modes=await context.paseo.providers.listModes(choice.provider,{cwd:projectDirectory(route)});
     if(modes.error||!modes.modes?.some(mode=>mode.id===choice.modeId))throw Error('topic_permission_unavailable');
   }
 }
@@ -57,7 +57,7 @@ export async function createTopicSession(route: ProjectRoute, context: AgentCont
     beforeCreate();
     // Create an empty native session, journal its identity, then use the same
     // ordinary image-message path as existing sessions. Never replay either phase.
-    const handle = await context.paseo.agents.create({ cwd: route.sourceRoot,
+    const handle = await context.paseo.agents.create({ cwd: projectDirectory(route),
       idempotencyKey: 'archive-topic:' + value.id,
       title: (value.sessionTitle||value.text.split('\n').find(line=>line.trim())?.trim() || (value.references.some(item=>item.mimeType?.startsWith('image/'))?'图片讨论':'材料讨论')).slice(0,80),
       labels: labels(route, value.id),
@@ -66,7 +66,7 @@ export async function createTopicSession(route: ProjectRoute, context: AgentCont
         ...(value.newSession.modeId?{modeId:value.newSession.modeId}:{}) },
     });
     const agent = (await handle.refresh())?.agent;
-    if (!agent || agent.id !== handle.id || agent.cwd !== route.sourceRoot || Object.entries(labels(route, value.id)).some(([key, value]) => agent.labels?.[key] !== value)) throw Error('topic_target_changed');
+    if (!agent || agent.id !== handle.id || agent.cwd !== projectDirectory(route) || Object.entries(labels(route, value.id)).some(([key, value]) => agent.labels?.[key] !== value)) throw Error('topic_target_changed');
     const session = { agentId: agent.id, cwd: agent.cwd, hostWorkspaceId: agent.workspaceId || '' };
     await assertTopicSession(route, context, session);
     recordCreated(session,topicMessageId(value.id,session));
@@ -81,7 +81,7 @@ export async function newTopicSessionReceipt(route: ProjectRoute, context: Agent
     if (candidates.length > 1 || page.pageInfo.hasMore) throw Error('topic_session_ambiguous');
     const agent = candidates[0];
     if (!agent) return { delivery: 'uncertain', messageId: messageId(value.id) };
-    if (agent.cwd !== route.sourceRoot || Object.entries(labels(route, value.id)).some(([key, expected]) => agent.labels?.[key] !== expected)) throw Error('topic_target_changed');
+    if (agent.cwd !== projectDirectory(route) || Object.entries(labels(route, value.id)).some(([key, expected]) => agent.labels?.[key] !== expected)) throw Error('topic_target_changed');
     session = { agentId: agent.id, cwd: agent.cwd, hostWorkspaceId: agent.workspaceId || '' };
   }
   await assertTopicSession(route, context, session);

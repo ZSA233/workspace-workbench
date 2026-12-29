@@ -69,7 +69,7 @@ export const projectSetupSave = defineRpc({
   name: "workspace.workbench.setup.save",
   input: z.object({
     directory: z.string().trim().min(1),
-    repositories: z.array(z.string().trim().min(1)).min(1),
+    repositories: z.array(z.string().trim().min(1)),
     shareConfig: z.boolean().default(false),
   }),
   output: z.object({

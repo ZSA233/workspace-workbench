@@ -8,7 +8,7 @@ import type { ProjectRuntimeSettings, ProjectRuntimeSettingsUpdateInput, Project
 import { backendStatus, startBackend } from "./backend-manager.ts";
 import { scanGitRoots } from "./backend/discovery-scan.ts";
 import { handleObserver } from "./observer.ts";
-import { registeredProjects, resolveProject, type ProjectRoute } from "./projects.ts";
+import { projectDirectory, registeredProjects, resolveProject, type ProjectRoute } from "./projects.ts";
 
 const execFileAsync = promisify(execFile);
 const EXCLUDE_BLOCK_START = "# workspace-workbench:begin";
@@ -220,8 +220,8 @@ export async function scanProject(directory: string): Promise<ProjectSetupScan> 
   const gitRoot = gitAvailable ? await resolveGitRoot(current) : null;
   const projectRoot = gitRoot || current;
   const registered = registeredProjects().find((project) => {
-    try { return realpathSync(project.sourceRoot) === projectRoot; }
-    catch { return resolve(project.sourceRoot) === projectRoot; }
+    try { return realpathSync(projectDirectory(project)) === projectRoot; }
+    catch { return resolve(projectDirectory(project)) === projectRoot; }
   });
   const displayName = basename(projectRoot) || "Workspace";
   const used = new Set<string>();
@@ -372,7 +372,7 @@ function registerProject(configPath: string): void {
 export async function saveProjectSetup(input: { directory: string; repositories: string[]; shareConfig: boolean }) {
   const scan = await scanProject(input.directory);
   const localConfig = join(scan.projectRoot, ".workspace-workbench", "project.json");
-  if (scan.configExists && scan.configPath !== localConfig) {
+  if (scan.configExists && (scan.configPath !== localConfig || !input.repositories.length)) {
     const route = resolveProject({ projectConfig: scan.configPath });
     return {
       project: { configPath: route.configPath, sourceRoot: route.sourceRoot, workspaceRoot: route.workspaceRoot, displayName: route.displayName },
@@ -383,7 +383,9 @@ export async function saveProjectSetup(input: { directory: string; repositories:
   const selectedPaths = [...new Set(input.repositories)];
   const selected = selectedPaths.map((path) => available.get(path));
   if (selected.some((repository) => !repository || !repository.valid)) throw new Error("请选择有效的 Git 仓库。");
-  if (!selected.length) throw new Error("至少选择一个 Git 仓库。");
+  // Empty selection is a local folder project. Never interpret a stale
+  // folder request as consent to initialize an enclosing Git repository.
+  if (!selected.length && (scan.gitRoot || input.shareConfig)) throw new Error("请重新扫描目录并确认仓库范围。");
   const configDirectory = join(scan.projectRoot, ".workspace-workbench");
   const configPath = join(configDirectory, "project.json");
   mkdirSync(configDirectory, { recursive: true, mode: 0o700 });
@@ -426,10 +428,12 @@ export async function saveProjectSetup(input: { directory: string; repositories:
     management: { enabled: true },
   };
   atomicWrite(configPath, `${JSON.stringify(value, null, 2)}\n`);
-  const runtimeIgnores = runtimeIgnoreEntries(scan.projectRoot, configPath, layout);
-  if (input.shareConfig) await makeConfigShareable(scan.projectRoot, configPath, runtimeIgnores);
-  else makeConfigPrivate(scan.projectRoot, configPath);
-  await updateLocalExclude(scan.projectRoot, configPath, input.shareConfig, runtimeIgnores);
+  if (selected.length) {
+    const runtimeIgnores = runtimeIgnoreEntries(scan.projectRoot, configPath, layout);
+    if (input.shareConfig) await makeConfigShareable(scan.projectRoot, configPath, runtimeIgnores);
+    else makeConfigPrivate(scan.projectRoot, configPath);
+    await updateLocalExclude(scan.projectRoot, configPath, input.shareConfig, runtimeIgnores);
+  }
   registerProject(configPath);
   const backend = await startBackend(configPath);
   return {

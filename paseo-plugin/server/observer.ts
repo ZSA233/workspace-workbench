@@ -307,7 +307,8 @@ export class ObserverBridge {
     this.trimCache();
     // Recheck the association set before writing a title, even inside the UI cache TTL.
     const titleRead = input.method === 'workspace.list' && !!params.titleAssociations;
-    const cached = titleRead || versionedMethods.has(input.method) || mutationMethods.has(input.method) ? undefined : this.cache.get(key);
+    const rescan = input.method === 'main.repositories.list' && params.refresh === true;
+    const cached = titleRead || rescan || versionedMethods.has(input.method) || mutationMethods.has(input.method) ? undefined : this.cache.get(key);
     if (cached && cached.expiresAt > Date.now()) {ioReuse('connection','backend response','reused');return cached.response;}
     this.cache.delete(key);
     const active = this.inFlight.get(key);
@@ -339,7 +340,7 @@ export class ObserverBridge {
             this.supersededRosters.add(read);
           }
         }
-        if (!titleRead && !versionedMethods.has(input.method) && !mutationMethods.has(input.method) && (!input.method.startsWith("workspace.") || !["workspace.orphan.preview", "workspace.runtime"].includes(input.method))) {
+        if (!titleRead && !rescan && !versionedMethods.has(input.method) && !mutationMethods.has(input.method) && (!input.method.startsWith("workspace.") || !["workspace.orphan.preview", "workspace.runtime"].includes(input.method))) {
           if (!this.supersededRosters.has(pending) && cacheable(response)) {
             const bytes = Buffer.byteLength(JSON.stringify(response));
             if (bytes <= BRIDGE_CACHE_BYTES) {

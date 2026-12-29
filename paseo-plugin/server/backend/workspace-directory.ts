@@ -25,7 +25,7 @@ export class WorkspaceDirectory {
         const c = this.deps.config();
         return {
             observe: true,
-            create: c.managementEnabled,
+            create: c.managementEnabled && c.repositories.some(repo => repo.enabled),
             lineage: c.managementEnabled,
             prepare: c.managementEnabled && !!c.toolchain,
             agent: false,

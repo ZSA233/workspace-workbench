@@ -99,7 +99,7 @@ export function useWorkspaceCatalog({ projectConfig, backendReady, rpc, localize
     useEffect(() => { setOrphanBranches(orphanPreview?.plannedBranches || {}); setOrphanError(""); }, [orphanId, orphanPreview?.fingerprint]);
     const mainRepositoriesQuery = useQuery({
         queryKey: ["workspace-workbench", projectConfig, "main-repositories"],
-        queryFn: () => rpc({ method: "main.repositories.list", params: {} }),
+        queryFn: () => rpc({ method: "main.repositories.list", params: { refresh: true } }),
         enabled: Boolean(projectConfig && backendReady && mainRepositoriesOpen),
         retry: false,
         staleTime: 0,

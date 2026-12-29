@@ -55,7 +55,7 @@ import { handleDiagnostics,handleMcpStatus } from "./server/diagnostics";
 import { McpGatewayManager,setMcpGateway } from "./server/mcp-gateway";
 import { closeObserverBridge,handleObserver,observerQuery } from "./server/observer";
 
-import { registeredProjects,resolveProject,withProject } from "./server/projects";
+import { panelProjects,registeredProjects,resolveProject,withProject } from "./server/projects";
 import { handleProjectBackendStart,handleProjectBackendStatus,handleProjectRuntimeSettingsGet,handleProjectRuntimeSettingsUpdate,handleProjectSetupSave,handleProjectSetupScan,handleProjectStorage } from "./server/setup";
 import { handleWorkspaceLifecycle } from "./server/workspace-lifecycle";
 
@@ -226,7 +226,7 @@ export default function contribute(server: PluginServerContext) {
   withHost.handle(skillCallRpc,async(input,context)=>{try{return await (input.packageId.startsWith('communications-')
     ? callCommunicationsSkill(input,context.paseo,extensions) : workspaceSkills.call(input,context.paseo));}catch(error){return {ok:false,error:{code:error instanceof Error?error.message:String(error)}};}});
   const cleanupAgents = registerAgentIntegration(withHost, extensions);
-  measured.handle(projectsQuery, async (input) => registeredProjects({ directory: input.directory }));
+  measured.handle(projectsQuery, async (input) => panelProjects(input.directory));
   // Git worktree operations intentionally bypass the Agent host connection.
   // Native session creation belongs to Paseo.
   measured.handle(workspaceCreate, async input => {

@@ -513,8 +513,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   }, [repositoryIdentity, selectedRepoPath, selectedRepository]);
   const chooseScope = useCallback((scope: Exclude<ChangeScope, "commit">) => {
     scopeRepositoryIdentity.current = repositoryIdentity;
+    preferences.revealChanges();
     setChangeScope(scope);
-  }, [repositoryIdentity]);
+  }, [repositoryIdentity, preferences.revealChanges]);
 
   useEffect(() => {
     setRepositoryDetailsOpen(false);
@@ -632,16 +633,8 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
 
   }, [props.navigation]);
 
-  const allocation = useSectionSizing(panelHeight, panelWidth, `${selectedWorkspaceId}:${selectedRepoPath}:${tab}`, preferences.sectionLayout, preferences.commitResize);
+  const allocation = useSectionSizing(panelHeight, panelWidth, `${selectedWorkspaceId}:${selectedRepoPath}:${tab}`, preferences.sectionLayout, preferences.updateSection);
   const sectionDragging = allocation.dragging;
-  const allocationRef = useRef(allocation);
-  allocationRef.current = allocation;
-  const onWorkspaceContentLayout = useCallback((contentHeight: number) => {
-    const current = allocationRef.current;
-    if (current.outerScroll || !selectedRepository) return;
-    const used = Object.values(current.sizes).reduce((sum, height) => sum + height, 0);
-    current.measureChrome?.(Math.max(0, contentHeight - used) + 24);
-  }, [selectedRepository]);
   const animateSectionLayout = useCallback(() => {
     if (reduceMotion || Platform.OS === "web") return;
     try {
@@ -660,8 +653,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const {onCommit,onGraphBase,onGraphMore,onOpenChangedFile,onRepo}=useFileView({projectConfig,hostWorkspaceId,agentId,selectedWorkspace,selectedRepository,selectedRepoPath,selectedCommit,changesScope,graphView,setGraphView,graphBusy,retryGraph,graphLoadedCount:graph?.loadedCount || 50,animateSectionLayout,setSelectedCommit,setSelectedFile,setSelectedRepoPath,setRepositoryDetailsOpen});
   const chooseCommit = useCallback((sha: string) => {
     scopeRepositoryIdentity.current = repositoryIdentity;
+    preferences.revealChanges();
     onCommit(sha);
-  }, [repositoryIdentity, onCommit]);
+  }, [repositoryIdentity, onCommit, preferences.revealChanges]);
   const onSectionToggle = useCallback((id: "repositories" | "graph" | "changes", collapsed: boolean) => {
     animateSectionLayout();
     preferences.updateSection(id, { collapsed });
@@ -670,7 +664,16 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const collapseAll = useCallback(() => { animateSectionLayout(); preferences.setAllSectionsCollapsed(true); setLayoutMenuOpen(false); }, [animateSectionLayout, preferences.setAllSectionsCollapsed]);
   const expandAll = useCallback(() => { animateSectionLayout(); preferences.setAllSectionsCollapsed(false); setLayoutMenuOpen(false); }, [animateSectionLayout, preferences.setAllSectionsCollapsed]);
   const resetLayout = useCallback(() => { animateSectionLayout(); preferences.resetLayout(); setLayoutMenuOpen(false); }, [animateSectionLayout, preferences.resetLayout]);
-  const BodyContainer = tab === "workspace" && allocation.outerScroll ? ScrollView : View;
+  const scrollSections = tab === "workspace" && !comparisonOpen && allocation.outerScroll;
+  const sectionScroll = useRef<import("react-native").ScrollView>(null);
+  const BodyContainer = scrollSections ? ScrollView : View;
+  useLayoutEffect(() => {
+    // Only very short panels need an outer scroll. Keep the selected
+    // commit's disclosure and first file above the transfer queue.
+    if (!scrollSections || !selectedCommit) return;
+    const frame = requestAnimationFrame(() => sectionScroll.current?.scrollToEnd({ animated: false }));
+    return () => cancelAnimationFrame(frame);
+  }, [scrollSections, selectedCommit, preferences.sectionLayout.changes.collapsed]);
   const filterPanelBounds=useRef<any>(null);
   const attachFilterBounds=useCallback((node:any)=>{filterPanelBounds.current=node;activity.ref(node);},[activity.ref]);
   // Host tabs stay mounted while hidden. Their zero width is not a resize.
@@ -859,12 +862,16 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       <View
         style={styles.bodyShell}
         onLayout={(event) => {
-          const height = event.nativeEvent.layout.height;
-          if (Math.abs(height - panelHeight) > 1) setPanelHeight(height);
+          const height = Math.floor(event.nativeEvent.layout.height);
+          // Hidden host tabs report zero. Keep their nested scrollers mounted.
+          if (height > 0 && height !== panelHeight) setPanelHeight(height);
         }}
       >
         <SectionAllocationContext.Provider value={allocation}>
-        <BodyContainer {...(tab === "workspace" && allocation.outerScroll ? { scrollEnabled: !sectionDragging, contentContainerStyle: styles.bodyContent } : {})} style={[styles.body, tab === "workspace" && !allocation.outerScroll && styles.bodyContent, stableScrollbarStyle]}>
+        <BodyContainer
+          {...(scrollSections ? { ref: sectionScroll, scrollEnabled: !sectionDragging, contentContainerStyle: styles.bodyContent } : {})}
+          style={[styles.body, tab === "workspace" && !scrollSections && styles.bodyContent, stableScrollbarStyle]}
+        >
           {backendQuery.data && backendQuery.data.state !== "ready" && !listReady ? (
             <View style={styles.warningCard}>
               <Text style={styles.warningTitle}>{localizedCopy.setupBackendTitle}</Text>
@@ -927,7 +934,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               sectionLayout={preferences.sectionLayout}
               availableHeight={panelHeight}
               sectionDragging={sectionDragging}
-              onContentLayout={onWorkspaceContentLayout}
+              onContentLayout={allocation.measureLayout}
               onSectionToggle={onSectionToggle}
 
 

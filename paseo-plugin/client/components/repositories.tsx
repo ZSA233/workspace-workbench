@@ -174,7 +174,7 @@ export const WorkspaceView = memo(function WorkspaceView({
     : selectedRepository;
   if (detail.workspace.state === "create_failed") {
     return (
-      <View onLayout={(event) => onContentLayout(event.nativeEvent.layout.height)}>
+      <View>
         <View style={[styles.warningCard, { borderColor: theme.colors.statusDanger }]}>
           <Text style={[styles.warningTitle, { color: theme.colors.statusDanger }]}>{copy.workspaceCreateFailedTitle}</Text>
           <Text style={styles.warningText}>{copy.workspaceCreateFailedDescription}</Text>
@@ -191,8 +191,16 @@ export const WorkspaceView = memo(function WorkspaceView({
   const changesAvailableHeight = repositoryDetailTop !== null && changesRelativeTop !== null
     ? sectionRemainingHeight(availableHeight, repositoryDetailTop + changesRelativeTop, 12)
     : availableHeight;
+  // The host registers onLayout when a View mounts. Reusing the loading
+  // header here would skip measurement until the next tab switch.
   return (
-    <View onLayout={(event) => onContentLayout(event.nativeEvent.layout.height)}>
+    <View
+      key="workspace-sections"
+      testID="workbench-git-sections"
+      onLayout={event => {
+        if (selectedRepository) onContentLayout(event.nativeEvent.layout.height);
+      }}
+    >
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <SectionDisclosureButton

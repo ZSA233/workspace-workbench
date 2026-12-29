@@ -227,10 +227,8 @@ export function CommitGraph({
         <SectionViewport
           id="graph"
           scrollAnchor={scrollAnchor}
-
+          selectedCommit={selectedRow?.node.sha}
           availableHeight={availableHeight}
-
-
           theme={theme}
           styles={styles}
           onScroll={(event) => {

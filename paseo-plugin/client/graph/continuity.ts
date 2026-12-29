@@ -1,4 +1,16 @@
 import type { CommitNode } from '../model.ts';
+import { GRAPH_BORDER, GRAPH_ROW_HEIGHT, GRAPH_TOP_MARGIN } from './constants.ts';
+
+/** Reveal a new selection, or keep a visible row in a shrinking graph.
+ * Do not chase an old selection the user has scrolled away from. */
+export function selectedCommitOffset(index: number, offset: number, height: number, previousHeight?: number): number {
+  if (index < 0 || height < GRAPH_ROW_HEIGHT) return offset;
+  const top = GRAPH_TOP_MARGIN + GRAPH_BORDER + index * GRAPH_ROW_HEIGHT;
+  const bottom = top + GRAPH_ROW_HEIGHT;
+  if (previousHeight !== undefined &&
+      (height >= previousHeight || top >= offset + previousHeight || bottom <= offset)) return offset;
+  return Math.min(top, Math.max(offset, bottom - height));
+}
 
 /** A graph response is an authoritative prefix, not an append-only page. */
 export function uniqueCommits(nodes: CommitNode[]): CommitNode[] {

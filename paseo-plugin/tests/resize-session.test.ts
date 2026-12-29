@@ -17,9 +17,11 @@ test("frozen drag is monotonic, stationary and clamps while retaining lower pane
       previous = result.value;
     }
     const result = session.update(50);
-    const saved = { ...layout, repositories: { ...layout.repositories, height: result.allocation.sizes.repositories }, graph: { ...layout.graph, height: result.allocation.sizes.graph } };
-    assert.deepEqual(allocateSections(800, saved, 150).sizes, result.allocation.sizes);
+    const saved = { ...layout, [id]: { ...layout[id], height: result.value } };
+    assert.deepEqual(allocateSections(800, saved, 150, { repositories: 160, graph: 1600 }).sizes, result.allocation.sizes);
   }
   assert.equal(beginResize("changes", 800, 150, layout, {}), null);
   assert.equal(beginResize("repositories", 200, 150, layout, {}), null);
+  assert.equal(beginResize("graph", 311, 197, layout, {}), null);
+  assert.equal(beginResize("graph", 631, 191, { ...layout, changes: { height: null, collapsed: true } }, {}), null);
 });

@@ -26,7 +26,7 @@ type FileChange,
 type SectionLayoutPreference,
 type TreeRow
 } from "../model";
-import { ChangeCounts,fileColor,issueLabel,makeStyles,MiniTag,SectionDisclosureButton,SectionViewport,visibleIssues } from "./ui";
+import { ChangeCounts,fileColor,fileCountLabel,issueLabel,makeStyles,MiniTag,SectionDisclosureButton,SectionViewport,visibleIssues } from "./ui";
 
 type PanelProps = PluginWorkspacePanelProps | PluginAgentPanelProps;
 
@@ -85,11 +85,19 @@ function FilteredChangedTree({
   const effectiveFilter=filter.session.noteFilter;
   const annotations=(path:string)=>byPath.get(path)||[];
   const files = filter.files;
-  const [scrollTop, setScrollTop] = useState(0);
+  // A fold unmounts the scroll view. Its restored offset and the virtual
+  // row window must refer to the same repository and comparison.
+  const [position, setPosition] = useState<{ key: string; top: number } | null>(null);
+  const scrollTop = position?.key === filter.contextKey ? position.top : 0;
+  useEffect(() => { setPosition(null); }, [filter.contextKey]);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(defaultExpandedPaths(files, selectedFile));
   useEffect(() => {
     setExpandedPaths((current) => new Set([...current, ...ancestorPaths(selectedFile)]));
   }, [selectedFile]);
+  const collapsed = sectionLayout.collapsed;
+  const summary = collapsed && changes && changes.scope === (selectedCommit ? 'commit' : scope)
+    && !stale && !error && !changes.issues?.length && changes.summary.complete !== false
+    ? changes.summary : undefined;
   const rows = useMemo(() => mode === "tree"
     ? buildTreeRows(files, expandedPaths, selectedFile)
     : files.slice().sort((a, b) => a.path.localeCompare(b.path)).map((file) => ({ kind: "file" as const, file, depth: 0 })), [files, expandedPaths, selectedFile, mode]);
@@ -114,34 +122,45 @@ function FilteredChangedTree({
       style={styles.treeSection}
     >
       {noteDirectory?<ComparisonPopover title={zh?'改动说明':'Change explanations'} anchor={noteDirectory.anchor} theme={theme} onClose={()=>setNoteDirectory(null)} testID="file-note-directory">{annotations(noteDirectory.path).map(note=><Pressable key={note.id} accessibilityRole="button" onPress={()=>{const file=changes?.files.find(f=>f.path===noteDirectory.path);setNoteDirectory(null);if(file)onSelectFile({...file,changeNoteId:note.id});}} style={{paddingVertical:8,flexDirection:'row',gap:5}}>{!valid(note)?<Icon name="CircleAlert" size={12} color={theme.colors.statusWarning}/>:null}<Text numberOfLines={2} style={{color:theme.colors.foreground,fontSize:13,flex:1}}>{note.content.title}</Text></Pressable>)}</ComparisonPopover>:null}
-      {!hideHeader?<View style={styles.sectionHeader}>
+      {!hideHeader?<View style={[styles.sectionHeader, styles.treeHeader]}>
         <View style={styles.sectionTitleRow}>
           <SectionDisclosureButton
-            expanded={!sectionLayout.collapsed}
+            expanded={!collapsed}
             label={title || (selectedCommit ? copy.text_b5d0217a47 : scope === "working" ? copy.text_b6a933155a : copy.text_f30d1e7faf)}
             onLongPress={onOpenLayoutMenu}
-            onPress={() => onSectionToggle(!sectionLayout.collapsed)}
+            onPress={() => onSectionToggle(!collapsed)}
             theme={theme}
             styles={styles}
-          />
+          >
+            {summary ? (
+              <View testID="workbench-change-summary" style={styles.treeHeaderRight}>
+                <Text numberOfLines={1} style={styles.repositoryDelta}>
+                  {files.length === filter.total ? fileCountLabel(summary.files, copy) : `${files.length}/${filter.total}`}
+                </Text>
+                {files.length === filter.total && (summary.additions || summary.deletions) ? (
+                  <ChangeCounts additions={summary.additions} deletions={summary.deletions} styles={styles} />
+                ) : null}
+              </View>
+            ) : null}
+          </SectionDisclosureButton>
           <ObservationIndicator lastSuccessfulAt={lastSuccessfulAt} hasContent={Boolean(changes)} error={error} loading={loading} refreshing={refreshing} stale={stale} theme={theme} styles={styles} />
         </View>
-        <View style={styles.treeHeaderRight}>
+        {!collapsed ? <View style={styles.treeHeaderRight}>
           <ChangeFileFilterControls filter={filter} theme={theme} boundsRef={root} mode={mode} onMode={onMode} showNotes={!!noteScope}/>
-        </View>
+        </View> : null}
       </View>
       :null}
-      {!sectionLayout.collapsed ? (
+      {!collapsed ? (
         <SectionViewport
           fill={fill}
           scrollAnchor={scrollAnchor}
+          initialOffset={scrollTop}
           id="changes"
-          windowed={windowed}
-          onScroll={event => setScrollTop(event.nativeEvent.contentOffset.y)}
-
+          onScroll={event => {
+            const top = event.nativeEvent.contentOffset.y;
+            if (top !== scrollTop) setPosition({ key: filter.contextKey, top });
+          }}
           availableHeight={availableHeight}
-          resizable={false}
-
           theme={theme}
           styles={styles}
         >

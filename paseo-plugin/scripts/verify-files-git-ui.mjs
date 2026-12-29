@@ -10,6 +10,7 @@ import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import { openIsolatedWorkbench, selectGlobalWorkbenchProject } from './ui-project-selection.mjs';
 import { verifyTouchFileLayout } from './verify-files-layout.mjs';
+import { seedLargeChangeList, verifyTouchGitLayout } from './verify-git-layout.mjs';
 const plugin = resolve(import.meta.dirname, '..'), output = resolve(process.env.WORKBENCH_VERIFY_OUTPUT || await mkdtemp(join(tmpdir(), 'wb-files-git-ui-')));
 await mkdir(output, { recursive: true });
 let child, client, browser, ui, logs = '';
@@ -56,6 +57,7 @@ try {
   check('an unregistered outer checkout grays ignored files and folders but preserves tracked files and their mixed parent directory');
   await drafts.click();
   const repo = join(ui.project,'one'), git=(...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:'pipe'}).trim();
+  await seedLargeChangeList(repo, git);
   const put=async(path,value)=>{await mkdir(join(repo,path.split('/').slice(0,-1).join('/')),{recursive:true});await writeFile(join(repo,path),value);};
   for(const name of ['src/changed.ts','src/staged.ts','old/rename.ts','removed/file.txt','conflicts/merge.ts','assets/photo.png','settings.toml']) await put(name,'initial '+name+'\n');
   await put('.gitignore','dist/\n*.tmp\n'); git('add','.gitignore','src','old','removed','conflicts','assets','settings.toml');git('commit','-qm','Git decoration fixture');
@@ -120,6 +122,7 @@ try {
   const mobileContext=await browser.newContext({viewport:{width:1100,height:900},hasTouch:true,isMobile:true,colorScheme:'dark'}), mobile=await mobileContext.newPage();
   mobile.on('pageerror',error=>report.errors.push('touch: '+error.message)); mobile.on('console', message => { if (['warning','error'].includes(message.type())) report.console.push({ type: message.type(), text: 'touch: '+message.text() }); });
   await openIsolatedWorkbench(mobile, ui.url, 'a');
+  await verifyTouchGitLayout(mobile, output, report, check);
   await mobile.getByText('Files',{exact:true}).filter({visible:true}).click();await mobile.locator('[data-file-path="one"]').waitFor({timeout:20000});await mobile.locator('[data-file-path="one"]').tap();
   const ignoredTouch=mobile.locator('[data-file-path="one/dist"]');await ignoredTouch.waitFor({timeout:15000});await wait(async()=>await ignoredTouch.getAttribute('data-git-ignored')==='true');
   const touchBox=await ignoredTouch.boundingBox();assert.equal(touchBox.height,30);report.touchRowHeight=touchBox.height;

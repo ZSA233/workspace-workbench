@@ -14,9 +14,10 @@ import { compactRefLabel } from "../repository-reference";
 export { compactRefLabel,repositoryBranchLabel,repositoryCurrentRefDetail,repositoryRefMismatch } from "../repository-reference";
 
 import { type ObserverResponse } from "../../shared/observer";
-import { anchoredOffset } from '../graph/continuity';
+import { anchoredOffset, selectedCommitOffset } from '../graph/continuity';
+import { gitBodyPadding, sectionViewportGap, type allocateSections } from '../section-allocation';
 import { anchoredRowOffset } from '../change-list-window';
-import { GRAPH_ROW_HEIGHT } from "../graph/constants";
+import { GRAPH_BORDER, GRAPH_ROW_HEIGHT, GRAPH_TOP_MARGIN } from "../graph/constants";
 import { useWorkbenchCopy } from "../i18n";
 import {
 MIN_SECTION_HEIGHT,
@@ -36,6 +37,7 @@ type PanelProps = PluginWorkspacePanelProps | PluginAgentPanelProps;
 // React Native's shared cursor type only exposes `auto` and `pointer`, while
 // the web renderer forwards the full CSS cursor value. Keep the native style
 // portable and add the vertical resize affordance only where it is supported.
+const resizeHandleHeight = 6;
 const verticalResizeCursorStyle: ViewStyle | null = Platform.OS === "web"
   ? ({ cursor: "ns-resize" } as unknown as ViewStyle)
   : null;
@@ -239,6 +241,7 @@ export function InlineRefresh({
 }
 
 export function SectionDisclosureButton({
+  children,
   expanded,
   label,
   onLongPress,
@@ -246,6 +249,7 @@ export function SectionDisclosureButton({
   theme,
   styles,
 }: {
+  children?: ReactNode;
   expanded: boolean;
   label: string;
   onLongPress: () => void;
@@ -264,46 +268,39 @@ export function SectionDisclosureButton({
     >
       <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={14} color={observerAccent(theme)} />
       <Text numberOfLines={1} style={styles.sectionTitle}>{label}</Text>
+      {children}
     </Pressable>
   );
 }
 
-export const SectionAllocationContext = createContext<{
-  sizes: Record<ObserverSectionId, number>; outerScroll: boolean;
+export const SectionAllocationContext = createContext<ReturnType<typeof allocateSections> & {
   dragging: boolean;
   begin(id: ObserverSectionId): boolean;
   move(dy: number): void;
   finish(dy: number): void;
   cancel(): void;
-  measureChrome?(height: number): void;
   measureContent?(id: ObserverSectionId, height: number): void;
 } | null>(null);
 
 export function SectionViewport({
   fill,
   scrollAnchor,
-  windowed = false,
+  initialOffset = 0,
+  selectedCommit,
   onScroll,
   id,
-
   availableHeight,
-  resizable = true,
-
-
   theme,
   styles,
   children,
 }: {
   fill?: boolean;
+  initialOffset?: number;
+  selectedCommit?: string;
   scrollAnchor?: { identity: string; keys: string[]; rowHeight: number; offsets?: number[] };
-  windowed?: boolean;
   onScroll?: ScrollViewProps["onScroll"];
   id: ObserverSectionId;
-
   availableHeight: number;
-  resizable?: boolean;
-
-
   theme: PanelProps["theme"];
   styles: ReturnType<typeof makeStyles>;
   children: ReactNode;
@@ -311,7 +308,7 @@ export function SectionViewport({
   const copy = useWorkbenchCopy();
   const allocation = useContext(SectionAllocationContext);
   const scrollRef = useRef<import('react-native').ScrollView>(null);
-  const scrollOffset = useRef(0);
+  const scrollOffset = useRef(initialOffset);
   const previousAnchor = useRef(scrollAnchor);
   useLayoutEffect(() => {
     const before = previousAnchor.current;
@@ -341,17 +338,46 @@ export function SectionViewport({
   });
   useEffect(() => () => { if (active.current) latest.current?.cancel(); }, []);
   const dragging = Boolean(allocation?.dragging);
-  const viewportStyle = { maxHeight: sectionAutoMaxHeight(id, availableHeight, id === "changes"), minHeight: MIN_SECTION_HEIGHT };
-  const boundedStyle = fill ? {height:availableHeight,minHeight:0,maxHeight:availableHeight} : allocation ? allocation.outerScroll ? windowed ? viewportStyle : { maxHeight: undefined, minHeight: 0 } : { height: allocation.sizes[id], minHeight: 0, maxHeight: allocation.sizes[id] } : viewportStyle;
+  const resizable = !fill && Boolean(allocation?.resizeLimits[id]);
+  const height = fill ? availableHeight : allocation?.sizes[id];
+  const graphWindow = useRef<{ commit: string; height: number } | null>(null);
+  useLayoutEffect(() => {
+    if (dragging) return;
+    if (!selectedCommit || !scrollAnchor || !height) {
+      graphWindow.current = null;
+      return;
+    }
+    const previous = graphWindow.current;
+    const visible = height - (resizable ? resizeHandleHeight : 0);
+    graphWindow.current = { commit: selectedCommit, height: visible };
+    const offset = selectedCommitOffset(
+      scrollAnchor.keys.indexOf(selectedCommit), scrollOffset.current, visible,
+      previous?.commit === selectedCommit ? previous.height : undefined,
+    );
+    if (scrollOffset.current === offset) return;
+    scrollOffset.current = offset;
+    scrollRef.current?.scrollTo({ y: offset, animated: false });
+  }, [selectedCommit, scrollAnchor, height, resizable, dragging]);
+
+  const boundedStyle = height === undefined
+    ? { maxHeight: sectionAutoMaxHeight(id, availableHeight, id === "changes"), minHeight: MIN_SECTION_HEIGHT }
+    : { height, minHeight: 0, maxHeight: height };
   return (
-    <View style={[styles.sectionViewportFrame, !resizable && { minHeight: MIN_SECTION_HEIGHT }]}>
+    <View style={styles.sectionViewportFrame}>
       <ScrollView
+        testID={fill ? undefined : `workbench-section-${id}`}
         ref={scrollRef}
-        onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; onScroll?.(event); }}
+        onScroll={event => {
+          // RN Web can deliver a final throttled event after a fold.
+          // The detached element reports zero for both height and offset.
+          if (!scrollRef.current || event.nativeEvent.layoutMeasurement.height <= 0) return;
+          scrollOffset.current = event.nativeEvent.contentOffset.y;
+          onScroll?.(event);
+        }}
         scrollEventThrottle={32}
         nestedScrollEnabled
-        scrollEnabled={!dragging && (fill || !allocation?.outerScroll || windowed)}
-        onContentSizeChange={(_, height) => { setContentHeight(height); if(!fill) allocation?.measureContent?.(id, height + (resizable ? 6 : 0)); }}
+        scrollEnabled={!dragging}
+        onContentSizeChange={(_, height) => { setContentHeight(height); if(!fill) allocation?.measureContent?.(id, height + (resizable ? resizeHandleHeight : 0)); }}
         onLayout={(event) => {
           const height = event.nativeEvent.layout.height;
           setViewportHeight(height);
@@ -362,7 +388,7 @@ export function SectionViewport({
       >
         {children}
       </ScrollView>
-      {resizable && !allocation?.outerScroll ? (
+      {resizable ? (
         <View
           {...responder.current.panHandlers}
           accessibilityLabel={formatCopyFrom(copy, "text_39e5b16a6b", [id])}
@@ -549,7 +575,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     tabTextActive: { color: theme.colors.foreground, opacity: 1, fontWeight: "600" },
     bodyShell: { backgroundColor: theme.colors.surface0, flex: 1, minHeight: 0, position: "relative" },
     body: { backgroundColor: theme.colors.surface0, flex: 1 },
-    bodyContent: { gap: 8, paddingHorizontal: 16, paddingVertical: 9, paddingBottom: 14 },
+    bodyContent: { gap: 8, paddingHorizontal: 16, ...gitBodyPadding },
     warningCard: { backgroundColor: theme.colors.surface1, borderColor: theme.colors.statusWarning, borderRadius: 7, borderWidth: 1, padding: 9 },
     warningTitle: { color: theme.colors.statusWarning, fontSize: 12, fontWeight: "700" },
     warningText: { color: theme.colors.statusWarning, fontSize: 11, lineHeight: 15, marginTop: 4 },
@@ -606,11 +632,11 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     createModalBody: { gap: 8, minHeight: 0, padding: 12 },
     createRepositoryList: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
     createResizeHandle: { alignItems: "center", backgroundColor: theme.colors.surface2, borderColor: theme.colors.border, borderRadius: 3, borderWidth: 1, height: 6, justifyContent: "center", marginVertical: 1, width: "100%" },
-    sectionViewportFrame: { flexShrink: 1, marginTop: 4, minHeight: 0, position: "relative" },
+    sectionViewportFrame: { flexShrink: 1, marginTop: sectionViewportGap, minHeight: 0, position: "relative" },
     sectionViewport: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
-    sectionViewportContent: { paddingBottom: 6 },
+    sectionViewportContent: { paddingBottom: resizeHandleHeight },
     sectionViewportContentNoResize: { paddingBottom: 0 },
-    sectionResizeHandle: { alignItems: "center", backgroundColor: theme.colors.surface0, bottom: 0, elevation: 4, height: 6, justifyContent: "center", left: 0, position: "absolute", right: 0, zIndex: 3 },
+    sectionResizeHandle: { alignItems: "center", backgroundColor: theme.colors.surface0, bottom: 0, elevation: 4, height: resizeHandleHeight, justifyContent: "center", left: 0, position: "absolute", right: 0, zIndex: 3 },
     sectionResizeGrip: { height: 3, width: 28, borderRadius: 2, backgroundColor: theme.colors.foregroundMuted, opacity: 0.32 },
     statusPill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 7, paddingVertical: 3 },
     statusPillText: { fontSize: 10, fontWeight: "700" },
@@ -622,7 +648,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     scopeButtonActive: { backgroundColor: tones.selected },
     scopeButtonText: { color: theme.colors.foregroundMuted, fontSize: 11 },
     scopeButtonTextActive: { color: accent, fontWeight: "600" },
-    graphSurface: { backgroundColor: theme.colors.surface0, borderColor: tones.line, borderRadius: 4, borderWidth: 1, marginTop: 6, overflow: "hidden", position: "relative" },
+    graphSurface: { backgroundColor: theme.colors.surface0, borderColor: tones.line, borderRadius: 4, borderWidth: GRAPH_BORDER, marginTop: GRAPH_TOP_MARGIN, overflow: "hidden", position: "relative" },
     graphRows: { position: "relative" },
     graphCanvas: { left: 0, position: "absolute", top: 0 },
     graphRow: { alignItems: "center", borderBottomColor: tones.line, borderBottomWidth: 1, flexDirection: "row", height: GRAPH_ROW_HEIGHT },
@@ -663,6 +689,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     historyButtonText: { color: accent, fontSize: 10, fontWeight: "500" },
     historyEndText: { color: theme.colors.foregroundMuted, fontSize: 10, marginTop: 6, textAlign: "center" },
     treeSection: { marginTop: 10 },
+    treeHeader: { minHeight: touch ? 44 : 34 },
     treeHeaderRight: { alignItems: "center", flexDirection: "row", gap: 4 },
     smallToggle: { backgroundColor: theme.colors.surface2, borderColor: theme.colors.border, borderRadius: 4, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 3 },
     smallToggleText: { color: theme.colors.foregroundMuted, fontSize: 10 },

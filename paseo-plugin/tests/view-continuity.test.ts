@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
 import { previousDisplay, type DisplayAddress } from '../client/query-continuity.ts';
-import { anchoredOffset, uniqueCommits } from '../client/graph/continuity.ts';
+import { anchoredOffset, selectedCommitOffset, uniqueCommits } from '../client/graph/continuity.ts';
 import type { CommitNode } from '../client/model.ts';
 
 const node = (sha: string, parents: string[] = [], isBase = false) => ({ sha, shortSha: sha.slice(0, 8), parents, subject: sha, author: 'Test', authoredAt: '', isBase }) as CommitNode;
@@ -51,6 +51,18 @@ test('scroll anchors survive expansion, inserted commits, base replacement and r
   assert.equal(anchoredOffset(['a','b','base'], ['a'], 67, 30), 7);
   assert.equal(anchoredOffset(['a','b'], ['unrelated'], 37, 30), 0);
   assert.equal(anchoredOffset([], ['a'], 37, 30), 0);
+});
+
+test('opening changes reveals an edge commit while respecting deliberate scrolling', () => {
+  // A folded phone graph has 367px. Opening changes leaves 241px including the 6px grip.
+  assert.equal(selectedCommitOffset(10, 0, 235, 367), 102);
+  assert.equal(selectedCommitOffset(29, 578, 235), 672);
+  assert.equal(selectedCommitOffset(2, 40, 235), 40);
+  assert.equal(selectedCommitOffset(2, 300, 235), 67);
+  assert.equal(selectedCommitOffset(29, 40, 235, 367), 40, 'already out of view');
+  assert.equal(selectedCommitOffset(2, 300, 235, 367), 300, 'user scrolled past it');
+  assert.equal(selectedCommitOffset(29, 40, 235, 235), 40, 'refreshing the same layout');
+  assert.equal(selectedCommitOffset(-1, 40, 235), 40, 'unavailable commit');
 });
 
 import { createHistoryLoadGate } from '../client/graph/pagination.ts';

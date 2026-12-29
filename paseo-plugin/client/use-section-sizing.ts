@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { allocateSections } from "./section-allocation";
+import { allocateSections, gitBodyPadding, sectionGaps } from "./section-allocation";
+import { touchInput } from "./input-mode";
 import { beginResize } from "./resize-session";
 import type { ObserverSectionId, ObserverSectionLayout } from "./model";
 
-export function useSectionSizing(height: number, width: number, identity: string, layout: ObserverSectionLayout, commit: (sizes: Record<ObserverSectionId, number>) => void) {
-  const [chrome, setChrome] = useState(132);
+export function useSectionSizing(
+  height: number, width: number, identity: string, layout: ObserverSectionLayout,
+  commit: (id: ObserverSectionId, patch: { height: number }) => void,
+) {
+  // Only headers, details and notices need measurement. Gaps appear and
+  // disappear with their viewports, so account for them in the same render.
+  // First paint reserves three headers, three 10px margins and one divider.
+  const [fixedHeight, setFixedHeight] = useState(() => 3 * (touchInput() ? 44 : 34) + 31);
+  const gaps = sectionGaps(layout);
+  const chrome = fixedHeight + gaps + gitBodyPadding.paddingTop + gitBodyPadding.paddingBottom;
   const [content, setContent] = useState<Record<string, number>>({});
   const [preview, setPreview] = useState<ReturnType<typeof allocateSections> | null>(null);
   const session = useRef<ReturnType<typeof beginResize>>(null);
@@ -39,7 +48,12 @@ export function useSectionSizing(height: number, width: number, identity: string
         pendingDy.current = dy;
         const active = session.current;
         session.current = null;
-        if (active) latest.current.commit(active.update(dy).allocation.sizes);
+        // Other sections can temporarily fill space left by a folded list.
+        // Never persist that space as their preferred size.
+        if (active) {
+          const { value } = active.update(dy);
+          if (value !== active.initial.sizes[active.id]) latest.current.commit(active.id, { height: value });
+        }
         setPreview(null);
       },
       cancel() { clearFrame(); pendingDy.current = 0; session.current = null; setPreview(null); },
@@ -47,18 +61,21 @@ export function useSectionSizing(height: number, width: number, identity: string
   }
   useEffect(() => { controller.current!.cancel(); }, [height, width, identity, layout.repositories.collapsed, layout.graph.collapsed, layout.changes.collapsed]);
   useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); session.current = null; }, []);
+  const allocation = preview || allocateSections(height, layout, chrome, content);
   return {
-    ...(preview || allocateSections(height, layout, chrome, content)),
+    ...allocation,
     dragging: preview !== null,
     ...controller.current,
     measureContent(id: ObserverSectionId, value: number) {
-      if (session.current || preview) return;
+      if (session.current || preview || id === 'changes') return;
       const rounded = Math.round(value);
       setContent((current) => current[id] === rounded ? current : { ...current, [id]: rounded });
     },
-    measureChrome(value: number) {
+    measureLayout(total: number) {
       if (session.current || preview) return;
-      setChrome((current) => Math.abs(current - value) > 1 ? Math.round(value) : current);
+      const used = Object.values(allocation.sizes).reduce((sum, size) => sum + size, 0);
+      const measured = Math.ceil(total - used - gaps);
+      if (measured > 0) setFixedHeight(measured);
     },
   };
 }

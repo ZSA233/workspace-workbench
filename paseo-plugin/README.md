@@ -304,6 +304,10 @@ workspace and global entries can select any creator recorded in the project. Cre
 Workspace provenance. Retries and later sessions do not replace the creator;
 legacy records without attribution remain visible in the full list.
 
+## Git 变更栏
+
+点击提交可查看该次提交的文件。收起后，变更栏保留文件数和增删行数。筛选隐藏部分文件时，仅显示匹配数与总数。点击摘要可在原位置继续浏览。点选另一条提交只会在当前面板展开列表，已保存的折叠偏好不变。
+
 ## 改动说明
 
 Agent 可为固定比较范围批量提交修改原因、需求依据和行为变化，在文件列表及 Diff 中查看；疑问保存在本地并可复制给当前会话。使用方式与边界见 [CHANGE-NOTES.md](CHANGE-NOTES.md)。

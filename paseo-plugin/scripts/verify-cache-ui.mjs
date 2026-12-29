@@ -106,7 +106,15 @@ try {
   assert.equal(await listMode.getAttribute('title'), 'List · Unchecked first · Recent changes ↓');
   await waitFor(ids, value => value[0] === 'cache-child' && value[1] === 'recent-proof');
   const pickerSearch = page.getByPlaceholder('Search workspaces…');
-  assert.ok(await pickerSearch.evaluate(el => document.activeElement === el));
+  const focused = locator => locator.evaluate(el => document.activeElement === el);
+  assert.ok(await focused(pickerSearch));
+  await page.keyboard.press('Tab');
+  assert.ok(await page.getByTestId('workspace-picker').evaluate(el => el.contains(document.activeElement)));
+  await pickerSearch.press('Shift+Tab');
+  await list.waitFor({ state: 'hidden' });
+  assert.ok(await focused(layout));
+  await selector.click();
+  await pickerSearch.waitFor();
   const searchWidth = (await pickerSearch.boundingBox()).width;
   await pickerSearch.fill('recent-proof');
   await waitFor(ids, value => value.length === 1 && value[0] === 'recent-proof');
@@ -129,6 +137,7 @@ try {
   await pickerSearch.fill('recent-proof');
   await pickerSearch.press('Enter');
   await selector.getByText('recent-proof', {exact:true}).waitFor();
+  assert.ok(await focused(selector), 'submitting the only result must return focus to the selected Workspace');
   await selector.click();
   commit(recent, '2031-01-01T00:00:00Z');
   // Close before any scan started with the new HEAD; reopen must discover it inside TTL.

@@ -823,9 +823,10 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
           reportNativeDiagnostic('workspace-list-retry', {projectConfig,at:String(Date.now()),fetching:String(listQuery.isFetching)});
           void listQuery.refetch({cancelRefetch:false});
         } : undefined}
-        onOpen={openWorkspaceSelector}
+        onToggle={openWorkspaceSelector}
+        onClose={closeWorkspaceSelector}
         onFilter={setWorkspaceFilter}
-        onSelect={(id) => { closeWorkspaceSelector(); selectWorkspace(id); }}
+        onSelect={selectWorkspace}
         onOpenOrphan={(id) => { closeWorkspaceSelector(); setOrphanId(id); }}
         onBatch={(targets, action) => { void batch.preview(targets, action); }}
         batchBusy={batchState.phase === "running" || batchState.phase === "preview"}

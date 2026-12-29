@@ -50,7 +50,8 @@ type SelectorProps = {
   failure: string | null;
   onRetry?: () => void;
   retrying?: boolean;
-  onOpen: () => void;
+  onToggle: () => void;
+  onClose: () => void;
   refreshRevision: number;
   checkStatus?: CheckWorkspaceStatus;
   onFilter: (filter: WorkspaceFilter) => void;
@@ -83,7 +84,8 @@ export function WorkspaceSelector(props: SelectorProps) {
     workspaces,
     selectedWorkspace: selected,
     open,
-    onOpen,
+    onToggle,
+    onClose,
     loading,
     ready = true,
     failure,
@@ -108,15 +110,15 @@ export function WorkspaceSelector(props: SelectorProps) {
   useLayoutEffect(() => {
     if (!open || Platform.OS === 'web') return;
     const sub = BackHandler?.addEventListener?.('hardwareBackPress', () => {
-      onOpen();
+      onClose();
       return true;
     });
     return () => sub?.remove();
-  }, [open, onOpen]);
+  }, [open, onClose]);
   const [creatorFilter, setCreatorFilter] = useState<string | null>(null);
   const [collapsedSources, setCollapsedSources] = useState<Set<string>>(new Set());
   const dismiss = () => {
-    onOpen();
+    onClose();
     trigger.current?.focus();
   };
   return (
@@ -130,7 +132,7 @@ export function WorkspaceSelector(props: SelectorProps) {
           accessibilityState={{ expanded: open, busy: loading }}
           accessibilityLabel={title}
           onLongPress={touchInput() ? () => toast.show(title) : undefined}
-          onPress={onOpen}
+          onPress={onToggle}
           style={({ hovered, pressed, focused }: any) => [
             styles.selectorButton,
             (hovered || pressed || focused || open) && styles.rowHover,
@@ -198,6 +200,10 @@ export function WorkspaceSelector(props: SelectorProps) {
             collapsedSources={collapsedSources}
             setCollapsedSources={setCollapsedSources}
             dismiss={dismiss}
+            onSelect={(id) => {
+              trigger.current?.focus();
+              props.onSelect(id);
+            }}
           />
         </View>
       ) : null}
@@ -222,6 +228,7 @@ function WorkspacePicker({
   latestCommitProgress,
   onFilter,
   onSelect,
+  onClose,
   onBatch,
   batchBusy = false,
   batchAvailable = false,
@@ -403,8 +410,18 @@ function WorkspacePicker({
     previousScope.current = scope;
   }, [rowIds, scope, rowHeight]);
   const tones = workbenchTones(theme.colors);
-  const escape = (event: any) => {
-    if (event.key !== 'Escape' || event.nativeEvent?.isComposing || event.defaultPrevented) return;
+  const onPickerKey = (event: any) => {
+    if (event.nativeEvent?.isComposing || event.defaultPrevented) return;
+    if (event.key === 'Tab') {
+      // Let the browser choose the next control. Pointer actions and dialogs
+      // can also move focus, but must preserve the open picker and its search.
+      const panel = event.currentTarget;
+      requestAnimationFrame(() => {
+        if (panel.isConnected && !panel.contains(panel.ownerDocument.activeElement)) onClose();
+      });
+      return;
+    }
+    if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
     if (creatorPickerOpen) setCreatorPickerOpen(false);
@@ -416,7 +433,7 @@ function WorkspacePicker({
     <View
       testID="workspace-picker"
       style={styles.selectorExpanded}
-      {...(Platform.OS === 'web' ? { onKeyDownCapture: escape } : {})}
+      {...(Platform.OS === 'web' ? { onKeyDownCapture: onPickerKey } : {})}
     >
       <WorkspaceFilters
         theme={theme}

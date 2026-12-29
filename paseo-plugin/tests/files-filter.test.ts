@@ -29,6 +29,31 @@ test('file filtering retains matching files and their ancestors, hiding unrelate
   assert.deepEqual(rows.filter(row => row.more).map(row => row.path), ['app/src', '']);
 });
 
+test('denser rows restore the same directory and fractional offset, including Back and text scaling', async () => {
+  const tree = fixture();
+  const rpc = async (input: any) => structuredClone(tree.pages.get(input.path));
+  tree.scroll = 8 * 40 + 10;
+  tree.setRowHeight(30, false);
+  assert.equal(tree.scroll, 8 * 30 + 7.5);
+  tree.setRowHeight(30, false);
+  assert.equal(tree.scroll, 247.5, 'a layout pass must not convert the same saved offset twice');
+
+  tree.enter('app', rpc);
+  await tree.load('app', rpc);
+  tree.scroll = 60;
+  tree.setRowHeight(38, false);
+  assert.equal(tree.scroll, 76);
+  tree.back(rpc);
+  assert.equal(tree.scroll, 8 * 38 + 9.5);
+  tree.setRowHeight(22, true);
+  assert.equal(tree.scroll, 8 * 22 + 5.5);
+
+  const desktop = fixture();
+  desktop.scroll = 8 * 24;
+  desktop.setRowHeight(22, true);
+  assert.equal(desktop.scroll, 8 * 22);
+});
+
 test('a directory matches its own name without admitting unrelated descendants or siblings', () => {
   const tree = fixture();
   assert.deepEqual(tree.rows('ASSETS').filter(row => !row.more).map(row => row.path), ['', 'app', 'app/assets']);

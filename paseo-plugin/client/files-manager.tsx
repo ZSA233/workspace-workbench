@@ -27,11 +27,13 @@ import { FilePathActions } from './files-path-actions';
 
 const noSubscription = () => () => {};
 const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-export default function FilesManager({ scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, refreshNonce = 0, onOpenDocument, onSendFiles, onPrepareNativeFile, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativePreview }: { scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; refreshNonce?:number; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; onPrepareNativeFile?:(target:NativeFileTarget)=>Promise<OutboundEntry>; toolbarStart?: ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativePreview?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
+export default function FilesManager({ initialWidth, scope, workspace, store, theme, decorationsEnabled = false, foreground = true, sortedListing = false, refreshNonce = 0, onOpenDocument, onSendFiles, onPrepareNativeFile, toolbarStart, nativeFile, nativeRelativePath, nativeDirectory, onDismissNativeFile, onDownloadNativeFile, onOpenNativePreview }: { initialWidth: number; scope: string; workspace: any; store: FileTransferStore; theme: any; decorationsEnabled?: boolean; foreground?: boolean; sortedListing?: boolean; refreshNonce?:number; onOpenDocument?:(path:string,instance:string)=>void; onSendFiles?:(entries:OutboundEntry[])=>void; onPrepareNativeFile?:(target:NativeFileTarget)=>Promise<OutboundEntry>; toolbarStart?: (narrow: boolean) => ReactNode; nativeFile?: NativeFileTarget; nativeRelativePath?: string; nativeDirectory?: string; onDismissNativeFile?(): void; onOpenNativePreview?():void; onDownloadNativeFile?(target: NativeFileTarget, progress: (offset: number, size: number) => void): Promise<'complete' | 'delegated' | 'cancelled'> }) {
   const zh = useWorkbenchLocale() === 'zh-CN', c = theme.colors;
   const { fontScale, height } = useWindowDimensions();
   const dense = !touchInput();
-  const rowHeight = Math.max(dense ? 24 : 40, Math.ceil(16 * fontScale) + 6), indent = dense ? 12 : 15;
+  // Use the same extent for the visible rows, pagination, and every scroll calculation.
+  const rowHeight = Math.max(dense ? 22 : 30, Math.ceil(16 * fontScale) + 6);
+  const indent = dense ? 12 : 15;
   const clipboard = useSyncExternalStore(subscribeFileClipboard, getFileClipboard);
   const tree = useMemo(() => filesTreeState(scope, workspace.id), [scope, workspace.id]);
   useLayoutEffect(() => tree.setBaseDirectory(workspace.fileRoot), [tree, workspace.fileRoot]);
@@ -72,9 +74,11 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   decorationPathsRef.current = decorationPaths;
   const palette = fileGitPalette(theme);
   const tones = workbenchTones(c);
-  const [listWidth, setListWidth] = useState(0);
+  // Use the measured panel on the first frame, then honor the list's actual
+  // width (which can exclude a non-overlay scrollbar).
+  const [listWidth, setListWidth] = useState(initialWidth);
   const columns = listWidth >= 610 * Math.max(1, fontScale);
-  const sizeWidth = columns ? 92 : 62;
+  const sizeWidth = columns ? 92 : undefined;
   const gitWidth = columns ? 62 : 14;
   const dateWidth = listWidth >= 850 ? 180 : 146;
   const inset = columns ? 16 : 8;
@@ -112,9 +116,10 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   interaction.current=menu!==null || dialog!==null || drop!==null || dragged.current.length>0 || busy.current || !!filter;
   useEffect(()=>{tree.interacting=pointerPressed.current || interaction.current;if(foreground)void tree.applySorted(call);},[tree,foreground,visibleStart,tree.selected.size,menu,dialog,drop,filter]);
   useLayoutEffect(() => {
+    tree.setRowHeight(rowHeight, dense);
     setVisibleStart(Math.floor(tree.scroll / rowHeight));
     listRef.current?.scrollToOffset?.({ offset: tree.scroll, animated: false });
-  }, [tree, tree.navigationRevision, Boolean(tree.pages.has(tree.root)), rowHeight]);
+  }, [tree, tree.navigationRevision, Boolean(tree.pages.has(tree.root)), rowHeight, dense]);
   useEffect(() => {
     const document = (globalThis as any).document;
     if (Platform.OS !== 'web' || !document) return;
@@ -224,11 +229,19 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
       run(async()=>{try{onSendFiles?.([await onPrepareNativeFile(target)]);}finally{setNativeSending(false);}});
     }else onSendFiles?.(selected.map(e => ({ workspaceId:workspace.id,instance:tree.instance,path:e.path,version:e.version })));
   };
+  const uploadDisabled = targetReadOnly || !tree.instance;
+  const pickUpload = (folder: boolean) => {
+    if (uploadDisabled) return;
+    const path = targetPath;
+    pickFiles(folder, files => run(() => upload(files, path)));
+    setMenu(null);
+  };
   const menuItems = <>
     {onSendFiles?button(zh?'发送到钉钉…':'Send to DingTalk…',sendFiles,sendDisabled):null}
     {onOpenDocument&&selected.length===1&&selected[0].kind==='file'?button(zh?'打开':'Open',()=>{setMenu(null);onOpenDocument(selected[0].path,tree.instance);}):null}
     {selected.length===1&&selected[0].kind==='directory'&&(!selected[0].protected||selected[0].repository||selected[0].readOnly)?button(zh?'进入目录浏览':'Browse this folder',()=>navigate(selected[0].path)):null}
-    {button(zh ? '上传文件到此目录' : 'Upload here', () => { const path = targetPath; pickFiles(false, files => run(() => upload(files, path))); setMenu(null); }, targetReadOnly)}
+    {button(zh ? '上传文件到此目录' : 'Upload here', () => pickUpload(false), uploadDisabled)}
+    {Platform.OS === 'web' ? button(zh ? '上传目录' : 'Upload folder', () => pickUpload(true), uploadDisabled) : null}
     {button(zh ? '新建文件夹' : 'New folder', () => showDialog('mkdir'), targetReadOnly)}
     {button(zh ? '下载 / ZIP' : 'Download / ZIP', download, nativeFile ? nativeSaving : !selected.length)}
     {button(zh ? '复制文件' : 'Copy files', () => copy('copy'), !selected.length || selected.some(e => e.readOnly || e.protected && !e.repository))}
@@ -305,10 +318,10 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
             {directory && decoration.directory?.total ? decoration.directory.total : decoration.mark}
           </Text> : null}
       </View>
-      <View style={{ width: sizeWidth, alignItems: 'flex-end' }}>
+      {(columns || !directory || tree.refreshing.has(row.path)) && <View style={{ width: sizeWidth, alignItems: 'flex-end' }}>
         {tree.refreshing.has(row.path) ? <GeometricIcon name="RefreshCw" size={12} color={c.foregroundMuted}/>
           : entry && !directory && entry.size >= 0 ? <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: columns ? 12 : 10, fontVariant: ['tabular-nums'] }}>{fileBytes(entry.size)}</Text> : null}
-      </View>
+      </View>}
       {columns && <Text numberOfLines={1} style={{ width: dateWidth, textAlign: 'right', fontSize: 12, color: c.foregroundMuted, fontVariant: ['tabular-nums'] }}>
         {entry?.version && entry.modifiedAt > 0 ? localMinute(entry.modifiedAt) : ''}
       </Text>}
@@ -319,12 +332,12 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
   const interactionHint = dense
     ? (zh ? '拖入上传 · 右键操作' : 'Drop to upload · Right click for actions')
     : (zh ? '长按操作' : 'Long press for actions');
-  const body = <View style={{ flex: 1, minHeight: 0 }} onLayout={event => setListWidth(Math.round(event.nativeEvent.layout.width))}>
-    <FilesToolbar colors={c} start={toolbarStart} zh={zh} dense={dense} fontScale={fontScale}
-      filter={filter} onFilter={value=>tree.setFilter(value)} readOnly={targetReadOnly||!tree.instance}
+  const body = <View style={{ flex: 1, minHeight: 0 }} onLayout={event => setListWidth(Math.floor(event.nativeEvent.layout.width))}>
+    <FilesToolbar width={listWidth} colors={c} start={toolbarStart} zh={zh} dense={dense} fontScale={fontScale}
+      filter={filter} onFilter={value=>tree.setFilter(value)} readOnly={uploadDisabled}
       onSend={onSendFiles?sendFiles:undefined} sendDisabled={sendDisabled}
       onDownload={download} downloadDisabled={nativeFile?nativeSaving:!selected.length}
-      onUpload={folder=>pickFiles(folder,files=>run(()=>upload(files,targetPath)))}
+      onUpload={pickUpload}
       onFolder={()=>showDialog('mkdir')} onRefresh={refresh} onMore={()=>setMenu(targetPath)}/>
     {nativeFile ? <View testID="files-native-selection" accessibilityLabel={zh ? `会话打开的文件：${nativeName}` : `File opened in chat: ${nativeName}`} style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 8, paddingVertical: 7, paddingHorizontal: 8, borderLeftWidth: 2, borderLeftColor: c.accent || '#78a9ff', borderBottomWidth: 1, borderBottomColor: c.border || '#ffffff18', backgroundColor: c.surface2 || '#ffffff14' }}>
       <GeometricIcon name="FileText" size={16} color={c.accent || '#78a9ff'} />
@@ -345,7 +358,31 @@ export default function FilesManager({ scope, workspace, store, theme, decoratio
       <Text style={{ width: sizeWidth, color: c.foregroundMuted, textAlign: 'right', fontSize: 12 }}>{zh ? '大小' : 'Size'}</Text>
       <Text style={{ width: dateWidth, color: c.foregroundMuted, textAlign: 'right', fontSize: 12 }}>{zh ? '修改时间' : 'Modified'}</Text>
     </View>}
-    <FlatList ref={listRef} style={{ flex: 1, minHeight: 160 }} data={rows} renderItem={renderRow} keyExtractor={row => row.key} getItemLayout={(_, i) => ({ length: rowHeight, offset: rowHeight*i, index: i })} initialNumToRender={45} maxToRenderPerBatch={30} windowSize={7} onLayout={event => setListHeight(event.nativeEvent.layout.height)} onScroll={event => { tree.scroll = event.nativeEvent.contentOffset.y; setVisibleStart(Math.floor(tree.scroll / rowHeight)); }} scrollEventThrottle={100} ListEmptyComponent={<Text style={{ color: c.foregroundMuted, padding: 10 }}>{zh ? '目录为空' : 'Empty directory'}</Text>} ListFooterComponent={!rows.some(row => row.entry) && (filter || tree.expanded.has(tree.root) && tree.pages.has(tree.root) && !tree.pages.get(tree.root)?.entries.length) ? <Text style={{ color: c.foregroundMuted, padding: 10, fontSize: 12 }}>{filter ? zh ? '未找到匹配的文件或目录（仅筛选已加载内容）' : 'No matching files or folders (loaded entries only)' : zh ? '目录为空' : 'Empty directory'}</Text> : null} />
+    <FlatList
+      testID="workbench-files-tree"
+      ref={listRef}
+      style={{ flex: 1, minHeight: 0 }}
+      data={rows}
+      renderItem={renderRow}
+      keyExtractor={row => row.key}
+      getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
+      initialNumToRender={45}
+      maxToRenderPerBatch={30}
+      windowSize={7}
+      onLayout={event => setListHeight(event.nativeEvent.layout.height)}
+      onScroll={event => {
+        tree.scroll = event.nativeEvent.contentOffset.y;
+        setVisibleStart(Math.floor(tree.scroll / rowHeight));
+      }}
+      scrollEventThrottle={100}
+      ListEmptyComponent={<Text style={{ color: c.foregroundMuted, padding: 10 }}>{zh ? '目录为空' : 'Empty directory'}</Text>}
+      ListFooterComponent={!rows.some(row => row.entry) &&
+        (filter || tree.expanded.has(tree.root) && tree.pages.has(tree.root) && !tree.pages.get(tree.root)?.entries.length) ? (
+        <Text style={{ color: c.foregroundMuted, padding: 10, fontSize: 12 }}>
+          {filter ? zh ? '未找到匹配的文件或目录（仅筛选已加载内容）' : 'No matching files or folders (loaded entries only)' : zh ? '目录为空' : 'Empty directory'}
+        </Text>
+      ) : null}
+    />
     <FilesStatusBar key={tree.key} messages={[dialog ? '' : error, tree.error]} onRefresh={refresh} zh={zh} theme={theme} dense={dense}>
       {nativeStatus || (nativeFile ? zh ? '会话文件已选中' : 'Chat file selected' : '')}{nativeStatus || nativeFile ? ' · ' : ''}
       {drop !== null ? `${zh ? '放到' : 'Drop into'} ${workspace.displayName || workspace.id}:/${drop}` : <>{readOnly ? workspace.kind === 'linked-live' ? (zh ? '聚合工作区只读' : 'Aggregate workspace · read only') : (zh ? '内部数据 · 只读查看' : 'Internal data · read only') : targetReadOnly ? (zh ? '所选目录只读' : 'Selected folder · read only') : filter ? (zh ? '显示 ' + shownCount + ' 项 · 已加载 ' + entries.size : 'Showing ' + shownCount + ' · ' + entries.size + ' loaded') : entries.size + (zh ? ' 项 · ' : ' loaded · ') + interactionHint}{gitPending ? zh ? ' · Git 状态待更新' : ' · Git status pending update' : ''}{selected.length ? ` · ${selected.length} ${zh ? '项已选' : 'selected'}` : ''}{clipboard?.scope === scope ? ` · ${clipboard.entries.length} ${clipboard.operation === 'copy' ? zh ? '项已复制' : 'copied' : zh ? '项已剪切' : 'cut'}` : ''}</>}

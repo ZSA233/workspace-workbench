@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import { openIsolatedWorkbench, selectGlobalWorkbenchProject } from './ui-project-selection.mjs';
+import { verifyTouchFileLayout } from './verify-files-layout.mjs';
 const plugin = resolve(import.meta.dirname, '..'), output = resolve(process.env.WORKBENCH_VERIFY_OUTPUT || await mkdtemp(join(tmpdir(), 'wb-files-git-ui-')));
 await mkdir(output, { recursive: true });
 let child, client, browser, ui, logs = '';
@@ -124,7 +125,9 @@ try {
   const touchBox=await ignoredTouch.boundingBox();assert.equal(touchBox.height,30);report.touchRowHeight=touchBox.height;
   const cdp=await mobileContext.newCDPSession(mobile);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:touchBox.x+60,y:touchBox.y+15}]});await pause(850);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await mobile.getByText(/Git: ignored; untracked content/).waitFor({timeout:10000});await mobile.getByText('Copy files',{exact:true}).last().waitFor();await pause(350);assert.equal(await mobile.getByText('Confirm',{exact:true}).count(),0,'long-press release must not activate a newly mounted menu item');await mobile.screenshot({path:join(output,'git-touch-long-press.png')});report.screenshots.push('git-touch-long-press.png');
-  await mobile.getByText('Copy files',{exact:true}).last().tap();await mobile.getByText(/1 copied$/).waitFor({timeout:5000});check('actual Chromium touch events open the existing file menu, suppress release click-through and allow the next menu tap; coarse-pointer rows are 30px');await mobileContext.close();
+  await mobile.getByText('Copy files',{exact:true}).last().tap();await mobile.getByText(/1 copied$/).waitFor({timeout:5000});check('actual Chromium touch events open the existing file menu, suppress release click-through and allow the next menu tap; coarse-pointer rows are 30px');
+  await verifyTouchFileLayout(mobile, output, report, check);
+  await mobileContext.close();
   report.page={url:page.url(),title:await page.title(),nonBlank:(await page.locator('body').innerText()).includes('Workspace Workbench'),frameworkOverlay:await page.locator('vite-error-overlay,nextjs-portal').count()};
   assert.ok(report.page.nonBlank);assert.equal(report.page.frameworkOverlay,0);
 

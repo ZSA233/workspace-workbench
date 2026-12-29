@@ -9,7 +9,8 @@ import FilesManager from './files-manager';
 import { FileDirectorySettings } from './file-directory-settings';
 import type { FileTransferStore } from './files-store';
 import type { WorkspaceSummary } from './model';
-import { Icon, Modal } from './native-components';
+import { Icon, Modal, useToast } from './native-components';
+import { controlTitle } from './components/control-title';
 import { touchInput } from './input-mode';
 import { useWorkbenchLocale } from './i18n';
 import { nativeFileSelections } from './native-file-state';
@@ -20,8 +21,8 @@ import {prepareNativeOutboundEntry} from './files-outbound-selection';
 import { FilesOutboundDialog } from './files-outbound-dialog';
 import type { OutboundEntry } from '../shared/outbound';
 
-export default function FilesWorkspacePanel({ project, scope, workspace, selectedWorkspace, mainWorkspace, workspaces, serverId, onSelect, store, theme, foreground, sortedListing, refreshNonce, decorationsEnabled, documentPreview, hostWorkspaceId, agentId, sessionDirectory }: {
-  project: string; scope: string; workspace: WorkspaceSummary; selectedWorkspace: WorkspaceSummary; mainWorkspace?: WorkspaceSummary;
+export default function FilesWorkspacePanel({ width, project, scope, workspace, selectedWorkspace, mainWorkspace, workspaces, serverId, onSelect, store, theme, foreground, sortedListing, refreshNonce, decorationsEnabled, documentPreview, hostWorkspaceId, agentId, sessionDirectory }: {
+  width: number; project: string; scope: string; workspace: WorkspaceSummary; selectedWorkspace: WorkspaceSummary; mainWorkspace?: WorkspaceSummary;
   onSelect(id: string): void; store: FileTransferStore; theme: any; foreground: boolean; sortedListing: boolean; refreshNonce?:number; decorationsEnabled: boolean;
   documentPreview: boolean; hostWorkspaceId: string; agentId?: string; sessionDirectory?: string;
   serverId: string; workspaces: WorkspaceSummary[];
@@ -45,27 +46,34 @@ export default function FilesWorkspacePanel({ project, scope, workspace, selecte
   const main = workspace.id === 'main';
   const choose = (id: string) => { if (nativeFile) nativeFileSelections.dismiss(nativeFile); onSelect(id); setMenu(false); };
   const label = main ? (zh ? '主工作区' : 'Main workspace') : workspace.id === selectedWorkspace.id ? (zh ? '当前工作区' : 'Selected Workspace') : workspace.displayName || workspace.id;
+  const touch = touchInput();
   const toolStyle = ({hovered, pressed, focused}: any) => ({
     flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5,
-    borderRadius: 5, paddingHorizontal: 6, minHeight: touchInput() ? 44 : 32,
+    borderRadius: 5, paddingHorizontal: 6, minHeight: touch ? 44 : 32,
     backgroundColor: hovered || focused || pressed ? c.surface2 : 'transparent',
   });
-  const toolbar = <>
+  const toast = useToast();
+  const historyTitle = zh ? '钉钉发送记录' : 'DingTalk send history';
+  const shortLabel = main ? 'Main' : workspace.id === selectedWorkspace.id ? 'Current' : label;
+  const toolbar = (narrow: boolean) => <>
     <Pressable accessibilityRole="button" accessibilityLabel={zh ? '切换文件浏览工作区' : 'Switch file workspace'}
       accessibilityState={{ expanded: menu }} aria-expanded={menu} onPress={() => setMenu(true)}
-      style={state => [toolStyle(state), { maxWidth: 140, flexShrink: 1 }]}>
-      <Text numberOfLines={1} style={{ color:c.foreground,fontSize:12,fontWeight:'600',flexShrink:1 }}>{label}</Text>
+      ref={controlTitle(label)} accessibilityHint={label}
+      style={state => [toolStyle(state), { maxWidth: 140, flexShrink: 1, minWidth: 44 }, narrow && { paddingHorizontal: 0, gap: 2 }]}>
+      <Text numberOfLines={1} style={{ color:c.foreground,fontSize:12,fontWeight:'600',flexShrink:1 }}>{narrow && !zh ? shortLabel : label}</Text>
       <Icon name="ChevronDown" color={c.foregroundMuted} size={13}/>
     </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={zh?'钉钉发送记录':'DingTalk send history'}
-      onPress={() => setOutboundEntries([])} style={toolStyle}>
-      <Text style={{color:c.foregroundMuted,fontSize:12}}>{zh?'发送记录':'Send history'}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={historyTitle} ref={controlTitle(historyTitle)}
+      onPress={() => setOutboundEntries([])} onLongPress={narrow && touch ? () => toast.show(historyTitle) : undefined}
+      style={state => [toolStyle(state), { justifyContent: 'center', minWidth: touch ? 44 : 32 }]}>
+      {narrow ? <Icon name="History" size={15} color={c.foregroundMuted}/> :
+        <Text style={{ color:c.foregroundMuted,fontSize:12 }}>{zh?'发送记录':'Send history'}</Text>}
     </Pressable>
   </>;
   const button = (text: string, onPress: () => void, selected = false) => <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={{ paddingVertical: 10, paddingHorizontal: 8 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{selected ? '✓ ' : ''}{text}</Text></Pressable>;
   return <View style={{ flex: 1, minHeight: 0 }}>
     {nativeAvailability === 'unavailable' ? <Text style={{ color: c.foregroundMuted, fontSize: 11, padding: 7 }}>{zh ? '此客户端暂不支持自动选择会话文件' : 'Automatic chat file selection is unavailable on this client'}</Text> : null}
-    <FilesManager key={`${scope}:${workspace.id}:${display.fileRoot || ''}`} scope={scope} workspace={display} store={store} theme={theme} toolbarStart={toolbar} onSendFiles={setOutboundEntries} onPrepareNativeFile={target=>prepareNativeOutboundEntry(target,nativeRpc)} foreground={foreground} refreshNonce={refreshNonce} sortedListing={sortedListing} decorationsEnabled={decorationsEnabled}
+    <FilesManager initialWidth={width} key={`${scope}:${workspace.id}:${display.fileRoot || ''}`} scope={scope} workspace={display} store={store} theme={theme} toolbarStart={toolbar} onSendFiles={setOutboundEntries} onPrepareNativeFile={target=>prepareNativeOutboundEntry(target,nativeRpc)} foreground={foreground} refreshNonce={refreshNonce} sortedListing={sortedListing} decorationsEnabled={decorationsEnabled}
       nativeFile={nativeFile} nativeRelativePath={match?.id === workspace.id ? match.path : undefined} nativeDirectory={sessionDirectory}
       onDismissNativeFile={() => { if (nativeFile) nativeFileSelections.dismiss(nativeFile); }}
       onOpenNativePreview={()=>{if(nativeFile)openNativePreview(nativeFile);}}

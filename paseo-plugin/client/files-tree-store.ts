@@ -12,6 +12,7 @@ export class FilesTreeState {
   selected = new Set<string>();
   nativeSelection = false;
   scroll = 0;
+  private rowHeight?: number;
   root = '';
   filter = '';
   private filterBrowsed = new Set<string>();
@@ -44,12 +45,46 @@ export class FilesTreeState {
   constructor(key: string, workspaceId: string) {
     this.key = key; this.workspaceId = workspaceId;
     this.decorations = new FilesDecorationsState(workspaceId, () => this.instance, () => this.emit('view'));
-    const saved = readPreference(key); if (saved) { this.baseDirectory = saved.baseDirectory; this.root = typeof saved.root === 'string' ? saved.root : ''; this.filter = typeof saved.filter === 'string' ? saved.filter : ''; this.filterBrowsed = new Set(this.filter ? saved.filterBrowsed || [] : []); this.expanded = new Set([this.root, ...(saved.expanded || [])]); this.selected = new Set(saved.selected || []); this.scroll = saved.scroll || 0; this.instance = saved.instance || ''; }
+    const saved = readPreference(key);
+    if (!saved) return;
+    this.baseDirectory = saved.baseDirectory;
+    this.root = typeof saved.root === 'string' ? saved.root : '';
+    this.filter = typeof saved.filter === 'string' ? saved.filter : '';
+    this.filterBrowsed = new Set(this.filter ? saved.filterBrowsed || [] : []);
+    this.expanded = new Set([this.root, ...(saved.expanded || [])]);
+    this.selected = new Set(saved.selected || []);
+    this.scroll = Number.isFinite(saved.scroll) ? Math.max(0, saved.scroll) : 0;
+    if (Number.isFinite(saved.rowHeight) && saved.rowHeight >= 1) this.rowHeight = saved.rowHeight;
+    this.instance = saved.instance || '';
+  }
+
+  // Pixel offsets alone drift when the row density or system text size
+  // changes. Keep the first visible row and the fraction scrolled into it.
+  setRowHeight(height: number, dense: boolean) {
+    if (this.rowHeight === height) return;
+    // Preferences written before this field used 24/40px minimums.
+    const previous = this.rowHeight ?? Math.max(height, dense ? 24 : 40);
+    this.rowHeight = height;
+    if (previous === height) return;
+    this.scroll = this.scroll / previous * height;
+    for (const view of this.history) view.scroll = view.scroll / previous * height;
   }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   snapshot = () => this.revision;
   emit(kind: 'structure' | 'view' = 'structure') { if(kind==='structure')this.structureRevision++; this.revision++; this.listeners.forEach(fn => fn()); }
-  save() { writePreference(this.key, { baseDirectory: this.baseDirectory, instance: this.instance, root: this.root, filter: this.filter, filterBrowsed: [...this.filterBrowsed], expanded: [...this.expanded], selected: this.nativeSelection ? [] : [...this.selected], scroll: this.scroll }); }
+  save() {
+    writePreference(this.key, {
+      baseDirectory: this.baseDirectory,
+      instance: this.instance,
+      root: this.root,
+      filter: this.filter,
+      filterBrowsed: [...this.filterBrowsed],
+      expanded: [...this.expanded],
+      selected: this.nativeSelection ? [] : [...this.selected],
+      scroll: this.scroll,
+      rowHeight: this.rowHeight,
+    });
+  }
   clear() { this.nativeSelection = false; this.epoch++; this.history = []; this.root = ''; this.filter = ''; this.filterBrowsed.clear(); this.navigationRevision++; this.sortReady.clear(); this.directoryEpochs.clear(); this.dirty.clear(); this.flights.clear(); this.refreshing.clear(); this.changesFlight = undefined; this.decorations.clear(); this.pages.clear(); this.expanded = new Set(['']); this.selected.clear(); this.scroll = 0; this.instance = ''; removePreference(this.key); this.emit(); }
   setBaseDirectory(directory: string | undefined) {
     if (directory === undefined || this.baseDirectory === directory) return;

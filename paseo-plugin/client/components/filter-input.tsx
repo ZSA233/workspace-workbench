@@ -6,6 +6,7 @@ import { workbenchTones } from '../theme';
 
 type Props = {
   colors: { accent: string; border: string; foreground: string; foregroundMuted: string; surface0: string; surface1: string };
+  testID?: string;
   label: string;
   placeholder: string;
   clearLabel: string;
@@ -18,6 +19,7 @@ type Props = {
 
 export function FilterInput({
   colors,
+  testID,
   label,
   placeholder,
   clearLabel,
@@ -54,6 +56,9 @@ export function FilterInput({
       <Icon name="Search" size={14} color={colors.foregroundMuted} />
       <TextInput
         ref={input}
+        testID={testID}
+        autoCapitalize="none"
+        autoCorrect={false}
         autoFocus={focusOnOpen && !touch}
         accessibilityLabel={label}
         placeholder={placeholder}

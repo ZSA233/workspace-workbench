@@ -1,5 +1,5 @@
 import {ImageLightbox} from './image-lightbox';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Icon, ScrollView, useToast } from '../../native-components';
@@ -23,6 +23,9 @@ import { RecordMenu } from './record-menu';
 
 import { topicTypography } from './topic-typography';
 export { topicTypography };
+
+// The same breakpoint applies to every row, including virtualized rows.
+export const CompactRecords = createContext(false);
 
 export function TopicRowStatus({ label, attention }: { label: string; attention: RecordAttention }) {
   const c = useColors(), color = /待测试/.test(label) ? '#a17bdf' : /待处理|待上线/.test(label) ? c.statusWarning
@@ -62,6 +65,7 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
   extra?: ReactNode; warning?: string; recordLabel: string; children: ReactNode;
 }) {
   const c = useColors(), changed = Boolean(onReload), updated = updatedAt > 0 ? topicTime(updatedAt) : '';
+  const compact = useContext(CompactRecords);
   const attention = attentionOverride || recordAttention(status), settled = attention === 'settled';
   const touch = useTouch();
   const tones = workbenchTones(c);
@@ -73,34 +77,52 @@ export function TopicRecord({ id, selectId, expandId, detailId, title, metadata,
     { label: '发送到会话', icon: 'Send', run: onSend, disabled: disabled || loading },
   ];
   const badge = status || onStatus ? <TopicRowStatus label={status || '查看状态'} attention={attention} /> : null;
+  const source = [metadata, updated].filter(Boolean).join(' · ');
+  const state = onStatus ? (
+    <Pressable testID={id + '-status'} accessibilityRole="button"
+      accessibilityLabel={recordLabel + '状态 ' + status + '，' + (statusAction || '修改状态')}
+      disabled={disabled} onPress={onStatus}
+      style={{ flexDirection: 'row', alignItems: 'center', minHeight: touch ? 44 : 32 }}>
+      {badge}<Icon name="ChevronDown" size={12} color={c.foregroundMuted} />
+    </Pressable>
+  ) : badge;
   return <View testID={id} style={{ borderBottomWidth: 1, borderBottomColor: tones.line }}>
     <RecordMenu title={title} actions={actions}>{openMenu =>
-    <View style={{ flexDirection: 'row', paddingHorizontal: touch ? 4 : 9, paddingVertical: 5, gap: touch ? 2 : 6, alignItems: 'center', backgroundColor: selected ? tones.selected : expanded ? tones.hover : undefined }}>
-      <Check id={selectId} checked={selected} disabled={disabled || loading} label={'选择' + recordLabel + ' ' + title} onPress={onSelect} />
-      <Pressable testID={expandId} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }} onPress={onExpand} onLongPress={openMenu}
-        style={({ hovered, pressed }: any) => ({ flex: 1, minWidth: 0, paddingVertical: 4, gap: 6, alignItems: 'center', flexDirection: 'row',
-          borderRadius: 4, backgroundColor: hovered || pressed ? tones.hover : undefined })}>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={2} style={[topicTypography.title, { color: settled ? c.foregroundMuted : c.foreground, fontWeight: settled ? '400' : '600' }]}>{title}</Text>
-        <Text numberOfLines={1} style={[topicTypography.metadata, { color: c.foregroundMuted }]}>{[metadata,updated].filter(Boolean).join(' · ')}</Text>
+      <View style={{ flexDirection: 'row', paddingHorizontal: touch ? 4 : 9, paddingVertical: 5, gap: touch ? 2 : 6,
+        alignItems: 'center', backgroundColor: selected ? tones.selected : expanded ? tones.hover : undefined }}>
+        <Check id={selectId} checked={selected} disabled={disabled || loading} label={'选择' + recordLabel + ' ' + title} onPress={onSelect} />
+        <Pressable testID={expandId} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }}
+          aria-expanded={expanded} onPress={onExpand} onLongPress={openMenu}
+          {...(Platform.OS === 'web' ? { title: [title, source].filter(Boolean).join('\n') } : {})}
+          style={({ hovered, pressed, focused }: any) => ({
+            flex: 1, minWidth: 0, paddingVertical: 4, gap: 3, borderRadius: 4,
+            backgroundColor: hovered || pressed || focused ? tones.hover : undefined,
+          })}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <Text numberOfLines={2} style={[topicTypography.title, {
+              flex: 1, minWidth: 0, color: settled ? c.foregroundMuted : c.foreground, fontWeight: settled ? '400' : '600',
+              ...(Platform.OS === 'web' ? { textWrap: 'balance' } : {}),
+            }]}>{title}</Text>
+            <Icon name={expanded ? 'ChevronDown' : 'ChevronRight'} size={15} color={expanded ? tones.blue : c.foregroundMuted}/>
+          </View>
+          <Text numberOfLines={compact ? 2 : 1} style={[topicTypography.metadata, {
+            color: c.foregroundMuted, ...(Platform.OS === 'web' && compact ? { textWrap: 'balance' } : {}),
+          }]}>{source}</Text>
+        </Pressable>
+        {extra}
+        <View style={{ flexDirection: compact ? 'column-reverse' : 'row', alignItems: compact ? 'flex-end' : 'center', gap: compact ? 1 : 6 }}>
+          <View style={{ alignItems: 'flex-end', gap: 2 }}>
+            {state}
+            {changed && <Text style={[topicTypography.metadata, { color: settled ? c.foregroundMuted : tones.warn }]}>有更新</Text>}
+          </View>
+          <View style={{ flexDirection:'row', alignItems:'center', gap:2 }}>
+            {onReload && <TopicIcon compact icon="RefreshCw" label={reloadLabel || '重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} />}
+            {loading && <ActivityIndicator size="small"/>}
+            <TopicIcon icon="Ellipsis" id={id + '-more'} label={recordLabel + '更多操作'} onPress={openMenu} />
+          </View>
         </View>
-        <Icon name={expanded ? 'ChevronDown' : 'ChevronRight'} size={15} color={expanded ? tones.blue : c.foregroundMuted}/>
-      </Pressable>
-      {extra}
-      <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        {onStatus ? <Pressable testID={id + '-status'} accessibilityRole="button"
-          accessibilityLabel={recordLabel + '状态 ' + status + '，' + (statusAction || '修改状态')}
-          disabled={disabled} onPress={onStatus} style={{ flexDirection: 'row', alignItems: 'center', minHeight: touch ? 44 : 32 }}>
-          {badge}<Icon name="ChevronDown" size={12} color={c.foregroundMuted} />
-        </Pressable> : badge}
-        {changed ? <Text style={[topicTypography.metadata, { color: changed && !settled ? c.statusWarning : c.foregroundMuted }]}>
-          有更新
-        </Text> : null}
       </View>
-      {onReload ? <TopicIcon compact icon="RefreshCw" label={reloadLabel || '重新读取并清除此' + recordLabel + '选择'} disabled={disabled} onPress={onReload} /> : null}
-      {loading?<ActivityIndicator size="small"/>:null}
-      <TopicIcon icon="Ellipsis" id={id + '-more'} label={recordLabel + '更多操作'} onPress={openMenu} />
-    </View>}</RecordMenu>
+    }</RecordMenu>
     {warning ? <View style={{ paddingLeft: 37, paddingRight: 12, paddingVertical: 4 }}><Label warning>{warning}</Label></View> : null}
     {expanded && children ? <View testID={detailId} style={{ paddingLeft: 24, paddingRight: 12, paddingVertical: 7, backgroundColor: tint(c.foregroundMuted, '05') }}>
       <View testID="topic-detail-content" style={{ borderLeftWidth: 2, borderColor: selected ? tones.blue : tones.line, paddingLeft: 10, gap: 7 }}>{children}</View>

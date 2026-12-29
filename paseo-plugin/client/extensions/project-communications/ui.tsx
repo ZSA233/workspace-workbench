@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Keyboard, Modal as NativeModal, Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon, TextInput } from '../../native-components';
+import { FilterInput } from '../../components/filter-input';
+import { touchInput } from '../../input-mode';
 import { observerAccent, surfaceLuminance } from '../../theme';
 import type { Category } from '../../../shared/extensions/project-communications/shared';
 
@@ -28,7 +30,7 @@ export function useColors() {
 }
 export function tint(color: string, opacity = '16') { return /^#[\da-f]{6}$/i.test(color) ? color + opacity : color; }
 export function useTouch() {
-  return Platform.OS !== 'web' || Boolean((globalThis as any).matchMedia?.('(pointer: coarse)').matches);
+  return touchInput();
 }
 export function Label({ children, muted = false, warning = false, large = false, strong = false, lines }: {
   children: ReactNode; muted?: boolean; warning?: boolean; large?: boolean; strong?: boolean; lines?: number;
@@ -54,12 +56,17 @@ export function Button({ children, onPress, disabled = false, active = false, id
     {trailingIcon ? <Icon name={trailingIcon} size={13} color={color}/> : null}
   </Pressable>;
 }
-export function Choice({id,icon,label,disabled,onPress}:{id:string;icon:string;label:string;disabled:boolean;onPress():void}) {
+export function Choice({id,icon,label,disabled,onPress}:{id:string;icon?:string;label:string;disabled:boolean;onPress():void}) {
   const c=useColors(),touch=useTouch();
   return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
-    style={{minHeight:touch?44:36,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:10,paddingVertical:6,
-      borderWidth:1,borderColor:c.border,borderRadius:5,backgroundColor:c.surface1,opacity:disabled?0.45:1}}>
-    <Icon name={icon} size={15} color={c.foregroundMuted}/><Text numberOfLines={1} style={{flex:1,minWidth:0,color:c.foreground,fontSize:12,textAlign:'left'}}>{label}</Text>
+    {...(Platform.OS === 'web' ? { title: label } : {})}
+    style={({hovered,pressed}: any) => ({
+      minHeight:touch?44:36, flexDirection:'row', alignItems:'center', gap:icon?5:3, paddingHorizontal:icon?8:6,
+      paddingVertical:6,borderWidth:1,borderColor:c.border,borderRadius:5,
+      backgroundColor:hovered||pressed?c.surface2:c.surface1,opacity:disabled?0.45:1,
+    })}>
+    {icon && <Icon name={icon} size={15} color={c.foregroundMuted}/>}
+    <Text numberOfLines={1} style={{flex:1,minWidth:0,color:c.foreground,fontSize:12,textAlign:'left'}}>{label}</Text>
     <Icon name="ChevronDown" size={13} color={c.foregroundMuted}/>
   </Pressable>;
 }
@@ -117,12 +124,9 @@ export function Field({ label, value, onChange, secret = false, multiline = fals
   </View></View>;
 }
 export function Search({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
-  const c = useColors(), touch = useTouch();
-  return <View style={{ flex: 1, minWidth: 120, flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: c.border, borderRadius: 5, paddingHorizontal: 9, backgroundColor: c.surface1 }}>
-    <Icon name="Search" size={14} color={c.foregroundMuted} /><TextInput testID="communications-search" accessibilityLabel={placeholder} placeholder={placeholder}
-      value={value} onChangeText={onChange} autoCapitalize="none" autoCorrect={false} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 12, minHeight: touch ? 44 : 32, paddingVertical: 6 }} />
-    {value ? <Button variant="ghost" icon="X" label="清除搜索" onPress={() => onChange('')} /> : null}
-  </View>;
+  const colors = useColors(), touch = useTouch();
+  return <FilterInput colors={colors} testID="communications-search" label={placeholder} placeholder={placeholder}
+    clearLabel="清除搜索" value={value} onChange={onChange} height={touch ? 44 : 36} />;
 }
 export function Footer({ children }: { children: ReactNode }) {
   const c = useColors(); return <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface1 }}><Row end>{children}</Row></View>;

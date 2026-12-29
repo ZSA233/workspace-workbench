@@ -34,7 +34,7 @@ export function GroupChatPanel({client,group,groups,onGroup,onSettings,onError,b
   return <View testID="group-chat-panel" style={{flex:1,minHeight:0}}>
     <View style={{padding:10,gap:6,flexDirection:'row',alignItems:'center',borderBottomWidth:1,borderBottomColor:c.border}}>
       <View style={{flex:1,minWidth:60}}><Search value={query} onChange={setQuery} placeholder="搜索群聊天"/></View>
-      <View style={{width:130,maxWidth:'40%',flexShrink:1}}><Choice id="group-chat-choice" icon="Users" disabled={false} label={current?.name||'选择关注群'} onPress={()=>groups.length?setPicker(true):onSettings()}/></View>
+      <View style={{width:140,maxWidth:'43%',flexShrink:1}}><Choice id="group-chat-choice" icon="Users" disabled={false} label={current?.name||'选择关注群'} onPress={()=>groups.length?setPicker(true):onSettings()}/></View>
       <TopicIcon id="group-chat-refresh" icon="RefreshCw" label="刷新群聊天" busy={page.isFetching||client.refreshing}
         disabled={page.isFetching||client.refreshing} onPress={()=>ignoreFailure(client.refresh())}/>
     </View>

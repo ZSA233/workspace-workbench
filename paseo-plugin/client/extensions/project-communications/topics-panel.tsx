@@ -10,7 +10,7 @@ import { basketContentEntries, materialCounts, materialLimitExceeded, basketSele
 import { removeIssue, type IssueBasket } from '../../issue-selection';
 import { groupKey, type ArchiveTopic, type ArchiveTopicDetail, type TopicMaterialPreview, type TopicPage, type TopicTarget, type WatchedGroup } from '../../../shared/extensions/project-communications/topics';
 import { Button, Dialog, Label, Search, ignoreFailure, useColors } from './ui';
-import { Check, ContextDialog, MediaCount, TopicIcon, TopicStatus, topicError } from './topic-ui';
+import { Check, CompactRecords, ContextDialog, MediaCount, TopicIcon, TopicStatus, topicError } from './topic-ui';
 import { TopicRow } from './topic-row';
 import { TopicMaterialBasket } from './topic-basket';
 import { TopicSendDialog } from './topic-send-dialog';
@@ -232,6 +232,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
   const scoped=(key:TopicSource)=>({client:source===key?client:{...client,active:false},onError:source===key?onSourceError:inactive});
   return <View testID="workbench-topics-panel" style={{ flex: 1, minHeight: 0, backgroundColor: c.surface1 }}>
     <SourceTabs {...{source,chatLabel}} onChange={value=>{setVisited(old=>new Set([...old,value]));setSource(value);client.clearError();}} />
+    <CompactRecords.Provider value={width > 0 && width < 440}>
     {visited.has('requirements')?<View style={activePanel('requirements')}><RequirementsPanel {...scoped('requirements')} {...{locked,onOpenSession}} onSend={reviewSelection}
       onContext={setContext} onSettings={()=>onSettings('连接')} basket={selection.requirements} edit={editRequirements}/></View>:null}
     {visited.has('tapd')?<View style={activePanel('tapd')}><TapdIssuesPanel {...scoped('tapd')} locked={locked} onSend={reviewSelection}
@@ -285,6 +286,7 @@ function ActiveTopicsPanel({ client, width, onSettings, workspaceNames, currentW
       selectedParts={basket[linked.id]?.selectedParts} frozen={basket[linked.id]?.messages} disabled={locked}
       onMessage={(message,part)=>edit(old=>changeMessage(old,linked,message,context.anchorId,part))}
       onAsset={(message,asset)=>edit(old=>changeAsset(old,linked,message,asset,context.anchorId))} onClose={()=>setContext(undefined)}/>:null}
+    </CompactRecords.Provider>
     <TopicMaterialBasket {...{ client, basket, issues, requirements, edit, busy, narrow, preview }} hasNote={Boolean(note.trim())} onOpenSession={openSession}
       onClear={clearMaterials} onRemoveIssue={id=>editIssues(current=>removeIssue(current,id))} onRemoveRequirement={key=>editRequirements(current=>removeRequirement(current,key))}
       onEdit={openDelivery}

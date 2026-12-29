@@ -290,7 +290,25 @@ try {
   await chatTab.click();
   await page.getByTestId('tapd-basket-' + issue.id).waitFor();
   await panel.getByRole('button', { name: '清空材料', exact: true }).click();
-  check('underlined source tabs support TAPD authorization status, versioned originals and mixed materials on desktop and phone');
+  check('source tabs support TAPD authorization status, versioned originals and mixed materials on desktop and phone');
+  const container = page.getByTestId('workbench-project-panel').filter({ visible: true }).first();
+  const savedStyle = await container.getAttribute('style');
+  try {
+    await container.evaluate(el => Object.assign(el.style, { width: '320px', minWidth: '320px', maxWidth: '320px', alignSelf: 'flex-start' }));
+    const header = panel.getByTestId('topic-expand-topic-1');
+    const title = header.getByText('文件列表错误提示挤压布局', {exact: true});
+    const time = header.getByText(/ · 已确认 · /);
+    await title.waitFor();
+    await page.waitForFunction(node => node.isConnected && node.getBoundingClientRect().height > 0 &&
+      node.getBoundingClientRect().height <= 21, await title.elementHandle(), { timeout: 5000 });
+    assert.equal(await container.evaluate(el=>el.clientWidth), 320);
+    assert.ok(await time.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.equal(await header.getAttribute('aria-expanded'), 'false');
+    await container.screenshot({path: join(output, 'topic-record-320.png'), animations:'disabled'});
+  } finally {
+    await container.evaluate((el, style) => style === null ? el.removeAttribute('style') : el.setAttribute('style', style), savedStyle);
+  }
+  check('at 320px the sample topic fits one title line and displays its source, confirmation and time');
   await page.getByTestId('topic-expand-topic-1').click();
   await page.getByTestId('topic-message-message-1').waitFor();
   await page.getByTestId('topic-original-message-message-1').getByRole('img',{name:'image-1.png',exact:true}).waitFor();

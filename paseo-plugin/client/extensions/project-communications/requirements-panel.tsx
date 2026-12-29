@@ -21,6 +21,7 @@ import {
   type ContextMessage,
   type RequirementSource,
 } from '../../../shared/extensions/project-communications/requirements';
+import { EmptyState } from '../../components/empty-state';
 import { Button, Choice, Label, Row, Search, useColors } from './ui';
 import { Check, TopicIcon, TopicRecord, topicError, incompleteDingTalkResponse } from './topic-ui';
 import { RequirementRow } from './requirement-row';
@@ -195,6 +196,12 @@ export function RequirementsPanel({
   const open = column.record && (items.find((row) => row.id === column.record?.id) || column.record);
   const wide = width >= 736,
     visibleList = !open || wide;
+  const compactTools = (open && wide ? Math.min(430, width * 0.45) : width) < 432;
+  const viewPicker = (
+    <View style={{ width: compactTools ? 82 : 100 }}>
+      <Choice id="requirements-view" disabled={!source} label={column.view} onPress={() => setPicker('view')} />
+    </View>
+  );
   const loaded = items.filter((row) => basket[requirementKey(requirementRef(row))]).length;
   const all = loaded > 0 && loaded === items.length;
   return (
@@ -216,18 +223,16 @@ export function RequirementsPanel({
         >
           <View style={{ padding: 10, gap: 8, borderBottomWidth: 1, borderColor: c.border }}>
             <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
-              <View style={{ flex: 1, minWidth: 60 }}>
-                <Choice
+              <View style={{ flex: 1, minWidth: 0 }}>
+                {source ? <Choice
                   id="requirements-source"
                   icon="Table"
-                  label={source?.name || '选择需求表'}
+                  label={source.name}
                   disabled={busy}
                   onPress={() => setPicker('source')}
-                />
+                /> : <Label strong>需求表</Label>}
               </View>
-              <Button id="requirements-view" disabled={!source} icon="ChevronDown" onPress={() => setPicker('view')}>
-                {column.view}
-              </Button>
+              {source && !compactTools ? viewPicker : null}
               <TopicIcon
                 id="requirements-refresh"
                 icon="RefreshCw"
@@ -243,27 +248,30 @@ export function RequirementsPanel({
                 disabled={busy || locked}
                 onPress={() => setSettings(source || 'new')}
               />
-              <TopicIcon
+              {source && <TopicIcon
                 id="requirements-add"
                 icon="Plus"
-                label={source ? '新增需求' : '绑定需求表'}
+                label="新增需求"
                 disabled={busy || locked}
-                onPress={() => (source ? setEditor('new') : setSettings('new'))}
-              />
+                onPress={() => setEditor('new')}
+              />}
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <View style={{ flex: 1, minWidth: 64 }}>
-                <Search value={column.query} onChange={(query) => update({ query })} placeholder="搜索需求" />
+            {source && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Search value={column.query} onChange={query => update({ query })} placeholder="搜索需求" />
+                </View>
+                {compactTools && viewPicker}
+                <View style={{ width: compactTools ? 82 : 116 }}>
+                  <Choice
+                    id="requirements-filter"
+                    label={column.status || '全部状态'}
+                    disabled={!source}
+                    onPress={() => setPicker('filter')}
+                  />
+                </View>
               </View>
-              <Button
-                id="requirements-filter"
-                disabled={!source}
-                icon="ChevronDown"
-                onPress={() => setPicker('filter')}
-              >
-                {column.status || '全部状态'}
-              </Button>
-            </View>
+            )}
           </View>
           <PendingActions client={client} />
           {recovery ? (
@@ -339,18 +347,17 @@ export function RequirementsPanel({
                   </View>
                 ) : null}
                 {!source && !sources.isLoading ? (
-                  <View style={{ padding: 18, gap: 10 }}>
-                    <Label muted>选择已有需求表，或按默认模板新建。</Label>
-                    <Button id="requirements-configure" onPress={() => setPicker('source')}>
-                      选择需求表
-                    </Button>
-                    <Button id="requirements-new-table" variant="primary" onPress={() => setSettings('new')}>
-                      绑定新表
-                    </Button>
-                    <Button variant="link" onPress={onSettings}>
-                      连接设置
-                    </Button>
-                  </View>
+                  <EmptyState colors={c} icon="Table" title="尚未选择需求表">
+                    <Row>
+                      <Button id="requirements-configure" disabled={busy} variant="primary" onPress={() => setPicker('source')}>
+                        选择需求表
+                      </Button>
+                      <Button id="requirements-new-table" disabled={busy || locked} onPress={() => setSettings('new')}>
+                        绑定新表
+                      </Button>
+                    </Row>
+                    <Button variant="link" onPress={onSettings}>连接设置</Button>
+                  </EmptyState>
                 ) : null}
                 {source && !list.isLoading && !list.error && !items.length ? (
                   <View style={{ padding: 20 }}>

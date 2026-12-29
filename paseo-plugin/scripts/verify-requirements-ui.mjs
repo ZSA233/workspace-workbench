@@ -143,19 +143,6 @@ try {
     if (['warning', 'error'].includes(message.type()) && report.consoleIssues.length < 30)
       report.consoleIssues.push(message.text().slice(0, 180));
   });
-  await page.addLocatorHandler(page.getByTestId('plugin-execution-approval'), async (approval) => {
-    assert.equal(new URL(page.url()).origin, new URL(ui.url).origin);
-    assert.ok((await approval.innerText()).includes('workspace-workbench-paseo'));
-    const onboarding = page.getByTestId('onboarding-modal');
-    if (await onboarding.isVisible()) {
-      // Both first-run dialogs can overlap. Dismiss only this isolated home's
-      // optional onboarding, then use the visible plugin consent button.
-      await onboarding
-        .getByRole('button', { name: /^(Skip setup|跳过设置)$/, exact: true })
-        .evaluate((button) => button.click());
-    }
-    await approval.getByRole('button', { name: /^(Allow|允许)$/, exact: true }).click();
-  });
   await openIsolatedWorkbench(page, ui.url, 'a');
   assert.equal(new URL(page.url()).origin, new URL(ui.url).origin);
   report.origin = new URL(ui.url).origin;

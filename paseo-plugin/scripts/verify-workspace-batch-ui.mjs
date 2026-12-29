@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { verifyWorkspaceStatus } from './verify-workspace-status.mjs';
 import { chromium } from 'playwright';
 import { openIsolatedWorkbench } from './ui-project-selection.mjs';
 import { backendRequest } from '../server/backend-supervisor.ts';
@@ -47,6 +48,7 @@ try {
     await button('Close').last().click(); assert.ok(await search.isVisible()); assert.equal(await search.inputValue(), 'batch-target');
   };
   await page.getByText('Main workspace', { exact: true }).first().click();
+  await verifyWorkspaceStatus({page,project:ui.project,output,report});
   await search.fill('batch-target'); await button('Manage multiple').click();
   await run('Move to history', 2);
   report.checks.push('Filtered select-all moved exactly two workspaces to history and retained open list/search');

@@ -6,7 +6,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { WORKSPACE_ACTIVITY_VISIBLE_LIMIT } from '../shared/workspace-activity.ts';
 
-function harness() {
+function harness(extra?: (request: any) => Record<string, unknown>) {
   let cursor = 0, nextTimer = 0, now = Date.now();
   const slots: any[] = [], effects: Array<() => void> = [], calls: any[] = [];
   const timers = new Map<number, { fn(): void; at: number }>();
@@ -45,7 +45,7 @@ function harness() {
   });
   const rpc = async (request: any) => {
     calls.push(request);
-    return { ok: true, result: { generation: request.params.cursor?.generation, revision: 1, reset: false, updates: [], fullScan: null } };
+    return { ok: true, result: { generation: request.params.cursor?.generation, revision: 1, reset: false, updates: [], fullScan: null, ...extra?.(request) } };
   };
   return {
     calls,
@@ -102,4 +102,23 @@ test('returning from the background creates a fresh view and preserves the open-
     assert.equal(resumed.params.selectorOpen, true);
     assert.equal(resumed.params.selectorSequence, 1);
   } finally { await h.unmount(); }
+});
+
+test('a reused open selector requests one trailing read, while closing discards the scheduled demand',async()=>{
+  for(const close of [false,true]){
+    const h=harness(request=>request.params.sequence===2 ? {recheckAfterMs:1250} : {});
+    try{
+      h.render();await h.commit();
+      h.render({open:true});await h.commit();await h.advance(1000);
+      assert.equal(h.calls.length,2);
+      if(close){h.render();await h.commit();}
+      await h.advance(1000);
+      assert.equal(h.calls.length,close?3:2);
+      await h.advance(250);
+      assert.equal(h.calls.length,3);
+      assert.equal(h.calls.at(-1).params.selectorOpen,!close);
+      await h.advance(60_000);
+      assert.equal(h.calls.length,3);
+    }finally{await h.unmount();}
+  }
 });

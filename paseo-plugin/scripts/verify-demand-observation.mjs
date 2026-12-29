@@ -14,7 +14,8 @@ import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import {createPaseoApi} from '@getpaseo/client';
 import WebSocket from 'ws';
 
-const plugin=resolve(import.meta.dirname,'..'),output=mkdtempSync('/tmp/workbench-demand-proof-');
+const plugin=resolve(import.meta.dirname,'..'),output=process.env.WORKBENCH_VERIFY_OUTPUT || mkdtempSync('/tmp/workbench-demand-proof-');
+mkdirSync(output, {recursive: true});
 const report={browser:'Playwright; Browser plugin not available',pageErrors:[],console:[],screenshots:[],kind:'actual-isolated-paseo-on-demand-observation',checks:[],measurements:{},limitations:['Model replies are from a loopback fixture, not the configured daily model.','Native title API verified without opening the conversation; Windows client rendering is not exercised.']};
 const check=text=>{report.checks.push(text);console.log(JSON.stringify({check:text}));};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));

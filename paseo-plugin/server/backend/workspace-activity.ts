@@ -9,6 +9,7 @@ import { DerivedJsonWriter } from './derived-json.ts';
 import { Git, withBackgroundGit } from './git.ts';
 import { hash, optionalJson, stable, WorkbenchError, type Json } from './storage.ts';
 
+const HEAD_REUSE_MS = 1_500;
 const MAX_STARTS = 8;
 const MAX_PIPELINE = 16;
 const MAX_HEAD_READS = 4;
@@ -60,7 +61,6 @@ type Job = {
   version: number;
   force: boolean;
   serial: number;
-  automatic: boolean;
   stage: 'queued' | 'probing' | 'git' | 'reading' | 'confirm' | 'confirming';
   controller: AbortController;
   head?: ActivityHead;
@@ -69,8 +69,17 @@ type Job = {
   separate?: boolean;
 };
 type Commit = { head: string | null; latestCommitAt: string | null };
-type Lease = { selected: string; visible: string[]; openedAt: number; selectorSequence: number; expires: number; sequence: number;scanId?:string };
-type Demand = { selected: Set<string>; visible: Set<string>; openedAt: number };
+type Lease = {
+  selected: string;
+  visible: string[];
+  selectorOpen: boolean;
+  selectorSequence: number;
+  expires: number;
+  sequence: number;
+  scanId?: string;
+  recheck?: { at: number; ids: string[] };
+};
+type Demand = { selected: Set<string>; visible: Set<string> };
 
 const unknown: WorkspaceActivitySummary = {
   latestCommitAt: null, latestCommitObservedAt: null, latestCommitState: 'unknown',
@@ -97,6 +106,7 @@ export class WorkspaceActivityIndex {
   private repositories = new Map<string, RepositoryActivity>();
   private targets = new Map<string, Target>();
   private workspaces = new Map<string, Workspace>();
+  private pendingRows = new Set<Workspace>();
   private used = new Map<string, number>();
   private leases = new Map<string, Lease>();
   private scans = new Map<string, Scan>();
@@ -117,7 +127,6 @@ export class WorkspaceActivityIndex {
   private collect?: ReturnType<typeof setTimeout>;
   private writeTimer?: ReturnType<typeof setTimeout>;
   private counters = { started: 0, headChecks: 0, gitCommands: 0, reused: 0, failures: 0, maxHeadRunning: 0, maxGitRunning: 0 };
-  private priorityStreak = 0;
 
   constructor(config: Config, clock = Date.now) {
     this.config = config;
@@ -204,6 +213,7 @@ export class WorkspaceActivityIndex {
     }
 
     const old = this.workspaces;
+    this.pendingRows.clear();
     const next = new Map<string, Workspace>();
     for (const row of rows) {
       const previous = old.get(row.id);
@@ -216,6 +226,7 @@ export class WorkspaceActivityIndex {
       }
       next.set(row.id, workspace);
       if (!workspace.pending?.size) this.publish(workspace);
+      else this.pendingRows.add(workspace);
     }
     this.workspaces = next;
     const live = new Set(rows.map(row => row.instanceKey));
@@ -241,7 +252,6 @@ export class WorkspaceActivityIndex {
     const id = params.viewId, sequence = params.sequence;
     if (!identity(id) || !Number.isSafeInteger(sequence) || sequence < 0) throw new WorkbenchError('activity_view_invalid', 'Invalid Workspace activity view');
     const at = this.clock();
-    this.demand(at); // Drop expired leases before accepting another panel.
     const previous = this.leases.get(id);
     if (!this.closed && (!params.cursor || params.cursor.generation === this.generation) && (!previous || sequence > previous.sequence)) {
       const selected = this.workspaces.has(params.selectedWorkspaceId) ? String(params.selectedWorkspaceId) : '';
@@ -249,18 +259,26 @@ export class WorkspaceActivityIndex {
         ? [...new Set<string>(params.visibleWorkspaceIds.slice(0, WORKSPACE_ACTIVITY_VISIBLE_LIMIT).filter((value: unknown): value is string => identity(value) && this.workspaces.has(value)))]
         : [];
       const selectorSequence = Number.isSafeInteger(params.selectorSequence) && params.selectorSequence >= 0 ? params.selectorSequence : 0;
-      const openedAt = params.selectorOpen === true
-        ? previous?.openedAt && previous.selectorSequence === selectorSequence ? previous.openedAt : at
-        : 0;
-      const changed=!previous||selected!==previous.selected||openedAt!==previous.openedAt||stable(visible)!==stable(previous.visible)||params.refresh===true;
-      let scanId=previous?.scanId;
-      if(changed){
-        if(scanId)this.cancel(scanId);
-        const requested=[...new Set([selected,...(params.selectorOpen===true?visible:[])].filter(Boolean))];
-        scanId=requested.length?'view-'+id+'-'+sequence:undefined;
-        if(scanId)this.startForIds(scanId,requested,params.force===true);
+      const selectorOpen = params.selectorOpen === true;
+      const changed = !previous || selected !== previous.selected ||
+        selectorOpen !== previous.selectorOpen || (selectorOpen && selectorSequence !== previous.selectorSequence) ||
+        stable(visible) !== stable(previous.visible) || params.refresh === true;
+      let scanId = previous?.scanId;
+      let recheck = previous && previous.expires > at ? previous.recheck : undefined;
+      if (changed) {
+        if (scanId) this.cancel(scanId);
+        const requested = [...new Set([selected, ...(params.selectorOpen === true ? visible : [])].filter(Boolean))];
+        scanId = requested.length ? 'view-' + id + '-' + sequence : undefined;
+        if (scanId) this.startForIds(scanId, requested, params.force === true);
+        // Immediate reuse must not be the final answer for a new opening.
+        // Limit the follow-up to confirmed, warm rows in this exact view.
+        recheck = selectorOpen && params.force !== true ? this.warmRows(requested, at) : undefined;
+      } else if (recheck && at >= recheck.at && (!scanId || this.scans.get(scanId)?.state !== 'running')) {
+        scanId = 'view-' + id + '-' + sequence;
+        this.startForIds(scanId, recheck.ids, false);
+        recheck = undefined;
       }
-      this.leases.set(id, { selected, visible, openedAt, selectorSequence, expires: at + WORKSPACE_ACTIVITY_LEASE_MS, sequence,scanId });
+      this.leases.set(id, { selected, visible, selectorOpen, selectorSequence, expires: at + WORKSPACE_ACTIVITY_LEASE_MS, sequence, scanId, recheck });
       while (this.leases.size > 128) this.leases.delete(this.leases.keys().next().value!);
       if (selected && selected !== previous?.selected) {
         this.used.set(this.workspaces.get(selected)!.instanceKey, at);
@@ -273,8 +291,30 @@ export class WorkspaceActivityIndex {
     if (reset || since < this.revision) for (const row of this.workspaces.values()) {
       if (reset || row.summary.revision > since) updates.push(row.summary);
     }
-    const scanId=this.leases.get(id)?.scanId;
-    return { ...this.cursor(), reset, updates, fullScan: this.latestFull ? this.scanStatus(this.latestFull) : null,demandScan:scanId?this.status(scanId):null };
+    const lease = this.leases.get(id);
+    return {
+      ...this.cursor(), reset, updates, fullScan: this.latestFull ? this.scanStatus(this.latestFull) : null,
+      demandScan: lease?.scanId ? this.status(lease.scanId) : null,
+      ...(lease?.recheck ? { recheckAfterMs: Math.max(0, lease.recheck.at - at) } : {}),
+    };
+  }
+
+  private warmRows(requested: string[], at: number): Lease['recheck'] {
+    let deadline = 0;
+    const ids = requested.filter(id => {
+      let warm = false;
+      for (const key of this.workspaces.get(id)?.keys ?? []) {
+        const previous = this.repositories.get(key);
+        if (!previous?.checkedAt || previous.error || this.jobs.has(key) || this.targets.get(key)?.changed) continue;
+        const checked = time(previous.checkedAt);
+        if (checked <= at && checked + HEAD_REUSE_MS > at) {
+          deadline = Math.max(deadline, checked + HEAD_REUSE_MS);
+          warm = true;
+        }
+      }
+      return warm;
+    });
+    return ids.length ? { at: deadline, ids } : undefined;
   }
 
   /** The existing watcher reports actual metadata paths, including shared refs. */
@@ -293,20 +333,18 @@ export class WorkspaceActivityIndex {
 
   private demand(at: number): Demand {
     const selected = new Set<string>(), visible = new Set<string>();
-    let openedAt = 0;
     for (const [id, lease] of this.leases) {
       if (lease.expires <= at) continue; // Retain its sequence fence until bounded eviction.
       if (lease.selected) selected.add(lease.selected);
       for (const id of lease.visible) visible.add(id);
-      openedAt = Math.max(openedAt, lease.openedAt);
     }
-    return { selected, visible, openedAt };
+    return { selected, visible };
   }
-  private due(target: Target, at: number, demand: Demand) {
+  private due(target: Target, at: number) {
     const previous = this.repositories.get(target.key);
-    if (previous?.error && !target.changed && at-time(previous.attemptedAt)<1500) return false;
+    if (previous?.error && !target.changed && at-time(previous.attemptedAt)<HEAD_REUSE_MS) return false;
     if (target.changed || !previous?.checkedAt || previous.error) return true;
-    return at-time(previous.checkedAt)>=1500;
+    return at-time(previous.checkedAt)>=HEAD_REUSE_MS;
   }
 
   /** Older clients can still supply Workspace IDs and poll the returned task. */
@@ -331,11 +369,11 @@ export class WorkspaceActivityIndex {
       this.rememberScan(scanId, active);
       return this.scanStatus(active, scanId);
     }
-    const at = this.clock(), demand = this.demand(at);
+    const at = this.clock();
     const pending = new Map<string, Target>();
     for (const id of workspaceIds) for (const key of this.workspaces.get(id)!.keys) {
       const target = this.targets.get(key)!;
-      if (force || this.jobs.has(key) || this.due(target, at, demand)) pending.set(key, target);
+      if (force || this.jobs.has(key) || this.due(target, at)) pending.set(key, target);
     }
     if ([...new Set(this.scans.values())].filter(scan => scan.state === 'running').length >= 8) {
       throw new WorkbenchError('observer_busy', 'Workspace activity queue is full');
@@ -375,7 +413,7 @@ export class WorkspaceActivityIndex {
       scan.state = 'cancelled';
       scan.pending.clear();
       const scans = this.activeScans();
-      for (const job of this.jobs.values()) if (!job.automatic && !scans.some(other => other.pending.has(job.target.key))) this.abort(job);
+      for (const job of this.jobs.values()) if (!scans.some(other => other.pending.has(job.target.key))) this.abort(job);
       this.settleRows();
     }
     return this.status(scanId);
@@ -406,33 +444,36 @@ export class WorkspaceActivityIndex {
   private tick() {
     const scans = this.activeScans();
     if (!scans.length && !this.jobs.size)return;
-    const at = this.clock(), demand = this.demand(at);
-    const candidates = new Map<string, { target: Target; force: boolean; automatic: boolean; rank: number; last: number }>();
-    for (const target of this.targets.values()) {
-      if (this.jobs.has(target.key)) continue;
-      const tasks = scans.filter(scan => scan.pending.has(target.key));
-      const automatic = false;
-      if (!tasks.length) continue;
+    const demand = this.demand(this.clock());
+    const candidates = new Map<string, { target: Target; force: boolean; rank: number; last: number }>();
+    // Pending maps already contain the precise scope. A visible-row refresh
+    // must not walk every repository each time a probe releases a slot.
+    for (const scan of scans) for (const [key, target] of scan.pending) {
+      if (this.jobs.has(key)) continue;
+      const prior = candidates.get(key);
+      if (prior) {
+        prior.force ||= scan.force;
+        continue;
+      }
       const ids = Object.keys(target.owners);
-      const cached = this.repositories.get(target.key);
+      const cached = this.repositories.get(key);
       const rank = target.changed ? 0
         : ids.some(id => demand.selected.has(id)) ? 1
         : ids.some(id => demand.visible.has(id)) ? 2
         : !cached?.checkedAt && !cached?.error ? 3 : 4;
-      candidates.set(target.key, { target, automatic, force: tasks.some(scan => scan.force), rank, last: time(cached?.attemptedAt || cached?.checkedAt) });
+      candidates.set(key, { target, force: scan.force, rank, last: time(cached?.attemptedAt || cached?.checkedAt) });
     }
     const ordered = [...candidates.values()].sort((a, b) => a.rank - b.rank || a.last - b.last || a.target.key.localeCompare(b.target.key));
-    const slots = Math.min(MAX_STARTS, MAX_PIPELINE - this.jobs.size);
-    for (let i = 0; i < slots && ordered.length; i++) {
-      const ordinary = this.priorityStreak >= 7 ? ordered.findIndex(item => item.rank === 4 && item.automatic) : -1;
-      const [{ target, automatic, force, rank }] = ordered.splice(Math.max(0, ordinary), 1);
-      this.priorityStreak = rank === 4 ? 0 : Math.min(7, this.priorityStreak + 1);
+    const slots = Math.min(MAX_STARTS, MAX_PIPELINE - this.jobs.size, ordered.length);
+    for (let i = 0; i < slots; i++) {
+      const { target, force } = ordered[i];
       for (const id of Object.keys(target.owners)) {
         const row = this.workspaces.get(id)!;
         row.pending ??= new Set(row.keys.filter(key => candidates.has(key) || this.jobs.has(key)));
         row.pending.add(target.key);
+        this.pendingRows.add(row);
       }
-      this.jobs.set(target.key, { target, version: target.version, force, automatic, serial: this.serial, stage: 'queued', controller: new AbortController() });
+      this.jobs.set(target.key, { target, version: target.version, force, serial: this.serial, stage: 'queued', controller: new AbortController() });
       this.counters.started++;
     }
     this.drainHeads();
@@ -630,8 +671,7 @@ export class WorkspaceActivityIndex {
 
   private settleRows() {
     const scans = this.activeScans();
-    const at = this.clock(), demand = this.demand(at);
-    for (const row of this.workspaces.values()) if (row.pending) {
+    for (const row of this.pendingRows) if (row.pending) {
       for (const key of row.pending) {
         if (!this.jobs.has(key) && !scans.some(scan => scan.pending.has(key)))
           row.pending.delete(key);
@@ -641,6 +681,7 @@ export class WorkspaceActivityIndex {
   }
   private publish(row: Workspace) {
     row.pending = undefined;
+    this.pendingRows.delete(row);
     let latestCommitAt: string | null = null, latestCommitObservedAt: string | null = null;
     let failed = false, checked = 0;
     for (const key of row.keys) {

@@ -134,10 +134,11 @@ export function workspaceSignals(workspace: WorkspaceSummary, strings: Workbench
 
 export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCopy = copy): string {
   const parts: string[] = [];
-  const branchLabel = workspace.workspaceBranchLabel
-    ? `${strings.workspaceBranchLabel} ${compactRefLabel(workspace.workspaceBranchLabel)}`
-    : "";
-  if (isMainWorkspace(workspace)) return [branchLabel, ...workspaceSignals(workspace, strings)].filter(Boolean).join(" · ");
+  const branch = workspace.workspaceBranchLabel;
+  const ref = workspace.currentRefState === "uniform" ? workspace.currentRef : null;
+  const branchLabel = branch ? `${strings.workspaceBranchLabel} ${compactRefLabel(branch)}` : "";
+  const signals = workspaceSignals(workspace, strings);
+  if (isMainWorkspace(workspace)) return [...signals, branchLabel].filter(Boolean).join(" · ");
   if (workspace.state && workspace.state !== "active") {
     parts.push(workspace.state === "removed"
       ? strings.workspaceStateRemoved
@@ -147,11 +148,11 @@ export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCop
           ? strings.workspaceStateCreateFailed
           : workspace.state);
   }
+  parts.push(...signals);
   if (workspace.repositoryCount > 1) parts.push(formatCopyFrom(strings, "repoCountLabel", [workspace.repositoryCount]));
   if (branchLabel) parts.push(branchLabel);
-  if (workspace.currentRefState === "uniform" && workspace.currentRef &&
-      workspace.currentRef !== workspace.workspaceBranchLabel) parts.push(compactRefLabel(workspace.currentRef));
-  parts.push(...workspaceSignals(workspace, strings));
+  // The usual per-repository suffix is already shown on its Git row.
+  if (ref && ref !== branch && !(branch && ref.startsWith(branch + '/'))) parts.push(compactRefLabel(ref));
   const claim = workspaceClaim(workspace);
   if (claim) parts.push(claim);
   return parts.join(" · ");
@@ -515,7 +516,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     selectorCopy: { flex: 1, minWidth: 0 },
     selectorValueRow: { alignItems: "center", flexDirection: "row", gap: 6 },
     selectorValue: { color: theme.colors.foreground, fontSize: compact ? 15 : roomy ? 17 : 16, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
-    selectorMeta: { color: theme.colors.foregroundMuted, fontSize: 11, marginTop: 4 },
+    selectorMeta: { color: theme.colors.foregroundMuted, fontSize: 11, lineHeight: 15, marginTop: 2 },
     selectorFailure: { color: theme.colors.statusWarning, fontSize: 10, lineHeight: 14, marginTop: 4 },
     selectorChevron: { alignItems: "center", height: 20, justifyContent: "center", width: 20 },
     selectorExpanded: { marginTop: 10, minHeight: 0, flexShrink: 1 },

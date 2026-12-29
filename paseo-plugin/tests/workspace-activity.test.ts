@@ -147,3 +147,36 @@ test('a failed visible probe waits for the next demand instead of scheduling a r
   await rename(join(source,'broken.git'),join(source,'.git'));index.view({viewId:'panel',sequence:2,selectedWorkspaceId:'main',refresh:true});await until(()=>index.summary(workspace).latestCommitState==='ready');
  }finally{await index.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('a commit between quick selector openings is published once after reuse expires, without a watcher event', async () => {
+  const f = await fixture(), {root,source,index} = f;
+  const selected = row('selected',source);
+  const view = (sequence:number, selectorSequence:number) => index.view({
+    viewId:'quick',sequence,selectorSequence,selectedWorkspaceId:'selected',visibleWorkspaceIds:['selected'],selectorOpen:true,
+  });
+  try {
+    index.reconcileWorkspaces([selected]);
+    view(1,1);
+    await until(()=>index.health().jobs===0 && !!index.summary(selected).latestCommitAt);
+    const checked = index.health().headChecks;
+    git(source,['commit','--allow-empty','-qm','changed while switching'],'2026-01-01T00:01:00Z');
+    f.advance(300);
+    const rapid = view(2,2);
+    assert.equal(index.health().headChecks,checked);
+    assert.equal(rapid.recheckAfterMs,1_200);
+    assert.equal(rapid.demandScan?.total,0,'the warm result remains immediately usable');
+    f.advance(1_201);
+    const pending = view(3,2);
+    assert.equal(pending.recheckAfterMs,undefined);
+    assert.equal(pending.demandScan?.state,'running','one follow-up must catch the edit even if watcher delivery is late');
+    await until(()=>Date.parse(index.summary(selected).latestCommitAt||'')===now+60_000);
+    const after = index.health().headChecks;
+    f.advance(3_000);
+    assert.equal(view(4,2).demandScan?.state,'complete');
+    await delay(80);
+    assert.equal(index.health().headChecks,after,'a settled selector must stay idle');
+  } finally {
+    await index.close();
+    await rm(root,{recursive:true,force:true});
+  }
+});

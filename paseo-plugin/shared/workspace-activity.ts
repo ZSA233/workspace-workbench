@@ -33,4 +33,6 @@ export type WorkspaceActivityView = WorkspaceActivityCursor & {
   updates: WorkspaceActivityUpdate[];
   fullScan: WorkspaceActivityScan | null;
   demandScan?: WorkspaceActivityScan | null;
+  /** One trailing read for a selector that reused recently verified HEADs. */
+  recheckAfterMs?: number;
 };

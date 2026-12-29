@@ -88,6 +88,7 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
       const version = commandRevision;
       const { open, selectedWorkspaceId } = input.current;
       let failed = false;
+      let recheckAfterMs: number | undefined;
       try {
         const response = await call({ method: 'workspace.activity', params: { action: 'view', viewId, sequence: ++sequence,
           selectorOpen: open, selectorSequence: selectorSequence.current,
@@ -101,6 +102,7 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
           return;
         }
         if (value.revision < cursor.revision) return;
+        recheckAfterMs = value.recheckAfterMs;
         cursor = { generation, revision: value.revision };
         if (value.reset) rows = new Map();
         // Reset returns the current roster of summaries, so removed instances
@@ -114,7 +116,10 @@ export function useWorkspaceActivity({ project, enabled, open, selectedWorkspace
       } catch { failed = true; }
       finally {
         polling = false;
-        if(!failed&&(requested||demandRunning||task?.state==='running'))schedule(requested?0:OPEN_INTERVAL);
+        if (!failed) {
+          if (requested || demandRunning || task?.state === 'running') schedule(requested ? 0 : OPEN_INTERVAL);
+          else if (input.current.open && recheckAfterMs !== undefined) schedule(recheckAfterMs);
+        }
       }
     }
     const owner = { id: viewId, call, wake, task(value: WorkspaceActivityScan) {

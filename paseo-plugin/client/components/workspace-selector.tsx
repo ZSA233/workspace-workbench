@@ -92,6 +92,8 @@ export function WorkspaceSelector(props: SelectorProps) {
     styles,
   } = props;
   const localizedCopy = useWorkbenchCopy();
+  const meta = selectedWorkspace && (workspaceMeta(selectedWorkspace, localizedCopy) ||
+    repositoryCountLabel(selectedWorkspace.repositoryCount, localizedCopy));
   const trigger = useRef<View>(null);
   const [creatorFilter, setCreatorFilter] = useState<string | null>(null);
   const [collapsedSources, setCollapsedSources] = useState<Set<string>>(new Set());
@@ -105,7 +107,7 @@ export function WorkspaceSelector(props: SelectorProps) {
           accessibilityRole="button"
           accessibilityState={{ expanded: open }}
           onPress={onOpen}
-          style={[styles.selectorButton, { flex: 1, minHeight: touchInput() ? 44 : 36 }]}
+          style={[styles.selectorButton, { flex: 1, minHeight: touchInput() ? 44 : 38 }]}
         >
           <View style={styles.selectorCopy}>
             <View style={styles.selectorValueRow}>
@@ -125,9 +127,9 @@ export function WorkspaceSelector(props: SelectorProps) {
                 {failure}
               </Text>
             ) : null}
-            {!loading && selectedWorkspace && workspaceMeta(selectedWorkspace, localizedCopy) ? (
-              <Text numberOfLines={1} style={styles.selectorMeta}>
-                {workspaceMeta(selectedWorkspace, localizedCopy)}
+            {!loading && meta ? (
+              <Text numberOfLines={1} style={styles.selectorMeta} {...(Platform.OS === 'web' ? { title: meta } : {})}>
+                {meta}
               </Text>
             ) : null}
             {ready && !loading && !selectedWorkspace ? (

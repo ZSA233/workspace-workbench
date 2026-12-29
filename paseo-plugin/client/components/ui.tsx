@@ -125,23 +125,29 @@ export function workspaceDisplayName(workspace: WorkspaceSummary | undefined, st
   return workspace.displayName || workspace.id;
 }
 
-export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCopy = copy): string {
-  const parts: string[] = [];
+export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCopy = copy) {
+  const parts = workspaceSignals(workspace, strings);
   const branch = workspace.workspaceBranchLabel;
   const ref = workspace.currentRefState === "uniform" ? workspace.currentRef : null;
-  const branchLabel = branch ? `${strings.workspaceBranchLabel} ${compactRefLabel(branch)}` : "";
-  const signals = workspaceSignals(workspace, strings);
-  if (isMainWorkspace(workspace)) return [...signals, branchLabel].filter(Boolean).join(" · ");
-  parts.push(...signals);
-  if (workspace.repositoryCount > 1) parts.push(formatCopyFrom(strings, "repoCountLabel", [workspace.repositoryCount]));
-  if (branchLabel) parts.push(branchLabel);
-  // The usual per-repository suffix is already shown on its Git row.
-  if (ref && ref !== branch && !(branch && ref.startsWith(branch + '/'))) parts.push(compactRefLabel(ref));
-  const claim = workspaceClaim(workspace);
-  if (claim) parts.push(claim);
-  return parts.join(" · ");
+  const managed = !isMainWorkspace(workspace);
+  const count = repositoryCountLabel(workspace.repositoryCount, strings);
+  if (managed && workspace.repositoryCount > 1) parts.push(count);
+  // Keep the actual checkout visible first. Even a ref with the same prefix
+  // can differ from the registered branch. Retain both full names on hover.
+  const changed = managed && ref && ref !== branch && !workspace.currentRefRegistered;
+  const detail = [...parts];
+  if (changed) {
+    parts.push(`${strings.workspaceCurrentBranch} ${compactRefLabel(ref)}`);
+    detail.push(`${strings.workspaceCurrentBranch} ${ref}`);
+  }
+  if (branch) {
+    if (!changed) parts.push(`${strings.workspaceBranchLabel} ${compactRefLabel(branch)}`);
+    detail.push(`${strings.workspaceBranchLabel} ${branch}`);
+  }
+  const claim = managed && workspaceClaim(workspace);
+  if (claim) { parts.push(claim); detail.push(claim); }
+  return { label: parts.join(" · ") || count, title: detail.join(" · ") || count };
 }
-
 
 export function repositoryCountLabel(count: number, strings: WorkbenchCopy = copy): string {
   return formatCopyFrom(strings, "repoCountLabel", [count]);

@@ -119,3 +119,18 @@ test('the first visible label explains the active filter even for the main works
   assert.equal(workspaceSignals(pending, copy, 'unpushed')[0], copy.workspaceStateDeletionPending);
   assert.equal(workspaceSignals({ ...main, state: 'removed' }, copy, 'history')[0], copy.workspaceStateRemoved);
 });
+
+test('current checkout follows fresh leaves and only exact registrations can hide a ref', () => {
+  const single = { ...row, repositoryCount: 1, workspaceBranchLabel: 'obs/demo' };
+  const repo = { branch: 'obs/demo/api', registeredBranch: 'obs/demo/api' };
+  const registered = workspaceWithSignals(single, detail(repo));
+  assert.equal(registered.currentRef, repo.branch);
+  assert.equal(registered.currentRefRegistered, true);
+  const changed = workspaceWithSignals(single, detail({ ...repo, branch: 'obs/demo/hotfix' }));
+  assert.equal(changed.currentRef, 'obs/demo/hotfix');
+  assert.equal(changed.currentRefRegistered, false);
+  const stale = workspaceWithSignals(single, detail({ ...repo, observationStale: true }));
+  assert.equal(stale.currentRef, null);
+  assert.equal(stale.currentRefRegistered, false);
+  assert.equal(workspaceWithSignals(row, detail(repo, { ...repo, branch: 'obs/demo/web' })).currentRef, null);
+});

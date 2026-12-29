@@ -60,7 +60,7 @@ export class RepositoryDemand {
             // Raw status and absolute Git paths are for internal publication only.
             facts[id] = {
               ...fact,
-              repositories: fact.repositories.map(({ path, commonDir, rawStatus, ...row }: Json) => row),
+              repositories: fact.repositories.map(({ path, commonDir, headToken, rawStatus, ...row }: Json) => row),
             };
           } else sources.set(id, scope);
         });
@@ -178,7 +178,10 @@ export class RepositoryDemand {
     for (const r of fact.repositories) {
       if (r.error) throw Error(r.error);
       await o.scheduler.track(w.id, r.path);
-      tokens.push(refs ? await this.refToken(r, signal, force, intent) : undefined);
+      // Two existing branches can point at the same commit. Their shared ref
+      // list is identical, but this checkout's symbolic HEAD has changed.
+      // Reuse the metadata probe without invalidating the working tree proof.
+      tokens.push(refs ? hash(stable([r.headToken, await this.refToken(r, signal, force, intent)])) : undefined);
     }
     // Validate the entire scope after the last asynchronous read. Publishing
     // one stale status under a newer event token would hide that edit.

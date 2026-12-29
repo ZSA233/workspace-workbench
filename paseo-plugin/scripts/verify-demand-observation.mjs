@@ -113,6 +113,26 @@ try{
   const commands = report.measurements.manualFilesGitCommands = afterRefresh.git.commands - afterFiles.git.commands;
   assert.ok(commands <= 12, 'duplicate Git work on manual file refresh: ' + commands);
   check('the mobile file tab stays idle and manual refresh sees edits with one status per repository at most');
+  await panel.getByRole('tab', { name: 'Git', exact: true }).click();
+  await selector.click();
+  await panel.getByTestId('workspace-option-demand-target').getByText('demand-target', { exact: true }).click();
+  const original = git(path, 'branch', '--show-current');
+  assert.equal(original, 'obs/demand-target/one');
+  const other = 'obs/demand-target/hotfix';
+  const checkout = name => panel.getByText(name, { exact: true }).filter({ visible: true }).first();
+  await checkout(original).waitFor({timeout:15000});
+  assert.ok(!(await selector.innerText()).includes(original));
+  const currentHead = git(path, 'rev-parse', 'HEAD');
+  git(path, 'switch', '-qc', other);
+  await refresh.click();
+  await checkout(other).waitFor({timeout:15000});
+  await wait(async () => (await selector.innerText()).includes(other), 5000);
+  git(path, 'switch', '-q', original);
+  assert.equal(git(path, 'rev-parse', 'HEAD'), currentHead);
+  await refresh.click();
+  await checkout(original).waitFor({timeout:15000});
+  await wait(async () => !(await selector.innerText()).includes(other), 5000);
+  check('one refresh follows both a same-prefix branch and a switch back at the same commit');
   assert.deepEqual(report.pageErrors,[]);report.ok=true;
 }catch(error){report.ok=false;report.error=error.stack||String(error);if(page)await page.screenshot({path:join(output,'failure.png'),fullPage:true}).catch(()=>{});process.exitCode=1;}
 finally{

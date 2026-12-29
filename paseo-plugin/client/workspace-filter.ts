@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { WorkbenchCopy } from '../shared/copy.ts';
 import type { ObserverResponse } from '../shared/observer.ts';
 import { createdInSession } from '../shared/workspace-creator.ts';
+import { workspaceCurrentRefSummary } from '../shared/workspace-current-ref.ts';
 import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
 import { matchesWorkspaceFilter, type DetailResult, type WorkspaceFilter, type WorkspaceSummary } from './model.ts';
 
@@ -25,14 +26,18 @@ export function workspaceWithSignals(row: WorkspaceSummary, detail?: DetailResul
     return row;
 
   let changed = 0,
+    currentRefsReady = true,
+    currentRefRegistered = true,
     ahead = false,
     unknownChanges = false,
     unknownPush = false;
   for (const repo of detail.repositories) {
     if (repo.observationPending || repo.observationStale) {
+      currentRefsReady = false;
       unknownChanges = unknownPush = true;
       continue;
     }
+    if (!repo.registeredBranch || repo.registeredBranch !== repo.branch) currentRefRegistered = false;
     if (repo.dirty === true) changed++;
     else if (repo.dirty !== false) unknownChanges = true;
     if (repo.unpushed === true) ahead = true;
@@ -42,8 +47,9 @@ export function workspaceWithSignals(row: WorkspaceSummary, detail?: DetailResul
   const dirty = changed > 0 ? true : unknownChanges ? null : false;
   return {
     ...row,
-    currentRef: summary.currentRef,
-    currentRefState: summary.currentRefState,
+    // Leaf observations can be newer than the roster or cached parent summary.
+    ...workspaceCurrentRefSummary(currentRefsReady ? detail.repositories : []),
+    currentRefRegistered: currentRefsReady && currentRefRegistered && detail.repositories.length > 0,
     dirty,
     dirtyRepositoryCount: dirty === null ? null : changed,
     unpushed: ahead ? true : unknownPush ? null : false,

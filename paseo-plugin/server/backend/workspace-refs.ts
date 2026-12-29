@@ -31,17 +31,4 @@ export function workspaceBranchLabel(workspace: Json): string | null {
   return id || null;
 }
 
-export type WorkspaceCurrentRefState = "uniform" | "mixed" | "unknown";
-
-export function workspaceCurrentRefSummary(repositories: Json[]): {
-  currentRef: string | null;
-  currentRefState: WorkspaceCurrentRefState;
-} {
-  if (!repositories.length) return { currentRef: null, currentRefState: "unknown" };
-  const refs = repositories.map((repository) => typeof repository.branch === "string" && repository.branch ? repository.branch : null);
-  if (refs.some((ref) => !ref)) return { currentRef: null, currentRefState: "mixed" };
-  const first = refs[0]!;
-  return refs.every((ref) => ref === first)
-    ? { currentRef: first, currentRefState: "uniform" }
-    : { currentRef: null, currentRefState: "mixed" };
-}
+export { workspaceCurrentRefSummary, type WorkspaceCurrentRefState } from "../../shared/workspace-current-ref.ts";

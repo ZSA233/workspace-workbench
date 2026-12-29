@@ -197,6 +197,7 @@ export type WorkspaceSummary = {
   workspaceBranchLabel?: string | null;
   currentRef?: string | null;
   currentRefState?: "uniform" | "mixed" | "unknown" | string;
+  currentRefRegistered?: boolean;
   activityScope?: string;
   latestCommitAt?: string | null;
   latestCommitObservedAt?: string | null;

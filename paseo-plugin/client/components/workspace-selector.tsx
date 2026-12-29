@@ -92,8 +92,8 @@ export function WorkspaceSelector(props: SelectorProps) {
     styles,
   } = props;
   const localizedCopy = useWorkbenchCopy();
-  const meta = selectedWorkspace && (workspaceMeta(selectedWorkspace, localizedCopy) ||
-    repositoryCountLabel(selectedWorkspace.repositoryCount, localizedCopy));
+  const name = workspaceDisplayName(selectedWorkspace, localizedCopy);
+  const meta = selectedWorkspace && workspaceMeta(selectedWorkspace, localizedCopy);
   const trigger = useRef<View>(null);
   const [creatorFilter, setCreatorFilter] = useState<string | null>(null);
   const [collapsedSources, setCollapsedSources] = useState<Set<string>>(new Set());
@@ -111,8 +111,8 @@ export function WorkspaceSelector(props: SelectorProps) {
         >
           <View style={styles.selectorCopy}>
             <View style={styles.selectorValueRow}>
-              <Text numberOfLines={1} style={styles.selectorValue}>
-                {workspaceDisplayName(selectedWorkspace, localizedCopy)}
+              <Text numberOfLines={1} style={styles.selectorValue} {...(Platform.OS === 'web' ? { title: name } : {})}>
+                {name}
               </Text>
               <Icon name={open ? 'ChevronUp' : 'ChevronDown'} size={15} color={theme.colors.foregroundMuted} />
               <InlineRefresh visible={refreshing} theme={theme} styles={styles} />
@@ -128,8 +128,8 @@ export function WorkspaceSelector(props: SelectorProps) {
               </Text>
             ) : null}
             {!loading && meta ? (
-              <Text numberOfLines={1} style={styles.selectorMeta} {...(Platform.OS === 'web' ? { title: meta } : {})}>
-                {meta}
+              <Text numberOfLines={1} style={styles.selectorMeta} {...(Platform.OS === 'web' ? { title: meta.title } : {})}>
+                {meta.label}
               </Text>
             ) : null}
             {ready && !loading && !selectedWorkspace ? (

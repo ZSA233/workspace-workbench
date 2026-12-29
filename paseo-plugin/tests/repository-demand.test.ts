@@ -169,3 +169,40 @@ test('fresh facts reuse the current status without a second cache read or a redu
   assert.equal(publish.mock.calls.filter(c => c.arguments[0].startsWith('raw-status:')).length, 0);
   assert.equal(read.mock.calls.filter(c => c.arguments[0].startsWith('raw-status:')).length, 0);
 });
+
+test('switching existing branches at the same commit refreshes the checkout without changing title materials', async (ctx) => {
+  const f = await fixture();
+  ctx.after(() => f.close());
+  const git = (...args: string[]) => execFileSync('git', ['-C', f.path, ...args], { encoding: 'utf8' }).trim();
+  const original = git('branch', '--show-current');
+  const other = original + '-review';
+  git('branch', other, 'HEAD');
+  const calls = ctx.mock.method(Git.prototype, 'run');
+  const read = async () => (await f.service.handle('observer.versions', {
+    workspaceIds: ['task'], demand: true, forceDemand: true,
+  })).tokens;
+  const facts = async () => (await f.service.handle('organizer.versions', {
+    workspaceIds: ['task'], factsOnly: true, demand: true,
+  })).facts.task;
+  const current = await read(), before = await facts();
+  git('switch', '-q', other);
+  const switched = await read(), after = await facts();
+  const assertChanged = (a: Record<string, string>, b: Record<string, string>) => {
+    for (const key of ['#refs', '#working']) assert.notEqual(a[f.path + key], b[f.path + key], key);
+  };
+  assertChanged(current, switched);
+  assert.equal(current[f.path + '#source'], switched[f.path + '#source']);
+  assert.equal(before.commitKey, after.commitKey);
+  assert.equal(before.workingKey, after.workingKey);
+  assert.equal(before.productionKey, after.productionKey);
+  assert.equal(after.repositories[0].headToken, undefined);
+  assert.equal(after.repositories[0].rawStatus, undefined);
+  assert.deepEqual(await read(), switched);
+  git('switch', '--detach', '-q', 'HEAD');
+  const detached = await read();
+  assertChanged(switched, detached);
+  git('switch', '-q', original);
+  assertChanged(detached, await read());
+  assert.equal(calls.mock.calls.filter(c => c.arguments[0][0] === 'symbolic-ref').length, 0);
+  assert.equal(f.service.observation.scheduler.health().watchedDirectories, 0);
+});

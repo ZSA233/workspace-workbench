@@ -108,7 +108,7 @@ export function workspaceFactsReader(
           repositoryId: repo.id,
           repoPath: repo.repoPath || repo.id,
           sourcePath: repo.sourcePath,
-          ...(fresh ? { path, commonDir: head.commonDir, rawStatus: status } : {}),
+          ...(fresh ? { path, commonDir: head.commonDir, headToken: head.token, rawStatus: status } : {}),
           baseSha: repo.baseSha,
           head: current,
           productionRef,

@@ -1,4 +1,4 @@
-import {verifyImageLightbox} from './verify-image-lightbox.mjs';
+import {verifyGalleryZoom,verifyImageLightbox} from './verify-image-lightbox.mjs';
 /** Actual isolated Paseo host with synthetic HTTP requirements. No DingTalk writes. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -255,12 +255,12 @@ try {
   await verifyImageLightbox(page,gallery);
   await shot('fullscreen-image');
   await byButton(gallery, '放大').click();
-  await gallery.getByText('150%').waitFor();
+  await verifyGalleryZoom(page,gallery,1.5);
   await byButton(gallery, '下一张').click();
   await gallery.getByText('独立附件.png').waitFor();
   await shot('gallery');
   await byButton(gallery, '上一张').click();
-  await gallery.getByText('100%',{exact:true}).waitFor();
+  await verifyGalleryZoom(page,gallery,1);
   const surface=gallery.getByTestId('lightbox-surface');
   await surface.click({position:{x:3,y:3}});
   await gallery.waitFor({state:'hidden'});
@@ -413,7 +413,7 @@ try {
   await byButton(oldDetail, '查看 图片.png').click();
   await gallery.getByRole('img', { name: '图片.png', exact: true }).waitFor();
   await byButton(gallery, '放大').click();
-  await gallery.getByText('150%').waitFor();
+  await verifyGalleryZoom(page,gallery,1.5);
   await shot('untyped-image');
   await byButton(gallery, '关闭').last().click();
   assert.equal(fileReads().length, 1);

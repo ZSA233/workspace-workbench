@@ -12,6 +12,7 @@ import {DaemonClient} from '@getpaseo/client/internal/daemon-client';
 import WebSocket from 'ws';
 import {openIsolatedWorkbench} from './ui-project-selection.mjs';
 import {verifyDesktopMediaGestures,verifyTouchMediaGestures} from './verify-media-gestures-ui.mjs';
+import {readingFixtures,verifyReadingUi} from './verify-reading-ui.mjs';
 import {sourceSelectionFixture,verifySourceSelectionUi} from './verify-source-selection-ui.mjs';
 
 const plugin=resolve(import.meta.dirname,'..'),out=resolve(process.env.WORKBENCH_VERIFY_OUTPUT||join(plugin,'../.local/verification/document-media'));
@@ -46,6 +47,7 @@ for(const [name,args]of [['stream.mp4',['-f','lavfi','-i','sine=frequency=440','
 
 writeFileSync(folder+'/vector.svg','<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#1878bc"/><text x="55" y="190" font-family="sans-serif" font-size="38" fill="white">Workbench image preview</text><script>globalThis.previewInjected=true</script></svg>');
 const longName='客户合同翻译与交付资料_用于验证超长文件名在窄屏页签中的显示与完整路径复制.md';writeFileSync(join(folder,longName),'# 窄屏阅读\n\n保留完整内容，只缩短页签显示。');
+readingFixtures(folder);
 writeFileSync(join(folder,'source-selection.cs'),sourceSelectionFixture.join('\n'));
 writeFileSync(folder+'/notes.txt','翻译资料预览\n这是一份 UTF-8 文本文档。\n第二行保持可读。');writeFileSync(folder+'/guide.md','# 预览资料\n\n**Markdown 排版** 与普通文字。\n\n![测试图片](photo.png)\n\n[查看 SVG](vector.svg)\n');
 const clip=readFileSync(folder+'/clip.mp4'),free=Buffer.alloc(9*1024*1024);free.writeUInt32BE(free.length,0);free.write('free',4);writeFileSync(folder+'/large-clip.mp4',Buffer.concat([clip,free]));
@@ -174,7 +176,7 @@ browser=await chromium.launch({headless:true,executablePath:executable});
  const saved=await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),handle=await root.getFileHandle('reader-download-proof'),file=await handle.getFile(),buffer=await file.arrayBuffer();return{size:file.size,length:buffer.byteLength,data:Array.from(new Uint8Array(buffer)),events:window.__readerSaveEvents};});report.download={size:saved.size,length:saved.length,bytes:saved.data.length,events:saved.events};assert.equal(saved.size,readFileSync(join(setup.folder,'photo.png')).length);assert.ok(Buffer.from(saved.data).equals(readFileSync(join(setup.folder,'photo.png'))),'Downloaded image bytes differ');assert.deepEqual(await page.evaluate(()=>window.__readerSaves),['photo.png']);check('Fixed Download opens a destination on the click and saves the selected image byte for byte');
 
  await page.setViewportSize({width:1320,height:510});await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await compact();await doc.screenshot({path:out+'/b-reader-desktop.png'});report.screenshots.push('b-reader-desktop.png');await page.setViewportSize({width:1440,height:1000});
- const beforeZoom=await page.getByTestId('document-image').boundingBox();await doc.getByRole('button',{name:'+',exact:true}).click();await page.waitForFunction(width=>document.querySelector('[data-testid="document-image"]').getBoundingClientRect().width>width,beforeZoom.width);const afterZoom=await page.getByTestId('document-image').boundingBox();assert.ok(afterZoom.width>beforeZoom.width);await doc.getByRole('button',{name:'Fit',exact:true}).click();await page.waitForFunction(width=>document.querySelector('[data-testid="document-image"]').getBoundingClientRect().width<=width+.1,beforeZoom.width);check('Image zoom and Fit change the actual rendered image size');await verifyDesktopMediaGestures({page,doc,kind:'image',output:out,check});
+ const beforeZoom=await page.getByTestId('document-image').boundingBox();await doc.getByRole('button',{name:'Zoom in',exact:true}).click();await page.waitForFunction(width=>document.querySelector('[data-testid="document-image"]').getBoundingClientRect().width>width,beforeZoom.width);const afterZoom=await page.getByTestId('document-image').boundingBox();assert.ok(afterZoom.width>beforeZoom.width);await doc.getByRole('button',{name:'Fit',exact:true}).click();await page.waitForFunction(width=>document.querySelector('[data-testid="document-image"]').getBoundingClientRect().width<=width+.1,beforeZoom.width);check('Image zoom and Fit change the actual rendered image size');await verifyDesktopMediaGestures({page,doc,kind:'image',output:out,check});
  await image('photo.jpg');await image('photo.gif');await image('photo.webp');check('GIF and WebP also decode from authenticated Workspace bytes');const prior=reads;await image('photo.png');assert.equal(reads,prior);check('JPEG decodes, and reopening an unchanged PNG reuses cached bytes with no media RPCs');
  await image('vector.svg');assert.equal(await page.evaluate(()=>globalThis.previewInjected),undefined);await menuAction('Source');await page.getByTestId('document-source-lines').waitFor();assert.ok((await doc.innerText()).includes('<svg'));await menuAction('Preview');await page.getByTestId('document-image').waitFor();check('SVG renders as an image without executing its script, and its source remains available');
  await open('clip.mp4');const video=page.getByTestId('document-video');await video.waitFor({timeout:20000});await page.waitForFunction(()=>{const v=document.querySelector('[data-testid="document-video"]');return v&&v.readyState>=2&&v.duration>2;});assert.equal(await video.evaluate(v=>v.paused),true);await video.evaluate(async v=>{v.muted=true;await v.play();});await page.waitForFunction(()=>document.querySelector('[data-testid="document-video"]').currentTime>.1);await video.evaluate(v=>{v.pause();v.currentTime=1.5;});await page.waitForFunction(()=>{const v=document.querySelector('[data-testid="document-video"]');return !v.seeking&&Math.abs(v.currentTime-1.5)<.15;});await page.screenshot({path:out+'/desktop-video.png'});report.screenshots.push('desktop-video.png');check('MP4 loads actual frames, starts paused, plays, pauses and seeks through browser controls');await verifyDesktopMediaGestures({page,doc,kind:'video',output:out,check});
@@ -199,7 +201,8 @@ browser=await chromium.launch({headless:true,executablePath:executable});
  assert.ok(await embedded.evaluate(el=>el.videoWidth===640&&el.duration>2));
  check('Sandboxed HTML plays a 9 MiB local MP4 with a WebP poster on demand');
  await open('large-image.png');await page.waitForFunction(()=>document.querySelector('[data-testid="document-image"]')?.naturalWidth===2304,{},{timeout:30000});check('An image above the previous 4 MiB inline limit decodes at 2304×1536');
- await open('notes.txt');await page.getByTestId('document-source-lines').waitFor();assert.ok((await doc.innerText()).includes('这是一份 UTF-8 文本文档。'));await compact();assert.equal(await doc.getByTestId('document-search').count(),0);await menuAction('Find in loaded source');const search=doc.getByTestId('document-search');await search.getByRole('textbox').fill('文本文档');await search.getByRole('button',{name:'1/1 ↓',exact:true}).waitFor();await search.getByRole('button',{name:'Close search',exact:true}).click();assert.equal(await search.count(),0);await compact();check('TXT search opens only on request, finds the actual text and closes back to the compact reader');await open('guide.md');await page.getByTestId('document-markdown').waitFor({timeout:15000});assert.ok((await doc.innerText()).includes('Markdown 排版'));await menuAction('Source');assert.ok((await doc.innerText()).includes('# 预览资料'));check('TXT remains readable; Markdown keeps rendered text, local images and source switching');
+ await open('notes.txt');await page.getByTestId('document-source-lines').waitFor();assert.ok((await doc.innerText()).includes('这是一份 UTF-8 文本文档。'));await compact();assert.equal(await doc.getByTestId('document-search').count(),0);await menuAction('Find in loaded source');const search=doc.getByTestId('document-search');await search.getByRole('textbox').fill('文本文档');await search.getByTestId('document-match-count').getByText('1/1',{exact:true}).waitFor();await search.getByRole('button',{name:'Close search',exact:true}).click();assert.equal(await search.count(),0);await compact();check('TXT search opens only on request, finds the actual text and closes back to the compact reader');await open('guide.md');await page.getByTestId('document-markdown').waitFor({timeout:15000});assert.ok((await doc.innerText()).includes('Markdown 排版'));await menuAction('Source');assert.ok((await doc.innerText()).includes('# 预览资料'));check('TXT remains readable; Markdown keeps rendered text, local images and source switching');
+ await verifyReadingUi({page,doc,open,menuAction,check});
  await verifySourceSelectionUi({page,doc,open,menuAction,output:out,check,report});
  await open('broken.png');await page.getByTestId('document-media-error').waitFor({timeout:15000});assert.equal(await page.getByTestId('document-media-loading').count(),0);assert.ok(await doc.getByRole('button',{name:'Download',exact:true}).isEnabled());check('A damaged image ends loading, exposes a retry and retains Download');
  await image('photo.png');writeFileSync(join(setup.folder,'photo.png'),readFileSync(join(out,'photo.jpg')));
@@ -246,7 +249,18 @@ await page.waitForFunction(async()=>{const root=await navigator.storage.getDirec
      assert.equal(await panel.getByLabel('Page number').inputValue(),'2');
      check('PDF without bookmarks offers page-number navigation in the session viewer');
    }
-   if(title==='Markdown')await panel.getByRole('link',{name:'查看 SVG'}).waitFor({timeout:10000});
+   if(title==='Markdown'){
+     await panel.getByRole('link',{name:'查看 SVG'}).waitFor({timeout:10000});
+     await panel.getByRole('button',{name:'Source',exact:true}).click();
+     await panel.getByRole('button',{name:'Find in loaded source',exact:true}).click();
+     const search=panel.getByTestId('document-search');
+     await search.getByRole('textbox').fill('普通文字');
+     await search.getByText('1/1',{exact:true}).waitFor();
+     await search.getByRole('button',{name:'Close search',exact:true}).click();
+     await panel.getByRole('button',{name:'Preview',exact:true}).click();
+     await panel.getByRole('link',{name:'查看 SVG'}).waitFor();
+     check('Session Markdown offers the same source search and returns to the preview');
+   }
    await panel.screenshot({path:join(out,'session-'+title+'.png')});report.screenshots.push('session-'+title+'.png');
    check('Paseo file picker renders '+name+' in the shared viewer');
  }

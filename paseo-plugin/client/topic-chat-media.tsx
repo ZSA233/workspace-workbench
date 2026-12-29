@@ -1,4 +1,4 @@
-import {ImageLightbox} from './extensions/project-communications/image-lightbox';
+import {ImageLightbox} from './components/image-lightbox';
 import {useCallback,useEffect,useState} from 'react';
 import {ActivityIndicator,Image,Platform,Pressable,Text,View,useWindowDimensions} from 'react-native';
 import {useRpc,type PluginTimelineItemProps} from '@getpaseo/plugin/client';

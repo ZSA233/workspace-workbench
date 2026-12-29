@@ -1,73 +1,121 @@
-import {previewBytes} from '../shared/preview-registry';
-import {mediaSink,mediaURI,revokeMediaURI,decodeMedia,type MediaSink} from './document-media-platform';
-import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {View,Text,Image} from 'react-native';
+import {memo,useEffect,useMemo,type ReactNode,type Ref} from 'react';
+import {Platform,View,Text} from 'react-native';
 import {ExternalLink} from '@getpaseo/plugin/client/ui';
-import {ScrollView} from './native-components';
+import {ScrollView,copyText,useToast} from './native-components';
 import {HighlightedCode,editorCodeFontFamily} from './syntax';
-import {documentLink,type MarkdownNode} from '../shared/document';
-type Tree=MarkdownNode&{nodes?:Tree[]};
-function tree(tokens:MarkdownNode[]):Tree[]{const root:Tree[]=[];const stack:Tree[][]=[root];for(const token of tokens){if(token.level===-1){if(stack.length>1)stack.pop();continue;}const node:Tree={...token,...(token.children?{children:token.children}:{}),nodes:[]};stack.at(-1)!.push(node);if(token.level===1)stack.push(node.nodes!);}return root;}
-type Props={nodes:MarkdownNode[];path:string;theme:any;fontSize:number;open?(path:string):void;asset(path:string,offset:number,version?:string):Promise<any>};
-function LocalImage({href,alt,props}:{href:string;alt:string;props:Props}){
-  const target=documentLink(props.path,href),[uri,setUri]=useState(''),[error,setError]=useState('');
-  useEffect(()=>{let live=true;setUri('');setError('');if(!target){setError('Image URL is not a Workspace image');return;}
-    let sink:MediaSink|undefined,url='';
-    void(async()=>{
-      let offset=0,version:string|undefined,mime='',size=0;
-      while(live){
-        const value=await props.asset(target.path,offset,version);
-        if(!live)return;
-        if(!sink){
-          size=value.size;version=value.version;mime=value.mime;
-          if(!Number.isSafeInteger(size)||size<=0||size>previewBytes.inlineImage||!mime.startsWith('image/'))throw Error('Invalid inline image');
-          sink=await mediaSink(size,mime);
-          if(!live){await sink.dispose();return;}
-        }
-        const bytes=decodeMedia(value.data),end=offset+bytes.length;
-        if(!bytes.length||end>size||value.size!==size||value.mime!==mime||value.version!==version||
-           value.offset!==offset||value.nextOffset!==end||value.eof!==(end===size))throw Error('Image changed. Refresh to retry.');
-        await sink.write(bytes);offset=end;
-        if(!live||value.eof)break;
-      }
-      if(!live||!sink)return;
-      const data=await sink.finish();
-      if(live){url=mediaURI(data);setUri(url);}
-    })().catch(reason=>{void sink?.dispose();if(live)setError(String(reason.message||reason));});
-    return()=>{live=false;if(url)revokeMediaURI(url);void sink?.dispose();};
-  },[props.path,href,props.asset]);
-  return uri?<Image accessibilityLabel={alt} source={{uri}} style={{width:'100%',height:240,resizeMode:'contain',marginVertical:8}}/>:<Text style={{color:props.theme.colors.foregroundMuted,fontSize:12}}>{alt} · {error||'Loading image…'}</Text>;
+import {documentLink} from '../shared/document';
+import {workbenchTones} from './theme';
+import {PreviewAction} from './preview-action';
+import {MarkdownImage} from './markdown-image';
+import {createMarkdownImages,type MarkdownAsset} from './markdown-assets';
+import {decodeAnchor,tableWidth,type MarkdownBlock,type MarkdownModel} from './markdown-model';
+import {useMarkdownNavigation,type MarkdownNavigation} from './markdown-navigation';
+import type {ReadingPosition} from './document-reader';
+
+type Props={
+  document:MarkdownModel;position:ReadingPosition;navigation?:Ref<MarkdownNavigation>;
+  path:string;theme:any;fontSize:number;zh:boolean;open?(path:string):void;asset:MarkdownAsset;
+};
+
+function CodeBlock({node,theme,fontSize,zh}:Pick<Props,'theme'|'fontSize'|'zh'>&{node:MarkdownBlock}){
+  const c=theme.colors,toast=useToast();
+  const lines=useMemo(()=>node.lines??node.content.split(/\r\n|\n|\r/).map(code=>({code,spans:[]})),[node]);
+  const copy=()=>void copyText(node.content).then(
+    ()=>toast.show(zh?'代码已复制':'Code copied'),
+    ()=>toast.error(zh?'无法复制，请选择代码':'Select the code to copy it'),
+  );
+  return <View testID="markdown-code" style={{flexDirection:'row',backgroundColor:c.surface1,
+    borderRadius:6,borderWidth:1,borderColor:c.border,marginBottom:12,overflow:'hidden'}}>
+    <ScrollView horizontal style={{flex:1,minWidth:0}} contentContainerStyle={{padding:10}}>
+      <View>{lines.map((line,i)=>i===lines.length-1&&!line.code?null:
+        <HighlightedCode key={i} code={line.code||' '} path="" spans={line.spans} theme={theme} style={{fontSize:fontSize-1,lineHeight:fontSize+7}}/>)}</View>
+    </ScrollView>
+    <PreviewAction label={zh?'复制代码':'Copy code'} icon="Copy" colors={c} onPress={copy}/>
+  </View>;
 }
+
 /** Render structured tokens as RN components; never insert parser-produced HTML. */
-export function DocumentMarkdown(props:Props){
-  const nodes=useMemo(()=>tree(props.nodes),[props.nodes]),c=props.theme.colors,size=props.fontSize;
+export const DocumentMarkdown=memo(function DocumentMarkdown(props:Props){
+  const {document,theme,fontSize:size,zh,position}=props,c=theme.colors;
+  const images=useMemo(()=>createMarkdownImages(props.asset),[props.asset]);
+  useEffect(()=>()=>images.clear(),[images]);
+  const nav=useMarkdownNavigation(position,props.navigation),tones=workbenchTones(c);
   const textStyle={color:c.foreground,fontSize:size,lineHeight:Math.round(size*1.65)};
-  const inline=(values:MarkdownNode[]):ReactNode[]=>inlineNodes(tree(values));
-  function inlineNodes(values:Tree[]):ReactNode[]{return values.map((node,index)=>{
-    const children=node.children?inline(node.children):node.nodes?.length?inlineNodes(node.nodes):node.content;
-    if(node.type==='image')return <LocalImage key={index} href={node.attrs?.src||''} alt={node.content} props={props}/>;
-    if(node.type==='link_open'){
-      const href=node.attrs?.href||'',target=documentLink(props.path,href);
-      if(target&&!props.open)return <Text key={index}>{children}</Text>;
-      if(target)return <Text key={index} accessibilityRole="link" onPress={()=>props.open?.(target.path)} style={{color:c.accent,textDecorationLine:'underline'}}>{children}</Text>;
-      if(/^https?:\/\//i.test(href))return <ExternalLink key={index} href={href}><Text style={{color:c.accent,textDecorationLine:'underline'}}>{children}</Text></ExternalLink>;
-      return <Text key={index}>{children}</Text>;
-    }
-    if(node.type==='softbreak'||node.type==='hardbreak')return '\n';
-    return <Text key={index} style={node.type==='code_inline'?{fontFamily:editorCodeFontFamily,backgroundColor:c.surface2,fontSize:size-1}:node.type==='strong_open'?{fontWeight:'700'}:node.type==='em_open'?{fontStyle:'italic'}:node.type==='s_open'?{textDecorationLine:'line-through'}:undefined}>{children}</Text>;
-  });}
-  const blocks=(values:Tree[],ordered?:number):ReactNode[]=>values.map((node,index)=>{
-    const content=node.children?inline(node.children):node.nodes?.length?blocks(node.nodes,node.type==='ordered_list_open'?Number(node.attrs?.start||1):undefined):node.content;
-    if(node.type==='inline')return <Text key={index} selectable style={textStyle}>{inline(node.children||[])}</Text>;
-    if(node.type==='heading_open')return <View key={index} style={{marginTop:18,marginBottom:8,borderBottomWidth:node.tag==='h1'||node.tag==='h2'?1:0,borderColor:c.border}}><Text selectable style={[textStyle,{fontSize:size*(node.tag==='h1'?1.8:node.tag==='h2'?1.45:1.15),lineHeight:size*2.3,fontWeight:'700'}]}>{node.nodes?.flatMap(n=>n.children?inline(n.children):[n.content])}</Text></View>;
-    if(node.type==='fence'||node.type==='code_block')return <ScrollView key={index} horizontal style={{backgroundColor:c.surface1,marginVertical:8,borderRadius:4}}><View style={{padding:10}}>{(node.lines||node.content.split(/\r\n|\n|\r/).map(code=>({code,spans:[]}))).map((line,i)=><HighlightedCode key={i} code={line.code||' '} path="" spans={line.spans} theme={props.theme} style={{fontSize:size-1,lineHeight:size+7}}/>)}</View></ScrollView>;
-    if(node.type==='hr')return <View key={index} style={{height:1,backgroundColor:c.border,marginVertical:12}}/>;
-    if(node.type==='table_open')return <ScrollView key={index} horizontal style={{marginVertical:8}}><View style={{minWidth:440,borderWidth:1,borderColor:c.border}}>{content}</View></ScrollView>;
-    if(node.type==='tr_open')return <View key={index} style={{flexDirection:'row',borderBottomWidth:1,borderColor:c.border}}>{content}</View>;
-    if(node.type==='th_open'||node.type==='td_open')return <View key={index} style={{flex:1,minWidth:110,padding:8,backgroundColor:node.type==='th_open'?c.surface1:undefined}}>{content}</View>;
-    if(node.type==='blockquote_open')return <View key={index} style={{borderLeftWidth:3,borderColor:c.accent,paddingLeft:12,marginVertical:8}}>{content}</View>;
-    if(node.type==='list_item_open')return <View key={index} style={{flexDirection:'row',paddingLeft:8,marginBottom:4}}><Text style={[textStyle,{minWidth:22,paddingRight:5}]}>{ordered===undefined?'•':`${ordered+index}.`}</Text><View style={{flex:1}}>{content}</View></View>;
-    return <View key={index} style={{marginBottom:node.type==='paragraph_open'?10:0}}>{typeof content==='string'?<Text selectable style={textStyle}>{content}</Text>:content}</View>;
-  });
-  return <View testID="document-markdown" style={{padding:18,maxWidth:960,width:'100%',alignSelf:'center'}}>{blocks(nodes)}</View>;
-}
+  const link={color:tones.blue,textDecorationLine:'underline' as const};
+
+  function image(node:MarkdownBlock,index:number,block:boolean,linked=false){
+    return <MarkdownImage key={index} href={node.attrs?.src||''} alt={node.content} path={props.path}
+      colors={c} zh={zh} images={images} linked={linked} open={props.open} block={block}/>;
+  }
+  function inline(values:MarkdownBlock[],linked=false):ReactNode[]{
+    return values.map((node,index)=>{
+      if(node.type==='image')return image(node,index,false,linked);
+      if(node.type==='softbreak'||node.type==='hardbreak')return '\n';
+      const children=node.nodes.length?inline(node.nodes,linked||node.type==='link_open'):node.content;
+      if(node.type==='link_open'){
+        const href=node.attrs?.href||'',target=documentLink(props.path,href);
+        if(target?.path===props.path&&target.fragment!==undefined){
+          const anchor=decodeAnchor(target.fragment);
+          if(!target.fragment||anchor&&document.headings.some(h=>h.anchor===anchor))
+            return <Text key={index} accessibilityRole="link" onPress={()=>nav.go(anchor)} style={link}>{children}</Text>;
+        }else if(target&&props.open){
+          return <Text key={index} accessibilityRole="link" onPress={()=>props.open?.(target.path)} style={link}>{children}</Text>;
+        }else if(/^https?:\/\//i.test(href)){
+          return <ExternalLink key={index} href={href}><Text style={link}>{children}</Text></ExternalLink>;
+        }
+        return <Text key={index}>{children}</Text>;
+      }
+      const style=node.type==='code_inline'?{fontFamily:editorCodeFontFamily,backgroundColor:c.surface2,fontSize:size-1}
+        :node.type==='strong_open'?{fontWeight:'700' as const}:node.type==='em_open'?{fontStyle:'italic' as const}
+        :node.type==='s_open'?{textDecorationLine:'line-through' as const}:undefined;
+      return <Text key={index} style={style}>{children}</Text>;
+    });
+  }
+  function blocks(values:MarkdownBlock[],parent?:MarkdownBlock):ReactNode[]{
+    return values.map((node,index)=>{
+      if(node.type==='inline'){
+        if(node.nodes.length===1&&node.nodes[0].type==='image')return image(node.nodes[0],index,true);
+        const align=parent?.attrs?.style?.match(/text-align:\s*(left|right|center)/)?.[1] as 'left'|'right'|'center'|undefined;
+        return <Text key={index} selectable style={[textStyle,{textAlign:align,fontWeight:parent?.type==='th_open'?'600':undefined}]}>{inline(node.nodes)}</Text>;
+      }
+      if(node.type==='heading_open'){
+        const fontSize=Math.round(size*(node.tag==='h1'?1.65:node.tag==='h2'?1.35:1.12));
+        return <View key={index}
+          ref={node.anchor&&Platform.OS==='web'?element=>{if(element)nav.headings.current.set(node.anchor!,index);}:undefined}
+          onLayout={Platform.OS==='web'?undefined:e=>{if(node.anchor)nav.headings.current.set(node.anchor,e.nativeEvent.layout.y);}}
+          style={{marginTop:index?12:0,marginBottom:8,paddingBottom:node.tag==='h1'?6:0,
+            borderBottomWidth:node.tag==='h1'?1:0,borderColor:c.border}}>
+          <Text accessibilityRole="header" selectable style={{color:c.foreground,fontSize,lineHeight:Math.round(fontSize*1.4),fontWeight:'700'}}>
+            {node.nodes.flatMap(n=>n.nodes.length?inline(n.nodes):[n.content])}
+          </Text>
+        </View>;
+      }
+      if(node.type==='fence'||node.type==='code_block')return <CodeBlock key={index} node={node} theme={theme} fontSize={size} zh={zh}/>;
+      if(node.type==='hr')return <View key={index} style={{height:1,backgroundColor:c.border,marginVertical:12}}/>;
+      const content=node.nodes.length?blocks(node.nodes,node):node.content?<Text selectable style={textStyle}>{node.content}</Text>:null;
+      if(node.type==='table_open')return <ScrollView key={index} testID="markdown-table" horizontal style={{marginBottom:12}}
+        contentContainerStyle={{minWidth:'100%'}}>
+        <View style={{flexGrow:1,flexBasis:0,minWidth:tableWidth(node,size),borderWidth:1,borderColor:c.border,borderRadius:6,overflow:'hidden'}}>{content}</View>
+      </ScrollView>;
+      if(node.type==='tr_open')return <View key={index} style={{flexDirection:'row',borderTopWidth:parent?.type==='thead_open'?0:1,borderColor:c.border}}>{content}</View>;
+      if(node.type==='th_open'||node.type==='td_open')return <View key={index} style={{flex:1,minWidth:0,paddingHorizontal:9,paddingVertical:6,
+        backgroundColor:node.type==='th_open'?c.surface1:undefined}}>{content}</View>;
+      if(node.type==='blockquote_open')return <View key={index} style={{borderLeftWidth:3,borderColor:tones.blue,paddingLeft:11,marginVertical:6}}>{content}</View>;
+      if(node.type==='list_item_open'){
+        const ordered=parent?.type==='ordered_list_open';
+        return <View key={index} style={{flexDirection:'row',paddingLeft:3,marginBottom:4}}>
+          <Text style={[textStyle,{minWidth:18,paddingRight:5,color:c.foregroundMuted}]}>{ordered?String(Number(parent.attrs?.start||1)+index)+'.':'•'}</Text>
+          <View style={{flex:1,minWidth:0}}>{content}</View>
+        </View>;
+      }
+      const tight=(parent?.type==='list_item_open'||parent?.type==='blockquote_open')&&index===values.length-1;
+      return <View key={index} style={{marginBottom:node.type==='paragraph_open'&&!tight?10:0}}>{content}</View>;
+    });
+  }
+  return <ScrollView testID="document-markdown-scroll" ref={nav.scroll} style={{flex:1,minHeight:0}}
+    onContentSizeChange={nav.restore} scrollEventThrottle={64}
+    onScroll={Platform.OS==='web'?undefined:e=>nav.remember(e.nativeEvent.contentOffset.y)}>
+    <View ref={nav.article} testID="document-markdown" style={{paddingHorizontal:16,paddingTop:16,paddingBottom:36,
+      maxWidth:848,width:'100%',alignSelf:'center'}}>{blocks(document.blocks)}</View>
+  </ScrollView>;
+});

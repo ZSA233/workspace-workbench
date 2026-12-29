@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Keyboard, Modal as NativeModal, Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
+import { DialogOverlay } from '../../components/dialog-overlay';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import type { PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import { Icon, TextInput } from '../../native-components';
 import { FilterInput } from '../../components/filter-input';
@@ -9,15 +10,6 @@ import type { Category } from '../../../shared/extensions/project-communications
 
 export type Theme = PluginWorkspacePanelProps['theme'];
 const ThemeContext = createContext<Theme | null>(null);
-const DialogChildren = createContext<{ current: number } | null>(null);
-export function useChildDialog(open: boolean) {
-  const parent = useContext(DialogChildren);
-  useEffect(() => {
-    if (!open || !parent) return;
-    parent.current += 1;
-    return () => { parent.current -= 1; };
-  }, [open, parent]);
-}
 export function CommunicationsTheme({ theme, children }: { theme: Theme; children: ReactNode }) {
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
@@ -133,55 +125,22 @@ export function Footer({ children }: { children: ReactNode }) {
 }
 
 /** Bounded plugin dialogs; settings can embed the shared form in their own tab. */
-export function Dialog({ open = true, title, onClose, children, footer, width = 800, height = 700, id, embedded = false,compact=false,fullscreen=false }: {
-  open?: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; height?: number; id?: string; embedded?:boolean;compact?:boolean;fullscreen?:boolean;
+export function Dialog({ open = true, title, onClose, children, footer, width = 800, height = 700, id, embedded = false,compact=false }: {
+  open?: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; height?: number; id?: string; embedded?:boolean;compact?:boolean;
 }) {
   const c = useColors(), window = useWindowDimensions(), [keyboardTop, setKeyboardTop] = useState<number | null>(null);
-  const container = useRef<View>(null), close = useRef(onClose), childrenCount = useRef(0); close.current = onClose;
-  useChildDialog(open && !embedded);
   useEffect(() => {
     if (!open || embedded || Platform.OS === 'web') return;
     const show = Keyboard.addListener('keyboardDidShow', event => setKeyboardTop(event.endCoordinates.screenY));
     const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardTop(null));
     return () => { show.remove(); hide.remove(); };
   }, [open, embedded]);
-  useEffect(() => {
-    if (!open || embedded || Platform.OS !== 'web') return;
-    const target = (globalThis as any).document, previous = target?.activeElement;
-    const focusable = () => Array.from((container.current as any)?.querySelectorAll('button, input, textarea, select, [tabindex]') || [])
-      .filter((element: any) => element.tabIndex >= 0 && !element.disabled && element.getAttribute('aria-disabled') !== 'true' && element.getClientRects().length) as any[];
-    const frame = (globalThis as any).requestAnimationFrame?.(() => {
-      // Don't steal focus if a child has already focused the image or a control.
-      if (!(container.current as any)?.contains?.(target?.activeElement)) focusable()[0]?.focus();
-    });
-    const key = (event: any) => {
-      if (childrenCount.current) return;
-      // An attachment may open a host modal above this surface. Its own Escape
-      // handler owns that key until focus returns to this dialog.
-      const focusedDialog = target?.activeElement?.closest?.('[role="dialog"]');
-      if (focusedDialog && focusedDialog !== container.current && !focusedDialog.contains(container.current)) return;
-      if (event.key === 'Tab') {
-        const items = focusable(), index = items.indexOf(target.activeElement);
-        if (items.length && (index < 0 || event.shiftKey && index === 0 || !event.shiftKey && index === items.length - 1)) {
-          event.preventDefault(); items[event.shiftKey ? items.length - 1 : 0].focus();
-        }
-      }
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close.current(); }
-    };
-    target?.addEventListener('keydown', key, true);
-    return () => { (globalThis as any).cancelAnimationFrame?.(frame); target?.removeEventListener('keydown', key, true); if (previous?.isConnected) previous.focus?.(); };
-  }, [open, embedded]);
   if (!open) return null;
   if (embedded) return <View testID={id} style={{height:620,minHeight:300,minWidth:0,borderWidth:1,borderColor:c.border,borderRadius:7,overflow:'hidden'}}><View style={{flex:1,minHeight:0}}>{children}</View>{footer?<View style={{padding:10,gap:6,flexDirection:'row',flexWrap:'wrap',borderTopWidth:1,borderTopColor:c.border}}>{footer}</View>:null}</View>;
   const available = Math.max(160, Math.min(window.height, keyboardTop ?? window.height) - 24);
-  // Web Escape is handled above. The host can deliver a second native close
-  // after a child unmounts; only native hardware-back uses this callback.
-  return <NativeModal transparent visible onRequestClose={() => { if (Platform.OS !== 'web' && !childrenCount.current) onClose(); }} animationType="none"><DialogChildren.Provider value={childrenCount}>
-    {fullscreen ? <View ref={container} testID={id} role="dialog" aria-modal={true} accessibilityLabel={title}
-      accessibilityViewIsModal style={{flex:1,minHeight:0,backgroundColor:'rgba(10,12,15,0.94)'}}>
-      {children}
-    </View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 12, paddingBottom: 12 + Math.max(0, window.height - (keyboardTop ?? window.height)) }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="关闭浮层" onPress={() => { if (!childrenCount.current) onClose(); }} style={{ position: 'absolute', inset: 0, backgroundColor: '#0006' }} />
+  return <DialogOverlay onClose={onClose}>{(container,dismiss)=>
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 12, paddingBottom: 12 + Math.max(0, window.height - (keyboardTop ?? window.height)) }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="关闭浮层" onPress={dismiss} style={{ position: 'absolute', inset: 0, backgroundColor: '#0006' }} />
       <View ref={container} testID={id} role="dialog" aria-modal={true} accessibilityLabel={title} accessibilityViewIsModal
         style={{ width: Math.min(width, window.width - 24), height: compact?undefined:Math.min(height, available), maxHeight: Math.min(height,available), borderWidth: 1, borderColor: c.border,
           backgroundColor: c.surface1, borderRadius: 10, overflow: 'hidden', shadowColor: '#000', shadowRadius: 20, shadowOpacity: 0.2, elevation: 20 }}>
@@ -192,7 +151,7 @@ export function Dialog({ open = true, title, onClose, children, footer, width = 
         {footer ? <Footer>{footer}</Footer> : null}
       </View>
     </View>}
-  </DialogChildren.Provider></NativeModal>;
+  </DialogOverlay>;
 }
 export const capabilityText: Record<string, string> = { pending: '待验证', verified: '已验证', unavailable: '不可用', failed: '失败' };
 export const taskText: Record<string, string> = { auth: '钉钉授权', connection: '连接检测', models: '模型列表', generation: '生成测试', sync: '消息同步', analysis: '讨论分析', running: '处理中', waiting: '等待授权', complete: '完成', failed: '失败', cancelled: '已中断', queued: '排队中' };

@@ -1,4 +1,4 @@
-import {ImageLightbox} from './extensions/project-communications/image-lightbox';
+import {ImageLightbox} from './components/image-lightbox';
 import {createElement,useState} from 'react';
 import {Image,Platform,Pressable,Text,View} from 'react-native';
 import {Icon} from './native-components';

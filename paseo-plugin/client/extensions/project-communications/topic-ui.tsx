@@ -1,4 +1,4 @@
-import {ImageLightbox} from './image-lightbox';
+import {ImageLightbox} from '../../components/image-lightbox';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';

@@ -1,5 +1,21 @@
 import assert from 'node:assert/strict';
 
+// Fit depends on the window. Check both the relative zoom step and the
+// on-screen ratio of CSS pixels to original pixels, including small images.
+export async function verifyGalleryZoom(page,dialog,factor){
+  const surface=dialog.getByTestId('lightbox-surface');
+  await surface.locator('img').waitFor();
+  await page.waitForFunction(({el,factor})=>{
+    const img=el.querySelector('img');
+    if(!img?.naturalWidth)return false;
+    const fit=Math.min((el.clientWidth-16)/img.naturalWidth,(el.clientHeight-16)/img.naturalHeight);
+    const scale=img.getBoundingClientRect().width/img.naturalWidth;
+    return Math.abs(scale-fit*factor)<.001;
+  },{el:await surface.elementHandle(),factor});
+  const actual=await surface.locator('img').evaluate(img=>img.getBoundingClientRect().width/img.naturalWidth);
+  await dialog.getByText(Math.round(actual*100)+'%',{exact:true}).waitFor();
+}
+
 export async function verifyImageLightbox(page,dialog){
   const surface=dialog.getByTestId('lightbox-surface');
   const image=surface.locator('img');

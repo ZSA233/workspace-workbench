@@ -1,5 +1,6 @@
 import {createElement,useEffect,useRef,useState} from 'react';
 import type {PDFDocumentProxy} from 'pdfjs-dist/build/pdf.min.mjs';
+import {workbenchTones} from './theme';
 import {flattenOutline,outlineTarget} from './pdf-layout';
 
 type Props={doc:PDFDocumentProxy;page:number;colors:any;zh:boolean;go(n:number,fraction?:number):void;close():void};
@@ -19,12 +20,13 @@ export function PdfContents({doc,page,colors:c,zh,go,close}:Props){
     if(generation.current!==id)return;
     if(target)go(target.number,target.fraction);else setMissing(true);
   };
-  const button={background:'transparent',color:c.foreground,border:'none',borderRadius:4,padding:8,minHeight:34,cursor:'pointer',fontSize:13};
+  const tones=workbenchTones(c);
+  const button={background:'transparent',color:c.foreground,border:'none',borderRadius:4,padding:8,minWidth:38,minHeight:38,cursor:'pointer',fontSize:13};
   const end=Math.min(start+99,doc.numPages);
   return createElement('div',{style:{position:'absolute',inset:0,zIndex:1,background:'#0002'},onClick:(e:any)=>{if(e.target===e.currentTarget)close();},onKeyDown:(e:any)=>{if(e.key==='Escape')close();}},
     createElement('nav',{'data-testid':'pdf-contents','aria-label':zh?'文档目录':'Document contents',
       style:{width:'min(300px, 92%)',height:'100%',background:c.surface0,color:c.foreground,overflowY:'auto',overscrollBehavior:'contain',boxShadow:'2px 0 8px #0002',padding:12,boxSizing:'border-box',fontSize:13}},
-      createElement('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}},
+      createElement('div',{style:{position:'sticky',top:-12,zIndex:1,background:c.surface0,display:'flex',alignItems:'center',justifyContent:'space-between',borderBottom:'1px solid '+c.border,paddingBlock:4,marginBottom:6}},
         createElement('strong',null,zh?'目录':'Contents'),
         createElement('button',{autoFocus:true,style:button,onClick:close,'aria-label':zh?'关闭目录':'Close contents'},'×')),
       missing?createElement('p',{role:'status',style:{color:c.foregroundMuted}},zh?'无法定位此书签，请选择页码。':'Bookmark unavailable. Choose a page below.'):null,
@@ -38,5 +40,5 @@ export function PdfContents({doc,page,colors:c,zh,go,close}:Props){
         doc.numPages>100?start+'–'+end:null,
         end<doc.numPages?createElement('button',{style:button,onClick:()=>setStart(start+100)},'›'):null),
       createElement('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(44px,1fr))',gap:5}},
-        Array.from({length:end-start+1},(_,i)=>createElement('button',{key:i,style:{...button,background:c.surface1,border:'1px solid '+(page===i+start?c.accent:c.border)},'aria-current':page===i+start?'page':undefined,onClick:()=>go(i+start)},i+start)))));
+        Array.from({length:end-start+1},(_,i)=>createElement('button',{key:i,style:{...button,background:page===i+start?tones.selected:c.surface1,color:page===i+start?tones.blue:c.foreground,border:'1px solid '+(page===i+start?tones.blue:c.border)},'aria-current':page===i+start?'page':undefined,onClick:()=>go(i+start)},i+start)))));
 }

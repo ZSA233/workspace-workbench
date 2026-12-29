@@ -14,4 +14,13 @@ export function zoomMedia(view:MediaTransform,g:MediaGeometry,scale:number,from:
   const limited=constrainMedia({...view,scale,automatic:false},g).scale;
   return constrainMedia({scale:limited,x:to.x-g.width/2-(from.x-g.width/2-view.x)*limited/view.scale,y:to.y-g.height/2-(from.y-g.height/2-view.y)*limited/view.scale,automatic:false},g);
 }
+// Preserve the visible centre, even when coming back to a narrower panel.
+export function mediaFocus(view:MediaTransform,g:MediaGeometry){
+  if(view.automatic||!g.contentWidth||!g.contentHeight)return;
+  return {scale:view.scale,u:view.x/(g.contentWidth*view.scale),v:view.y/(g.contentHeight*view.scale)};
+}
+export function restoreMedia(focus:NonNullable<ReturnType<typeof mediaFocus>>,g:MediaGeometry){
+  return constrainMedia({scale:focus.scale,x:focus.u*g.contentWidth*focus.scale,
+    y:focus.v*g.contentHeight*focus.scale,automatic:false},g);
+}
 export function adjustedMedia(view:MediaTransform,g:MediaGeometry){return Math.abs(view.scale-mediaFit(g))>.0001||Math.abs(view.x)>.1||Math.abs(view.y)>.1;}

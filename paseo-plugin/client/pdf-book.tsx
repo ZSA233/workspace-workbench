@@ -1,18 +1,21 @@
 import {createElement,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {View,Pressable,Text} from 'react-native';
+import {View} from 'react-native';
 import type {PDFDocumentProxy} from 'pdfjs-dist/build/pdf.min.mjs';
 import {pdfLayout,clampZoom,wheelZoom,gap,type Layout} from './pdf-layout';
 import {PdfSheet,textStyles} from './pdf-sheet';
+import type {ReadingPosition} from './document-reader';
+import {PdfToolbar} from './pdf-toolbar';
 import {PdfContents} from './pdf-contents';
 
 const web=globalThis as any;
-type Props={doc:PDFDocumentProxy;zh:boolean;colors:any};
+type Props={position:ReadingPosition;doc:PDFDocumentProxy;zh:boolean;colors:any};
 type Anchor=ReturnType<Layout['anchor']>&{x:number;y:number};
 
-export function PdfBook({doc,zh,colors:c}:Props){
+export function PdfBook({position,doc,zh,colors:c}:Props){
   const area=useRef<any>(null),pending=useRef<Anchor|null>(null);
   const [size,setSize]=useState({width:0,height:0}),[scroll,setScroll]=useState({x:0,y:0});
-  const [zoom,setZoom]=useState(1),[contents,setContents]=useState(false);
+  const [resume,setResume]=useState(()=>position.pdf);
+  const [zoom,setZoom]=useState(resume?.zoom??1),[contents,setContents]=useState(false);
   const [ratios,setRatios]=useState(()=>new Map<number,number>());
   const layout=useMemo(()=>pdfLayout(doc.numPages,size.width,zoom,ratios),[doc,size.width,zoom,ratios]);
   const current=useRef(layout);
@@ -23,7 +26,7 @@ export function PdfBook({doc,zh,colors:c}:Props){
     layout.at(scroll.y+Math.min(size.height*.3,layout.height(layout.at(scroll.y+gap))*.5));
   const sync=useCallback(()=>{
     const el=area.current;
-    if(!el)return;
+    if(!el?.clientWidth||!el.clientHeight)return;
     const x=el.scrollLeft,y=el.scrollTop;
     setJump(prev=>prev?.y===y?prev:undefined);
     setScroll({x,y});
@@ -48,19 +51,34 @@ export function PdfBook({doc,zh,colors:c}:Props){
   useLayoutEffect(()=>{
     current.current=layout;
     const point=pending.current,el=area.current;
+    if(!size.width||!el)return;
     pending.current=null;
-    if(point&&el){
+    if(resume){
+      // Restore a point on the page, not an absolute offset in an estimated
+      // document. Do this before mounting sheets so a return skips page one.
+      el.scrollLeft=layout.left+layout.width*resume.u-size.width/2;
+      el.scrollTop=layout.top(resume.n)+layout.height(resume.n)*resume.v-gap;
+      setResume(undefined);
+      sync();
+      if(resume.page)setJump({n:resume.page,y:el.scrollTop});
+    }else if(point){
       el.scrollLeft=layout.left+layout.width*point.u-point.x;
       el.scrollTop=layout.top(point.n)+layout.height(point.n)*point.v-point.y;
       sync();
     }
-  },[layout,sync]);
+  },[layout,sync,resume,size.width]);
+
+  useLayoutEffect(()=>{
+    if(!size.width||resume||!area.current?.clientWidth)return;
+    position.pdf={...layout.anchor(scroll.x+size.width/2,scroll.y+gap),zoom,page:jump?.n};
+  },[position,resume,layout,scroll,zoom,size.width,jump]);
+
   useLayoutEffect(()=>{
     const el=area.current;
     let width=0;
     const resize=()=>{
       const next=el.clientWidth;
-      if(!next)return;
+      if(!next||!el.clientHeight)return;
       if(width&&next!==width)capture(width/2,gap);
       width=next;
       setSize({width,height:el.clientHeight});
@@ -105,39 +123,16 @@ export function PdfBook({doc,zh,colors:c}:Props){
     area.current.scrollTop=l.top(n)+l.height(n)*fraction-gap;
     setJump({n,y:area.current.scrollTop});setContents(false);sync();
   };
-  const button=(title:string,label:string,action:()=>void,disabled=false)=>
-    <Pressable accessibilityRole="button" accessibilityLabel={title} {...{title}} disabled={disabled} onPress={action}
-      style={{paddingHorizontal:9,minHeight:36,justifyContent:'center',opacity:disabled?.35:1}}>
-      <Text style={{color:c.foreground,fontSize:13}}>{label}</Text>
-    </Pressable>;
   const sheets=[];
-  if(size.width){
+  if(size.width&&!resume){
     const first=layout.at(scroll.y-size.height*.6),last=layout.at(scroll.y+size.height*1.6);
     for(let n=first;n<=last;n++)sheets.push(<PdfSheet key={n} doc={doc} number={n} zh={zh} measure={measure}
       top={layout.top(n)} left={layout.left} width={layout.width} height={layout.height(n)}
       x={scroll.x} y={scroll.y} areaWidth={size.width} areaHeight={size.height}/>);
   }
-  const shortcut=zh?'Ctrl + 滚轮缩放 PDF':'Ctrl + wheel to zoom PDF';
-  const hint=zh?shortcut+'，点击恢复适宽':shortcut+'. Click to fit width';
   return <View testID="document-pdf" style={{flex:1,minHeight:0}}>
-    <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'center',borderBottomWidth:1,borderColor:c.border}}>
-      {button(zh?'目录':'Contents',zh?'目录':'Contents',()=>setContents(v=>!v))}
-      {button(zh?'上一页':'Previous page','‹',()=>go(number-1),number===1)}
-      {createElement('input',{key:number,'aria-label':zh?'页码':'Page number',defaultValue:number,inputMode:'numeric',
-        style:{fontSize:13,padding:4,width:42,textAlign:'center',border:'1px solid '+c.border,borderRadius:4,color:c.foreground,background:c.surface1},
-        onFocus:(e:any)=>e.currentTarget.select(),
-        onBlur:(e:any)=>{const el=e.currentTarget,n=Number(el.value);el.value=String(number);if(n!==number)go(n);},
-        onKeyDown:(e:any)=>{if(e.key==='Escape')e.currentTarget.value=String(number);if(['Enter','Escape'].includes(e.key))e.currentTarget.blur();}})}
-      <Text style={{fontSize:12,color:c.foregroundMuted}}> / {doc.numPages}</Text>
-      {button(zh?'下一页':'Next page','›',()=>go(number+1),number===doc.numPages)}
-      {button(zh?'缩小':'Zoom out','−',()=>magnify(clampZoom(zoom-.25)),zoom<=.25)}
-      <Pressable accessibilityRole="button" accessibilityLabel={zh?'适应宽度':'Fit width'} {...{title:hint}} onPress={()=>magnify(1)}
-        style={{minHeight:36,minWidth:48,justifyContent:'center',alignItems:'center'}}>
-        <Text style={{fontSize:12,color:c.foreground}}>{Math.round(zoom*100)}%</Text>
-      </Pressable>
-      {button(zh?'放大':'Zoom in','+',()=>magnify(clampZoom(zoom+.25)),zoom>=8)}
-      {size.width>570?<Text style={{color:c.foregroundMuted,fontSize:11,marginLeft:12}}>{shortcut}</Text>:null}
-    </View>
+    <PdfToolbar zh={zh} colors={c} width={size.width} page={number} total={doc.numPages} zoom={zoom}
+      contents={contents} toggle={()=>setContents(v=>!v)} go={go} magnify={magnify}/>
     <View style={{flex:1,minHeight:0}}>
       {createElement('div',{ref:area,'data-testid':'pdf-scroll',tabIndex:0,onScroll:sync,
         style:{flex:'1 1 0%',minHeight:0,overflow:'auto',overflowAnchor:'none',touchAction:'pan-x pan-y',overscrollBehavior:'contain',background:c.surface1}},

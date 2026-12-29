@@ -7,17 +7,19 @@ import {previewBytes} from '../shared/preview-registry';
 import type {DocumentPage} from '../shared/document';
 import {decodeMedia} from './document-media-platform';
 import {mediaChunk} from './document-media-reader';
+import type {ReadingPosition} from './document-reader';
+import {PreviewStatus} from './preview-status';
 import {PdfBook} from './pdf-book';
 import {openPdf} from './pdf-reader';
 import {useWorkbenchLocale} from './i18n';
 
 type Props={
-  owner:string;workspaceId:string;instance:string;path:string;page:DocumentPage;
-  call(request:Record<string,unknown>):Promise<any>;theme:any;onRetry():void;
+  position:ReadingPosition;owner:string;workspaceId:string;instance:string;path:string;page:DocumentPage;
+  call(request:Record<string,unknown>):Promise<any>;theme:any;onRetry():void;download?():void;
 };
 type Password={update(value:string):void;incorrect:boolean};
 const web=globalThis as any;
-export function DocumentPdfView({owner,workspaceId,instance,path,page,call,theme,onRetry}:Props){
+export function DocumentPdfView({position,download,owner,workspaceId,instance,path,page,call,theme,onRetry}:Props){
   const zh=useWorkbenchLocale()==='zh-CN',c=theme.colors,asset=useRpc(pdfAssetRpc),assetRef=useRef(asset);
   assetRef.current=asset;
   const [doc,setDoc]=useState<PDFDocumentProxy>(),[error,setError]=useState(''),[password,setPassword]=useState<Password>();
@@ -45,16 +47,17 @@ export function DocumentPdfView({owner,workspaceId,instance,path,page,call,theme
       <Text style={{color:c.foreground,fontSize:13}}>{label}</Text>
     </Pressable>;
   const input={fontSize:14,padding:4,border:'1px solid '+c.border,borderRadius:4,color:c.foreground,background:c.surface1};
-  if(Platform.OS!=='web')return <Text style={{padding:12,color:c.foregroundMuted}}>{zh?'请在浏览器中预览 PDF，或下载原文件。':'Use the Web UI or download the PDF.'}</Text>;
+  if(Platform.OS!=='web')return <PreviewStatus testID="pdf-native" colors={c} zh={zh}
+    title={zh?'请在 Web UI 中查看 PDF':'Open this PDF in the Web UI'} download={download}/>;
   if(error){
-    const message=error==='media_preview_limit'?(zh?`PDF 超过 ${previewBytes.pdf/1024**2} MiB，请下载原文件。`:`PDF exceeds ${previewBytes.pdf/1024**2} MiB. Use Download.`):
-      error==='cancelled'?(zh?'已取消预览。':'Preview cancelled.'):
-      ['file_source_changed','workspace_instance_changed','media_response_invalid'].includes(error)?(zh?'文件已变化，请刷新。':'File changed. Refresh to retry.'):
-      (zh?'无法显示此 PDF，请重试或下载原文件。':'Unable to display this PDF. Retry or download the file.');
-    return <View testID="pdf-error" style={{padding:16,alignItems:'flex-start'}}>
-      <Text style={{color:c.foregroundMuted}}>{message}</Text>
-      {error!=='media_preview_limit'?button(zh?'重试':'Retry',zh?'重试':'Retry',onRetry):null}
-    </View>;
+    const limit=previewBytes.pdf/1024**2;
+    const message=error==='media_preview_limit'?(zh?'PDF 超过 '+limit+' MiB 预览范围':'PDF exceeds '+limit+' MiB')
+      :error==='cancelled'?(zh?'已取消预览':'Preview cancelled')
+      :['file_source_changed','workspace_instance_changed','media_response_invalid'].includes(error)?
+        zh?'文件已变化，请重新加载':'File changed. Reload to view it.'
+      :zh?'无法显示此 PDF':'Unable to display this PDF';
+    return <PreviewStatus testID="pdf-error" colors={c} zh={zh} title={message} download={download}
+      action={error==='media_preview_limit'?undefined:{label:zh?'重试':'Retry',run:onRetry}}/>;
   }
   if(!doc)return <View style={{flex:1,gap:10,justifyContent:'center',alignItems:'center'}}>
     {password?<>
@@ -65,5 +68,5 @@ export function DocumentPdfView({owner,workspaceId,instance,path,page,call,theme
     </>:<Text style={{color:c.foregroundMuted}}>{zh?'正在打开 PDF…':'Opening PDF…'}</Text>}
     {button(zh?'取消加载':'Cancel loading',zh?'取消':'Cancel',()=>{cancel.current();setError('cancelled');})}
   </View>;
-  return <PdfBook doc={doc} zh={zh} colors={c}/>;
+  return <PdfBook position={position} doc={doc} zh={zh} colors={c}/>;
 }

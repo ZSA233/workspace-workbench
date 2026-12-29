@@ -5,6 +5,7 @@ import {nativeFileRpc} from '../shared/native-file';
 import {nativeDocumentRpc,type PreviewOwner} from '../shared/native-document';
 import {HtmlPreviewView} from './html-preview-view';
 import {useWorkbenchLocale} from './i18n';
+import {useDisplaySettings} from './use-display-settings';
 import {DocumentViewer} from './document-panel';
 import {saveNativeFile} from './save-native-file';
 import {usePanelForeground} from './foreground-activity';
@@ -16,15 +17,16 @@ export type PreviewFilePanelProps={workspaceId:string;host:{id:string};theme:any
 export function PreviewFilePanel(props:PreviewFilePanelProps){return <NativePreview key={JSON.stringify([props.host.id,props.workspaceId,props.file.path])} theme={props.theme} target={{workspaceId:props.workspaceId,serverId:props.host.id,path:props.file.path,revision:0}}/>;}
 export function NativePreviewPanel(props:PluginWorkspacePanelProps){const target=useNativePreview(props.host.id,props.workspaceId);return target?<NativePreview key={target.path+':'+target.revision} theme={props.theme} target={target}/>:<Text style={{padding:12,color:props.theme.colors.foregroundMuted}}>Select a file in Workbench.</Text>;}
 function NativePreview({target,theme}:{target:NativeFileTarget;theme:any}){
+  const display=useDisplaySettings();
   const [history,setHistory]=useState([target.path]),path=history.at(-1)!;
   return <View testID="native-html-panel" style={{flex:1,minHeight:0,backgroundColor:theme.colors.surface0}}>
-    <SessionDocument key={path} target={{...target,path}} theme={theme}
+    <SessionDocument display={display} key={path} target={{...target,path}} theme={theme}
       open={next=>setHistory(h=>[...h.slice(-31),next])}
       back={history.length>1?()=>setHistory(h=>h.slice(0,-1)):undefined}/>
   </View>;
 }
 
-function SessionDocument({target,theme,open,back}:{target:NativeFileTarget;theme:any;open(path:string):void;back?:()=>void}){
+function SessionDocument({display,target,theme,open,back}:{display:ReturnType<typeof useDisplaySettings>;target:NativeFileTarget;theme:any;open(path:string):void;back?:()=>void}){
   const {serverId,workspaceId,path}=target,activity=usePanelForeground();
   const zh=useWorkbenchLocale()==='zh-CN';
   const [owner,setOwner]=useState<PreviewOwner>(),[useOwner,setUseOwner]=useState(false);
@@ -70,7 +72,7 @@ function SessionDocument({target,theme,open,back}:{target:NativeFileTarget;theme
   </View>;
   const selection={hostWorkspaceId:workspaceId,workspaceId,scope:'session:'+serverId,instance:location.instance,
     path:location.path,projectConfig:'',workspaceName:workspaceId,directory:''};
-  return <DocumentViewer selection={selection} selections={[]} theme={theme} activity={activity} ready capable call={call}
+  return <DocumentViewer display={display} selection={selection} selections={[]} theme={theme} activity={activity} ready capable call={call}
     native={{path,back,external:location.external,open:next=>open(location.prefix?location.prefix+'/'+next:next),
       download:()=>saveNativeFile(target,save,()=>{})}}/>;
 }

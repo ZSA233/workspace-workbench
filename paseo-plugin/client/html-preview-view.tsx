@@ -5,11 +5,12 @@ import {htmlPreviewRpc} from '../shared/html-preview-rpc';
 import type {HtmlSource} from '../shared/html-preview';
 import {readHtmlPreview,type HtmlCall} from './html-preview-reader';
 import {htmlPreviewNotices} from './html-preview-notices';
-import {ScrollView} from './native-components';
+import {observerAccent} from './theme';
+import {Icon,ScrollView} from './native-components';
 import {useWorkbenchLocale} from './i18n';
 
-type Props={source:HtmlSource;version?:string;revision?:number;foreground:boolean;theme:any;onRefresh?():void;openSibling?(name:string):void};
-export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRefresh,openSibling}:Props){
+type Props={source:HtmlSource;version?:string;revision?:number;foreground:boolean;theme:any;onRefresh?():void;onStale?():Promise<void>;openSibling?(name:string):void};
+export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRefresh,onStale,openSibling}:Props){
   const zh=useWorkbenchLocale()==='zh-CN',c=theme.colors,rpc=useRpc(htmlPreviewRpc),rpcRef=useRef(rpc);rpcRef.current=rpc;
   const key=JSON.stringify(source),target=useMemo(()=>JSON.parse(key) as HtmlSource,[key]);
   const call=useCallback<HtmlCall>(async operation=>{
@@ -24,6 +25,7 @@ export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRe
   },[target,zh]);
   const [state,setState]=useState<{uri?:string;srcDoc?:string;warnings?:string[];links?:string[];error?:string;changed?:boolean;progress?:number}>({}),[retry,setRetry]=useState(0),[details,setDetails]=useState(false);
   const notices=htmlPreviewNotices(state.warnings??[],zh);
+  useEffect(()=>{if(state.changed)void onStale?.();},[state.changed,onStale]);
   const handle=useRef<ReturnType<typeof readHtmlPreview>|undefined>(undefined);
   const frame=useRef<any>(null);
   useEffect(()=>{
@@ -45,11 +47,16 @@ export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRe
     if(!foreground||!state.uri)return;let live=true;const timer=setInterval(()=>{void handle.current?.validate().catch(error=>{if(!live)return;handle.current?.release();setState({error:String(error.message),changed:['file_source_changed','workspace_instance_changed','workspace_not_found'].includes(error.code)});});},5000);
     return()=>{live=false;clearInterval(timer);};
   },[foreground,state.uri]);
-  const button=(label:string,press:()=>void)=><Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} style={{padding:9}}><Text style={{fontSize:12,color:c.foreground}}>{label}</Text></Pressable>;
+  const button=(label:string,press:()=>void)=><Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} style={{padding:9}}><Text style={{fontSize:12,color:observerAccent(theme)}}>{label}</Text></Pressable>;
   return <View testID="html-page-preview" style={{flex:1,minHeight:0}}>
     {Platform.OS!=='web'?<Text style={{padding:12,color:c.foregroundMuted}}>{zh?'请在电脑、手机 Web UI 或 Pocket 中预览页面；此客户端可查看源码。':'Use desktop/mobile Web UI or Pocket for page preview. Source remains available here.'}</Text>:state.error?<View testID="html-preview-error" style={{padding:12,gap:8}}><Text selectable style={{color:c.statusWarning,fontSize:12}}>{state.changed?(zh?'HTML 或关联资源已变化，请刷新查看新版本。':'HTML or a linked resource changed. Refresh to preview the new version.'):state.error}</Text>{button(zh?'重新加载页面':'Reload page preview',()=>onRefresh?onRefresh():setRetry(v=>v+1))}</View>:!state.uri?<View style={{padding:16,gap:8}}><ActivityIndicator color={c.accent}/><Text style={{color:c.foregroundMuted,fontSize:12}}>{zh?'正在加载页面':'Loading page'}{state.progress?` · ${Math.ceil(state.progress/1024)} KiB`:''}</Text>{button(zh?'取消加载':'Cancel loading',()=>{handle.current?.release();setState({error:zh?'已取消页面加载。':'Page loading cancelled.'});})}</View>:<>
       {notices.title?<View style={{borderBottomWidth:1,borderColor:c.border}}>
-        {button(notices.title,()=>setDetails(v=>!v))}
+        <Pressable accessibilityRole="button" accessibilityLabel={notices.title} accessibilityState={{expanded:details}}
+          onPress={()=>setDetails(v=>!v)} style={{minHeight:38,flexDirection:'row',gap:7,paddingHorizontal:10,alignItems:'center'}}>
+          <Icon name="Info" color={c.foregroundMuted} size={15}/>
+          <Text style={{flex:1,color:c.foreground,fontSize:12}}>{notices.title}</Text>
+          <Icon name={details?'ChevronUp':'ChevronDown'} color={c.foregroundMuted} size={15}/>
+        </Pressable>
         {details?<ScrollView style={{maxHeight:150}} contentContainerStyle={{paddingHorizontal:9,paddingBottom:8,gap:4}}>
           <Text testID="html-preview-warnings" selectable style={{color:c.foregroundMuted,fontSize:12}}>{notices.detail}</Text>
           {openSibling&&state.links?.length?<View>
@@ -57,7 +64,7 @@ export function HtmlPreviewView({source,version,revision=0,foreground,theme,onRe
             {state.links.map(name=>{
               const label=zh?'打开 '+name:'Open '+name;
               return <Pressable key={name} accessibilityRole="button" accessibilityLabel={label} onPress={()=>openSibling(name)} style={{paddingVertical:10}}>
-                <Text style={{color:c.accent,fontSize:13}}>{label}</Text>
+                <Text style={{color:observerAccent(theme),fontSize:13}}>{label}</Text>
               </Pressable>;
             })}
           </View>:null}

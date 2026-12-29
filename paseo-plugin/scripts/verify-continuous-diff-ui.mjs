@@ -50,7 +50,9 @@ try{
   if(await sidebar.isVisible())return;await openGlobalWorkbench(page,'a');if(await sidebar.isVisible())return;
   await page.getByTestId('workbench-graph-content').waitFor();await page.getByRole('button',{name:'比较仓库',exact:true}).click();
   const reference=page.getByLabel('搜索引用或输入提交 SHA',{exact:true});
-  if(!await reference.isVisible())await page.getByTestId('comparison-from').click();
+  // This fixture has no production branch. RepositoryCompare opens its picker
+  // after settings load. Wait for that picker instead of clicking through it.
+  await reference.waitFor();
   await reference.fill(base);await page.getByRole('button',{name:'使用此引用',exact:true}).click();
   await sidebar.getByText('alpha.go',{exact:true}).waitFor();
  };const selectFile=async path=>{await ensureSidebar();await sidebar.getByText(path,{exact:true}).click();};await sidebar.getByText('alpha.go',{exact:true}).waitFor();

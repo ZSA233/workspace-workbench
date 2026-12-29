@@ -7,7 +7,7 @@ import type {PluginWorkspacePanelProps} from '@getpaseo/plugin/client';
 import {filterPopoverPlacement} from '../file-filter-popover';
 export type PopoverAnchor={x:number;y:number;width:number;height:number};
 /** This surface is separate from destructive-action dialogs. */
-export function ComparisonPopover({title,anchor,onClose,children,theme,closeLabel='关闭比较设置',testID='comparison-popover',hideHeader=false,noteBrief,bounds,preferredWidth}:{bounds?:{x:number;width:number;y?:number;height?:number};preferredWidth?:number;hideHeader?:boolean;noteBrief?:boolean;closeLabel?:string;testID?:string;title:string;anchor:PopoverAnchor;onClose():void;children:ReactNode;theme:PluginWorkspacePanelProps['theme']}){
+export function ComparisonPopover({title,anchor,onClose,children,theme,closeLabel='关闭比较设置',testID='comparison-popover',hideHeader=false,noteBrief,bounds,preferredWidth,preferredHeight=420}:{preferredHeight?:number;bounds?:{x:number;width:number;y?:number;height?:number};preferredWidth?:number;hideHeader?:boolean;noteBrief?:boolean;closeLabel?:string;testID?:string;title:string;anchor:PopoverAnchor;onClose():void;children:ReactNode;theme:PluginWorkspacePanelProps['theme']}){
  const window=useWindowDimensions(),native=Platform.OS!=='web';
  const [keyboardTop,setKeyboardTop]=useState<number|null>(null);
  const keyboard=keyboardOverlap(window.height,keyboardTop);
@@ -24,7 +24,7 @@ export function ComparisonPopover({title,anchor,onClose,children,theme,closeLabe
  },[native]);
  const modalAvailable=typeof Modal==='function'||!!Modal&&typeof Modal==='object';
  const width=Math.min(380,modalAvailable?window.width-16:Math.max(160,anchor.width));
- const placement=bounds?filterPopoverPlacement(anchor,bounds,{width:window.width,height:window.height-keyboard},420,preferredWidth):undefined;
+ const placement=bounds?filterPopoverPlacement(anchor,bounds,{width:window.width,height:window.height-keyboard},preferredHeight,preferredWidth):undefined;
  const body=(
    <View style={{flex:1,justifyContent:'flex-end',paddingBottom:keyboard}}>
      <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:native?'#0005':'transparent'}}/>

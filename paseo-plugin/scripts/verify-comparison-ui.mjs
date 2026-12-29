@@ -118,8 +118,20 @@ try{
  report.checks.push('Actual host sidebar selects fixed endpoints; changed file opens main Diff; font and wrap controls work');
  if(!await sidebar.isVisible())await reopenComparison();await page.getByRole('button',{name:'返回浏览',exact:true}).click();await page.getByTestId('workbench-graph-content').waitFor();
  report.checks.push('Returning from comparison restores existing graph');
- await page.getByRole('button',{name:'提交比较操作',exact:true}).first().click();await page.getByText('设为比较起点',{exact:true}).last().click();
- await page.getByRole('button',{name:'提交比较操作',exact:true}).nth(1).click();await page.getByText('与起点比较',{exact:true}).click();await page.getByTestId('comparison-from').waitFor();
+ const commitAction=page.getByRole('button',{name:/^(提交比较操作|Commit comparison actions)$/});
+ const compareMenu=page.getByTestId('graph-compare-menu');
+ const actionBox=await commitAction.first().boundingBox();
+ assert.ok(actionBox.width>=24 && actionBox.height>=24);
+ assert.equal(await commitAction.first().evaluate(el=>el.parentElement.closest('[role=button]')===null),true);
+ await commitAction.first().press('Enter');
+ await compareMenu.waitFor();
+ await page.keyboard.press('Escape');
+ await compareMenu.waitFor({state:'hidden'});
+ await commitAction.first().click();
+ await compareMenu.getByRole('button',{name:/^(设为比较起点|Set comparison start)$/}).click();
+ await commitAction.nth(1).click();
+ await compareMenu.getByRole('button',{name:/^(与起点比较|Compare with start)$/}).click();
+ await page.getByTestId('comparison-from').waitFor();
  assert.match(await page.getByTestId('comparison-from').getAttribute('aria-label'),/[a-f0-9]{40}/);assert.match(await page.getByTestId('comparison-to').getAttribute('aria-label'),/[a-f0-9]{40}/);report.checks.push('Commit menus select both endpoints without changing normal click behavior');
  assert.equal(report.pageErrors.length,0);report.ok=true;
 }catch(error){report.ok=false;report.error=error.stack;process.exitCode=1;if(page){report.visible=await page.locator('body').innerText().catch(()=>'');await page.screenshot({path:join(output,'failure.png')}).catch(()=>{});}}

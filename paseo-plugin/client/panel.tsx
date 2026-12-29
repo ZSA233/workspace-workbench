@@ -400,6 +400,15 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparisonEnd,setComparisonEnd] = useState("HEAD");
   const [comparisonStart, setComparisonStart] = useState("");
+  const chooseComparisonCommit = useCallback((sha: string, role: 'from' | 'to') => {
+    if (role === 'from') {
+      setComparisonStart(sha);
+      setComparisonOpen(false);
+    } else {
+      setComparisonEnd(sha);
+      setComparisonOpen(true);
+    }
+  }, []);
   useEffect(()=>{setComparisonOpen(false);setComparisonStart("");setComparisonEnd("HEAD");},[selectedWorkspaceId]);
   const [repositoryDetailsOpen, setRepositoryDetailsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -892,7 +901,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               repositoryDetailsOpen={repositoryDetailsOpen}
               onToggleRepositoryDetails={onToggleRepositoryDetails}
               onOpenCompare={()=>setComparisonOpen(true)}
-              onCompare={(sha,role)=>{if(role==='from'){setComparisonStart(sha);setComparisonOpen(false);}else{setComparisonEnd(sha);setComparisonOpen(true);}}}
+              onCompare={chooseComparisonCommit}
               onCommit={chooseCommit}
               onGraphBase={onGraphBase}
               onGraphMore={onGraphMore}

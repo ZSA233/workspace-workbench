@@ -266,9 +266,10 @@ export function SectionDisclosureButton({
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded }}
+      aria-expanded={expanded}
       onLongPress={onLongPress}
       onPress={onPress}
-      style={styles.sectionDisclosureButton}
+      style={({ hovered, pressed, focused }: any) => [styles.sectionDisclosureButton, (hovered || pressed || focused) && styles.rowHover]}
     >
       <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={14} color={observerAccent(theme)} />
       <Text numberOfLines={1} style={styles.sectionTitle}>{label}</Text>
@@ -474,7 +475,9 @@ export function SmallToggle({ label, active, onPress, theme, styles }: { label: 
 
 export function ScopeButton({ label, active, onPress, styles }: { label: string; active: boolean; onPress: () => void; styles: ReturnType<typeof makeStyles> }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress} style={[styles.scopeButton, active && styles.scopeButtonActive]}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress} aria-pressed={active} style={({ hovered, pressed, focused }: any) => [
+      styles.scopeButton, (hovered || pressed || focused) && styles.rowHover, active && styles.scopeButtonActive,
+    ]}>
       <Text style={[styles.scopeButtonText, active && styles.scopeButtonTextActive]}>{label}</Text>
     </Pressable>
   );
@@ -570,7 +573,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     section: { marginTop: 0 },
     sectionHeader: { alignItems: "center", flexDirection: "row", gap: 4, justifyContent: "space-between", minHeight: Platform.OS === "web" ? 34 : 38, backgroundColor: theme.colors.surface1, paddingHorizontal: 6, borderRadius: 4 },
     sectionHeaderRight: { alignItems: "center", flexDirection: "row", gap: 6 },
-    sectionDisclosureButton: { alignItems: "center", flex: 1, flexDirection: "row", gap: 4, minWidth: 0 },
+    sectionDisclosureButton: { alignItems: "center", alignSelf: "stretch", borderRadius: 4, flex: 1, flexDirection: "row", gap: 4, minWidth: 0, minHeight: touch ? 42 : 32 },
     sectionTitleRow: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6, minWidth: 0 },
     inlineRefresh: { flexShrink: 0, height: 14, width: 14 },
     sectionTitle: { color: theme.colors.foreground, flex: 1, fontSize: compact ? 13 : 15, fontWeight: "600", minWidth: 0 },
@@ -614,10 +617,10 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     graphHeaderActions: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 5 },
     changeScopeRow: { alignItems: "center", flexDirection: "row", gap: 2 },
     graphScope: { color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 9 },
-    scopeButton: { borderColor: theme.colors.border, borderRadius: 5, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 3 },
-    scopeButtonActive: { backgroundColor: theme.colors.surface2, borderColor: accent },
-    scopeButtonText: { color: theme.colors.foregroundMuted, fontSize: 10 },
-    scopeButtonTextActive: { color: accent, fontWeight: "700" },
+    scopeButton: { justifyContent: "center", minHeight: touch ? 38 : 26, borderRadius: 5, paddingHorizontal: 7, paddingVertical: 3 },
+    scopeButtonActive: { backgroundColor: tones.selected },
+    scopeButtonText: { color: theme.colors.foregroundMuted, fontSize: 11 },
+    scopeButtonTextActive: { color: accent, fontWeight: "600" },
     graphSurface: { backgroundColor: theme.colors.surface0, borderColor: tones.line, borderRadius: 4, borderWidth: 1, marginTop: 6, overflow: "hidden", position: "relative" },
     graphRows: { position: "relative" },
     graphCanvas: { left: 0, position: "absolute", top: 0 },
@@ -625,6 +628,8 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     graphRowHover: { backgroundColor: tones.hover },
     graphRowActive: { backgroundColor: tones.selected },
     graphWorktreeRow: { backgroundColor: `${theme.colors.statusWarning}0b` },
+    graphCommitButton: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch' },
+    graphCompareButton: { width: touch ? 38 : 28, height: GRAPH_ROW_HEIGHT - 2, justifyContent: 'center', alignItems: 'center', borderRadius: 5 },
     graphRowCopy: { alignItems: "center", flex: 1, flexDirection: "row", gap: 5, minWidth: 0, paddingRight: 6 },
     graphSubject: { color: theme.colors.foreground, flex: 1, fontSize: compact ? 12 : 13 },
     graphFacts: { display: roomy ? "flex" : "none", alignItems: "center", flexDirection: "row", gap: 12, marginHorizontal: 8 },

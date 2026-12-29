@@ -1,13 +1,13 @@
 import type { PluginAgentPanelProps, PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
-import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from 'react';
-import { BackHandler, Platform, Pressable, Text, View } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
 import type { WorkspaceActivityScan } from '../../shared/workspace-activity';
 import { formatCopyFrom } from '../../shared/copy';
 import { readWorkspaceLineage } from '../../shared/workspace-lineage';
 import { useWorkbenchCopy, useWorkbenchLocale } from '../i18n';
 import type { WorkspaceSummary } from '../model';
 import { Icon, ScrollView } from '../native-components';
-import { focusIndex } from '../navigation-keys';
+import { useMenuNavigation } from './use-menu-navigation';
 import { observerAccent, workbenchTones } from '../theme';
 import { LayoutMenuItem, makeStyles, workspaceDisplayName } from './ui';
 
@@ -174,51 +174,7 @@ export function AnchoredMenu({ open, onClose, theme, children, width = 190, comm
   commands?: boolean;
 }) {
   const localizedCopy = useWorkbenchCopy();
-  const close = useRef(onClose);
-  close.current = onClose;
-  const root = useRef<View>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    if (Platform.OS !== 'web') {
-      const subscription = BackHandler?.addEventListener?.('hardwareBackPress', () => { close.current(); return true; });
-      return () => subscription?.remove();
-    }
-    const el = root.current as any;
-    const doc = el?.ownerDocument;
-    if (!doc) return;
-    const previous = doc.activeElement;
-    const enabled = () => [...el.querySelectorAll('[role="button"]:not([aria-disabled="true"])')]
-      .filter(item => item.tabIndex >= 0 && item.getClientRects().length);
-
-    // Only the command list owns arrows. Storage and runtime popovers can
-    // contain editable text, whose cursor and selection must stay native.
-    if (commands) enabled()[0]?.focus({ preventScroll: true });
-    const keydown = (event: any) => {
-      if (event.defaultPrevented || event.isComposing) return;
-      const inside = el.contains(doc.activeElement);
-      if (!inside && doc.activeElement !== previous && doc.activeElement !== doc.body) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        close.current();
-        return;
-      }
-      if (!commands || !inside || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName)) return;
-      const items = enabled();
-      const next = focusIndex(event, items.indexOf(doc.activeElement), items.length, 'vertical');
-      if (next === undefined) return;
-      event.preventDefault();
-      event.stopPropagation();
-      items[next].focus();
-    };
-    doc.addEventListener('keydown', keydown, true);
-    return () => {
-      doc.removeEventListener('keydown', keydown, true);
-      if (commands && previous?.isConnected && (el.contains(doc.activeElement) || doc.activeElement === doc.body)) {
-        previous.focus?.({ preventScroll: true });
-      }
-    };
-  }, [open, commands]);
+  const root = useMenuNavigation(open, onClose, commands);
   if (!open) return null;
   const tones = workbenchTones(theme.colors);
   return (

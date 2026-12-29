@@ -7,7 +7,8 @@ import { ActivityIndicator,Platform,Pressable,Text,View,type ViewStyle } from "r
 import { formatCopyFrom } from "../../shared/copy";
 import { uniqueCommits } from '../graph/continuity';
 import { createHistoryLoadGate } from "../graph/pagination";
-import { ScrollView, Modal, Icon } from "../native-components";
+import { ScrollView } from "../native-components";
+import { CommitMenu } from "./commit-menu";
 import { IconButton } from "./icon-button";
 import { ObservationIndicator } from './observation-indicator';
 
@@ -345,7 +346,7 @@ export function WorkingTreeRow({
 }) {
   const copy = useWorkbenchCopy();
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.graphRow, styles.graphWorktreeRow, selected && styles.graphRowActive]}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={selected} onPress={onPress} style={[styles.graphRow, styles.graphWorktreeRow, selected && styles.graphRowActive]}>
       <View style={{ width: railWidth }} />
       <View style={styles.graphRowCopy}>
           <Text numberOfLines={1} style={styles.graphSubject}>
@@ -386,34 +387,36 @@ export const GraphCommitRow = memo(function GraphCommitRow({
 }) {
   const copy = useWorkbenchCopy();
   const tags = graphReferenceTags(row, theme, false);
-  const [menu,setMenu]=useState(false);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      testID={`workbench-commit-${row.node.sha}`}
-      onHoverIn={() => onHoverCommit?.(row.node.sha)}
-      onHoverOut={() => onHoverClear?.(row.node.sha)}
-      onPress={() => {
-        onHoverClear?.(row.node.sha);
-        onCommit(row.node.sha);
-      }}
-      style={[styles.graphRow, hovered && styles.graphRowHover, selected && styles.graphRowActive]}
-    >
-      <View style={{ width: railWidth }} />
-      <View style={styles.graphRowCopy}>
-        <Text numberOfLines={1} style={[styles.graphSha, { marginRight: 6 }]}>{row.node.shortSha}</Text>
-        <Text numberOfLines={1} style={styles.graphSubject}>
-          {row.node.subject || (row.node.isBase ? copy.graphBaseLabel : row.node.shortSha)}
-        </Text>
-        {tags.map((tag, index) => <MiniTag key={`${tag.label}-${index}`} label={tag.label} color={tag.color} styles={styles} />)}
-        <View style={styles.graphFacts}>
-          <Text numberOfLines={1} style={[styles.graphFact, { width: 108 }]}>{row.node.author}</Text>
-          <Text numberOfLines={1} style={[styles.graphFact, { width: 124, textAlign: "right" }]}>{localMinute(row.node.authoredAt)}</Text>
+    <View testID={`workbench-commit-${row.node.sha}`}
+      style={[styles.graphRow, hovered && styles.graphRowHover, selected && styles.graphRowActive]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        aria-pressed={selected}
+        onHoverIn={() => onHoverCommit?.(row.node.sha)}
+        onHoverOut={() => onHoverClear?.(row.node.sha)}
+        onPress={() => {
+          onHoverClear?.(row.node.sha);
+          onCommit(row.node.sha);
+        }}
+        style={styles.graphCommitButton}
+      >
+        <View style={{ width: railWidth }} />
+        <View style={styles.graphRowCopy}>
+          <Text numberOfLines={1} style={[styles.graphSha, { marginRight: 6 }]}>{row.node.shortSha}</Text>
+          <Text numberOfLines={1} style={styles.graphSubject}>
+            {row.node.subject || (row.node.isBase ? copy.graphBaseLabel : row.node.shortSha)}
+          </Text>
+          {tags.map((tag, index) => <MiniTag key={`${tag.label}-${index}`} label={tag.label} color={tag.color} styles={styles} />)}
+          <View style={styles.graphFacts}>
+            <Text numberOfLines={1} style={[styles.graphFact, { width: 108 }]}>{row.node.author}</Text>
+            <Text numberOfLines={1} style={[styles.graphFact, { width: 124, textAlign: "right" }]}>{localMinute(row.node.authoredAt)}</Text>
+          </View>
         </View>
-        {onCompare ? <Pressable accessibilityRole="button" accessibilityLabel="提交比较操作" onPress={event=>{event.stopPropagation();setMenu(value=>!value);}}><Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted}/></Pressable>:null}
-        {menu&&onCompare?<Modal open onOpenChange={setMenu} title={`${row.node.shortSha} · 比较`}><Modal.Content style={{padding:16}}>{(['from','to'] as const).map(role=><Pressable key={role} onPress={event=>{event.stopPropagation();setMenu(false);onCompare(row.node.sha,role);}}><Text style={styles.graphSha}>{role==='from'?'设为比较起点':'与起点比较'}　</Text></Pressable>)}</Modal.Content></Modal>:null}
-      </View>
-    </Pressable>
+      </Pressable>
+      {onCompare && <CommitMenu sha={row.node.sha} subject={row.node.subject || row.node.shortSha}
+        theme={theme} styles={styles} onCompare={onCompare}/>}
+    </View>
   );
 });

@@ -11,6 +11,7 @@ import { isMainWorkspace, makeStyles, repositoryCountLabel, workspaceDisplayName
 export function WorkspaceOption({
   workspace,
   filter,
+  compact,
   rowHeight,
   selected,
   onSelect,
@@ -28,6 +29,7 @@ export function WorkspaceOption({
   styles,
 }: {
   filter: WorkspaceFilter;
+  compact: boolean;
   rowHeight: number;
   workspace: WorkspaceSummary;
   selected: boolean;
@@ -94,8 +96,9 @@ export function WorkspaceOption({
       : null,
   ].filter(Boolean);
   const source = readWorkspaceLineage(workspace.lineage)?.parent;
+  const count = repositoryCountLabel(workspace.repositoryCount, localizedCopy);
   const meta = [
-    repositoryCountLabel(workspace.repositoryCount, localizedCopy),
+    count,
     ...workspaceDates,
     source ? `${zh ? '来源' : 'Source'}: ${source.displayName || source.id}` : null,
   ]
@@ -131,7 +134,7 @@ export function WorkspaceOption({
             {groupCount ? <Text style={styles.selectorListCount}>{groupCount}</Text> : null}
           </View>
           <Text numberOfLines={1} style={styles.workspaceOptionMeta}>
-            {meta}
+            {compact && !source ? [count, workspaceDates.at(-1)].filter(Boolean).join(' · ') : meta}
           </Text>
         </View>
         {status ? (

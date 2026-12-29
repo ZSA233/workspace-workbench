@@ -1,17 +1,28 @@
+import type { WorkspaceStatusResult } from '../shared/workspace-status.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import type { WorkbenchCopy } from '../shared/copy.ts';
 import type { ObserverResponse } from '../shared/observer.ts';
 import { createdInSession } from '../shared/workspace-creator.ts';
 import { workspaceCurrentRefSummary } from '../shared/workspace-current-ref.ts';
 import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
-import { matchesWorkspaceFilter, type DetailResult, type WorkspaceFilter, type WorkspaceSummary } from './model.ts';
+import {
+  matchesWorkspaceFilter,
+  matchesWorkspaceSearch,
+  type DetailResult,
+  type WorkspaceFilter,
+  type WorkspaceSummary,
+} from './model.ts';
 
 /**
  * Roster reads intentionally skip Git. Use details for the same checkout only.
  * A positive observation is enough to include a row. An unknown repository
  * prevents an all-clean conclusion, even if its siblings are clean.
  */
-export function workspaceWithSignals(row: WorkspaceSummary, detail?: DetailResult | null): WorkspaceSummary {
+export function workspaceWithSignals(
+  row: WorkspaceSummary,
+  detail?: DetailResult | null,
+  detailUpdatedAt?: number,
+): WorkspaceSummary {
   if (
     !detail?.workspace ||
     !Array.isArray(detail.repositories) ||
@@ -49,6 +60,7 @@ export function workspaceWithSignals(row: WorkspaceSummary, detail?: DetailResul
     ...row,
     // Leaf observations can be newer than the roster or cached parent summary.
     ...workspaceCurrentRefSummary(currentRefsReady ? detail.repositories : []),
+    detailUpdatedAt,
     currentRefRegistered: currentRefsReady && currentRefRegistered && detail.repositories.length > 0,
     dirty,
     dirtyRepositoryCount: dirty === null ? null : changed,
@@ -75,7 +87,8 @@ export function workspaceSignals(row: WorkspaceSummary, strings: WorkbenchCopy, 
     if (filter === 'unpushed' && row.state === 'active') labels.unshift(strings.workspaceStatusUnpushed);
     else labels.push(strings.workspaceStatusUnpushed);
   }
-  if (row.blockerCount > 0 || (!labels.length && row.attentionReasons?.length)) labels.push(strings.workspaceStatusNeedsReview);
+  if (row.blockerCount > 0 || (!labels.length && row.attentionReasons?.length))
+    labels.push(strings.workspaceStatusNeedsReview);
   return labels;
 }
 
@@ -84,15 +97,55 @@ export function cachedWorkspaceSignals(client: QueryClient, project: string, row
   return rows.map((row) => {
     const cached = client.getQueryState<ObserverResponse>(['workspace-workbench', project, 'workspace-detail', row.id]);
     if (!cached?.data?.ok || cached.isInvalidated || cached.status !== 'success') return row;
-    return workspaceWithSignals(row, cached.data.result as DetailResult);
+    return workspaceWithSignals(row, cached.data.result as DetailResult, cached.dataUpdatedAt);
   });
+}
+
+export type CheckedStatus = WorkspaceStatusResult & { startedAt: number };
+
+export function applyStatusCheck(row: WorkspaceSummary, result?: CheckedStatus): WorkspaceSummary {
+  if (
+    !result ||
+    row.id !== result.workspaceId ||
+    row.state !== 'active' ||
+    !row.activityScope ||
+    row.activityScope !== result.activityScope ||
+    (row.detailUpdatedAt ?? 0) > result.startedAt
+  )
+    return row;
+  return {
+    ...row,
+    dirty: result.dirty,
+    // A single positive is sufficient for the filter, not a count of changed repositories.
+    dirtyRepositoryCount: result.dirty === false ? 0 : result.dirty && row.repositoryCount === 1 ? 1 : null,
+    unpushed: result.unpushed,
+    upstreamUnavailable: result.upstreamUnavailable,
+    attentionReasons: row.attentionReasons?.filter((reason) => reason !== 'dirty' && reason !== 'unpushed'),
+  };
 }
 
 export function filterPending(row: WorkspaceSummary, filter: WorkspaceFilter) {
   if (filter === 'all' || filter === 'history' || matchesWorkspaceFilter(row, filter)) return false;
   if (filter === 'dirty') return row.dirty == null;
-  if (filter === 'unpushed') return row.unpushed == null;
-  return row.dirty == null || row.unpushed == null;
+  const pushPending = row.unpushed == null && !row.upstreamUnavailable;
+  return filter === 'unpushed' ? pushPending : row.dirty == null || pushPending;
+}
+
+// The check must include unknown rows that the current status filter cannot
+// show yet. Never expand the user's creator or search selection.
+export function workspaceCheckScope(scope: WorkspaceSummary[], filter: WorkspaceFilter, search: string) {
+  if (filter === 'all' || filter === 'history') return undefined;
+  const rows = search.trim() ? scope.filter((row) => matchesWorkspaceSearch(row, search)) : scope;
+  const targets: WorkspaceSummary[] = [];
+  let pending = 0,
+    unavailable = 0;
+  for (const row of rows) {
+    if (row.state !== 'active') continue;
+    if (row.activityScope) targets.push(row);
+    if (filterPending(row, filter)) pending++;
+    if (filter === 'unpushed' && row.upstreamUnavailable) unavailable++;
+  }
+  return { targets, pending, unavailable, total: rows.length };
 }
 
 /** Counts respect creator scope. Text search only narrows the visible results. */
@@ -114,5 +167,5 @@ export function workspaceCategories(
   }
   const visible =
     category === 'history' ? past : category === 'all' ? scope : scope.filter((row) => matchesWorkspaceFilter(row, category));
-  return { visible, counts, pending, total: category === 'history' ? past.length : scope.length };
+  return { scope, visible, counts, pending, total: category === 'history' ? past.length : scope.length };
 }

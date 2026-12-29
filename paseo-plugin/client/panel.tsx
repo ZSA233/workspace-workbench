@@ -106,6 +106,7 @@ import { CreateWorkspace } from "./components/create-workspace";
 import { IconButton } from "./components/icon-button";
 import { touchInput } from "./input-mode";
 import { AnchoredMenu,LayoutMenu } from "./components/navigation";
+import { WORKSPACE_STATUS_PROTOCOL } from '../shared/workspace-status';
 import { WorkspaceSelector } from "./components/workspace-selector";
 import { ProjectRuntimeMenu } from "./components/project-runtime";
 import { ProjectSetup } from "./components/project-setup";
@@ -782,6 +783,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       </Modal> : null}
       {createOpen ? <CreateWorkspace agentId={agentId} projectKey={projectConfig} currentRepo={selectedRepository?.repoPath || ""} parentSources={listResult?.capabilities?.lineage ? observedWorkspaces.filter(workspace => workspace.managed && !workspace.layout && ["active","removed"].includes(workspace.state)) : []} linkedSources={allWorkspaces.filter(workspace => workspace.kind === "linked-live")} preferredSourceId={selectedWorkspace?.kind === "linked-live" ? selectedWorkspace.id : ""} rpc={rpc} onClose={() => setCreateOpen(false)} onCreated={async (id) => { await refreshArea("workspace-list"); selectCreatedWorkspace(id); setCreateOpen(false); }} styles={styles} /> : null}
       <WorkspaceSelector
+        checkStatus={foreground && listReady && backendQuery.data?.readCapabilities?.workspaceStatusProtocol === WORKSPACE_STATUS_PROTOCOL
+          ? targets => rpc({ method: 'workspace.git-status', params: { targets }, io: { source: 'workspace', trigger: 'manual' } })
+          : undefined}
         viewMode={preferences.workspaceView}
         onViewMode={preferences.setWorkspaceView}
         cacheInventory={cacheManagement.data}

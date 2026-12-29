@@ -75,7 +75,7 @@ export function WorkspaceFilters({
   const filters: { id: WorkspaceFilter; label: string }[] = [
     { id: 'all', label: localizedCopy.text_778fc8f994 },
     { id: 'attention', label: localizedCopy.text_284b34e15f },
-    { id: 'dirty', label: localizedCopy.workspaceStatusDirty },
+    { id: 'dirty', label: localizedCopy.workspaceFilterDirty },
     { id: 'unpushed', label: localizedCopy.text_05162ec10a },
     { id: 'history', label: localizedCopy.text_be78b20585 },
   ];

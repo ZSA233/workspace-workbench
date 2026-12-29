@@ -64,8 +64,8 @@ export function useRepositoryObservation({ projectConfig, selectedWorkspaceId, s
     const displayDetail = listReady && detail?.workspace.id === selectedWorkspaceId
         ? hydrateRepositorySummaries(queryClient, projectConfig, detail)
         : null;
-    const selectorWorkspace = useMemo(() => selectedWorkspace && workspaceWithSignals(selectedWorkspace, displayDetail),
-        [selectedWorkspace, displayDetail]);
+    const selectorWorkspace = useMemo(() => selectedWorkspace && workspaceWithSignals(selectedWorkspace, displayDetail, detailQuery.dataUpdatedAt),
+        [selectedWorkspace, displayDetail, detailQuery.dataUpdatedAt]);
     const selectedRepository = displayDetail?.workspace.id === selectedWorkspaceId
         ? displayDetail.repositories.find((repository) => repository.repoPath === selectedRepoPath)
         : undefined;

@@ -13,7 +13,8 @@ import { matchesWorkspaceSearch, type WorkspaceFilter, type WorkspaceSummary } f
 import { FlatList, Icon } from '../native-components';
 import { workbenchTones } from '../theme';
 import { batchEligible, type BatchAction } from '../workspace-batch';
-import { cachedWorkspaceSignals, workspaceCategories } from '../workspace-filter';
+import { useWorkspaceChecks, type CheckWorkspaceStatus } from '../use-workspace-checks';
+import { applyStatusCheck, cachedWorkspaceSignals, workspaceCategories, workspaceCheckScope } from '../workspace-filter';
 import {
   workspaceForest,
   workspaceTreeRows,
@@ -21,6 +22,7 @@ import {
   workspaceIndent,
   type WorkspaceTreeRow,
 } from '../workspace-tree';
+import { WorkspaceListHeader, WorkspaceListEmpty } from './workspace-list-header';
 import { WorkspaceOption } from './workspace-option';
 import { WorkspaceFilters } from './workspace-filters';
 import { InlineRefresh, isMainWorkspace, makeStyles, repositoryCountLabel, workspaceDisplayName, workspaceMeta } from './ui';
@@ -48,6 +50,7 @@ type SelectorProps = {
   onRetry?: () => void;
   retrying?: boolean;
   onOpen: () => void;
+  checkStatus?: CheckWorkspaceStatus;
   onFilter: (filter: WorkspaceFilter) => void;
   onSelect: (id: string) => void;
   onOpenOrphan?: (id: string) => void;
@@ -76,7 +79,7 @@ type SelectorProps = {
 export function WorkspaceSelector(props: SelectorProps) {
   const {
     workspaces,
-    selectedWorkspace,
+    selectedWorkspace: selected,
     open,
     onOpen,
     refreshing,
@@ -92,6 +95,8 @@ export function WorkspaceSelector(props: SelectorProps) {
     styles,
   } = props;
   const localizedCopy = useWorkbenchCopy();
+  const checks = useWorkspaceChecks(open, props.checkStatus);
+  const selectedWorkspace = selected && applyStatusCheck(selected, checks.results?.get(selected.id));
   const name = workspaceDisplayName(selectedWorkspace, localizedCopy);
   const meta = selectedWorkspace && workspaceMeta(selectedWorkspace, localizedCopy);
   const trigger = useRef<View>(null);
@@ -173,6 +178,7 @@ export function WorkspaceSelector(props: SelectorProps) {
       {open ? (
         <WorkspacePicker
           {...props}
+          checks={checks}
           creatorFilter={creatorFilter}
           setCreatorFilter={setCreatorFilter}
           collapsedSources={collapsedSources}
@@ -192,6 +198,8 @@ function WorkspacePicker({
   project,
   compact,
   workspaces: roster,
+  checks,
+  checkStatus,
   historyWorkspaces,
   selectedWorkspace,
   selectedWorkspaceId,
@@ -225,6 +233,7 @@ function WorkspacePicker({
   setCollapsedSources,
   dismiss,
 }: SelectorProps & {
+  checks: ReturnType<typeof useWorkspaceChecks>;
   creatorFilter: string | null;
   setCreatorFilter: Dispatch<SetStateAction<string | null>>;
   collapsedSources: Set<string>;
@@ -241,10 +250,11 @@ function WorkspacePicker({
   const snapshot = useMemo(() => cachedWorkspaceSignals(client, project, roster), [client, project, roster]);
   const workspaces = useMemo(
     () =>
-      snapshot.map((row) =>
-        selectedWorkspace && workspaceInstanceKey(row) === workspaceInstanceKey(selectedWorkspace) ? selectedWorkspace : row,
-      ),
-    [snapshot, selectedWorkspace],
+      snapshot.map((row) => {
+        const current = selectedWorkspace && workspaceInstanceKey(row) === workspaceInstanceKey(selectedWorkspace) ? selectedWorkspace : row;
+        return applyStatusCheck(current, checks.results?.get(row.id));
+      }),
+    [snapshot, selectedWorkspace, checks.results],
   );
   const categories = useMemo(
     () => workspaceCategories(workspaces, historyWorkspaces, filter, creatorFilter),
@@ -257,6 +267,13 @@ function WorkspacePicker({
   useLayoutEffect(() => {
     setChecked((previous) => (previous.size ? new Set() : previous));
   }, [search, filter, batchMode, creatorFilter]);
+  const { cancel } = checks;
+  useLayoutEffect(() => cancel, [search, filter, batchMode, creatorFilter, cancel]);
+  const canCheck = !!checkStatus && !batchMode;
+  const checkScope = useMemo(
+    () => canCheck ? workspaceCheckScope(categories.scope, filter, search) : undefined,
+    [canCheck, filter, categories.scope, search],
+  );
   const listRef = useRef<import('react-native').FlatList<PickerRow>>(null);
   const scrollY = useRef(0);
   const visibleRows = useRef(onVisibleWorkspaces);
@@ -359,28 +376,6 @@ function WorkspacePicker({
     previousScope.current = scope;
   }, [rowIds, scope, rowHeight]);
   const tones = workbenchTones(theme.colors);
-  const empty = creatorFilter
-    ? localizedCopy.creatorFilterEmpty
-    : search
-      ? localizedCopy.workspaceSearchEmpty
-      : pending === workspaceTotal && pending
-        ? zh
-          ? '状态尚未核对'
-          : 'Status not checked yet'
-        : pending
-          ? zh
-            ? '已核对的工作区中暂无匹配项'
-            : 'No matches among checked workspaces'
-          : localizedCopy.text_daa32fe25c;
-  const order =
-    viewMode === 'list'
-      ? zh
-        ? '待核对优先 · 最近改动 ↓'
-        : 'Unchecked first · Recent changes ↓'
-      : zh
-        ? '按组待核对 · 最近改动 ↓'
-        : 'Attention in group · Recent changes ↓';
-  const sortLabel = pending ? (zh ? pending + ' 个待核对' : pending + ' unchecked') : order;
   const escape = (event: any) => {
     if (event.key !== 'Escape' || event.nativeEvent?.isComposing || event.defaultPrevented) return;
     event.preventDefault();
@@ -486,59 +481,18 @@ function WorkspacePicker({
           ) : null}
         </View>
       ) : null}
-      <View style={styles.selectorListHeader}>
-        {onViewMode && (
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 2,
-              backgroundColor: theme.colors.surface0,
-              borderRadius: 5,
-              padding: 2,
-            }}
-          >
-            {(['list', 'tree'] as const).map((mode) => {
-              const active = mode === viewMode;
-              return (
-                <Pressable
-                  key={mode}
-                  testID={'workspace-view-' + mode}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  aria-pressed={active}
-                  onPress={() => onViewMode(mode)}
-                  style={{
-                    minHeight: touch ? 40 : 25,
-                    paddingHorizontal: 8,
-                    borderRadius: 4,
-                    justifyContent: 'center',
-                    backgroundColor: active ? tones.selected : 'transparent',
-                  }}
-                >
-                  <Text style={[styles.filterButtonText, active && styles.filterButtonTextActive]}>
-                    {mode === 'list' ? (zh ? '列表' : 'List') : zh ? '层级' : 'Tree'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-        <Text
-          numberOfLines={1}
-          style={[styles.selectorListLabel, { flex: 1, minWidth: 0, fontSize: 11 }]}
-          {...(Platform.OS === 'web' ? { title: sortLabel } : {})}
-        >
-          {sortLabel}
-        </Text>
-        {ready && (
-          <Text style={styles.selectorListCount}>
-            {search
-              ? searchedWorkspaces.length + localizedCopy.text_42099b4af0 + scopedVisible.length
-              : scopedVisible.length + localizedCopy.text_42099b4af0 + workspaceTotal}
-          </Text>
-        )}
-      </View>
+      <WorkspaceListHeader
+        viewMode={viewMode}
+        onViewMode={onViewMode}
+        checks={checks}
+        scope={checkScope}
+        pending={pending}
+        shown={searchedWorkspaces.length}
+        total={search ? scopedVisible.length : workspaceTotal}
+        ready={ready}
+        theme={theme}
+        styles={styles}
+      />
       <FlatList
         testID="workbench-workspace-list"
         ref={listRef}
@@ -626,6 +580,7 @@ function WorkspacePicker({
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <WorkspaceOption
                     filter={filter}
+                    compact={compact}
                     onSelect={batchMode ? toggleChecked : onSelect}
                     rowHeight={rowHeight}
                     checkbox={batchMode}
@@ -678,7 +633,15 @@ function WorkspacePicker({
         showsVerticalScrollIndicator={choices.length > 5}
         style={styles.workspaceOptionList}
         windowSize={7}
-        ListEmptyComponent={ready && !loading && !orphans.length ? <Text style={styles.emptyText}>{empty}</Text> : null}
+        ListEmptyComponent={ready && !loading && !orphans.length ? (
+          <WorkspaceListEmpty
+            checks={checks}
+            scope={checkScope}
+            pending={pending}
+            fallback={creatorFilter ? localizedCopy.creatorFilterEmpty : localizedCopy.workspaceSearchEmpty}
+            styles={styles}
+          />
+        ) : null}
       />
     </View>
   );

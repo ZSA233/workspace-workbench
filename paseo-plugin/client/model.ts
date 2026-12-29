@@ -208,6 +208,9 @@ export type WorkspaceSummary = {
   dirtyRepositoryCount: number | null;
   dirty: boolean | null;
   unpushed: boolean | null;
+  upstreamUnavailable?: boolean;
+  /** Local query timestamp, only used to avoid overriding a newer detail. */
+  detailUpdatedAt?: number;
   attentionReasons?: string[];
   claim: { agent?: string; owner?: string; label?: string } | null;
   blockerCount: number;

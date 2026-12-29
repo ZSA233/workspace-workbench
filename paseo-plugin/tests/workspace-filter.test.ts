@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchesWorkspaceFilter, type DetailResult, type RepositorySummary, type WorkspaceSummary } from '../client/model.ts';
 import {
+  applyStatusCheck,
   cachedWorkspaceSignals,
+  workspaceCheckScope,
   filterPending,
   workspaceCategories,
   workspaceSignals,
@@ -133,4 +135,47 @@ test('current checkout follows fresh leaves and only exact registrations can hid
   assert.equal(stale.currentRef, null);
   assert.equal(stale.currentRefRegistered, false);
   assert.equal(workspaceWithSignals(row, detail(repo, { ...repo, branch: 'obs/demo/web' })).currentRef, null);
+});
+
+test('a picker check never overrides a newer detail, another project scope or a retired row', () => {
+  const checked = {
+    workspaceId: row.id,
+    activityScope: 'scope',
+    dirty: true,
+    unpushed: true,
+    upstreamUnavailable: false,
+    incomplete: false,
+    startedAt: 1234,
+  };
+  const older = { ...row, detailUpdatedAt: 1000 };
+  assert.equal(applyStatusCheck(older, checked).unpushed, true);
+  assert.equal(applyStatusCheck(older, checked).dirtyRepositoryCount, null);
+  for (const item of [
+    { ...row, detailUpdatedAt: 1235 },
+    { ...row, id: 'B' },
+    { ...row, state: 'removed' },
+    { ...row, activityScope: 'other' },
+  ]) {
+    assert.strictEqual(applyStatusCheck(item, checked), item);
+  }
+});
+
+test('status checks freeze only matching active rows, even when the current result set is empty', () => {
+  const unavailable = { ...row, dirty: false, unpushed: null, upstreamUnavailable: true };
+  assert.equal(filterPending(unavailable, 'unpushed'), false);
+  assert.equal(filterPending(unavailable, 'attention'), false);
+  const all = [unavailable, { ...row, id: 'A-second' }, { ...row, id: 'other' }, { ...row, id: 'A-old', state: 'removed' }];
+  const category = workspaceCategories(all.slice(0, 3), [all[3]], 'unpushed', null);
+  assert.equal(category.visible.length, 0);
+  const view = workspaceCheckScope(category.scope, 'unpushed', 'a')!;
+  assert.equal(view.total, 2);
+  assert.equal(view.unavailable, 1);
+  assert.equal(view.pending, 1);
+  assert.deepEqual(
+    view.targets.map((r) => r.id),
+    ['A', 'A-second'],
+  );
+  assert.equal(workspaceCheckScope(all, 'all', ''), undefined);
+  assert.equal(workspaceCheckScope(all, 'history', ''), undefined);
+  assert.equal(workspaceCheckScope(all, 'dirty', 'A-old')!.targets.length, 0);
 });

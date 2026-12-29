@@ -14,7 +14,8 @@ const { chromium } = require('playwright');
 const { DaemonClient } = await import(require.resolve('@getpaseo/client/internal/daemon-client'));
 const { default: WebSocket } = await import(require.resolve('ws'));
 const { openIsolatedWorkbench } = await import(plugin + '/scripts/ui-project-selection.mjs');
-const output = mkdtempSync('/tmp/wb-resources-proof-');
+const output = process.env.WORKBENCH_VERIFY_OUTPUT || mkdtempSync('/tmp/wb-resources-proof-');
+mkdirSync(output, {recursive: true});
 const report = { output, checks: [], measurements: {}, pageErrors: [], console: [], screenshots: [] };
 let hostLog = '', host, hostExit, ui, browser, page, client;
 try {
@@ -267,9 +268,11 @@ try {
     await page.setViewportSize({ width: 1568, height: 1003 });
     await pause(300);
     await page.getByRole('button', { name: /^查看全部/ }).click();
-    const search = page.getByRole('textbox', { name: '搜索 Workspace' });
+    const search = page.getByRole('textbox', { name: '搜索工作区' });
     await search.fill('sample');
     await shot('03-workspaces-search.png');
+    await search.press('Escape');
+    assert.equal(await search.inputValue(), '');
     await page.keyboard.press('Escape');
     await page.getByTestId('resource-row-project').click();
     await page.getByRole('dialog').getByRole('button').filter({ hasText: /编译缓存/ }).first().click();

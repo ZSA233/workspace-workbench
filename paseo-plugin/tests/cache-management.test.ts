@@ -17,7 +17,7 @@ import type { CacheProvider, CacheDiscoveryContext } from '../server/backend/cac
 import type { CacheTask, CacheResource } from '../shared/cache-management.ts';
 import { cacheTaskActive } from '../shared/cache-management.ts';
 import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
-import { cacheRelationship, measurementStatus } from '../client/cache-presentation.ts';
+import { cacheRelationship, measurementStatus, rankByUsage } from '../client/cache-presentation.ts';
 import { runtimeCacheRoot } from '../server/backend/runtime-layout.ts';
 import { workspaceScanInterval, resourceScanInterval } from '../server/backend/cache-schedule.ts';
 import { ObservationScheduler } from '../server/backend/observation-scheduler.ts';
@@ -640,4 +640,11 @@ test('leaving the last visible space view interrupts the current large directory
  }});
  try{const task=await f.manager.scan({action:'start',automatic:true,viewId:'visible-space'}) as CacheTask;await running;const at=Date.now();await f.manager.scan({action:'pause',viewId:'visible-space'});const stopped=await settle(f.manager,task);assert.equal(stopped.state,'paused');assert.ok(Date.now()-at<1500);assert.ok(walks<50,'does not finish the hidden directory walk');const before=walks;await pause(100);assert.equal(walks,before);const resumed=await f.manager.scan({action:'start',automatic:true,viewId:'new-space-view'}) as CacheTask;assert.equal((await settle(f.manager,resumed)).state,'complete');}
  finally{await f.close();}
+});
+
+test('workspace storage ordering keeps unknown values last, preserves ties and never changes the snapshot', () => {
+  const rows = [null, 4, 12, 4, 0, null].map((bytes,id) => ({id,usage:{bytes}}));
+  assert.deepEqual(rankByUsage(rows).map(row=>row.id), [2,1,3,4,0,5]);
+  assert.deepEqual(rankByUsage(rows,true).map(row=>row.id), [4,1,3,2,0,5]);
+  assert.deepEqual(rows.map(row=>row.id), [0,1,2,3,4,5]);
 });

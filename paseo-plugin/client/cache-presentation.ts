@@ -22,3 +22,13 @@ export function cacheRelationship(resources: CacheResource[], zh: boolean) {
   if (resources.some(resource => resource.scope === 'global')) return zh ? '全局共享' : 'Globally shared';
   return resources.some(resource => resource.references.length > 1) ? zh ? '共享缓存' : 'Shared cache' : zh ? '独占缓存' : 'Dedicated cache';
 }
+
+/** Unknown sizes stay at the end in either direction. Retain the server order on ties. */
+export function rankByUsage<T extends { usage: { bytes: number | null } }>(rows: readonly T[], ascending = false) {
+  return [...rows].sort((left, right) => {
+    const a = left.usage.bytes, b = right.usage.bytes;
+    if (a === null) return b === null ? 0 : 1;
+    if (b === null) return -1;
+    return ascending ? a - b : b - a;
+  });
+}

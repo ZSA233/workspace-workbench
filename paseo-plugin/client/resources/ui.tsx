@@ -34,13 +34,16 @@ export function Pair({ label, children, theme, zIndex }: {
     children: ReactNode;
     theme: ResourceTheme;
     zIndex?: number;
-}) { return <View style={{ zIndex, flexDirection: 'row', gap: 16, paddingVertical: 7, alignItems: 'flex-start' }}><View style={{ width: 104, flexShrink: 0 }}><RText theme={theme} muted>{label}</RText></View><View style={{ flex: 1, minWidth: 0 }}>{typeof children === 'string' || typeof children === 'number' ? <RText theme={theme}>{children}</RText> : children}</View></View>; }
+}) { return <View style={{ zIndex, flexDirection: 'row', gap: 16, paddingVertical: 7, alignItems: 'flex-start' }}><View style={{ width: '29%', minWidth: 64, maxWidth: 104, flexShrink: 0 }}><RText theme={theme} muted>{label}</RText></View><View style={{ flex: 1, minWidth: 0 }}>{typeof children === 'string' || typeof children === 'number' ? <RText theme={theme}>{children}</RText> : children}</View></View>; }
 export function CopyValue({ value, theme }: {
     value: string;
     theme: ResourceTheme;
 }) { const toast = useToast(), zh = useWorkbenchLocale() === 'zh-CN'; return <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}><View style={{ flex: 1, minWidth: 0 }}><RText theme={theme} mono size={12}>{value}</RText></View><IconButton label={zh ? '复制' : 'Copy'} icon="Copy" color={theme.colors.foregroundMuted} touch onPress={() => { void copyText(value).then(() => toast.show(zh ? '已复制' : 'Copied')).catch(() => toast.error(zh ? '复制失败' : 'Copy failed')); }}/></View>; }
 /** User-opened in-panel inspector. Keeps chat/layout intact; never opens on errors. */
-export function ResourceDrawer({ title, children, footer, onClose, theme, mobile = false }: {
+export function ResourceDrawer({ title, children, footer, onClose, onBack, onEscape, theme, mobile = false, scrollable = true }: {
+    onBack?: () => void;
+    onEscape?: () => void;
+    scrollable?: boolean;
     title: string;
     children: ReactNode;
     footer?: ReactNode;
@@ -49,9 +52,10 @@ export function ResourceDrawer({ title, children, footer, onClose, theme, mobile
     mobile?: boolean;
 }) {
     const zh = useWorkbenchLocale() === 'zh-CN';
-    const ref = useRef<any>(null), close = useRef(onClose);
-    close.current = onClose;
-    useEffect(() => { const listener = BackHandler?.addEventListener?.('hardwareBackPress', () => { close.current(); return true; }); return () => listener?.remove(); }, []);
+    const ref = useRef<any>(null), close = useRef(onClose), back = useRef(onClose);
+    close.current = onEscape ?? onClose;
+    back.current = onBack ?? onClose;
+    useEffect(() => { const listener = BackHandler?.addEventListener?.('hardwareBackPress', () => { back.current(); return true; }); return () => listener?.remove(); }, []);
     useEffect(() => {
         if (Platform.OS !== 'web')
             return;
@@ -61,8 +65,8 @@ export function ResourceDrawer({ title, children, footer, onClose, theme, mobile
         const previous = document.activeElement, node = ref.current;
         const selector = 'button,[role="button"],input,select,textarea,[tabindex="0"]';
         const first = () => node?.querySelector(selector);
-        first()?.focus();
-        const key = (e: any) => { if (e.key === 'Escape') {
+        if (!node?.contains(document.activeElement)) first()?.focus();
+        const key = (e: any) => { if (e.defaultPrevented || e.isComposing) return; if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
             close.current();
@@ -86,10 +90,21 @@ export function ResourceDrawer({ title, children, footer, onClose, theme, mobile
     return <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 50, flexDirection: mobile ? 'column' : 'row', justifyContent: 'flex-end' }}>
     <Pressable accessibilityLabel={zh ? '关闭详情' : 'Close details'} onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.16)' }}/>
     <View ref={ref} accessibilityViewIsModal {...(Platform.OS === 'web' ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } as any : {})} style={{ width: mobile ? '100%' : 430, maxWidth: '100%', maxHeight: mobile ? '88%' : '100%', height: mobile ? '72%' : '100%', flexShrink: 0, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderTopLeftRadius: mobile ? 18 : 0, borderTopRightRadius: mobile ? 18 : 0, overflow: 'hidden' }}>
-      {mobile ? <View style={{ width: 42, height: 4, borderRadius: 4, backgroundColor: theme.colors.foregroundMuted, alignSelf: 'center', marginTop: 10 }}/> : null}
-      <View style={{ paddingHorizontal: 24, paddingVertical: 14, borderBottomWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><RText theme={theme} size={20} bold>{title}</RText><IconButton label={zh ? '关闭' : 'Close'} icon="X" color={theme.colors.foregroundMuted} touch onPress={onClose}/></View>
-      <ScrollView style={{ flex: 1, flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ padding: 24, paddingBottom: 24 }}>{children}</ScrollView>
-      {footer ? <View style={{ flexShrink:0,padding: 20, borderTopWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', justifyContent: 'flex-end', gap: 12, flexWrap: 'wrap' }}>{footer}</View> : null}
+      {mobile && <View style={{ width: 38, height: 3, borderRadius: 4, backgroundColor: theme.colors.foregroundMuted,
+        opacity: 0.4, alignSelf: 'center', marginTop: 9 }}/>}
+      <View style={{ paddingHorizontal: mobile ? 12 : 18, paddingVertical: mobile ? 5 : 9,
+        borderBottomWidth: 1, borderColor: theme.colors.border, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {onBack && <IconButton label={zh ? '返回' : 'Back'} icon="ArrowLeft" color={theme.colors.foregroundMuted} touch onPress={onBack}/>}
+        <Text accessibilityRole="header" selectable numberOfLines={2} style={{
+          flex:1, minWidth:0, color:theme.colors.foreground, fontSize:mobile?16:18, lineHeight:22, fontWeight:'600',
+        }} {...(Platform.OS === 'web' ? {title} : {})}>{title}</Text>
+        <IconButton label={zh ? '关闭' : 'Close'} icon="X" color={theme.colors.foregroundMuted} touch onPress={onClose}/>
+      </View>
+      {scrollable ? <ScrollView style={{ flex: 1, flexShrink: 1, minHeight: 0 }}
+          contentContainerStyle={{ padding: mobile ? 16 : 22, paddingBottom: 22 }}>{children}</ScrollView>
+        : <View style={{flex:1,minHeight:0,paddingHorizontal:mobile?16:22}}>{children}</View>}
+      {footer && <View style={{ flexShrink:0,padding:mobile?14:20, borderTopWidth:1, borderColor:theme.colors.border,
+        flexDirection:'row', justifyContent:'flex-end', gap:12, flexWrap:'wrap' }}>{footer}</View>}
     </View>
   </View>;
 }

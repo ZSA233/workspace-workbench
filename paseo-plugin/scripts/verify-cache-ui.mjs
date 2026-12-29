@@ -174,6 +174,22 @@ try {
   await screenshot('cache-light.png');
   await page.getByRole('tab', { name: 'Space', exact: true }).waitFor();
   const beforeReopen = (await call('cache.list')).task.taskId;
+  await page.getByRole('button', {name: /^View all/}).click();
+  const workspaceSearch = page.getByRole('textbox',{name:'Search Workspaces'});
+  await workspaceSearch.fill('RECENT-proof');
+  await page.getByTestId('cache-sort').click();
+  await page.getByTestId('cache-workspace-list').getByText('recent-proof',{exact:true}).click();
+  await page.getByRole('dialog').getByText('Directory',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Back',exact:true}).last().click();
+  assert.equal(await workspaceSearch.inputValue(),'RECENT-proof');
+  assert.equal(await page.getByTestId('cache-sort').innerText(),'Smallest first');
+  await workspaceSearch.fill('no-such-workspace');
+  await page.getByText('No matching workspaces',{exact:true}).waitFor();
+  await workspaceSearch.press('Escape');
+  assert.equal(await workspaceSearch.inputValue(),'');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  report.checks.push('workspace detail returns to the previous search and ordering, including an empty result and clear-on-Escape');
   for (let index = 0; index < 3; index++) {
     await page.getByRole('tab', { name: 'Files', exact: true }).click();
     await page.getByTestId('workbench-cache-panel').waitFor({ state: 'hidden' });

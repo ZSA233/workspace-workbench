@@ -84,7 +84,7 @@ function WorkspaceRow({ row, selected, opening, failed, onPress }: {
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text numberOfLines={2} style={{
+          <Text numberOfLines={title === m.name ? 3 : 2} style={{
             flex: 1, minWidth: 0, fontSize: 14, lineHeight: 20, fontWeight: retired ? '500' : '600', color: c.foreground,
           }}>
             {title}
@@ -99,20 +99,25 @@ function WorkspaceRow({ row, selected, opening, failed, onPress }: {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 }}>
           {showStatus ? (
-            <Text numberOfLines={1} style={{
-              color, fontSize: 11, fontWeight:'500', lineHeight: 18, paddingHorizontal: 5, borderRadius: 4,
+            <Text testID="session-deployment-state" numberOfLines={1} style={{
+              flexShrink: 0, color, fontSize: 11, fontWeight:'500', lineHeight: 18, paddingHorizontal: 5, borderRadius: 4,
               backgroundColor: color === c.accent ? tones.selected : c.surface2,
             }}>{status}</Text>
           ) : null}
-          {secondary ? (
+          {!retired && dirty ? (
+            <Text testID="session-dirty-label" numberOfLines={1} style={{ flexShrink: 0, color: tones.warn, fontSize: 11, lineHeight: 18 }}>
+              ✎ 有未提交改动
+            </Text>
+          ) : null}
+          {secondary && (retired || !dirty || title === m.name) ? (
             <Text numberOfLines={2} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
               {secondary}
             </Text>
           ) : null}
-          {!retired && dirty ? (
-            <Text numberOfLines={1} style={{ color: tones.warn, fontSize: 11, lineHeight: 18 }}>✎ 有未提交改动</Text>
-          ) : null}
         </View>
+        {!retired && dirty && title !== m.name && secondary ? (
+          <Text numberOfLines={2} style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{secondary}</Text>
+        ) : null}
         {!retired && brief ? (
           <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{brief}</Text>
         ) : null}

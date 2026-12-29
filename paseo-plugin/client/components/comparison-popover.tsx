@@ -24,7 +24,7 @@ export function ComparisonPopover({title,anchor,onClose,children,theme,closeLabe
  },[native]);
  const modalAvailable=typeof Modal==='function'||!!Modal&&typeof Modal==='object';
  const width=Math.min(380,modalAvailable?window.width-16:Math.max(160,anchor.width));
- const placement=bounds?filterPopoverPlacement(anchor,bounds,{width:window.width,height:window.height-keyboard},preferredHeight,preferredWidth):undefined;
+ const placement=bounds||preferredWidth?filterPopoverPlacement(anchor,bounds,{width:window.width,height:window.height-keyboard},preferredHeight,preferredWidth):undefined;
  const body=(
    <View style={{flex:1,justifyContent:'flex-end',paddingBottom:keyboard}}>
      <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:native?'#0005':'transparent'}}/>

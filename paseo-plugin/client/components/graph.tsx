@@ -118,6 +118,7 @@ export function CommitGraph({
   loading,
   error,
   selectedCommit,
+  comparisonStart,
   onCompare,
   onCommit,
   lastSuccessfulAt,
@@ -146,6 +147,7 @@ export function CommitGraph({
   error: string | null;
   lastSuccessfulAt?: string | null;
   selectedCommit: string;
+  comparisonStart?: string;
   onCompare?: (sha:string, role:"from"|"to")=>void;
   onCommit: (sha: string) => void;
   onGraphBase: () => void;
@@ -259,6 +261,7 @@ export function CommitGraph({
                     row={row}
                     selected={row.node.sha === selectedCommit}
                     hovered={row.node.sha === hoveredCommit}
+                    isStart={comparisonStart === row.node.sha}
                     onCompare={onCompare}
                     onCommit={onCommit}
                     onHoverCommit={onHoverCommit}
@@ -366,6 +369,7 @@ export const GraphCommitRow = memo(function GraphCommitRow({
   row,
   selected,
   hovered,
+  isStart = false,
   onCompare,
   onCommit,
   onHoverCommit,
@@ -377,6 +381,7 @@ export const GraphCommitRow = memo(function GraphCommitRow({
   row: GraphRow;
   selected: boolean;
   hovered: boolean;
+  isStart?: boolean;
   onCompare?: (sha:string, role:"from"|"to")=>void;
   onCommit: (sha: string) => void;
   onHoverCommit?: (sha: string) => void;
@@ -415,7 +420,7 @@ export const GraphCommitRow = memo(function GraphCommitRow({
           </View>
         </View>
       </Pressable>
-      {onCompare && <CommitMenu sha={row.node.sha} subject={row.node.subject || row.node.shortSha}
+      {onCompare && <CommitMenu isStart={isStart} sha={row.node.sha} subject={row.node.subject || row.node.shortSha}
         theme={theme} styles={styles} onCompare={onCompare}/>}
     </View>
   );

@@ -129,6 +129,16 @@ try{
  await compareMenu.waitFor({state:'hidden'});
  await commitAction.first().click();
  await compareMenu.getByRole('button',{name:/^(设为比较起点|Set comparison start)$/}).click();
+ const startMarker=page.getByTestId('graph-comparison-start');
+ await startMarker.waitFor();
+ assert.equal(await startMarker.count(),1);
+ await commitAction.first().click();
+ await compareMenu.getByRole('button',{name:/^(清除比较起点|Clear comparison start)$/}).click();
+ await startMarker.waitFor({state:'hidden'});
+ await commitAction.first().click();
+ await compareMenu.getByRole('button',{name:/^(设为比较起点|Set comparison start)$/}).click();
+ await startMarker.waitFor();
+ report.checks.push('the comparison start marker appears beside the chosen commit and can be cleared without selecting it');
  await commitAction.nth(1).click();
  await compareMenu.getByRole('button',{name:/^(与起点比较|Compare with start)$/}).click();
  await page.getByTestId('comparison-from').waitFor();

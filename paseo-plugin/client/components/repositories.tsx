@@ -1,5 +1,6 @@
 import { Icon } from "../native-components";
 import { IconButton } from "./icon-button";
+import { touchInput } from "../input-mode";
 import {
 type PluginAgentPanelProps,
 type PluginWorkspacePanelProps
@@ -64,6 +65,7 @@ export const WorkspaceView = memo(function WorkspaceView({
   repositoryDetailsOpen,
   onToggleRepositoryDetails,
   onOpenCompare,
+  comparisonStart,
   onCompare,
   onCommit,
   onGraphBase,
@@ -116,6 +118,7 @@ export const WorkspaceView = memo(function WorkspaceView({
   repositoryDetailsOpen: boolean;
   onToggleRepositoryDetails: () => void;
   onOpenCompare?: ()=>void;
+  comparisonStart?: string;
   onCompare?: (sha:string, role:"from"|"to")=>void;
   onCommit: (sha: string) => void;
   onGraphBase: () => void;
@@ -201,7 +204,7 @@ export const WorkspaceView = memo(function WorkspaceView({
             styles={styles}
           />
           <View style={styles.sectionHeaderRight}>
-            {onOpenCompare && selectedRepository ? <IconButton label="比较仓库" icon="GitCompare" color={theme.colors.foregroundMuted} onPress={onOpenCompare}/> : null}
+            {onOpenCompare && selectedRepository ? <IconButton touch={touchInput()} label="比较仓库" icon="GitCompare" color={theme.colors.foregroundMuted} onPress={onOpenCompare}/> : null}
             <ObservationIndicator lastSuccessfulAt={observationTimes?.detail} hasContent={Boolean(detail)} error={detailError} loading={detailLoading} refreshing={detailRefreshing} theme={theme} styles={styles} />
             <Text accessibilityLabel={copy.repositoryVerificationCount.replace("{0}", String(confirmedRepositoryCount ?? repositories.filter(repo => !repo.observationPending && !!repo.branch).length)).replace("{1}", String(repositories.length))} style={styles.sectionCount}>{detailLoading ? "…" : `${repositories.length}`}</Text>
           </View>
@@ -276,6 +279,7 @@ export const WorkspaceView = memo(function WorkspaceView({
             loading={graphLoading}
             error={graphError}
             selectedCommit={selectedCommit}
+            comparisonStart={comparisonStart}
             onCompare={onCompare}
             onCommit={onCommit}
             onGraphBase={onGraphBase}

@@ -520,7 +520,7 @@ export function makeStyles(theme: PanelProps["theme"], compact: boolean, roomy =
     selectorChevron: { alignItems: "center", height: 20, justifyContent: "center", width: 20 },
     selectorExpanded: { marginTop: 10, minHeight: 0, flexShrink: 1 },
     filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-    filterButton: { alignItems: "center", minHeight: 27, borderColor: tones.line, borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 4, paddingHorizontal: 7, paddingVertical: 4 },
+    filterButton: { alignItems: "center", minHeight: touch ? 40 : 27, borderColor: tones.line, borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 4, paddingHorizontal: 7, paddingVertical: 4 },
     filterButtonActive: { backgroundColor: tones.selected, borderColor: accent },
     filterButtonText: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" },
     filterButtonTextActive: { color: accent },

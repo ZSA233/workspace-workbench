@@ -27,12 +27,16 @@ import { InlineRefresh, isMainWorkspace, makeStyles, repositoryCountLabel, works
 
 type PanelProps = PluginWorkspacePanelProps | PluginAgentPanelProps;
 
+type OrphanCandidate = { id: string; name: string; repositoryCount: number; resume?: boolean };
+type PickerRow = WorkspaceTreeRow | { candidate: OrphanCandidate };
+const rowKey = (row: PickerRow) => ('node' in row ? 'workspace:' + row.node.key : 'candidate:' + row.candidate.id);
+
 type SelectorProps = {
   workspaces: WorkspaceSummary[];
   historyWorkspaces: WorkspaceSummary[];
   project: string;
   compact: boolean;
-  orphanCandidates?: Array<{ id: string; name: string; repositoryCount: number; resume?: boolean }>;
+  orphanCandidates?: OrphanCandidate[];
   selectedWorkspace?: WorkspaceSummary;
   selectedWorkspaceId: string;
   filter: WorkspaceFilter;
@@ -251,15 +255,17 @@ function WorkspacePicker({
   useLayoutEffect(() => {
     setChecked((previous) => (previous.size ? new Set() : previous));
   }, [search, filter, batchMode, creatorFilter]);
-  const listRef = useRef<import('react-native').FlatList<WorkspaceTreeRow>>(null);
+  const listRef = useRef<import('react-native').FlatList<PickerRow>>(null);
   const scrollY = useRef(0);
   const visibleRows = useRef(onVisibleWorkspaces);
   visibleRows.current = onVisibleWorkspaces;
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 10 }).current;
-  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<WorkspaceTreeRow>[] }) => {
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<PickerRow>[] }) => {
     visibleRows.current?.(
       viewableItems.flatMap(({ item }) =>
-        item.node.workspace && item.node.match && item.node.workspace.state !== 'removed' ? [item.node.workspace.id] : [],
+        'node' in item && item.node.workspace && item.node.match && item.node.workspace.state !== 'removed'
+          ? [item.node.workspace.id]
+          : [],
       ),
     );
   }).current;
@@ -281,6 +287,7 @@ function WorkspacePicker({
     [viewMode, searchedWorkspaces, forest, collapsedSources, search],
   );
   const spaceByInstance = useMemo(() => {
+    if (compact) return undefined;
     const resources = new Map(cacheInventory?.resources?.map((resource) => [resource.id, resource]));
     return new Map(
       cacheInventory?.workspaces.map((item) => {
@@ -297,7 +304,7 @@ function WorkspacePicker({
         ];
       }),
     );
-  }, [cacheInventory?.resources, cacheInventory?.workspaces, zh]);
+  }, [cacheInventory?.resources, cacheInventory?.workspaces, compact, zh]);
   const selectable = useMemo(
     () =>
       batchMode
@@ -319,7 +326,20 @@ function WorkspacePicker({
       return next;
     });
   const scope = `${viewMode}:${filter}:${search}:${creatorFilter || ''}`;
-  const rowIds = useMemo(() => treeRows.map((row) => row.node.key), [treeRows]);
+  // One virtual list keeps the last unclaimed row reachable in a short pane.
+  // Candidates never enter the roster, observation demand or batch targets.
+  const orphans = useMemo(() => {
+    if (filter !== 'all' || creatorFilter || batchMode) return [];
+    const query = search.trim().toLocaleLowerCase();
+    return (orphanCandidates ?? []).filter(
+      (item) => !query || [item.id, item.name].some((text) => text.toLocaleLowerCase().includes(query)),
+    );
+  }, [filter, creatorFilter, batchMode, orphanCandidates, search]);
+  const choices = useMemo<PickerRow[]>(
+    () => (orphans.length ? [...treeRows, ...orphans.map((candidate) => ({ candidate }))] : treeRows),
+    [treeRows, orphans],
+  );
+  const rowIds = useMemo(() => choices.map(rowKey), [choices]);
   useLayoutEffect(() => {
     const ids = rowIds,
       old = previousRows.current;
@@ -337,12 +357,6 @@ function WorkspacePicker({
     previousScope.current = scope;
   }, [rowIds, scope, rowHeight]);
   const tones = workbenchTones(theme.colors);
-  const orphans =
-    filter === 'all' && !creatorFilter && !batchMode
-      ? orphanCandidates?.filter((item) =>
-          [item.id, item.name].some((text) => text.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())),
-        )
-      : undefined;
   const empty = creatorFilter
     ? localizedCopy.creatorFilterEmpty
     : search
@@ -397,7 +411,7 @@ function WorkspacePicker({
         batchMode={batchMode}
         onBatch={onBatch ? () => setBatchMode((value) => !value) : undefined}
         onSubmit={() => {
-          if (search.trim() && !batchMode && !creatorPickerOpen && !orphans?.length && searchedWorkspaces.length === 1)
+          if (search.trim() && !batchMode && !creatorPickerOpen && !orphans.length && searchedWorkspaces.length === 1)
             onSelect(searchedWorkspaces[0].id);
         }}
       />
@@ -535,128 +549,134 @@ function WorkspacePicker({
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={16}
         extraData={[batchMode, checked, batchBusy, lifecycleBusyWorkspaceIds]}
-        data={treeRows}
+        data={choices}
         getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
-        keyExtractor={(row) => row.node.key}
+        keyExtractor={rowKey}
         initialNumToRender={12}
         keyboardShouldPersistTaps="handled"
         maxToRenderPerBatch={20}
         nestedScrollEnabled
         removeClippedSubviews
-        renderItem={({ item: { node, depth } }) => (
-          <View
-            style={{ flexDirection: 'row', alignItems: 'center', minHeight: rowHeight, paddingLeft: workspaceIndent(depth) }}
-          >
-            {node.children.length ? (
+        renderItem={({ item }) => {
+          if ('candidate' in item) {
+            const candidate = item.candidate;
+            const label = candidate.resume ? localizedCopy.orphanResume : localizedCopy.orphanCandidate;
+            return (
               <Pressable
+                testID={'workbench-candidate-' + candidate.id}
                 accessibilityRole="button"
-                accessibilityLabel={`${localizedCopy.sourceExpand} ${node.source.displayName}`}
-                accessibilityState={{ expanded: Boolean(search.trim()) || !collapsedSources.has(node.key) }}
-                disabled={Boolean(search.trim())}
-                onPress={() =>
-                  setCollapsedSources((prior) => {
-                    const next = new Set(prior);
-                    next.has(node.key) ? next.delete(node.key) : next.add(node.key);
-                    return next;
-                  })
-                }
-                style={{ width: 21, paddingHorizontal: 4, paddingVertical: 10 }}
+                accessibilityLabel={label + ' ' + candidate.name}
+                onPress={() => onOpenOrphan?.(candidate.id)}
+                style={({ hovered, pressed }: any) => [
+                  styles.workspaceOption,
+                  { minHeight: rowHeight },
+                  (hovered || pressed) && styles.rowHover,
+                ]}
               >
-                <Icon
-                  name={search.trim() || !collapsedSources.has(node.key) ? 'ChevronDown' : 'ChevronRight'}
-                  size={13}
-                  color={theme.colors.foregroundMuted}
-                />
-              </Pressable>
-            ) : depth > 0 ? (
-              <View style={{ width: 21 }} />
-            ) : null}
-            {node.match && node.workspace ? (
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <WorkspaceOption
-                  onSelect={batchMode ? toggleChecked : onSelect}
-                  rowHeight={rowHeight}
-                  checkbox={batchMode}
-                  checked={checked.has(node.workspace.id)}
-                  selectionDisabled={batchMode && (batchBusy || !eligible.has(node.workspace.id))}
-                  selected={node.workspace.id === selectedWorkspaceId}
-                  styles={styles}
-                  theme={theme}
-                  workspace={node.workspace}
-                  onRemove={onRemoveWorkspace}
-                  onRestore={onRestoreWorkspace}
-                  onPermanentDelete={onPermanentDeleteWorkspace}
-                  onInspect={onInspectWorkspace}
-                  groupCount={node.children.length ? node.members.length : undefined}
-                  space={spaceByInstance.get(workspaceInstanceKey(node.workspace))}
-                  busy={Boolean(lifecycleBusyWorkspaceIds?.includes(node.workspace.id))}
-                />
-              </View>
-            ) : (
-              <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Text numberOfLines={1} style={[styles.workspaceOptionMeta, { flexShrink: 1 }]}>
-                  {node.source.displayName}
-                </Text>
-                <Text style={styles.selectorListCount}>{node.members.length}</Text>
-              </View>
-            )}
-            {batchMode && node.children.length ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${localizedCopy.sourceSelectGroup} ${node.source.displayName}`}
-                disabled={batchBusy}
-                onPress={() =>
-                  setChecked(
-                    (prior) =>
-                      new Set([
-                        ...prior,
-                        ...node.members.filter((member) => eligible.has(member.id)).map((member) => member.id),
-                      ]),
-                  )
-                }
-                style={styles.workspaceOptionAction}
-                {...(Platform.OS === 'web' ? { title: localizedCopy.sourceSelectGroup } : {})}
-              >
-                <Icon name="SquareCheck" size={16} color={tones.blue} />
-              </Pressable>
-            ) : null}
-          </View>
-        )}
-        showsVerticalScrollIndicator={treeRows.length > 7}
-        style={styles.workspaceOptionList}
-        windowSize={7}
-        ListEmptyComponent={ready && !loading && !orphans?.length ? <Text style={styles.emptyText}>{empty}</Text> : null}
-      />
-      {orphans?.length ? (
-        <View style={{ maxHeight: 170, flexShrink: 1, gap: 5, paddingTop: 10 }}>
-          <Text style={styles.selectorListLabel}>
-            {localizedCopy.orphanHeading} · {orphans.length}
-          </Text>
-          <FlatList
-            data={orphans}
-            keyExtractor={(item) => item.id}
-            nestedScrollEnabled
-            renderItem={({ item }) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${item.resume ? localizedCopy.orphanResume : localizedCopy.orphanCandidate} ${item.name}`}
-                onPress={() => onOpenOrphan?.(item.id)}
-                style={styles.workspaceOption}
-              >
+                <Icon name="Folder" color={theme.colors.foregroundMuted} size={15} />
                 <View style={styles.workspaceOptionCopy}>
                   <Text numberOfLines={1} style={styles.workspaceOptionTitle}>
-                    {item.name}
+                    {candidate.name}
                   </Text>
                   <Text numberOfLines={1} style={styles.workspaceOptionMeta}>
-                    {item.resume ? localizedCopy.orphanResume : localizedCopy.orphanCandidate} ·{' '}
-                    {repositoryCountLabel(item.repositoryCount, localizedCopy)}
+                    {label} · {repositoryCountLabel(candidate.repositoryCount, localizedCopy)}
                   </Text>
                 </View>
+                <Icon name="ChevronRight" color={theme.colors.foregroundMuted} size={14} />
               </Pressable>
-            )}
-          />
-        </View>
-      ) : null}
+            );
+          }
+          const { node, depth } = item;
+          return (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                minHeight: rowHeight,
+                paddingLeft: workspaceIndent(depth),
+              }}
+            >
+              {node.children.length ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${localizedCopy.sourceExpand} ${node.source.displayName}`}
+                  accessibilityState={{ expanded: Boolean(search.trim()) || !collapsedSources.has(node.key) }}
+                  disabled={Boolean(search.trim())}
+                  onPress={() =>
+                    setCollapsedSources((prior) => {
+                      const next = new Set(prior);
+                      next.has(node.key) ? next.delete(node.key) : next.add(node.key);
+                      return next;
+                    })
+                  }
+                  style={{ width: 21, paddingHorizontal: 4, paddingVertical: 10 }}
+                >
+                  <Icon
+                    name={search.trim() || !collapsedSources.has(node.key) ? 'ChevronDown' : 'ChevronRight'}
+                    size={13}
+                    color={theme.colors.foregroundMuted}
+                  />
+                </Pressable>
+              ) : depth > 0 ? (
+                <View style={{ width: 21 }} />
+              ) : null}
+              {node.match && node.workspace ? (
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <WorkspaceOption
+                    onSelect={batchMode ? toggleChecked : onSelect}
+                    rowHeight={rowHeight}
+                    checkbox={batchMode}
+                    checked={checked.has(node.workspace.id)}
+                    selectionDisabled={batchMode && (batchBusy || !eligible.has(node.workspace.id))}
+                    selected={node.workspace.id === selectedWorkspaceId}
+                    styles={styles}
+                    theme={theme}
+                    workspace={node.workspace}
+                    onRemove={onRemoveWorkspace}
+                    onRestore={onRestoreWorkspace}
+                    onPermanentDelete={onPermanentDeleteWorkspace}
+                    onInspect={onInspectWorkspace}
+                    groupCount={node.children.length ? node.members.length : undefined}
+                    space={spaceByInstance?.get(workspaceInstanceKey(node.workspace))}
+                    busy={Boolean(lifecycleBusyWorkspaceIds?.includes(node.workspace.id))}
+                  />
+                </View>
+              ) : (
+                <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Text numberOfLines={1} style={[styles.workspaceOptionMeta, { flexShrink: 1 }]}>
+                    {node.source.displayName}
+                  </Text>
+                  <Text style={styles.selectorListCount}>{node.members.length}</Text>
+                </View>
+              )}
+              {batchMode && node.children.length ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${localizedCopy.sourceSelectGroup} ${node.source.displayName}`}
+                  disabled={batchBusy}
+                  onPress={() =>
+                    setChecked(
+                      (prior) =>
+                        new Set([
+                          ...prior,
+                          ...node.members.filter((member) => eligible.has(member.id)).map((member) => member.id),
+                        ]),
+                    )
+                  }
+                  style={styles.workspaceOptionAction}
+                  {...(Platform.OS === 'web' ? { title: localizedCopy.sourceSelectGroup } : {})}
+                >
+                  <Icon name="SquareCheck" size={16} color={tones.blue} />
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        }}
+        showsVerticalScrollIndicator={choices.length > 5}
+        style={styles.workspaceOptionList}
+        windowSize={7}
+        ListEmptyComponent={ready && !loading && !orphans.length ? <Text style={styles.emptyText}>{empty}</Text> : null}
+      />
     </View>
   );
 }

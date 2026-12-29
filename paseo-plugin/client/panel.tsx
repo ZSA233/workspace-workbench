@@ -104,6 +104,7 @@ function reportNativeRenderError(phase: string, error: unknown): void {
 
 import { CreateWorkspace } from "./components/create-workspace";
 import { IconButton } from "./components/icon-button";
+import { touchInput } from "./input-mode";
 import { AnchoredMenu,LayoutMenu } from "./components/navigation";
 import { WorkspaceSelector } from "./components/workspace-selector";
 import { ProjectRuntimeMenu } from "./components/project-runtime";
@@ -786,7 +787,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
         cacheInventory={cacheManagement.data}
         layoutMenuOpen={layoutMenuOpen}
         onOpenLayoutMenu={() => { if (selectorOpen) closeWorkspaceSelector(); openLayoutMenu(); }}
-        statusControl={<IconButton testID="workbench-refresh" label={observationLabel} icon={observationIcon}
+        statusControl={<IconButton touch={touchInput()} testID="workbench-refresh" label={observationLabel} icon={observationIcon}
           busy={refreshBusy}
           color={observationColor}
           onPress={() => { setLayoutMenuOpen(false); setStatusMenuOpen(false); refreshAll(); }} onLongPress={()=>{setLayoutMenuOpen(false);setStatusMenuOpen(true);}} />}
@@ -901,6 +902,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
               repositoryDetailsOpen={repositoryDetailsOpen}
               onToggleRepositoryDetails={onToggleRepositoryDetails}
               onOpenCompare={()=>setComparisonOpen(true)}
+              comparisonStart={comparisonStart}
               onCompare={chooseComparisonCommit}
               onCommit={chooseCommit}
               onGraphBase={onGraphBase}

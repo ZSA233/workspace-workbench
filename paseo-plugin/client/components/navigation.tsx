@@ -129,7 +129,7 @@ export function LayoutMenu({
   const hasWorkspace=!!selectedWorkspace||!!fullActivity||workspace.some(([, ,action])=>action);
   const hasSettings=!!runtimeNotice||settings.some(([, ,action])=>action);
   return <AnchoredMenu commands open={open} onClose={onClose} theme={theme} width={hasWorkspace||hasSettings?266:196}>
-    <ScrollView style={{maxHeight:560,flexShrink:1}} keyboardShouldPersistTaps="handled">
+    <ScrollView style={{flexGrow:0,flexShrink:1}} keyboardShouldPersistTaps="handled">
       {commands(workspace)}
       {fullActivity?<View>
         {fullActivity.scan?.state==='running'?<>
@@ -178,10 +178,11 @@ export function AnchoredMenu({ open, onClose, theme, children, width = 190, comm
   if (!open) return null;
   const tones = workbenchTones(theme.colors);
   return (
-    <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, elevation: 20 }}>
+    <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, elevation: 20,
+      alignItems: "flex-end", paddingTop: 40, paddingBottom: 8, paddingHorizontal: 10 }}>
       <Pressable accessibilityLabel={localizedCopy.text_4d0b4688c7} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
       <View ref={root} accessibilityRole="menu" style={{
-        position: "absolute", top: 40, right: 10, width, maxWidth: '94%', maxHeight: '88%',
+        width, maxWidth: '100%', maxHeight: '100%', flexShrink: 1,
         padding: 6, borderRadius: 9, backgroundColor: theme.colors.surface1, borderColor: tones.line, borderWidth: 1,
         ...(Platform.OS === 'web' ? { boxShadow: '0 6px 20px rgba(0, 0, 0, 0.18)' } : {}),
       }}>

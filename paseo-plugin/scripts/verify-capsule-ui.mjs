@@ -129,6 +129,27 @@ try{
  check('symmetric sheet insets and matching title, metric, metadata and footer left edges at 360, 390 and 430px');
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).tap();await card().waitFor({state:'hidden'});await pill().tap();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).tap();await card().waitFor({state:'hidden'});await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('touch Close and Open Workbench operate through the formal host popover/sheet API');
+ const phonePanel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();
+ const picker=phonePanel.getByTestId('workbench-workspace-selector-toggle');
+ const before=await phonePanel.getAttribute('style');
+ try {
+   await phonePanel.evaluate(el=>Object.assign(el.style,{height:'445px',maxHeight:'445px',width:'320px',maxWidth:'320px',flex:'none'}));
+   const refresh=await phonePanel.getByTestId('workbench-refresh').boundingBox();
+   assert.ok(refresh.width>=44 && refresh.height>=44);
+   await picker.tap();
+   const query=phonePanel.getByPlaceholder('搜索工作区…');
+   assert.ok(await query.evaluate(el=>el!==document.activeElement));
+   const choices=phonePanel.getByTestId('workbench-workspace-list');
+   const unclaimed=choices.getByRole('button',{name:'待认领 legacy',exact:true});
+   await unclaimed.scrollIntoViewIfNeeded();
+   const area=await choices.boundingBox(), row=await unclaimed.boundingBox();
+   assert.ok(row.y>=area.y-1 && row.y+row.height<=area.y+area.height+1);
+   await phonePanel.screenshot({path:join(out,'picker-short-touch.png')});
+   await picker.tap();
+   check('compact touch picker keeps refresh reachable, does not summon the keyboard and scrolls through unclaimed items');
+ } finally {
+   await phonePanel.evaluate((el,style)=>style===null?el.removeAttribute('style'):el.setAttribute('style',style),before);
+ }
  await verifyTestObservation({page,ui,created,workspaceUrl:url(a.workspaceId),out,pill,card,settledCard,report,check});
  for(const before of [a,b]){const after=(await client.fetchAgent({agentId:before.id})).agent;assert.equal(after.runtimeInfo.sessionId,before.runtimeInfo.sessionId);assert.equal(after.currentModeId,before.currentModeId);}
  assert.deepEqual(report.pageErrors,[]);report.ok=true;

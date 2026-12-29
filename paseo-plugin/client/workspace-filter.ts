@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import type { WorkbenchCopy } from '../shared/copy.ts';
 import type { ObserverResponse } from '../shared/observer.ts';
 import { createdInSession } from '../shared/workspace-creator.ts';
 import { workspaceInstanceKey } from '../shared/workspace-lineage.ts';
@@ -52,6 +53,24 @@ export function workspaceWithSignals(row: WorkspaceSummary, detail?: DetailResul
       (reason) => reason !== 'dirty' && reason !== 'unpushed',
     ),
   };
+}
+
+// Keep the trigger, the row and its active filter consistent. Lifecycle
+// warnings stay first, even for a checkout with multiple Git signals.
+export function workspaceSignals(row: WorkspaceSummary, strings: WorkbenchCopy, filter: WorkspaceFilter = 'all') {
+  const labels: string[] = [];
+  if (row.state === 'removed') labels.push(strings.workspaceStateRemoved);
+  else if (row.state === 'deletion_pending') labels.push(strings.workspaceStateDeletionPending);
+  else if (row.state === 'create_failed') labels.push(strings.workspaceStateCreateFailed);
+  else if (row.state && row.state !== 'active') labels.push(row.state);
+
+  if (row.dirty) labels.push(strings.workspaceStatusDirty);
+  if (row.unpushed) {
+    if (filter === 'unpushed' && row.state === 'active') labels.unshift(strings.workspaceStatusUnpushed);
+    else labels.push(strings.workspaceStatusUnpushed);
+  }
+  if (row.blockerCount > 0 || (!labels.length && row.attentionReasons?.length)) labels.push(strings.workspaceStatusNeedsReview);
+  return labels;
 }
 
 /** Snapshot previously visited checkouts on open. No subscriptions or Git work per row. */

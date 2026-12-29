@@ -7,6 +7,7 @@ import { ActivityIndicator,PanResponder,Platform,Pressable,StyleSheet,Text,View,
 import { copy,formatCopyFrom,type WorkbenchCopy } from "../../shared/copy";
 import { Icon,ScrollView } from "../native-components";
 import { TabStrip } from "./tab-strip";
+import { workspaceSignals } from "../workspace-filter";
 import { touchInput } from "../input-mode";
 import { tabIconGap, tabIconSize, tabLayout } from "../tab-layout";
 import { compactRefLabel } from "../repository-reference";
@@ -124,14 +125,6 @@ export function workspaceDisplayName(workspace: WorkspaceSummary | undefined, st
   return workspace.displayName || workspace.id;
 }
 
-export function workspaceSignals(workspace: WorkspaceSummary, strings: WorkbenchCopy = copy): string[] {
-  const signals: string[] = [];
-  if ((workspace.dirtyRepositoryCount || 0) > 0) signals.push(strings.workspaceStatusDirty);
-  if (workspace.unpushed) signals.push(strings.workspaceStatusUnpushed);
-  if (workspace.blockerCount > 0) signals.push(strings.workspaceStatusNeedsReview);
-  return signals;
-}
-
 export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCopy = copy): string {
   const parts: string[] = [];
   const branch = workspace.workspaceBranchLabel;
@@ -139,15 +132,6 @@ export function workspaceMeta(workspace: WorkspaceSummary, strings: WorkbenchCop
   const branchLabel = branch ? `${strings.workspaceBranchLabel} ${compactRefLabel(branch)}` : "";
   const signals = workspaceSignals(workspace, strings);
   if (isMainWorkspace(workspace)) return [...signals, branchLabel].filter(Boolean).join(" · ");
-  if (workspace.state && workspace.state !== "active") {
-    parts.push(workspace.state === "removed"
-      ? strings.workspaceStateRemoved
-      : workspace.state === "deletion_pending"
-        ? strings.workspaceStateDeletionPending
-        : workspace.state === "create_failed"
-          ? strings.workspaceStateCreateFailed
-          : workspace.state);
-  }
   parts.push(...signals);
   if (workspace.repositoryCount > 1) parts.push(formatCopyFrom(strings, "repoCountLabel", [workspace.repositoryCount]));
   if (branchLabel) parts.push(branchLabel);

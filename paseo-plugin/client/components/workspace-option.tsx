@@ -2,13 +2,15 @@ import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native
 import { formatCopyFrom } from '../../shared/copy';
 import { readWorkspaceLineage } from '../../shared/workspace-lineage';
 import { useWorkbenchCopy, useWorkbenchLocale } from '../i18n';
-import { formatCompactRelativeAge, type WorkspaceSummary } from '../model';
+import { formatCompactRelativeAge, type WorkspaceFilter, type WorkspaceSummary } from '../model';
+import { workspaceSignals } from '../workspace-filter';
 import { Icon } from '../native-components';
 import { observerAccent } from '../theme';
 import { isMainWorkspace, makeStyles, repositoryCountLabel, workspaceDisplayName } from './ui';
 
 export function WorkspaceOption({
   workspace,
+  filter,
   rowHeight,
   selected,
   onSelect,
@@ -25,6 +27,7 @@ export function WorkspaceOption({
   theme,
   styles,
 }: {
+  filter: WorkspaceFilter;
   rowHeight: number;
   workspace: WorkspaceSummary;
   selected: boolean;
@@ -67,38 +70,19 @@ export function WorkspaceOption({
   const removed = workspace.state === 'removed';
   const zh = useWorkbenchLocale() === 'zh-CN';
   const pending = workspace.state === 'deletion_pending';
-  const status = isMainWorkspace(workspace)
-    ? ''
-    : pending
-      ? localizedCopy.workspaceStateDeletionPending
-      : removed
-        ? localizedCopy.workspaceStateRemoved
-        : workspace.state === 'create_failed'
-          ? localizedCopy.workspaceStateCreateFailed
-          : workspace.dirty
-            ? localizedCopy.workspaceStatusDirty
-            : workspace.unpushed
-              ? localizedCopy.workspaceStatusUnpushed
-              : workspace.blockerCount > 0
-                ? localizedCopy.workspaceStatusNeedsReview
-                : workspace.state !== 'active'
-                  ? workspace.state === 'removed'
-                    ? localizedCopy.workspaceStateRemoved
-                    : workspace.state
-                  : '';
-  const statusTone = isMainWorkspace(workspace)
-    ? observerAccent(theme)
-    : pending
-      ? theme.colors.statusWarning
-      : removed
-        ? theme.colors.foregroundMuted
-        : workspace.state === 'create_failed'
-          ? theme.colors.statusDanger
-          : workspace.dirty || workspace.unpushed || workspace.blockerCount > 0
-            ? theme.colors.statusWarning
-            : workspace.observationStale || workspace.dirty === null
-              ? theme.colors.foregroundMuted
-              : theme.colors.statusSuccess;
+  const signals = workspaceSignals(workspace, localizedCopy, filter);
+  const status = signals[0];
+  const statusTone = removed
+    ? theme.colors.foregroundMuted
+    : workspace.state === 'create_failed'
+      ? theme.colors.statusDanger
+      : status
+        ? theme.colors.statusWarning
+        : isMainWorkspace(workspace)
+          ? observerAccent(theme)
+          : workspace.observationStale || workspace.dirty == null || workspace.unpushed == null
+            ? theme.colors.foregroundMuted
+            : theme.colors.statusSuccess;
   const workspaceDates = [
     workspace.createdAt
       ? formatCopyFrom(localizedCopy, 'workspaceCreatedShort', [formatCompactRelativeAge(workspace.createdAt, localizedCopy)])
@@ -128,7 +112,7 @@ export function WorkspaceOption({
         {...(Platform.OS === 'web' ? (checkbox ? { 'aria-checked': checked } : { 'aria-current': selected }) : {})}
         disabled={selectionDisabled}
         onPress={() => onSelect(workspace.id)}
-        {...(Platform.OS === 'web' ? { title: [workspaceDisplayName(workspace, localizedCopy), meta].join(' · ') } : {})}
+        {...(Platform.OS === 'web' ? { title: [workspaceDisplayName(workspace, localizedCopy), ...signals, meta].join(' · ') } : {})}
         style={{ alignItems: 'center', alignSelf: 'stretch', flex: 1, flexDirection: 'row', gap: 7, minWidth: 0 }}
       >
         {checkbox ? (
@@ -150,7 +134,7 @@ export function WorkspaceOption({
             {meta}
           </Text>
         </View>
-        {status && status !== 'active' ? (
+        {status ? (
           <Text numberOfLines={1} style={[styles.workspaceOptionState, { color: statusTone }]}>
             {status}
           </Text>

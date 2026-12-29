@@ -1,3 +1,4 @@
+import { copy, getWorkbenchCopy } from '../shared/copy.ts';
 import { QueryClient } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -6,6 +7,7 @@ import {
   cachedWorkspaceSignals,
   filterPending,
   workspaceCategories,
+  workspaceSignals,
   workspaceWithSignals,
 } from '../client/workspace-filter.ts';
 
@@ -104,4 +106,16 @@ test('filter counts, unknown totals and results share one creator scope without 
   assert.equal(list.total, 2);
   assert.deepEqual(workspaceCategories([changed], [old], 'history', creator.agentId).visible, [old]);
   assert.equal(workspaceCategories([changed, pending, other], [old], 'attention', null).counts.attention, 2);
+});
+
+test('the first visible label explains the active filter even for the main workspace', () => {
+  const main: WorkspaceSummary = { ...row, id: 'main', kind: 'live', managed: false, dirty: true, unpushed: true };
+  assert.deepEqual(workspaceSignals(main, copy), ['有变更', '未推送']);
+  assert.deepEqual(workspaceSignals(main, copy, 'unpushed'), ['未推送', '有变更']);
+  assert.deepEqual(workspaceSignals(main, getWorkbenchCopy('en-US'), 'dirty'), ['dirty', 'unpushed']);
+  assert.deepEqual(workspaceSignals(row, copy), []);
+  assert.deepEqual(workspaceSignals({ ...row, attentionReasons: ['review'] }, copy), ['需关注']);
+  const pending = { ...main, state: 'deletion_pending' };
+  assert.equal(workspaceSignals(pending, copy, 'unpushed')[0], copy.workspaceStateDeletionPending);
+  assert.equal(workspaceSignals({ ...main, state: 'removed' }, copy, 'history')[0], copy.workspaceStateRemoved);
 });

@@ -625,6 +625,7 @@ function WorkspacePicker({
               {node.match && node.workspace ? (
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <WorkspaceOption
+                    filter={filter}
                     onSelect={batchMode ? toggleChecked : onSelect}
                     rowHeight={rowHeight}
                     checkbox={batchMode}

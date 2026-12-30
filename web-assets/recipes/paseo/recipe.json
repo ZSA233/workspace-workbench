@@ -2,11 +2,13 @@
   "schema": 1,
   "id": "paseo",
   "repository": "getpaseo/paseo",
-  "recipe_version": "wb.14",
+  "recipe_version": "wb.15",
   "compatible_runtimes": {"@getpaseo/server": ["${upstream_version}"]},
   "capabilities": ["access.download-handoff.v1"],
-  "source_transforms": ["web/integrate-download.mjs", "web/integrate-bootstrap.mjs", "web/integrate-upload.mjs", "web/integrate-mobile-history.mjs"],
+  "source_transforms": ["web/integrate-download.mjs", "web/integrate-bootstrap.mjs", "web/integrate-upload.mjs", "web/integrate-mobile-history.mjs", "web/integrate-timeline-page.mjs", "web/integrate-history-fill.mjs"],
   "copies": {
+    "web/timeline-page.ts": "packages/app/src/timeline/ww-timeline-page.ts",
+    "web/timeline-page.test.ts": "packages/app/src/timeline/ww-timeline-page.test.ts",
     "web/mobile-history.test.ts": "packages/app/src/agent-stream/mobile-history.test.ts",
     "web/file-upload.ts": "packages/app/src/composer/file-upload.ts",
     "web/web-bootstrap.ts": "packages/app/src/runtime/web-bootstrap.ts",
@@ -16,13 +18,13 @@
   },
   "dist": "packages/server/dist/server/web-ui",
   "licenses": {"LICENSE": "LICENSE-Paseo"},
-  "notice": "Official Paseo web UI with windowed history on compact screens, same-origin startup retry, connection checks before file upload and the Access HTTP download adapter. Routed host recovery uses the upstream implementation. Apache-2.0; original notices apply.",
+  "notice": "Official Paseo web UI with bounded history reads, windowed history on compact screens, same-origin startup retry, connection checks before file upload and the Access HTTP download adapter. Routed host recovery uses the upstream implementation. Apache-2.0; original notices apply.",
   "commands": [
     ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
     ["npm", "run", "postinstall"],
     ["npm", "run", "build:app-deps"],
-    ["npm", "run", "lint", "--", "packages/app/src/agent-stream/model.ts", "packages/app/src/agent-stream/mobile-history.test.ts", "packages/app/src/composer/index.tsx", "packages/app/src/composer/file-upload.ts", "packages/app/src/utils/access-download.ts", "packages/app/src/utils/access-download.web.ts", "packages/app/src/stores/download-store.ts", "packages/app/src/stores/access-download-handoff.test.ts"],
-    ["npm", "run", "test", "--workspace=@getpaseo/app", "--", "src/agent-stream/model.test.ts", "src/agent-stream/mobile-history.test.ts", "src/agent-stream/web-virtualization.test.ts", "src/composer/actions.test.ts", "src/stores/download-store.test.ts", "src/stores/access-download-handoff.test.ts", "--bail=1"],
+    ["npm", "run", "lint", "--", "packages/app/src/agent-stream/history-start-pagination.ts", "packages/app/src/agent-stream/strategy-web.tsx", "packages/app/src/timeline/fetch-agent-timeline-once.ts", "packages/app/src/timeline/ww-timeline-page.ts", "packages/app/src/timeline/ww-timeline-page.test.ts", "packages/app/src/agent-stream/model.ts", "packages/app/src/agent-stream/mobile-history.test.ts", "packages/app/src/composer/index.tsx", "packages/app/src/composer/file-upload.ts", "packages/app/src/utils/access-download.ts", "packages/app/src/utils/access-download.web.ts", "packages/app/src/stores/download-store.ts", "packages/app/src/stores/access-download-handoff.test.ts"],
+    ["npm", "run", "test", "--workspace=@getpaseo/app", "--", "src/agent-stream/history-start-pagination.test.ts", "src/timeline/fetch-agent-timeline-once.test.ts", "src/timeline/ww-timeline-page.test.ts", "src/timeline/timeline-sync-plan.test.ts", "src/agent-stream/model.test.ts", "src/agent-stream/mobile-history.test.ts", "src/agent-stream/web-virtualization.test.ts", "src/composer/actions.test.ts", "src/stores/download-store.test.ts", "src/stores/access-download-handoff.test.ts", "--bail=1"],
     ["npm", "run", "typecheck", "--workspace=@getpaseo/app"],
     ["npm", "run", "build:daemon-web-ui"]
   ]

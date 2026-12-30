@@ -43,6 +43,21 @@ function fixture() {
   return { client, host, controller, sent, listeners, update, recoveries: () => recoveries };
 }
 
+test("newer upload size checks follow the live route even after the picker outlives its host", () => {
+  const f = fixture();
+  assert.equal(f.client.isRelayed, true);
+  f.update({ client: { ...f.host, isRelayed: false } });
+  assert.equal(f.client.isRelayed, false);
+  f.update({ connectionStatus: "connecting" });
+  assert.equal(f.client.isRelayed, true);
+  f.update({ connectionStatus: "online", client: { ...f.host, isRelayed: true } });
+  assert.equal(f.client.isRelayed, true);
+  f.update({ client: null });
+  assert.equal(f.client.isRelayed, true);
+  assert.equal(f.recoveries(), 0);
+  assert.deepEqual(f.sent, []);
+});
+
 test("picker returns offline, waits for a replacement and sends the original 420 KiB once", async () => {
   const f = fixture();
   f.update({ client: null, connectionStatus: "connecting" });
@@ -138,7 +153,8 @@ test("wire the web picker once and reject ambiguous or missing upstream paths be
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, "packages/app/src/composer/index.tsx");
   const run = () => spawnSync(process.execPath, [fileURLToPath(new URL("integrate-upload.mjs", recipe)), root], { encoding: "utf8" });
-  const composer = `import {
+  const composer = `import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import {
   useHostRuntimeClient,
 } from "@/runtime/host-runtime";
 import { useFilePicker } from "@/hooks/use-file-picker";
@@ -170,6 +186,20 @@ function Composer() {
     assert.equal(run().status, 78);
     assert.equal(await readFile(path, "utf8"), invalid);
   }
+  const compact = composer
+    .replace('import {\n  useHostRuntimeClient,\n}', 'import { useHostRuntimeIsConnected, useHostRuntimeClient }')
+    .replace('[addFiles, client, t]', '[t, targetKey, client, addFiles,]')
+    .replace('if (files.length === 0)', 'if( files.length===0 )')
+    .replace('client, files', 'files, /* original host */ client')
+    .replace('if (!files) return;', 'if (!files) { return; }')
+    .replace('const files = await pickFiles();', 'const files=await pickFiles( );');
+  await writeFile(path, compact);
+  const current = run();
+  assert.equal(current.status, 0, current.stderr);
+  const modern = await readFile(path, "utf8");
+  assert.match(modern, /useHostRuntimeClient, useHostRuntimeStore/);
+  assert.match(modern, /files, \/\* original host \*\/ client: uploadClient/);
+  assert.match(modern, /\[t, targetKey, client, addFiles, uploadRuntime, uploadScope,\]/);
   await writeFile(path, composer.replaceAll("\n", "\r\n"));
   const result = run();
   assert.equal(result.status, 0, result.stderr);

@@ -1,6 +1,7 @@
 import {readFile, writeFile} from "node:fs/promises";
 import {join, relative} from "node:path";
 import ts from "typescript";
+import {editSource, find, named} from "./source-tree.mjs";
 
 const root = join(process.argv[2], "packages/app/src");
 const runtime = join(root, "runtime/host-runtime.ts");
@@ -31,9 +32,7 @@ function requireOnce(source, anchor, file) {
 
 // Check both cold-boot probes and regular clients. A missing helper alone
 // cannot distinguish an upstream removal from a broken/partial migration.
-function inspectConnection(file, source) {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-  if (tree.parseDiagnostics.length) incompatible(file, "cannot parse TypeScript");
+function inspectConnection(file, tree) {
   let legacy = false, callbacks = 0, webSocket = false;
   function visit(node) {
     if (ts.isIdentifier(node) || ts.isStringLiteral(node)) {
@@ -57,8 +56,13 @@ function inspectConnection(file, source) {
 
 const host = await readSource(runtime);
 const screen = await readSource(splash);
-const clientAuth = inspectConnection(runtime, host);
-const probeAuth = inspectConnection(probe, await readSource(probe));
+function syntax(file, source) {
+  return editSource(file, source, reason => incompatible(file, reason));
+}
+const client = syntax(runtime, host);
+const startup = syntax(splash, screen);
+const clientAuth = inspectConnection(runtime, client.tree);
+const probeAuth = inspectConnection(probe, syntax(probe, await readSource(probe)).tree);
 const credential = await readSource(desktop);
 let patchedCredential;
 if (credential === null) {
@@ -79,14 +83,26 @@ if (credential === null) {
   patchedCredential = credential.replace(uri, "  if (!getDesktopHost()) return undefined;\n" + uri);
 }
 
-const anchor = "    if (registryHasConnection(this.hosts, connectionWithHint)) {";
-requireOnce(host, anchor, runtime);
-requireOnce(host, "await this.bootstrapInitialConnectionHint(initialHint)", runtime);
-requireOnce(screen, "  const isError = bootstrapState", splash);
-requireOnce(screen, "          <LogoShimmer />\n        </View>", splash);
-if (patchedCredential !== undefined) await writeFile(desktop, patchedCredential);
-const imports = 'import { connectWebEntry, matchesPage } from "./web-bootstrap";\n';
-await writeFile(runtime, imports + host.replace(anchor, `    if (
+// Match the initial hint lookup, never a general connection or a retry.
+client.one(find(client.tree, node => {
+  if (!ts.isAwaitExpression(node) || !ts.isCallExpression(node.expression)) return false;
+  const call = node.expression;
+  return ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    named(call.expression.name, "bootstrapInitialConnectionHint") &&
+    named(call.arguments[0], "initialHint");
+}), "initial hint bootstrap");
+const lookup = client.one(find(client.tree, node => {
+  if (!ts.isIfStatement(node)) return false;
+  const call = node.expression;
+  if (!ts.isCallExpression(call) || !named(call.expression, "registryHasConnection")) return false;
+  const [hosts, target] = call.arguments;
+  return call.arguments.length === 2 && ts.isPropertyAccessExpression(hosts) &&
+    hosts.expression.kind === ts.SyntaxKind.ThisKeyword && named(hosts.name, "hosts") &&
+    named(target, "connectionWithHint");
+}), "initial hint registry lookup");
+client.insert(0, 'import { connectWebEntry, matchesPage } from "./web-bootstrap";\n');
+client.insert(lookup.getStart(client.tree), `if (
       isWeb && typeof window !== "undefined" && connectionWithHint.type === "directTcp" &&
       matchesPage(hint.listen, connectionWithHint.useTls ?? false, window.location.origin)
     ) {
@@ -98,14 +114,22 @@ await writeFile(runtime, imports + host.replace(anchor, `    if (
       );
       return true;
     }
-` + anchor));
-await writeFile(splash, `import { useSyncExternalStore } from "react";
+    `);
+
+// Place the actions in the loading surface. Its logo and wrapper changed
+// between releases, but the surface is independent of the error screen.
+const surface = startup.one(find(startup.tree, n => ts.isJsxElement(n) &&
+  n.openingElement.attributes.properties.some(attr => ts.isJsxAttribute(attr) &&
+    named(attr.name, "testID") && named(attr.initializer, "startup-splash"))), "startup surface");
+const status = startup.one(find(startup.tree, n => ts.isVariableDeclaration(n) &&
+  named(n.name, "isError") && n.initializer &&
+  find(n.initializer, v => ts.isIdentifier(v) && named(v, "bootstrapState")).length), "splash status");
+startup.insert(0, `import { useSyncExternalStore } from "react";
 import { bootstrapIssue, subscribeToBootstrap, chooseManualSetup } from "@/runtime/web-bootstrap";
-` + screen.replace("  const isError = bootstrapState",
-  "  const issue = useSyncExternalStore(subscribeToBootstrap, bootstrapIssue, bootstrapIssue);\n  const isError = bootstrapState")
-  .replace("          <LogoShimmer />\n        </View>", `          <LogoShimmer />
-        </View>
-        {issue && (
+`);
+startup.insert(status.parent.parent.getStart(startup.tree),
+  "const issue = useSyncExternalStore(subscribeToBootstrap, bootstrapIssue, bootstrapIssue);\n  ");
+startup.insert(surface.closingElement.getStart(startup.tree), `  {issue && (
           <View style={{ alignItems: "center", marginTop: 16, gap: 12 }}>
             <Text accessibilityRole="alert" style={{ color: theme.colors.foreground, textAlign: "center" }}>
               {issue === "retry" ? t("devices.status.reconnecting") : issue}
@@ -117,4 +141,11 @@ import { bootstrapIssue, subscribeToBootstrap, chooseManualSetup } from "@/runti
               </View>
             )}
           </View>
-        )}`));
+        )}
+      `);
+
+const patchedHost = client.finish();
+const patchedSplash = startup.finish();
+if (patchedCredential !== undefined) await writeFile(desktop, patchedCredential);
+await writeFile(runtime, patchedHost);
+await writeFile(splash, patchedSplash);

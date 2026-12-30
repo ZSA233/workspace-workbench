@@ -1,7 +1,7 @@
 import type { HostRuntimeStore, HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import type { ComposerSendClient } from "./actions";
 
-type UploadClient = Pick<ComposerSendClient, "uploadFile">;
+type UploadClient = Pick<ComposerSendClient, "uploadFile"> & { readonly isRelayed: boolean };
 type Runtime = Pick<HostRuntimeStore, "getSnapshot" | "subscribe" | "runProbeCycleNow">;
 
 // The system picker can outlive both the WebSocket and the routed client.
@@ -13,6 +13,14 @@ export function createUploadClient(
   disconnected: string,
 ): UploadClient {
   return {
+    // Newer pickers consult the current route before reading the bytes.
+    // Fall back to their stricter relay limit while the route is unknown.
+    get isRelayed() {
+      const snapshot = store.getSnapshot(serverId);
+      const client = snapshot?.client;
+      if (snapshot?.connectionStatus !== "online" || !client) return true;
+      return !("isRelayed" in client) || client.isRelayed !== false;
+    },
     uploadFile(file) {
       return new Promise((resolve, reject) => {
         let finished = false;

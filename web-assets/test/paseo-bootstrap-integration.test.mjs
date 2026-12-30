@@ -23,7 +23,7 @@ async function boot() {
 const sources = {
   [runtime]: host,
   [probe]: "const config = {password: options.password, url: buildDaemonWebSocketUrl(connection.endpoint)};",
-  [splash]: "  const isError = bootstrapState.splashError;\n  return <View>\n          <LogoShimmer />\n        </View>;",
+  [splash]: "  const isError = bootstrapState.splashError;\n  return <View testID='startup-splash'>\n        <View><LogoShimmer /></View>\n      </View>;",
 };
 const callback = "localCredential: () => readDesktopManagedLocalCredential({serverId: host.serverId, connection})";
 const legacy = {
@@ -69,6 +69,20 @@ test("web startup keeps native network auth and never recreates the removed help
   assert.match(await project.read(splash), /重新打开[\s\S]*手动连接/);
 });
 
+test("a replaced splash logo and reformatted startup hooks retain recovery inside the startup surface", async t => {
+  const updated = sources[splash].replace("<View><LogoShimmer /></View>", "<StartupSplashLogo color={theme.colors.foreground} />")
+    .replace("isError =", "isError=\n").replaceAll("\n", "\r\n");
+  const newer = host.replace("if (registryHasConnection(this.hosts, connectionWithHint)) {",
+    "if (registryHasConnection(\n  this.hosts, connectionWithHint,\n)) {");
+  const project = await fixture(t, { ...sources, [runtime]: newer, [splash]: updated });
+  const result = project.run();
+  assert.equal(result.status, 0, result.stderr);
+  const screen = await project.read(splash);
+  assert.doesNotMatch(screen, /(?<!\r)\n/);
+  assert.match(screen, /<StartupSplashLogo[\s\S]*重新打开[\s\S]*手动连接[\s\S]*<\/View>/);
+  assert.match(await project.read(runtime), /await connectWebEntry[\s\S]*if \(registryHasConnection/);
+});
+
 test("legacy browsers skip URI parsing before lookup, desktop keeps the upstream invocation", async t => {
   const project = await fixture(t, legacy);
   const result = project.run();
@@ -94,6 +108,8 @@ test("partial removals and missing or ambiguous startup hooks block before boots
     [{...sources, [probe]: "const config = {};"}, probe],
     [{...sources, [runtime]: host + host}, runtime],
     [{...legacy, [splash]: "export {};"}, splash],
+    [{...sources, [splash]: sources[splash].replace("startup-splash", "error-splash")}, splash],
+    [{...sources, [splash]: sources[splash].replace("<LogoShimmer />", "<View testID='startup-splash'></View>")}, splash],
   ]) {
     const project = await fixture(t, files);
     const result = project.run();

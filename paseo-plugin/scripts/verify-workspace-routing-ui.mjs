@@ -38,7 +38,8 @@ await new Promise(resolveClose => listener.close(resolveClose));
 writeFileSync(join(paseoHome, "config.json"), JSON.stringify({ version: 1, pluginsEnabled: true,
   daemon: { listen: `127.0.0.1:${port}`, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false } },
   features: { webUi: { enabled: true } }, plugins: { "workspace-workbench-paseo": { source: "directory", path: plugin, enabled: true } } }));
-const env = { ...process.env, PASEO_HOME: paseoHome, WORKSPACE_WORKBENCH_PROJECT_REGISTRY: registry,
+const phone = process.argv.includes("--phone");
+const env = { ...process.env, ...(phone ? { HOME: root, CODEX_HOME: join(root, ".codex") } : {}), PASEO_HOME: paseoHome, WORKSPACE_WORKBENCH_PROJECT_REGISTRY: registry,
   WORKSPACE_WORKBENCH_PLUGIN_ROOT: plugin, WORKSPACE_WORKBENCH_DISABLE_DOWNLOAD: "1", PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false" };
 delete env.WORKSPACE_WORKBENCH_CONFIG;
 const cli = process.env.PASEO_CLI || "paseo", exec = promisify(execFile);
@@ -63,6 +64,35 @@ try {
   for (const [path, title] of [[registered, "Registered workspace"], [unregistered, "Multi-repo workspace"], [folder, "Folder workspace"]])
     await exec(cli, ["workspace", "create", "--isolation", "local", "--path", path, "--title", title, "--home", paseoHome, "--json"], { env, timeout: 10000 });
   browser = await chromium.launch({ headless: true });
+  if (phone) {
+    const { verifyPhone } = await import("./phone-explorer.mjs");
+    await verifyPhone(browser, `http://127.0.0.1:${port}`, registered);
+  } else await verifyDesktop();
+} catch (error) {
+  console.error(error.stack);
+  if (page) console.error("BODY", (await page.locator("body").innerText().catch(() => "")).slice(0, 5000));
+  if (!phone) console.error("DAEMON", logs.slice(-3000));
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  try { await exec(cli, ["daemon", "stop", "--home", paseoHome, "--timeout", "5", "--json"], { env, timeout: 10000 }); } catch {}
+  daemon.kill("SIGTERM");
+  await Promise.race([new Promise(resolveExit => daemon.once("exit", resolveExit)), delay(3000)]);
+  if (daemon.exitCode === null && !daemon.signalCode) daemon.kill("SIGKILL");
+  rmSync(root, { recursive: true, force: true });
+}
+
+async function verifyDesktop() {
+  async function openHeader(directory) {
+    // Retained workspaces can briefly expose the previous header during navigation.
+    await page.getByText(directory, { exact: true }).filter({ visible: true }).first().waitFor();
+    const header = page.getByRole("button", { name: "Open Workspace Workbench", exact: true });
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try { await header.click({ trial: true, timeout: 1000 }); break; }
+      catch (error) { if (error.name !== "TimeoutError") throw error; }
+    }
+    await header.click();
+  }
   page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   await configureIsolatedPluginConsent(page, `http://127.0.0.1:${port}`);
   await page.goto(`http://127.0.0.1:${port}`);
@@ -74,7 +104,7 @@ try {
   await page.getByText("existing", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 });
 
   await page.getByRole("button", { name: "Multi-repo workspace", exact: true }).click();
-  await page.getByRole("button", { name: "Open Workspace Workbench", exact: true }).click();
+  await openHeader(unregistered);
   await page.getByText("Discovered repositories (2)", { exact: true }).waitFor({ timeout: 20000 });
   const alpha = page.getByRole("checkbox").filter({ hasText: "alpha" });
   const beta = page.getByRole("checkbox").filter({ hasText: "beta" });
@@ -90,15 +120,15 @@ try {
   assert.deepEqual(saved.repositories.map(repo => repo.path).sort(), ["alpha", "beta"]);
 
   await page.getByRole("button", { name: "Registered workspace", exact: true }).click();
-  await page.getByRole("button", { name: "Open Workspace Workbench", exact: true }).click();
+  await openHeader(registered);
   await page.getByText("existing", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 });
   assert.equal(await page.getByText("alpha", { exact: true }).filter({ visible: true }).count(), 0);
   await page.getByRole("button", { name: "Multi-repo workspace", exact: true }).click();
-  await page.getByRole("button", { name: "Open Workspace Workbench", exact: true }).click();
+  await openHeader(unregistered);
   await page.getByText("alpha", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 });
   assert.equal(await page.getByText("existing", { exact: true }).filter({ visible: true }).count(), 0);
   await page.getByRole("button", { name: "Folder workspace", exact: true }).click();
-  await page.getByRole("button", { name: "Open Workspace Workbench", exact: true }).click();
+  await openHeader(folder);
   await page.getByText("Open as folder", {exact:true}).click({timeout:15000});
   const panel = page.getByTestId("workbench-project-panel").filter({visible:true}).last();
   await panel.getByText("notes-fixture.md", {exact:true}).first().waitFor({timeout:15000});
@@ -133,16 +163,4 @@ try {
   await panel.getByText("Git",{exact:true}).waitFor({state:"detached",timeout:10000});
   await panel.getByText("notes-fixture.md",{exact:true}).filter({visible:true}).first().waitFor({timeout:10000});
   console.log(JSON.stringify({ ok: true, checks: ["new child discovered on rescan and Git view restored on selection", "folder-only project can browse local files and switch tabs without Git", "global selection requires explicit choice", "non-Git workspace discovers and saves two repositories", "switching workspaces selects only their own project"] }));
-} catch (error) {
-  console.error(error.stack);
-  if (page) console.error("BODY", (await page.locator("body").innerText().catch(() => "")).slice(0, 5000));
-  console.error("DAEMON", logs.slice(-3000));
-  process.exitCode = 1;
-} finally {
-  await browser?.close();
-  try { await exec(cli, ["daemon", "stop", "--home", paseoHome, "--timeout", "5", "--json"], { env, timeout: 10000 }); } catch {}
-  daemon.kill("SIGTERM");
-  await Promise.race([new Promise(resolveExit => daemon.once("exit", resolveExit)), delay(3000)]);
-  if (daemon.exitCode === null && !daemon.signalCode) daemon.kill("SIGKILL");
-  rmSync(root, { recursive: true, force: true });
 }

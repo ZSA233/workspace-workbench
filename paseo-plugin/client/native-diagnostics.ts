@@ -27,7 +27,7 @@ export function reportNativeDiagnostic(phase: string, details: Record<string, st
   // registration telemetry. Keep one installation marker and explicit failures.
   if (errorsOnly && phase !== "android-client-policy" && !/fatal|failed|error/.test(phase)) return;
   const normalized = Object.fromEntries(Object.entries(details).slice(0, 32).map(([key, value]) => [key.slice(0, 120), String(value).slice(0, 4000)]));
-  const event: NativeDiagnostic = { phase, platform, details: { ...normalized, pluginGeneration: CLIENT_GENERATION, clientInstance, uptimeMs: String(Date.now() - configuredAt) } };
+  const event: NativeDiagnostic = { phase, platform, details: phase === "project-read-failed" ? normalized : { ...normalized, pluginGeneration: CLIENT_GENERATION, clientInstance, uptimeMs: String(Date.now() - configuredAt) } };
   const key = `${phase}:${JSON.stringify(normalized)}`;
   if (emitted.has(key)) return;
   emitted.add(key);
@@ -98,4 +98,16 @@ export function installNativeRenderErrorHook(): () => void {
       if (errorUtils?.getGlobalHandler?.() === globalHandler) errorUtils?.setGlobalHandler?.(previousGlobalHandler || (() => {}));
     } catch { /* optional native hook */ }
   };
+}
+
+/** Classify locally. Never forward exception text, RPC input or a query key. */
+export function reportProjectReadFailure(error: unknown, scoped: boolean, failures: number) {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const category = /permission|denied|unauthori[sz]ed|forbidden/i.test(message) ? "permission"
+    : /timed? ?out/i.test(message) ? "timeout"
+    : /disconnect|transport|socket|connection|offline/i.test(message) ? "connection"
+    : "unknown";
+  reportNativeDiagnostic("project-read-failed", {
+    category, scope: scoped ? "workspace" : "global", retries: String(Math.max(0, failures - 1)),
+  });
 }

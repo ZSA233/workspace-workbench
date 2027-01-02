@@ -66,7 +66,7 @@ type ChangeScope,
 type WorkspaceTask,
 type WorkspaceSummary
 } from "./model";
-import { reportNativeDiagnostic } from "./native-diagnostics";
+import { reportNativeDiagnostic, reportProjectReadFailure } from "./native-diagnostics";
 
 import { observationAreaDetail,type ObservationArea } from "./panel/observation-display";
 import { projectPreferenceScopeKey } from "./panel/scope";
@@ -132,7 +132,7 @@ export function WorkbenchSurfacePanel(props: WorkbenchSurfaceProps) {
 
 export function ObserverPanelContent(props: ObserverPanelContentProps) {
   const localizedCopy = useWorkbenchCopy();
-  reportNativeDiagnostic("observer-content-entry", { context: props.context, workspaceId: props.hostWorkspaceId, directory: props.paseoWorkspace?.directory || "" });
+  reportNativeDiagnostic("observer-content-entry", { context: props.context, hasDirectory: String(Boolean(props.paseoWorkspace?.directory)) });
   let getProjects: ReturnType<typeof useRpc<typeof projectsQuery["input"], typeof projectsQuery["output"]>>;
   try {
     getProjects = useRpc(projectsQuery);
@@ -155,12 +155,20 @@ export function ObserverPanelContent(props: ObserverPanelContentProps) {
       enabled: !hostContextRequired || Boolean(directory),
       refetchOnWindowFocus: false,
       ...hostReadOptions,
+      // A socket can reconnect without a browser online event. Only retry this read.
+      retry: 2,
+      retryDelay: attempt => attempt === 0 ? 1000 : 3000,
     });
     reportNativeDiagnostic("observer-project-query-ready", { pending: String(projects.isPending) });
   } catch (error) {
     reportNativeRenderError("observer-project-query-failed", error);
     throw error;
   }
+  useEffect(() => {
+    if (projects.isError && !projects.isFetching && (!hostContextRequired || directory)) {
+      reportProjectReadFailure(projects.error, Boolean(directory), projects.failureCount);
+    }
+  }, [projects.isError, projects.isFetching, projects.error, projects.failureCount, directory, hostContextRequired]);
   let memory;
   try {
     // Preserve separately scoped preferences without guessing a global

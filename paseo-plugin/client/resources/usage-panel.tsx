@@ -279,7 +279,8 @@ export function UsagePanel({
   useEffect(() => {
     if (!link) return;
     if (link.kind === 'quota') {
-      goHistory(link.key);
+      if (link.key) goHistory(link.key);
+      else show('quotas');
       return;
     }
     chooseRange(link.kind === 'session' ? '全部历史' : '今天');

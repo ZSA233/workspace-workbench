@@ -53,10 +53,10 @@ export function timestamp(value: string) {
 
 // A capsule can open an existing panel or mount a new one. A short-lived
 // request may only select the tab in the same host and workspace instance.
-type Target = { host: string; project: string; native: string; instance: string };
+type Target = { host: string; agent?: string; project: string; native: string; instance: string };
 let pending: { key: string; until: number } | undefined;
 const listeners = new Set<() => void>();
-const key = (t: Target) => JSON.stringify([t.host, t.project, t.native, t.instance]);
+const key = (t: Target) => JSON.stringify([t.host, t.project, t.native, t.instance, t.agent]);
 
 export function openTests(target: Target) {
   pending = { key: key(target), until: Date.now() + 15_000 };

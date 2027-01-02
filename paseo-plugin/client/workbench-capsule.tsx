@@ -1,8 +1,11 @@
+import { QuotaCard } from './resources/quota-card';
+import type { QuotaReader } from './resources/quota-reader';
+import { ScrollView } from './native-components';
 import {UsageOverview} from './resources/usage-overview';
 import { TestOverview } from './test-overview';
 import { TEST_OBSERVATION_PROTOCOL } from '../shared/test-observation';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useRpc, useWorkspace, type PluginButtonContentProps, type PluginClientContext } from '@getpaseo/plugin/client';
 import { projectsQuery } from '../shared/projects';
 import { observerQuery } from '../shared/observer';
@@ -15,18 +18,18 @@ import { defaultOverviewFields, overviewProject, overviewRows, overviewSelection
   type Overview, type OverviewField } from './workbench-overview';
 
 type OpenWorkbench = (workspaceId: string, agentId?: string) => void;
-export function createWorkbenchCapsule(client: PluginClientContext, open: OpenWorkbench) {
+export function createWorkbenchCapsule(client: PluginClientContext, open: OpenWorkbench, reader: QuotaReader) {
   return createCapsuleRegistration(client, target => function Content(props) {
     // A client can have several installations. Never read another host's
     // project/settings when opaque workspace IDs happen to overlap.
     if (props.host.id !== target.serverId || props.workspaceId !== target.workspaceId
       || props.context !== 'agent' || props.agentId !== target.agentId) return null;
-    return <WorkspaceOverview {...props} openWorkbench={open} />;
+    return <WorkspaceOverview {...props} key={JSON.stringify(target)} reader={reader} openWorkbench={open} />;
   });
 }
-export function observeWorkbenchCapsule(client: PluginClientContext, open: OpenWorkbench) {
+export function observeWorkbenchCapsule(client: PluginClientContext, open: OpenWorkbench, reader: QuotaReader) {
   if (typeof client.addComposerPill !== 'function') return () => {};
-  const capsule = createWorkbenchCapsule(client, open);
+  const capsule = createWorkbenchCapsule(client, open, reader);
   const update = () => {
     try { capsule.select(visibleConversation.get()); }
     catch {
@@ -52,9 +55,16 @@ const strings = {
     unknown: 'Not recorded', saveError: 'Display settings were not saved. Please retry.', development: 'Development', 'test-integration': 'Test integration', diagnostic: 'Diagnostics' },
 };
 
-function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: OpenWorkbench }) {
+export function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: OpenWorkbench; reader: QuotaReader }) {
   const text = strings[localeFromHostProps(props) === 'zh-CN' ? 'zh' : 'en'];
   const colors = props.theme.colors;
+  const {width} = useWindowDimensions();
+  const zh = text === strings.zh;
+  const agent = props.context === 'agent' ? props.agentId : undefined;
+  const go = (target?: string) => {
+    props.close();
+    props.openWorkbench(props.workspaceId, props.layout.platform === 'web' ? target : agent);
+  };
   const directoryFromHost = useWorkspace(props.workspaceId, workspace => workspace.directory);
   const snapshot = useWorkbenchWorkspaceSnapshot(props.workspaceId);
   const directory = directoryFromHost || snapshot?.directory || '';
@@ -68,23 +78,28 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
   useEffect(() => {
     let active = true;
     setState({ status: 'loading' });
-    if (!directory) return () => { active = false; };
+    if (!directory) { setState({status:'error'}); return () => { active = false; }; }
     // Only runs while this popover is mounted, or after explicit Refresh.
     // No timers, per-session subscriptions, refresh/fetch Git mutations.
     void (async () => {
-      const [registered, settings] = await Promise.all([projects({ directory }), readSettings({})]);
+      const settings = readSettings({}).then(value => {
+        if (value.status !== 'ready') return;
+        const values = observerSettings.schema.parse(value.values);
+        if (active) setFields(values.overviewFields ?? defaultOverviewFields);
+        return values;
+      }).catch(() => undefined);
+      const registered = await projects({ directory });
       if (!active) return;
-      if (settings.status !== 'ready') throw Error('settings_unavailable');
-      const values = observerSettings.schema.parse(settings.values);
-      const selectedFields = values.overviewFields ?? defaultOverviewFields;
-      setFields(selectedFields);
       const project = overviewProject(registered, directory);
       if (!project) { setState({ status: 'ready' }); return; }
       const listing = await query({ projectConfig: project.configPath, method: 'workspace.list', params: { includeTestCapability: true } });
+      const values = await settings;
+      if (!active) return;
+      const selectedFields = values?.overviewFields ?? defaultOverviewFields;
       const rows = overviewRows(listing);
       const tests = (listing.result as { testObservationProtocol?: number }).testObservationProtocol === TEST_OBSERVATION_PROTOCOL;
       if (!active) return;
-      let workspace = overviewSelection(values, props.host.id, props.workspaceId, project, rows);
+      let workspace = values && overviewSelection(values, props.host.id, props.workspaceId, project, rows);
       if (!workspace) {
         const identified = await query({ projectConfig: project.configPath, method: 'workspace.identify', params: { directory } });
         if (!active) return;
@@ -104,15 +119,32 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
   }
   const workspace = state.overview?.workspace, usage = workspace && overviewUsage(workspace);
   const label = { color: colors.foregroundMuted, fontSize: 12 };
-  const button = { minHeight: props.layout.compact ? 40 : 30, justifyContent: 'center' as const, paddingHorizontal: 6 };
-  return <View testID="workbench-overview" style={{ width: props.layout.compact ? '100%' : 312, maxWidth: '100%', paddingHorizontal: 12, paddingBottom: 8, gap: 10 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-      <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: '600', fontSize: 14 }}>{text.title}</Text>
-      <View style={{ flexDirection: 'row', gap: 2 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={text.fields} accessibilityState={{ expanded: editing }} onPress={() => setEditing(value => !value)} style={button}><Text style={label}>···</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={text.close} onPress={props.close} style={button}><Text style={{ color: colors.foregroundMuted, fontSize: 18 }}>×</Text></Pressable>
-      </View>
+  const button = { minWidth: 42, minHeight: 44, alignItems: 'center' as const, justifyContent: 'center' as const, paddingHorizontal: 5 };
+  return <View testID="workbench-overview" style={{flex:1,minHeight:0,width:props.layout.compact?'100%':Math.min(324,width-28),maxWidth:'100%',paddingHorizontal:12}}>
+    <View style={{flexDirection:'row',alignItems:'center',gap:3,paddingVertical:4,borderBottomWidth:1,borderBottomColor:colors.border}}>
+      <Pressable accessibilityRole="button" accessibilityLabel={text.open} onPress={()=>go()}
+        style={{...button, flex:1, minWidth:0, backgroundColor:colors.accent,borderRadius:9}}>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={{color:colors.accentForeground,fontWeight:'600',fontSize:13}}>{text.open}</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={text.refresh} onPress={() => refresh(value => value + 1)} style={button}>
+        <Text style={{...label,color:colors.foreground,fontSize:18}}>↻</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={text.fields} accessibilityState={{expanded:editing}} onPress={()=>setEditing(value=>!value)} style={button}>
+        <Text style={{...label,fontSize:16}}>···</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={text.close} onPress={props.close} style={button}>
+        <Text style={{color:colors.foregroundMuted,fontSize:20}}>×</Text>
+      </Pressable>
     </View>
+    <ScrollView testID="ww-overview-scroll" style={{flex:1,minHeight:0}} contentContainerStyle={{gap:10,paddingBottom:14}}>
+    {editing ? <View testID="workbench-overview-fields" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {(['repositories', 'purpose', 'branch'] as const).map(field => <Pressable key={field} accessibilityRole="checkbox" accessibilityLabel={text[field]}
+        accessibilityState={{ checked: fields.includes(field) }} onPress={() => toggle(field)} style={button}>
+        <Text style={label}>{fields.includes(field) ? '☑' : '☐'} {text[field]}</Text>
+      </Pressable>)}
+    </View> : null}
+    {saveError ? <Text style={{ ...label, color: colors.statusWarning }}>{text.saveError}</Text> : null}
+    <QuotaCard refresh={generation} reader={props.reader} host={props.host} theme={props.theme} layout={props.layout} workspaceId={props.workspaceId} agentId={agent} zh={zh}/>
     {state.status === 'loading' ? <View style={{ flexDirection: 'row', gap: 8 }}><ActivityIndicator size="small" color={colors.foregroundMuted} /><Text style={label}>{text.loading}</Text></View>
       : state.status === 'error' ? <Text style={label}>{text.error}</Text>
       : !state.overview ? <Text style={label}>{text.noProject}</Text>
@@ -121,28 +153,17 @@ function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbench: Op
         <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 14, fontWeight: '600' }}>{workspace.displayName || workspace.id}</Text>
         {state.overview.tests && workspace.state === 'active' && workspace.instanceKey && <TestOverview key={JSON.stringify([state.overview.project.configPath, workspace.instanceKey, generation])}
           project={state.overview.project.configPath} workspace={workspace.id} instance={workspace.instanceKey} props={props} zh={text === strings.zh}
-          open={() => { props.close(); props.openWorkbench(props.workspaceId, props.context === 'agent' ? props.agentId : undefined); }}/>}
-        <UsageOverview key={JSON.stringify([props.host.id,props.workspaceId,workspace.id,generation])} project={state.overview.project.configPath} workspace={workspace.id} props={props} zh={text===strings.zh} open={()=>{props.close();props.openWorkbench(props.workspaceId,props.context==='agent'?props.agentId:undefined)}}/>
+          open={() => go()}/>}
+        <UsageOverview key={JSON.stringify([props.host.id,props.workspaceId,workspace.id,generation])} project={state.overview.project.configPath} workspace={workspace.id} props={props} zh={text===strings.zh} open={go}/>
         {fields.map(field => <View key={field} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
           <Text style={label}>{text[field]}</Text><Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 12, flexShrink: 1, textAlign: 'right' }}>
             {field === 'repositories' ? String(workspace.repositoryCount) : field === 'purpose' ? usage ? text[usage.purpose] : text.unknown : workspace.currentRef || text.unknown}
           </Text>
         </View>)}
       </View>}
-    {editing ? <View testID="workbench-overview-fields" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {(['repositories', 'purpose', 'branch'] as const).map(field => <Pressable key={field} accessibilityRole="checkbox" accessibilityLabel={text[field]}
-        accessibilityState={{ checked: fields.includes(field) }} onPress={() => toggle(field)} style={button}>
-        <Text style={label}>{fields.includes(field) ? '☑' : '☐'} {text[field]}</Text>
-      </Pressable>)}
-    </View> : null}
-    {saveError ? <Text style={{ ...label, color: colors.statusWarning }}>{text.saveError}</Text> : null}
-    <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <Pressable accessibilityRole="button" onPress={() => { props.close(); props.openWorkbench(props.workspaceId, props.context === 'agent' ? props.agentId : undefined); }} style={{ ...button, paddingHorizontal: 0 }}>
-        <Text style={{ color: colors.foreground, fontWeight: '500', fontSize: 13 }}>{text.open}</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={text.refresh} disabled={state.status === 'loading'} onPress={() => refresh(value => value + 1)} style={button}>
-        <Text style={{ ...label, opacity: state.status === 'loading' ? 0.4 : 1 }}>↻</Text>
-      </Pressable>
-    </View>
+      {agent && props.layout.platform==='web' && <Pressable accessibilityRole="button" onPress={()=>go(agent)} style={button}>
+        <Text style={{...label}}>{zh?'会话视图':'Session view'}</Text>
+      </Pressable>}
+    </ScrollView>
   </View>;
 }

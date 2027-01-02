@@ -29,7 +29,7 @@ export function TestOverview({ project, workspace, instance, props, zh, open }: 
   const color = { bad: tones.bad, good: tones.good, skipped: c.foregroundMuted, pending: c.foregroundMuted, exit: tones.blue }[tone];
   return <Pressable accessibilityRole="button" testID="workbench-test-overview"
     accessibilityLabel={zh ? '查看工作区测试' : 'View workspace tests'} onPress={() => {
-      openTests({ host: props.host.id, native: props.workspaceId, project, instance });
+      openTests({ host: props.host.id, agent: props.context==='agent' && props.layout.platform!=='web' ? props.agentId : undefined, native: props.workspaceId, project, instance });
       open();
     }} style={({ hovered, pressed }: any) => ({ borderTopWidth: 1, borderTopColor: c.border,
       paddingTop: 8, gap: 3, backgroundColor: hovered || pressed ? tones.hover : undefined })}>

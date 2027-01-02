@@ -1,12 +1,14 @@
-# 单胶囊工作区概览（方案 A）
+# 工作区概览与额度
 
 0.27.0 已先完成工作流退役、发布、stable 推进与 Mac Studio 插件更新。该步骤之后才基于同一个独立 Workspace 实现方案 A；没有采用 Mac mini 的旧代码补丁。
 
 ## 显示与状态归属
 
-收起只有 `Layers` 图标、Workbench 文案及宿主展开箭头。桌面使用 SDK popover，在胶囊上方显示约 312px 的浮层（内容 288px）；手机网页使用宿主 compact sheet，内容高度随少量字段变化，不打开全屏 Workbench。明确关闭按钮、显示字段选择、手动刷新及底部完整 Workbench 入口均通过 SDK 提供的上下文和关闭能力实现。
+收起只有 `Layers` 图标、Workbench 文案及宿主展开箭头。桌面使用 SDK popover，在胶囊上方显示约 312px 的浮层（内容 288px）；手机网页使用宿主 compact sheet，内容高度随少量字段变化，不打开全屏 Workbench。明确关闭按钮、显示字段选择、手动刷新及顶部固定 Workbench 入口均通过 SDK 提供的上下文和关闭能力实现。
 
-展开后在名称下方显示[用量](subscription-usage/README.md)，包括会话累计、Workspace 今日和账号额度。点击数字打开对应明细。
+0.63.0 优先使用宿主 addComposerPillItem 与 ComposerPill，按能力回退。展开才挂载内容，顶部刷新同时重读当前范围的额度与概览。会话专属视图保留 agentId，普通网页入口用工作区 reveal。
+
+官方 usage.list 按当前会话读取，与项目查找并行。无报告或端不支持时可主动切换本机，拒绝和异常不升级范围。无会话从面板按需打开本机额度。每次报告内编号，每页最多三个账号，明细每页四项，已到重置时间的数值本地撤下。报告不持久化，不按首账号猜测历史归属。[会话累计与工作区今日用量](subscription-usage/README.md)仍从项目读取。
 
 默认字段为真实工作区名称、仓库数与用途，可选分支。工作区名称始终显示，其他字段由用户在概览中调整并存入现有 host 级 UI 设置。未记录值明确标注；不显示示意图的固定工作区、仓库数、待处理数或环境状态，不从权限预设或 `running` 推断执行/计划状态。
 
@@ -14,11 +16,11 @@
 
 ## 压力与生命周期
 
-SDK 0.10.2 的 composer pill 要求明确的 workspaceId/agentId，没有通用的“当前焦点会话”注册。网页复用既有 native-file-context 的有界、结构检查适配器，只读取当前路由、可见 pane / sheet；不遍历全部 Agent，不新增轮询或 host API 流。最多注册一个胶囊，换会话时先移除前一个，无法判断或卸载时移除。未知宿主结构降级到既有完整 Workbench 入口；胶囊注册失败不会破坏文件选择观察。
+旧接口回退时，SDK 0.10.2 的 composer pill 要求明确的 workspaceId/agentId，没有通用的“当前焦点会话”注册。网页复用既有 native-file-context 的有界、结构检查适配器，只读取当前路由、可见 pane / sheet；不遍历全部 Agent，不新增轮询或 host API 流。最多注册一个胶囊，换会话时先移除前一个，无法判断或卸载时移除。未知宿主结构降级到既有完整 Workbench 入口；胶囊注册失败不会破坏文件选择观察。
 
-原生 Android/iOS 不运行网页适配器。只在用户明确打开当前会话的 Workbench 面板后按需注册一个胶囊，普通 Android 聊天启动保持零会话/工作区全局监听和零新增轮询。当前 SDK 下不能同时保证原生全自动焦点胶囊和这一压力边界；原有入口保持可用，后续可在正式焦点接口出现后替换适配层。
+旧接口下原生 Android/iOS 不运行网页适配器。只在用户明确打开当前会话的 Workbench 面板后按需注册一个胶囊，普通 Android 聊天启动保持零会话/工作区全局监听和零新增轮询。当前 SDK 下不能同时保证原生全自动焦点胶囊和这一压力边界；原有入口保持可用，后续可在正式焦点接口出现后替换适配层。
 
-收起不发 RPC。概览挂载时读取项目、UI 偏好、已有 Workspace 列表、必要的目录识别及 SQLite 用量摘要，只有明确刷新才重读。没有计时器、全量 activity 扫描、Git refresh/fetch 或模型调用。显示字段保存按最新 revision 合并，只修改 overviewFields，保留其他和未知历史设置。
+收起不发 RPC。概览挂载时读取项目、UI 偏好、已有 Workspace 列表、必要的目录识别及 SQLite 用量摘要，只有明确刷新才重读。仅对最近的额度重置安排一次本地计时，不做全量 activity 扫描、Git refresh/fetch 或模型调用。显示字段保存按最新 revision 合并，只修改 overviewFields，保留其他和未知历史设置。
 
 ## 宿主 Git 行数
 

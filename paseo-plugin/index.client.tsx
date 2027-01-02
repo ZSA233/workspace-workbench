@@ -5,7 +5,10 @@ import {configureDocumentOpener,clearDocuments,openDocument} from "./client/docu
 import type { PluginAgentPanelProps, PluginClientContext, PluginSurfaceProps, PluginWorkspacePanelProps, PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { ActivityIndicator, Platform, Text, View } from "react-native";
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
-import { contextSurfacePrefix, createOpenGuard, workbenchDestination } from "./client/open-workbench";
+import { registerOfficialPill } from "./client/capsule-item";
+import { QuotaContext } from "./client/resources/quota-context";
+import { createQuotaReader, type QuotaApi } from "./client/resources/quota-reader";
+import { revealWorkbench, contextSurfacePrefix, createOpenGuard, workbenchDestination } from "./client/open-workbench";
 
 import { clearFileReviews, configureFileReviewOpener, openFileReview } from "./client/file-review-store";
 import { copy, getWorkbenchCopy } from "./shared/copy";
@@ -68,15 +71,23 @@ export default function contribute(client: PluginClientContext) {
 }
 
 function contributeClient(client: PluginClientContext, scope: RegistrationScope, platform: string) {
+  const reader = createQuotaReader(client.paseo as unknown as QuotaApi);
+  const officialPill = registerOfficialPill(client, openWorkbench, reader);
+  if (officialPill) scope.own("official-workbench-pill", officialPill);
   if (platform === 'web') {
     let retired = false;
     scope.own('native-file-selection-lifetime', () => { retired = true; });
     void import('./client/native-file-context').then(module => {
       if (!retired) scope.own('native-file-selection', module.observeNativeFiles());
     }).catch(error => { if (!retired) scope.failure('native-file-selection', error); });
-    void import('./client/workbench-capsule').then(module => {
-      if (!retired) scope.optional('workbench-capsule', () => module.observeWorkbenchCapsule(client, openWorkbench));
-    }).catch(error => { if (!retired) scope.failure('workbench-capsule', error); });
+
+  }
+  if (platform === "web" && !officialPill) {
+    let retired = false;
+    scope.own("capsule-runtime", () => { retired = true; });
+    void import("./client/workbench-capsule").then(module => {
+      if (!retired) scope.optional("workbench-capsule", () => module.observeWorkbenchCapsule(client, openWorkbench, reader));
+    }).catch(() => { if (!retired) console.info("[workbench] overview unavailable"); });
   }
   if(typeof client.addTimelineRenderer==='function')scope.optional('topic-chat-images',()=>client.addTimelineRenderer({kind:topicChatMediaKind,version:1,schema:topicChatMediaSchema,
     Component:TopicChatImageEntry}));
@@ -93,14 +104,19 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
       // Native SDK has no focused-agent stream. Activate one pill only after
       // an explicit contextual panel opening, preserving ordinary chat cost.
       const generation = ++nativeCapsuleGeneration;
+      if (officialPill) return;
       if (props.context !== 'agent') { nativeCapsule?.select(undefined); return; }
       void import('./client/workbench-capsule').then(module => {
-        if (capsuleRetired || generation !== nativeCapsuleGeneration) return;
-        nativeCapsule ??= module.createWorkbenchCapsule(client, openWorkbench);
+        if (officialPill || capsuleRetired || generation !== nativeCapsuleGeneration) return;
+        nativeCapsule ??= module.createWorkbenchCapsule(client, openWorkbench, reader);
         nativeCapsule.select({ serverId: props.host.id, workspaceId: props.workspaceId, agentId: props.agentId });
       }).catch(error => { if (!capsuleRetired) scope.failure('native-workbench-capsule', error); });
     }, [props.host.id, props.workspaceId, props.context, props.context === 'agent' ? props.agentId : '']);
     return <WorkbenchPanel {...props} />;
+  }
+  function HomePanel(props: PluginWorkspacePanelProps | PluginAgentPanelProps) {
+    return <QuotaContext.Provider value={reader}>{platform === "web"
+      ? <WorkbenchPanel {...props}/> : <ContextualWorkbenchPanel {...props}/>}</QuotaContext.Provider>;
   }
   function registerPanel(panel: Parameters<PluginClientContext["addWorkspacePanel"]>[0]) {
     return scope.register(`panel:${panel.id}`, () => client.addWorkspacePanel(panel));
@@ -144,14 +160,14 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
         void Promise.resolve().then(() => { if (surfaceMounts === 0) surfaceContext = null; });
       };
     }, []);
-    if (!context) return <WorkbenchSurfacePanel {...props} />;
-    return <WorkbenchSurfacePanel key={context.key} {...props} target={{ workspaceId: context.workspaceId, agentId: context.agentId }} />;
+    if (!context) return <QuotaContext.Provider value={reader}><WorkbenchSurfacePanel {...props} /></QuotaContext.Provider>;
+    return <QuotaContext.Provider value={reader}><WorkbenchSurfacePanel key={context.key} {...props} target={{ workspaceId: context.workspaceId, agentId: context.agentId }} /></QuotaContext.Provider>;
   }
   function openWorkbench(workspaceId: string, agentId?: string) {
     const destination = workbenchDestination(platform, workspaceId, agentId);
-    if (!openGuard.allow(`${destination.kind}:${destination.id}:${workspaceId}`)) return;
+    if (disposed || !workspaceId || !openGuard.allow(JSON.stringify([destination.kind, destination.id, workspaceId, agentId]))) return;
     try {
-      if (destination.kind === "panel") client.openPanel(destination.id, destination.options);
+      if (destination.kind === "panel") revealWorkbench(client, workspaceId, agentId);
       else {
         if (surfaceContext?.key !== destination.id) {
           surfaceContext = { workspaceId, agentId, key: destination.id };
@@ -162,7 +178,7 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
         client.openSurface(observerSurfaceId);
       }
     } catch (error) {
-      console.error("workbench_open_failed", error);
+      console.error("workbench_open_failed");
       // The global surface remains an explicit recovery entry.
       client.openSurface("workspace-workbench-open-failed");
     }
@@ -186,7 +202,7 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
     icon: "GitBranch",
     context: "workspace",
     locations: ["explorer"],
-    Component: platform !== "web" ? ContextualWorkbenchPanel : WorkbenchPanel,
+    Component: HomePanel,
   });
   registerPanel({
     id: "workspace-workbench-agent",
@@ -194,7 +210,7 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
     icon: "GitBranch",
     context: "agent",
     locations: ["explorer"],
-    Component: platform !== "web" ? ContextualWorkbenchPanel : WorkbenchPanel,
+    Component: HomePanel,
   });
   registerOptionalPanel({
     id: "workspace-workbench-file",
@@ -225,7 +241,10 @@ function contributeClient(client: PluginClientContext, scope: RegistrationScope,
   if(typeof filePanels.addFilePanel==='function')for(const {id,title,extensions} of previewPanels)scope.optional(id+'-file-panel',()=>filePanels.addFilePanel!({id,title,icon:'FileText',files:{extensions:[...extensions]},Component:PreviewFilePanel}));
   scope.register('document-opener',()=>configureDocumentOpener((selection,back)=>{
     if(!selection.hostWorkspaceId&&selection.directory&&workspaceApi?.open){void workspaceApi.open(selection.directory).then(workspace=>{if(!disposed)openDocument({...selection,hostWorkspaceId:workspace.id});}).catch(error=>console.error('document_open_failed',error));return;}
-    client.openPanel(back?(selection.agentId?'workspace-workbench-agent':'workspace-workbench-workspace'):(selection.agentId?'workspace-workbench-document-agent':'workspace-workbench-document'),{workspaceId:selection.hostWorkspaceId,agentId:selection.agentId,location:back?'explorer':'workspace'});
+    if (back && platform === "web") return revealWorkbench(client, selection.hostWorkspaceId, selection.agentId);
+    const panel = back ? (selection.agentId ? "workspace-workbench-agent" : "workspace-workbench-workspace")
+      : (selection.agentId ? "workspace-workbench-document-agent" : "workspace-workbench-document");
+    client.openPanel(panel, { workspaceId: selection.hostWorkspaceId, agentId: selection.agentId, location: back ? "explorer" : "workspace" });
   }));
 
   scope.register("file-review-opener", () => configureFileReviewOpener((request) => {

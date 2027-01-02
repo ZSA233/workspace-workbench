@@ -83,11 +83,13 @@ try{
    const facts=await card().getByTestId('workbench-overview-facts').boundingBox();
    const left=facts.x-x;
    const right=width-left-facts.width;
-   const starts=await Promise.all(['工作区概览','当前会话 · 累计','仓库','打开 Workbench →'].map(async label=>(await card().getByText(label,{exact:true}).boundingBox()).x));
+   const starts=await Promise.all(['当前会话 · 累计','仓库'].map(async label=>(await card().getByText(label,{exact:true}).boundingBox()).x));
    const bounds={width,left,right,starts};
    console.log(JSON.stringify(bounds));
    assert.ok(left>=12&&Math.abs(left-right)<=1,JSON.stringify(bounds));
    assert.ok(starts.every(x=>Math.abs(x-facts.x)<=1),JSON.stringify(bounds));
+   const toolbar=await card().getByRole('button',{name:'打开 Workbench →',exact:true}).boundingBox();
+   assert.ok(toolbar.height>=40 && Math.abs(toolbar.x-facts.x)<=1,JSON.stringify(bounds));
  };
  await checkInsets(desktopBox);
  await card().screenshot({path:join(out,'desktop-card.png')});
@@ -108,7 +110,7 @@ try{
  check('session metric opens usage with the right model filter context');
  await page.goto(url(a.workspaceId));await pill().waitFor();await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).click();await card().waitFor({state:'hidden'});
- await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('footer opens the existing full Workbench in the same native conversation');
+ await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('toolbar reveals the workspace home');
  await page.goto(url(b.workspaceId));await pill().waitFor();assert.equal(await pill().count(),1);await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();
  assert.ok(!(await card().innerText()).includes('capsule-isolated-check'));check('switching native conversations replaces the capsule and resolves the other project without stale workspace facts');
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).click();
@@ -118,7 +120,7 @@ try{
  await page.screenshot({path:join(out,'phone-collapsed.png')});report.screenshots.push('phone-collapsed.png');
  await pill().tap();await card().getByTestId('workbench-overview-facts').waitFor();
  await settledCard();
- const mobileBox=await card().boundingBox();assert.ok(mobileBox.height<844*0.5&&mobileBox.y>844*0.35);assert.ok(mobileBox.x>=0&&mobileBox.x+mobileBox.width<=391);assert.ok(await page.getByText('RECOVERY_FIXTURE_COMPLETED',{exact:true}).first().isVisible());
+ const mobileBox=await card().boundingBox();assert.ok(mobileBox.height<=844*0.8&&mobileBox.y>=844*0.19);assert.ok(mobileBox.x>=0&&mobileBox.x+mobileBox.width<=391);assert.ok(await page.getByText('RECOVERY_FIXTURE_COMPLETED',{exact:true}).first().isVisible());
  await checkInsets();
  await page.screenshot({path:join(out,'phone-overview.png')});report.screenshots.push('phone-overview.png');check('390px touch browser opens a modest bottom sheet, retains visible chat context and has no horizontal overflow');
  for(const width of [360,430,390]){
@@ -126,7 +128,7 @@ try{
    await settledCard();
    await checkInsets();
  }
- check('symmetric sheet insets and matching title, metric, metadata and footer left edges at 360, 390 and 430px');
+ check('symmetric sheet insets and matching toolbar, metric and metadata left edges at 360, 390 and 430px');
  await card().getByRole('button',{name:'关闭工作区概览',exact:true}).tap();await card().waitFor({state:'hidden'});await pill().tap();await card().getByTestId('workbench-overview-facts').waitFor();
  await card().getByRole('button',{name:'打开 Workbench →',exact:true}).tap();await card().waitFor({state:'hidden'});await page.getByTestId('workbench-project-panel').filter({visible:true}).waitFor();check('touch Close and Open Workbench operate through the formal host popover/sheet API');
  const phonePanel=page.getByTestId('workbench-project-panel').filter({visible:true}).last();

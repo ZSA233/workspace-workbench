@@ -113,3 +113,27 @@ test("desktop opens Explorer; native surfaces keep workspace and Agent identitie
   assert.equal(guard.allow("two", 1200), true);
   assert.equal(guard.allow("two", 1800), true);
 });
+
+test("official reveal, existing tab focus and old SDK are scoped by workspace and agent", async () => {
+  const { revealWorkbench } = await import("../client/open-workbench.ts");
+  const calls: unknown[] = [];
+  const client = {
+    openPanel: (...args: unknown[]) => calls.push(args),
+    workspaceLayout: (workspace:string) => ({
+      open: (...args: unknown[]) => calls.push([workspace,...args]),
+      focus: (id:string) => calls.push([workspace,id]),
+      get:()=>({panes:[{kind:"explorer",activeTabId:"old"}],
+        tabs:[{id:"old",panelId:"workspace-workbench-paseo/workspace-workbench-agent",params:{agentId:"a"}}]}),
+    }),
+  };
+  revealWorkbench(client,"w");
+  revealWorkbench(client,"w","a");
+  revealWorkbench(client,"w","b");
+  revealWorkbench({openPanel:client.openPanel},"other");
+  const options = {placement:{type:"explorer"},intent:"reveal"};
+  assert.deepEqual(calls,[
+    ["w",{panelId:"workspace-workbench-workspace"},options],["w","old"],
+    ["w",{panelId:"workspace-workbench-agent",params:{agentId:"b"}},options],
+    ["workspace-workbench-workspace",{workspaceId:"other",location:"explorer"}],
+  ]);
+});

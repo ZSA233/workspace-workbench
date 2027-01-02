@@ -2,10 +2,10 @@
   "schema": 1,
   "id": "paseo",
   "repository": "getpaseo/paseo",
-  "recipe_version": "wb.17",
+  "recipe_version": "wb.18",
   "compatible_runtimes": {"@getpaseo/server": ["${upstream_version}"]},
   "capabilities": ["access.download-handoff.v1"],
-  "source_transforms": ["web/integrate-download.mjs", "web/integrate-bootstrap.mjs", "web/integrate-upload.mjs", "web/integrate-mobile-history.mjs", "web/integrate-timeline-page.mjs", "web/integrate-history-fill.mjs", "web/integrate-touch-close.mjs", "web/integrate-tab-reveal.mjs", "web/integrate-tab-hold.mjs"],
+  "source_transforms": ["web/integrate-download.mjs", "web/integrate-bootstrap.mjs", "web/integrate-upload.mjs", "web/integrate-mobile-history.mjs", "web/integrate-timeline-page.mjs", "web/integrate-history-fill.mjs", "web/integrate-touch-close.mjs", "web/integrate-tab-reveal.mjs", "web/integrate-tab-hold.mjs", "web/integrate-workbench-open.mjs"],
   "copies": {
     "web/timeline-page.ts": "packages/app/src/timeline/ww-timeline-page.ts",
     "web/timeline-page.test.ts": "packages/app/src/timeline/ww-timeline-page.test.ts",

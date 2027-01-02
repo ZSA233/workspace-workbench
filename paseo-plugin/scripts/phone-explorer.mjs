@@ -14,6 +14,37 @@ export async function verifyPhone(browser, url, directory) {
     await button("New tab").tap();
     await item("Workspace Workbench").tap();
   };
+  const reuse = process.argv.includes("--reuse-home") || (process.argv.includes("--touch-close") && !process.argv.includes("--legacy-new"));
+  // Only this browser context, on the throwaway loopback host. Restore two
+  // independently identified tabs as saved by releases before home reuse.
+  async function restorePair() {
+    if (!reuse) return open();
+    await tabs.first().waitFor();
+    await page.waitForTimeout(500);
+    const saved = await page.evaluate(() => {
+      const key = "workspace-layout-state";
+      const data = JSON.parse(localStorage.getItem(key) || "null");
+      const panes = node => node.kind === "pane" ? [node.pane] : node.group.children.flatMap(panes);
+      const matches = Object.values(data?.state?.layoutByWorkspace || {}).flatMap(layout => panes(layout.root))
+        .filter(p => p.tabs?.some(t => t.target.panelId === "workspace-workbench-workspace"));
+      if (matches.length !== 1) return false;
+      const pane = matches[0];
+      const existing = pane.tabs.filter(t => t.target.panelId === "workspace-workbench-workspace");
+      if (existing.length !== 1) return false;
+      const tabId = "tab_" + crypto.randomUUID();
+      pane.tabs.push({...existing[0],tabId});
+      pane.tabIds.push(tabId);
+      pane.focusedTabId = tabId;
+      localStorage.setItem(key, JSON.stringify(data));
+      return true;
+    });
+    assert.ok(saved, "expected exactly one persisted fixture home");
+    await page.reload();
+    await button("Open Explorer sidebar").first().tap();
+    await tabs.nth(1).waitFor();
+    await ready.waitFor();
+    await page.waitForTimeout(500);
+  }
   const reads = [], transports = [], failures = [];
   let fault = "error", connections = 0;
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
@@ -69,7 +100,24 @@ export async function verifyPhone(browser, url, directory) {
   assert.notEqual(transports[3], transports.at(-1));
   assert.deepEqual(failures, [{ category: "unknown", scope: "workspace", retries: "2" }]);
   console.log({ reconnected: true, manual, reads: reads.length });
-  await open();
+  if (reuse) {
+    const home = await tabs.first().elementHandle();
+    const files = page.getByRole("tab", { name:"Files", exact:true });
+    await files.tap();
+    const count = reads.length;
+    for (let i=0; i<3; i++) {
+      await open();
+      await item("Workspace Workbench").waitFor({state:"hidden"});
+      await page.waitForTimeout(250);
+      assert.equal(await tabs.count(),1);
+      assert.equal(await tabs.first().evaluate((el, prior)=>el===prior, home),true);
+      assert.equal(await files.getAttribute("aria-selected"),"true");
+    }
+    assert.equal(reads.length,count);
+    await ready.tap();
+    console.log({ home: [1,1,1,1], preservedFiles: true, extraProjectReads: 0 });
+  }
+  await restorePair();
   await tabs.nth(1).waitFor();
   const selection = () => tabs.evaluateAll(nodes => nodes.map(n => n.ariaSelected));
   assert.deepEqual(await selection(), ["false", "true"]);
@@ -146,7 +194,7 @@ export async function verifyPhone(browser, url, directory) {
     }
     await open();
     await ready.waitFor();
-    await open();
+    await restorePair();
     await tabs.nth(1).waitFor();
     await page.setViewportSize({ width: 844, height: 390 });
     await close.nth(1).waitFor();
@@ -175,7 +223,7 @@ export async function verifyPhone(browser, url, directory) {
       await tabs.first().waitFor({ state: "detached" });
       await open();
       await ready.waitFor();
-      await open();
+      await restorePair();
       await tabs.nth(1).waitFor();
       await ready.waitFor();
       await tabs.last().tap({ trial: true });

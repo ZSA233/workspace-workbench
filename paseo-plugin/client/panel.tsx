@@ -66,6 +66,7 @@ type ChangeScope,
 type WorkspaceTask,
 type WorkspaceSummary
 } from "./model";
+import { HostLimits } from "./resources/quota-card";
 import { reportNativeDiagnostic, reportProjectReadFailure } from "./native-diagnostics";
 
 import { observationAreaDetail,type ObservationArea } from "./panel/observation-display";
@@ -131,6 +132,14 @@ export function WorkbenchSurfacePanel(props: WorkbenchSurfaceProps) {
 }
 
 export function ObserverPanelContent(props: ObserverPanelContentProps) {
+  const key = JSON.stringify([props.host.id, props.hostWorkspaceId, props.context === "agent" ? props.agentId : ""]);
+  return <View style={{flex:1}}>
+    <HostLimits key={key} host={props.host} theme={props.theme} layout={props.layout} zh={localeFromHostProps(props)==="zh-CN"}/>
+    <View style={{flex:1}}><ProjectContent {...props}/></View>
+  </View>;
+}
+
+function ProjectContent(props: ObserverPanelContentProps) {
   const localizedCopy = useWorkbenchCopy();
   reportNativeDiagnostic("observer-content-entry", { context: props.context, hasDirectory: String(Boolean(props.paseoWorkspace?.directory)) });
   let getProjects: ReturnType<typeof useRpc<typeof projectsQuery["input"], typeof projectsQuery["output"]>>;
@@ -456,7 +465,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   // and trigger an unwanted fallback.
   useEffect(() => { if (listResult?.observation?.state === "ready") { reconcileFilesTrees(filesScopeKey, observedWorkspaces); reconcileDocuments(filesScopeKey,observedWorkspaces); reconcileFileReviews(hostWorkspaceId, projectConfig, observedWorkspaces); } }, [filesScopeKey, observedWorkspaces, listResult?.observation?.state, hostWorkspaceId, projectConfig]);
   const documentReturn=useDocumentReturn(filesScopeKey),handledDocumentReturn=useRef<typeof documentReturn>(undefined);
-  useEffect(()=>{if(!foreground||!preferences.hydrated||!documentReturn||documentReturn.hostWorkspaceId&&documentReturn.hostWorkspaceId!==hostWorkspaceId||handledDocumentReturn.current===documentReturn||listResult?.observation?.state!=='ready')return;const workspace=observedWorkspaces.find(w=>w.id===documentReturn.workspaceId&&w.state!=='removed'&&w.state!=='record_invalid');if(workspace){handledDocumentReturn.current=documentReturn;if(workspace.id==='main'||workspace.id===selectedWorkspaceId)setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id:workspace.id});else{selectWorkspace(workspace.id);setFileView(null);}setTab('files');consumeDocumentReturn(filesScopeKey,documentReturn);}},[documentReturn,listResult?.observation?.state,observedWorkspaces,selectWorkspace,selectedWorkspaceId,selectionScopeKey,foreground,preferences.hydrated,hostWorkspaceId,filesScopeKey]);
+  useEffect(()=>{if(!foreground||!preferences.hydrated||!documentReturn||documentReturn.agentId!==contextAgent||documentReturn.hostWorkspaceId&&documentReturn.hostWorkspaceId!==hostWorkspaceId||handledDocumentReturn.current===documentReturn||listResult?.observation?.state!=='ready')return;const workspace=observedWorkspaces.find(w=>w.id===documentReturn.workspaceId&&w.state!=='removed'&&w.state!=='record_invalid');if(workspace){handledDocumentReturn.current=documentReturn;if(workspace.id==='main'||workspace.id===selectedWorkspaceId)setFileView({selected:JSON.stringify([selectionScopeKey,selectedWorkspaceId]),id:workspace.id});else{selectWorkspace(workspace.id);setFileView(null);}setTab('files');consumeDocumentReturn(filesScopeKey,documentReturn);}},[documentReturn,contextAgent,listResult?.observation?.state,observedWorkspaces,selectWorkspace,selectedWorkspaceId,selectionScopeKey,foreground,preferences.hydrated,hostWorkspaceId,filesScopeKey]);
   const selectedWorkspace = observedWorkspaces.find((workspace) => workspace.id === selectedWorkspaceId);
   const folderOnly = selectedWorkspace?.id === "main" && selectedWorkspace.repositoryCount === 0;
   useEffect(() => {
@@ -473,9 +482,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   useEffect(() => {
     if (backendReady && tab === 'tests' && (!testCapable || (listReady && testEntry === false))) setTab('workspace');
     if (!testCapable || !selectedWorkspace?.instanceKey) return;
-    return watchTests({ host: props.host.id, project: projectConfig, native: hostWorkspaceId, instance: selectedWorkspace.instanceKey },
+    return watchTests({ host: props.host.id, agent: contextAgent, project: projectConfig, native: hostWorkspaceId, instance: selectedWorkspace.instanceKey },
       () => { setTab('tests'); setTestRefresh(n => n + 1); });
-  }, [backendReady, listReady, testCapable, testEntry, tab, props.host.id, projectConfig, hostWorkspaceId, selectedWorkspace?.instanceKey]);
+  }, [backendReady, listReady, testCapable, testEntry, tab, props.host.id, projectConfig, hostWorkspaceId, contextAgent, selectedWorkspace?.instanceKey]);
   const fileWorkspace = fileView?.selected === JSON.stringify([selectionScopeKey,selectedWorkspaceId])
     ? allWorkspaces.find(workspace => workspace.id === fileView.id) || selectedWorkspace : selectedWorkspace;
   const selectedWorkspaceIsMain = isMainWorkspace(selectedWorkspace);

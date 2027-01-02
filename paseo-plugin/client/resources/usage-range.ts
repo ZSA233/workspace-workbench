@@ -79,8 +79,10 @@ export type UsageLink = {
   label: string;
 };
 let request: UsageLink | undefined;
+let expires = 0;
 const listeners = new Set<() => void>();
 export function openUsage(r: UsageLink) {
+  expires = Date.now() + 15000;
   request = r;
   for (const fn of listeners) fn();
 }
@@ -97,7 +99,7 @@ export function watchUsage(
       request.host === host &&
       request.project === project &&
       request.native === native &&
-      (!agent || request.agent === agent)
+      Date.now() < expires && request.agent === agent
     ) {
       const link = request;
       request = undefined;

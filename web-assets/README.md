@@ -15,6 +15,12 @@ Paseo 模板保留同源 Access HTTP 下载交接，不读取正常 Paseo home�
 稳定版不设大小版本白名单。新版本自动尝试构建，只有源码适配、文件传输测试和页面加载检查
 全部通过后才发布。预发布版本不自动跟随。
 
+### wb.18 Explorer 复用 WW 首页
+
+可选步骤 `web/integrate-workbench-open.mjs` 仅识别旧 launcher 的普通 create、新建与 reveal 分工及 Explorer 选择器。按当前布局解析 pane，仅无参数、无身份键的 WW 工作区首页走 open。替换、文件、其它插件和已有布局不变。上游已处理、依赖变化或重复执行时打印跳过原因。
+
+用下方手机命令加 `--touch-menu --reuse-home` 核对复用和预置旧双页的关闭。回验 wb.16/17 新建行为加 `--legacy-new`。定向运行 `node --test web-assets/test/paseo-workbench-open.test.mjs`。
+
 ### wb.17 长按插件标签打开原菜单
 
 在 Paseo 0.23.2 网页上，按住 WW 标签正文至少半秒，保持手指不动再松开，点菜单中的「关闭」。

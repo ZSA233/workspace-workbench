@@ -83,7 +83,7 @@ try{
    const facts=await card().getByTestId('workbench-overview-facts').boundingBox();
    const left=facts.x-x;
    const right=width-left-facts.width;
-   const starts=await Promise.all(['当前会话 · 累计','仓库'].map(async label=>(await card().getByText(label,{exact:true}).boundingBox()).x));
+   const starts=await Promise.all([card().getByRole('button',{name:'当前会话 · 累计'}),card().getByTestId('ww-workspace-title')].map(async item=>(await item.boundingBox()).x));
    const bounds={width,left,right,starts};
    console.log(JSON.stringify(bounds));
    assert.ok(left>=12&&Math.abs(left-right)<=1,JSON.stringify(bounds));
@@ -95,10 +95,17 @@ try{
  await card().screenshot({path:join(out,'desktop-card.png')});
  await page.screenshot({path:join(out,'desktop-overview.png')});report.screenshots.push('desktop-overview.png');check('desktop overview anchors above the pill and displays the actual one-repository diagnostic workspace');
  const openIdle=requests.length;await pause(6000);assert.equal(requests.length,openIdle,'open overview has no timer');
- await card().getByRole('button',{name:'显示字段',exact:true}).click();await card().getByRole('checkbox',{name:'分支',exact:true}).click();
+ const fieldsButton=card().getByRole('button',{name:'显示字段',exact:true});
+ assert.equal(await fieldsButton.getAttribute('aria-expanded'),'false');
+ await fieldsButton.click();
+ const branchChoice=card().getByRole('checkbox',{name:'分支',exact:true});
+ assert.equal(await fieldsButton.getAttribute('aria-expanded'),'true');
+ assert.equal(await branchChoice.getAttribute('aria-checked'),'false');
+ await branchChoice.click();
+ await wait(async()=>await branchChoice.getAttribute('aria-checked')==='true');
  await wait(async()=>{const settings=await client.invokePluginRpc(pluginId,observerSettingsRpc.read.name,{});return settings.values?.overviewFields?.includes('branch');});
- await card().getByRole('button',{name:'关闭工作区概览',exact:true}).click();await card().waitFor({state:'hidden'});await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();assert.match(await card().innerText(),/分支/);check('field choices persist across closing/reopening; neither open nor collapsed state polls');
- await card().getByText('当前会话 · 累计',{exact:true}).click();
+ await card().getByRole('button',{name:'关闭工作区概览',exact:true}).click();await card().waitFor({state:'hidden'});await pill().click();await card().getByTestId('workbench-overview-facts').waitFor();await card().getByLabel(/^分支 /).waitFor();check('field choices persist across closing/reopening; neither open nor collapsed state polls');
+ await card().getByRole('button',{name:'当前会话 · 累计',exact:true}).click();
  await page.getByTestId('workbench-usage-panel').getByText('gpt-fixture',{exact:true}).waitFor();
  const usage=page.getByTestId('workbench-usage-panel');
  await usage.getByText('会话',{exact:true}).waitFor();
@@ -165,6 +172,7 @@ try{
    assert.equal(await tree.getAttribute('aria-pressed'), initialMode);
    for (const width of [260, 320]) {
      await phonePanel.evaluate((el,w) => { el.style.width = el.style.maxWidth = w + 'px'; }, width);
+     await phonePanel.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
      await query.fill('lega');
      await phonePanel.getByRole('button',{name:'待认领 legacy',exact:true}).waitFor();
      assert.ok(await query.evaluate(field => field.clientWidth - parseFloat(getComputedStyle(field).paddingRight) >= 48));

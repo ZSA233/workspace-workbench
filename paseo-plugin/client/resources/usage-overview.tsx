@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { useRpc, type PluginButtonContentProps } from '@getpaseo/plugin/client';
 import { usageRpc, compact, type UsageResult } from '../../shared/usage';
 import { range, zone, openUsage, type UsageLink } from './usage-range';
+import { workbenchTones } from '../theme';
 import { Icon } from '../native-components';
 
 export function UsageOverview({
@@ -56,38 +57,47 @@ export function UsageOverview({
     });
     open(targetAgent);
   };
+  const hasStats = data?.session != null || data?.workspace != null;
   const stat = (kind: 'workspace' | 'session', label: string, value: number | null | undefined, key?: string) => (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       disabled={!key}
       onPress={() => go(kind, label, key)}
-      style={{ flex: 1, minHeight: 52, gap: 4, justifyContent: 'center' }}
+      style={hasStats ? { flex: 1, minHeight: 52, gap: 4, justifyContent: 'center' } :
+        {flex:1,minHeight:44,flexDirection:'row',gap:5,alignItems:'center'}}
     >
-      <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{label}</Text>
+      <Text style={{ fontSize: 12, color: c.foregroundMuted, flexShrink:1 }}>{hasStats ? label : kind==='session' ?
+        (zh?'会话累计':'Session') : (zh?'工作区今日':'Today')}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <Text numberOfLines={1} style={{ fontSize: 19, fontWeight: '600', color: c.foreground, flexShrink: 1 }}>
+        <Text numberOfLines={1} style={{ fontSize: hasStats?19:13, fontWeight: '600', color: hasStats?c.foreground:c.foregroundMuted, flexShrink: 1 }}>
           {value != null ? compact(value) : data || failed ? '—' : '…'}
         </Text>
         {key && <Icon name="ChevronRight" size={13} color={c.foregroundMuted} />}
       </View>
     </Pressable>
   );
-  return (
-    <View style={{ borderBottomColor: c.border, borderBottomWidth: 1, paddingBottom: 6 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-        {stat('session', zh ? '当前会话 · 累计' : 'Session · lifetime', data?.session, data?.sessionKey)}
-        <View style={{ height: 32, width: 1, backgroundColor: c.border }} />
-        {stat('workspace', zh ? 'Workspace · 今日' : 'Workspace · today', data?.workspace, data?.workspaceKey)}
-      </View>
-      {(failed || (data && data.session==null && data.workspace==null)) && <Text style={{color:c.foregroundMuted,fontSize:12}}>
-        {failed ? (zh?'用量读取失败':'Usage unavailable') : (zh?'用量等待归属':'Usage not attributed yet')}
-      </Text>}
-      <Pressable accessibilityRole="button" onPress={()=>go('quota', zh?'全部额度':'All limits')} style={{minHeight:36,justifyContent:'center'}}>
-        <Text style={{color:c.foreground,fontSize:12}}>{zh?'用量详情 · 全部额度 →':'Usage details · All limits →'}</Text>
+  const actions = {flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7,
+    flex:1,minHeight:44,borderRadius:10,backgroundColor:workbenchTones(c).hover} as const;
+  const muted = {color:c.foregroundMuted,fontSize:12};
+  return <View style={{gap:hasStats?10:4}}>
+    {hasStats || data?.sessionKey || data?.workspaceKey ? <View style={{flexDirection:'row',alignItems:'center',gap:14}}>
+      {stat('session', zh ? '当前会话 · 累计' : 'Session · lifetime', data?.session, data?.sessionKey)}
+      {stat('workspace', zh ? 'Workspace · 今日' : 'Workspace · today', data?.workspace, data?.workspaceKey)}
+    </View> : <View style={{flexDirection:'row',alignItems:'center',gap:7}}>
+      <Icon name="Clock" size={14} color={c.foregroundMuted}/>
+      <Text style={muted}>{failed ? (zh?'用量读取失败':'Usage unavailable') :
+        data ? (zh?'暂无归属用量':'No attributed usage') : (zh?'用量读取中':'Loading usage')}</Text>
+    </View>}
+    {!!(data?.pending || data?.errors) && hasStats && <Text style={muted}>{zh?'部分记录':'Partial coverage'}</Text>}
+    <View style={{flexDirection:'row',gap:8}}>
+      <Pressable accessibilityRole="button" accessibilityLabel={zh?'用量详情 · 全部额度 →':'Usage details · All limits →'}
+        onPress={()=>go('quota',zh?'全部额度':'All limits')} style={actions}>
+        <Icon name="Activity" color={c.foreground}/><Text style={{color:c.foreground,fontSize:13}}>{zh?'用量详情':'Usage details'}</Text>
       </Pressable>
-      {!!(data?.pending || data?.errors) && (data?.session!=null || data?.workspace!=null) && <Text style={{ color:c.foregroundMuted, fontSize:12 }}>
-        {zh ? '部分记录' : 'Partial coverage'}
-      </Text>}
+      {agent && props.layout.platform==='web' && <Pressable accessibilityRole="button" onPress={()=>open(agent)} style={actions}>
+        <Icon name="MessageSquare" color={c.foreground}/><Text style={{color:c.foreground,fontSize:13}}>{zh?'会话视图':'Session view'}</Text>
+      </Pressable>}
     </View>
-  );
+  </View>;
 }

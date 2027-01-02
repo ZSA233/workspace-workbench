@@ -1,6 +1,7 @@
 import { QuotaCard } from './resources/quota-card';
 import type { QuotaReader } from './resources/quota-reader';
-import { ScrollView } from './native-components';
+import { usageColors } from './resources/quota-ring';
+import { Icon, ScrollView } from './native-components';
 import {UsageOverview} from './resources/usage-overview';
 import { TestOverview } from './test-overview';
 import { TEST_OBSERVATION_PROTOCOL } from '../shared/test-observation';
@@ -121,26 +122,28 @@ export function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbe
   const label = { color: colors.foregroundMuted, fontSize: 12 };
   const button = { minWidth: 42, minHeight: 44, alignItems: 'center' as const, justifyContent: 'center' as const, paddingHorizontal: 5 };
   return <View testID="workbench-overview" style={{flex:1,minHeight:0,width:props.layout.compact?'100%':Math.min(324,width-28),maxWidth:'100%',paddingHorizontal:12}}>
-    <View style={{flexDirection:'row',alignItems:'center',gap:3,paddingVertical:4,borderBottomWidth:1,borderBottomColor:colors.border}}>
+    <View style={{flexDirection:'row',alignItems:'center',paddingVertical:3}}>
       <Pressable accessibilityRole="button" accessibilityLabel={text.open} onPress={()=>go()}
-        style={{...button, flex:1, minWidth:0, backgroundColor:colors.accent,borderRadius:9}}>
-        <Text numberOfLines={1} adjustsFontSizeToFit style={{color:colors.accentForeground,fontWeight:'600',fontSize:13}}>{text.open}</Text>
+        style={{...button,flex:1,minWidth:0,flexDirection:'row',justifyContent:'flex-start',gap:7,paddingHorizontal:0}}>
+        <Icon name="Layers" color={usageColors(props.theme).remaining} size={21}/>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={{color:colors.foreground,fontWeight:'600',fontSize:16,flexShrink:1}}>Workbench</Text>
+        <Icon name="ChevronRight" color={colors.foregroundMuted} size={16}/>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={text.refresh} onPress={() => refresh(value => value + 1)} style={button}>
-        <Text style={{...label,color:colors.foreground,fontSize:18}}>↻</Text>
+        <Icon name="RefreshCw" color={colors.foregroundMuted} size={17}/>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={text.fields} accessibilityState={{expanded:editing}} onPress={()=>setEditing(value=>!value)} style={button}>
-        <Text style={{...label,fontSize:16}}>···</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={text.fields} accessibilityState={{expanded:editing}} aria-expanded={editing} onPress={() => setEditing(value => !value)} style={button}>
+        <Icon name="SlidersHorizontal" color={editing?usageColors(props.theme).remaining:colors.foregroundMuted} size={18}/>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={text.close} onPress={props.close} style={button}>
-        <Text style={{color:colors.foregroundMuted,fontSize:20}}>×</Text>
+        <Icon name="X" color={colors.foreground} size={19}/>
       </Pressable>
     </View>
-    <ScrollView testID="ww-overview-scroll" style={{flex:1,minHeight:0}} contentContainerStyle={{gap:10,paddingBottom:14}}>
+    <ScrollView testID="ww-overview-scroll" style={{flex:1,minHeight:0}} contentContainerStyle={{gap:16,paddingBottom:8}}>
     {editing ? <View testID="workbench-overview-fields" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {(['repositories', 'purpose', 'branch'] as const).map(field => <Pressable key={field} accessibilityRole="checkbox" accessibilityLabel={text[field]}
-        accessibilityState={{ checked: fields.includes(field) }} onPress={() => toggle(field)} style={button}>
-        <Text style={label}>{fields.includes(field) ? '☑' : '☐'} {text[field]}</Text>
+        accessibilityState={{ checked: fields.includes(field) }} aria-checked={fields.includes(field)} onPress={() => toggle(field)} style={{...button,flexDirection:'row',gap:5}}>
+        <Icon name={fields.includes(field)?'SquareCheck':'Square'} color={colors.foregroundMuted}/><Text style={label}>{text[field]}</Text>
       </Pressable>)}
     </View> : null}
     {saveError ? <Text style={{ ...label, color: colors.statusWarning }}>{text.saveError}</Text> : null}
@@ -150,19 +153,28 @@ export function WorkspaceOverview(props: PluginButtonContentProps & { openWorkbe
       : !state.overview ? <Text style={label}>{text.noProject}</Text>
       : !workspace ? <Text style={label}>{text.noWorkspace}</Text>
       : <View testID="workbench-overview-facts" style={{ gap: 8 }}>
-        <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 14, fontWeight: '600' }}>{workspace.displayName || workspace.id}</Text>
+        <View testID="ww-workspace-title" style={{flexDirection:'row',alignItems:'center',gap:7}}>
+          <Icon name="Folder" size={17} color={colors.foregroundMuted}/>
+          <Text numberOfLines={1} style={{flex:1,color:colors.foreground,fontSize:14,fontWeight:'600'}}>{workspace.displayName || workspace.id}</Text>
+          {fields.includes('repositories') && <View accessible accessibilityLabel={text.repositories+' '+workspace.repositoryCount} style={{flexDirection:'row',gap:4,alignItems:'center'}}>
+            <Icon name="FolderTree" size={14} color={colors.foregroundMuted}/>
+            <Text style={label}>{workspace.repositoryCount}</Text>
+          </View>}
+        </View>
+        {(fields.includes('purpose') && usage || fields.includes('branch')) && <View style={{flexDirection:'row',alignItems:'center',gap:8,paddingLeft:24}}>
+          {fields.includes('purpose') && usage && <Text style={label}>{text[usage.purpose]}</Text>}
+          {fields.includes('branch') && <View accessible accessibilityLabel={text.branch+' '+(workspace.currentRef||text.unknown)} style={{flexDirection:'row',alignItems:'center',gap:4,flexShrink:1}}>
+            <Icon name="GitBranch" size={13} color={colors.foregroundMuted}/>
+            <Text numberOfLines={1} style={{...label,flexShrink:1}}>{workspace.currentRef||'—'}</Text>
+          </View>}
+        </View>}
         {state.overview.tests && workspace.state === 'active' && workspace.instanceKey && <TestOverview key={JSON.stringify([state.overview.project.configPath, workspace.instanceKey, generation])}
           project={state.overview.project.configPath} workspace={workspace.id} instance={workspace.instanceKey} props={props} zh={text === strings.zh}
           open={() => go()}/>}
         <UsageOverview key={JSON.stringify([props.host.id,props.workspaceId,workspace.id,generation])} project={state.overview.project.configPath} workspace={workspace.id} props={props} zh={text===strings.zh} open={go}/>
-        {fields.map(field => <View key={field} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
-          <Text style={label}>{text[field]}</Text><Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 12, flexShrink: 1, textAlign: 'right' }}>
-            {field === 'repositories' ? String(workspace.repositoryCount) : field === 'purpose' ? usage ? text[usage.purpose] : text.unknown : workspace.currentRef || text.unknown}
-          </Text>
-        </View>)}
       </View>}
-      {agent && props.layout.platform==='web' && <Pressable accessibilityRole="button" onPress={()=>go(agent)} style={button}>
-        <Text style={{...label}}>{zh?'会话视图':'Session view'}</Text>
+      {!workspace && agent && props.layout.platform==='web' && <Pressable accessibilityRole="button" onPress={()=>go(agent)} style={{...button,flexDirection:'row',gap:6}}>
+        <Icon name="MessageSquare" color={colors.foregroundMuted}/><Text style={label}>{zh?'会话视图':'Session view'}</Text>
       </Pressable>}
     </ScrollView>
   </View>;

@@ -166,6 +166,58 @@ export async function verifyPhone(browser, url, directory) {
     await page.getByTestId("workspace-tab-drag-ghost").waitFor({ timeout: 1800 });
     await hold;
     assert.equal(await tabs.count(), 1);
+    if (process.argv.includes("--touch-menu")) {
+      const closeItem = item("Close");
+      // The gesture above must open the real menu, without a mouse fallback.
+      await closeItem.waitFor();
+      await item("Close other tabs").waitFor();
+      await closeItem.tap();
+      await tabs.first().waitFor({ state: "detached" });
+      await open();
+      await ready.waitFor();
+      await open();
+      await tabs.nth(1).waitFor();
+      await ready.waitFor();
+      await tabs.last().tap({ trial: true });
+      const original = await tabs.first().elementHandle();
+      const second = await tabs.last().boundingBox();
+      const x = second.x + second.width / 2;
+      const y = second.y + second.height / 2;
+      const touch = (type, point) => input.send("Input.dispatchTouchEvent", {
+        type, touchPoints: point === null ? [] : [{ x: point, y }],
+      });
+      await touch("touchStart", x);
+      await page.waitForTimeout(780);
+      for (let step = 1; step <= 15; step++) {
+        await touch("touchMove", x + (14 - x) * step / 15);
+        await page.waitForTimeout(22);
+      }
+      await page.waitForTimeout(170);
+      await touch("touchEnd", null);
+      await page.waitForFunction(el => el.isConnected &&
+        el === [...document.querySelectorAll('button[aria-label="Workspace Workbench"]')].at(-1), original);
+      assert.deepEqual(await selection(), ["true", "false"]);
+      assert.equal(await closeItem.count(), 0);
+      await tabs.last().tap();
+      assert.deepEqual(await selection(), ["false", "true"]);
+      // Long press the visible part of the inactive chip. The selected sibling must survive.
+      await tabs.first().scrollIntoViewIfNeeded();
+      await tabs.first().tap({ trial: true });
+      const inactive = await tabs.first().boundingBox();
+      const left = Math.max(0, inactive.x);
+      const right = Math.min(260, inactive.x + inactive.width);
+      assert.ok(right - left > 20);
+      await input.send("Input.synthesizeTapGesture", {
+        x: (left + right) / 2, y, duration: 1100, gestureSourceType: "touch",
+      });
+      await closeItem.tap();
+      await tabs.nth(1).waitFor({ state: "detached" });
+      assert.equal(await tabs.first().evaluate((el, prior) => el === prior, original), true);
+      await tabs.first().click({ button: "right" });
+      await closeItem.tap();
+      await tabs.first().waitFor({ state: "detached" });
+      console.log({ stationaryClose: true, reordered: true, inactiveClose: true, rightClick: true });
+    }
     console.log({ touchClose: [2, 1, 0], target, landscape: [2, 1], drag: true });
     return;
   }

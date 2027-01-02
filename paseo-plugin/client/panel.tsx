@@ -148,7 +148,14 @@ export function ObserverPanelContent(props: ObserverPanelContentProps) {
   const hostContextUnavailable = hostContextRequired && !directory && snapshotStatus !== "pending";
   let projects;
   try {
-    projects = useQuery({ queryKey: ["workbench-projects", props.host.id, directory], queryFn: () => getProjects({ directory: directory || undefined }), refetchOnWindowFocus: false, ...hostReadOptions });
+    projects = useQuery({
+      queryKey: ["workbench-projects", props.host.id, directory],
+      queryFn: () => getProjects({ directory: directory || undefined }),
+      // A scoped panel waiting for its snapshot must not issue a global read.
+      enabled: !hostContextRequired || Boolean(directory),
+      refetchOnWindowFocus: false,
+      ...hostReadOptions,
+    });
     reportNativeDiagnostic("observer-project-query-ready", { pending: String(projects.isPending) });
   } catch (error) {
     reportNativeRenderError("observer-project-query-failed", error);
@@ -183,7 +190,14 @@ export function ObserverPanelContent(props: ObserverPanelContentProps) {
     reportNativeDiagnostic("observer-first-branch", { branch: "memory-loading" });
     return <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.projectLoading}</Text>;
   }
-  if (projects.isError) return <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.projectLoadFailed}</Text>;
+  if (projects.isError) return <View style={{ padding: 12, gap: 8 }}>
+    <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.projectLoadFailed}</Text>
+    <Pressable accessibilityRole="button" disabled={projects.isFetching}
+      onPress={() => void projects.refetch({ cancelRefetch: false })}
+      style={{ alignSelf: "flex-start", minHeight: 44, minWidth: 44, justifyContent: "center" }}>
+      <Text style={{ color: props.theme.colors.accent }}>{projects.isFetching ? localizedCopy.projectLoading : localizedCopy.setupRetry}</Text>
+    </Pressable>
+  </View>;
   if (directory && !active) {
     reportNativeDiagnostic("observer-first-branch", { branch: "project-setup" });
     return <ProjectSetup
@@ -201,7 +215,7 @@ export function ObserverPanelContent(props: ObserverPanelContentProps) {
     reportNativeDiagnostic("observer-first-branch", { branch: "project-picker" });
     return <View style={{ padding: 12, gap: 8 }}>
     {!props.hostWorkspaceId ? <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.globalProjectSelectionHint}</Text> : null}
-    <Text style={{ color: props.theme.colors.foreground }}>{projects.isPending ? localizedCopy.projectLoading : projects.isError ? localizedCopy.projectLoadFailed : !projects.data?.length ? localizedCopy.noRegisteredProjects : localizedCopy.selectProject}</Text>
+    <Text style={{ color: props.theme.colors.foreground }}>{!projects.data?.length ? localizedCopy.noRegisteredProjects : localizedCopy.selectProject}</Text>
     {projects.data?.map((p) => <Pressable key={p.configPath} onPress={() => {
       setChosenProject({ context: contextKey, configPath: p.configPath });
       setSetupProject(null);

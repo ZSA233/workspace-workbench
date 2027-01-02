@@ -76,19 +76,36 @@ test("a hidden Web strip reveals once, cleans up on replacement and leaves visib
     observe(node) { assert.equal(node, strip); }
     disconnect() { resize = null; }
   }
-  const strip = { clientWidth: 0, scrollLeft: 0, querySelector: () => ({}) };
+  const strip = Object.assign(new EventTarget(), { clientWidth: 0, scrollLeft: 0, querySelector: () => ({}) });
+  let frame;
+  const schedule = callback => { frame = callback; return 1; };
+  const cancel = () => { frame = null; };
   const mount = Function("strip", "HTMLElement", "ResizeObserver", "useLayoutEffect", "getRevealScrollDelta",
+    "requestAnimationFrame", "cancelAnimationFrame",
     (await readFile(file, "utf8")) + "; return useWorkspaceTabsScroll;")(
-    strip, Object, Observer, effect => { cleanup = effect(); }, (_, width) => width ? 126 : null);
+    strip, Object, Observer, effect => { cleanup = effect(); }, (_, width) => width ? 126 : null, schedule, cancel);
   mount(true, "first");
   resize();
   assert.equal(strip.scrollLeft, 0);
   cleanup();
   assert.equal(resize, null);
+  for (const type of ["wheel", "pointerdown"]) {
+    mount(true, type);
+    strip.clientWidth = 270;
+    resize();
+    frame();
+    strip.dispatchEvent(new Event(type));
+    assert.equal(frame, null);
+    assert.equal(strip.scrollLeft, 0);
+    cleanup();
+    strip.clientWidth = 0;
+  }
   mount(true, "second");
   strip.clientWidth = 270;
   resize();
-  assert.equal(strip.scrollLeft, 126);
+  frame();
+  frame();
+  assert.equal(strip.scrollLeft, 142);
   assert.equal(resize, null);
   cleanup();
   strip.scrollLeft = 0;

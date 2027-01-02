@@ -10,7 +10,8 @@ import { useWorkbenchCopy } from "../i18n";
 
 type Theme = PluginWorkspacePanelProps["theme"];
 
-export function ProjectSetup({ directory, theme, onSaved }: {
+export function ProjectSetup({ directory, theme, onSaved, footer }: {
+  footer?: ReactNode;
   directory: string;
   theme: Theme;
   onSaved: (project: ProjectSetupSave["project"], backend: ProjectBackendStatus) => void;
@@ -157,6 +158,7 @@ export function ProjectSetup({ directory, theme, onSaved }: {
           <ActionButton label={saving ? copy.setupSaving : backendStatus ? copy.setupRetry : folder ? copy.setupFolder : copy.setupSave} onPress={() => { void saveProject(); }} disabled={!canSave || saving} primary theme={theme} />
         </>
       ) : null}
+      {footer}
     </ScrollView>
   );
 }

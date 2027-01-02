@@ -3,7 +3,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import type { PluginHostProps } from '@getpaseo/plugin/client';
 import { workbenchTones } from '../theme';
 import { QuotaRing } from './quota-ring';
-import { Icon, ScrollView } from '../native-components';
+import { Icon, Modal } from '../native-components';
 import { QuotaContext } from './quota-context';
 import { summaryMetrics, type Account, type Metric, type QuotaReader, type QuotaState } from './quota-reader';
 
@@ -207,16 +207,29 @@ export function QuotaCard(props: CardProps) {
     {!!result?.accounts.length && <Accounts {...props} agentId={agentId} accounts={result.accounts} now={now} key={revision} reload={()=>bump(n=>n+1)}/>}
   </View>;
 }
-export function HostLimits(props: CardProps) {
-  const [expanded, toggle] = useState(false);
-  const c = props.theme.colors;
-  return <View style={{maxHeight:'50%',borderBottomColor:c.border,borderBottomWidth:1}}>
-    <Pressable accessibilityRole="button" accessibilityState={{expanded}} onPress={()=>toggle(!expanded)}
-      style={{minHeight:36,justifyContent:'center',paddingHorizontal:12}}>
-      <Text style={{fontSize:13,color:c.foregroundMuted}}>{props.zh?'本机额度':'Host limits'} {expanded?'⌃':'⌄'}</Text>
+type HostLimitProps = Pick<CardProps, 'host' | 'layout' | 'theme' | 'zh'>;
+
+export function HostLimitsLink(props: HostLimitProps) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Pressable accessibilityRole="button" onPress={()=>setOpen(true)}
+      style={{...line,minHeight:44,gap:6,alignSelf:'flex-start'}}>
+      <Icon name="Activity" color={props.theme.colors.foregroundMuted}/>
+      <Text style={{fontSize:13,color:props.theme.colors.foreground}}>{props.zh?'本机额度':'Host limits'}</Text>
     </Pressable>
-    {expanded && <ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingHorizontal:12,paddingBottom:10}}>
-      <QuotaCard {...props}/>
-    </ScrollView>}
-  </View>;
+    {open && <HostLimits {...props} onClose={()=>setOpen(false)}/>}
+  </>;
+}
+
+export function HostLimits({host, layout, theme, zh, onClose}: HostLimitProps & {onClose:()=>void}) {
+  // Compact sheets can render outside the installation's context provider.
+  const reader = useContext(QuotaContext);
+  return <Modal open title={zh?'本机额度':'Host limits'} onOpenChange={open=>{if(!open)onClose();}}>
+    <Modal.Content scrollable contentContainerStyle={{padding:12}}>
+      <QuotaCard reader={reader} host={host} layout={layout} theme={theme} zh={zh}/>
+      <Pressable accessibilityRole="button" onPress={onClose} style={{minHeight:44,justifyContent:'center',alignItems:'center'}}>
+        <Text style={{color:theme.colors.foreground}}>{zh?'完成':'Done'}</Text>
+      </Pressable>
+    </Modal.Content>
+  </Modal>;
 }

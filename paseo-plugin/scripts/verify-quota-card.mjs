@@ -91,10 +91,72 @@ try {
   });
   await configureIsolatedPluginConsent(page,ui.url);
   await page.goto(ui.url);
-  await page.getByRole('button',{name:'Workspace Workbench',exact:true}).first().click();
+  const launch=page.getByRole('button',{name:'Workspace Workbench',exact:true}).first();
+  await launch.waitFor();
+  await wait(800); // Paseo requests its own reports at startup, before WW is opened.
+  const initial=reads.length;
+  await launch.click();
   await page.getByText('选择项目',{exact:true}).waitFor();
-  await page.getByText('本机额度',{exact:false}).first().click();
-  await page.getByTestId('ww-quota-card').getByText('0%',{exact:true}).first().waitFor();
+  const panel=page.getByTestId('workbench-project-panel').filter({visible:true}).first();
+  const header=panel.getByTestId('workbench-workspace-header');
+  const limitsEntry=page.getByText('本机额度',{exact:true}).filter({visible:true});
+  async function checkTop(global){
+    await header.waitFor();
+    await wait(400);
+    assert.equal(await page.getByText(/^本机额度/).filter({visible:true}).count(),0);
+    const offset=await header.evaluate((el,global)=>{
+      const root=global?el.closest('[data-testid="plugin-surface-body"]'):el.parentElement.parentElement;
+      return el.getBoundingClientRect().y-root.getBoundingClientRect().y;
+    },global);
+    console.log('workspace header offset',page.viewportSize().width,offset);
+    assert.ok(Math.abs(offset)<1);
+  }
+  async function checkLimits(){
+    const base=reads.length;
+    await limitsEntry.tap();
+    const report=page.getByTestId('ww-quota-card');
+    await report.getByText('0%',{exact:true}).first().waitFor({timeout:8000});
+    await report.getByText('62.2%',{exact:true}).first().waitFor();
+    assert.deepEqual(reads.slice(base).map(r=>r.agent),[undefined]);
+    await page.getByRole('button',{name:'完成',exact:true}).last().tap();
+    await page.getByTestId('ww-quota-card').waitFor({state:'hidden'});
+  }
+  await wait(400);
+  console.log('host startup and global opening',initial,reads.length);
+  assert.equal(reads.length,initial);
+  await page.setViewportSize({width:360,height:764});
+  await wait(500);
+  await checkLimits();
+  await page.setViewportSize({width:1440,height:940});
+  const created=await client.invokePluginRpc('workspace-workbench-paseo','workspace.workbench.query',{
+    projectConfig:join(ui.project,'project.json'),method:'workspace.create',params:{name:'limits-layout',repositories:['one'],purpose:'diagnostic'}});
+  assert.ok(created.ok);
+  await page.getByText('a',{exact:true}).last().tap();
+  await checkTop(true);
+  await panel.getByRole('button',{name:'打开 Workbench 布局菜单',exact:true}).click();
+  await limitsEntry.waitFor();
+  assert.equal(reads.length,initial+1);
+  await checkLimits();
+  await page.setViewportSize({width:360,height:764});
+  await checkTop(true);
+  for(const name of ['文件','Git']){
+    await panel.getByRole('tab',{name,exact:true}).tap();
+    await checkTop(true);
+  }
+  const selector=panel.getByTestId('workbench-workspace-selector-toggle');
+  const original=await selector.innerText();
+  await selector.tap();
+  await panel.getByTestId('workspace-option-'+created.result.id).getByText('limits-layout',{exact:true}).tap({timeout:5000});
+  await checkTop(true);
+  assert.notEqual(await selector.innerText(),original);
+  await panel.getByRole('button',{name:'打开 Workbench 布局菜单',exact:true}).tap();
+  await limitsEntry.waitFor();
+  assert.equal(reads.length,initial+2);
+  await checkLimits();
+  await checkTop(true);
+  assert.equal(reads.length,initial+3);
+  console.log('explicit mobile picker, desktop and mobile menu reads only');
+  await page.setViewportSize({width:1440,height:940});
   const url=new URL(page.url());url.pathname=url.pathname.split('/plugin/')[0]+'/workspace/'+a.workspaceId;
   await page.goto(url.href);
   const pill=page.getByTestId('plugin-composer-pill-workspace-workbench-paseo-workbench-overview');
@@ -298,8 +360,19 @@ try {
     await card.waitFor({state:'hidden'});
     }
   }
-  await page.getByTestId('workbench-project-panel').filter({visible:true}).first().waitFor();
+  await checkTop(false);
   assert.equal(reads.filter(r=>r.agent===a.id).length-before,process.argv.includes('--timing')?139:19);
+  const ordinary=reads.length;
+  await page.goto(url.href);
+  await pill.waitFor();
+  await pill.tap();
+  await card.getByTestId('workbench-overview-facts').waitFor();
+  const sessionBase=reads.length;
+  await card.getByRole('button',{name:'会话视图',exact:true}).tap();
+  await card.waitFor({state:'hidden'});
+  await checkTop(false);
+  assert.equal(reads.length,sessionBase);
+  assert.ok(sessionBase>ordinary);
   assert.ok(!reads.some(r=>r.force));
   assert.deepEqual(errors,[]);
 } catch(error) {

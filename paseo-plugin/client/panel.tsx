@@ -66,7 +66,7 @@ type ChangeScope,
 type WorkspaceTask,
 type WorkspaceSummary
 } from "./model";
-import { HostLimits } from "./resources/quota-card";
+import { HostLimits, HostLimitsLink } from "./resources/quota-card";
 import { reportNativeDiagnostic, reportProjectReadFailure } from "./native-diagnostics";
 
 import { observationAreaDetail,type ObservationArea } from "./panel/observation-display";
@@ -132,14 +132,6 @@ export function WorkbenchSurfacePanel(props: WorkbenchSurfaceProps) {
 }
 
 export function ObserverPanelContent(props: ObserverPanelContentProps) {
-  const key = JSON.stringify([props.host.id, props.hostWorkspaceId, props.context === "agent" ? props.agentId : ""]);
-  return <View style={{flex:1}}>
-    <HostLimits key={key} host={props.host} theme={props.theme} layout={props.layout} zh={localeFromHostProps(props)==="zh-CN"}/>
-    <View style={{flex:1}}><ProjectContent {...props}/></View>
-  </View>;
-}
-
-function ProjectContent(props: ObserverPanelContentProps) {
   const localizedCopy = useWorkbenchCopy();
   reportNativeDiagnostic("observer-content-entry", { context: props.context, hasDirectory: String(Boolean(props.paseoWorkspace?.directory)) });
   let getProjects: ReturnType<typeof useRpc<typeof projectsQuery["input"], typeof projectsQuery["output"]>>;
@@ -201,8 +193,10 @@ function ProjectContent(props: ObserverPanelContentProps) {
     setChosenProject(null);
     setPickingProject(false);
   }, [props.hostWorkspaceId, directory]);
+  const limitsLink = <HostLimitsLink key={JSON.stringify([props.host.id,contextKey,props.context==="agent"?props.agentId:""])}
+    host={props.host} theme={props.theme} layout={props.layout} zh={localeFromHostProps(props)==="zh-CN"}/>;
   if (hostContextPending) return <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.hostWorkspaceLoading}</Text>;
-  if (hostContextUnavailable) return <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.hostWorkspaceUnavailable}</Text>;
+  if (hostContextUnavailable) return <View><Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.hostWorkspaceUnavailable}</Text>{limitsLink}</View>;
   if (projects.isPending) {
     reportNativeDiagnostic("observer-first-branch", { branch: "memory-loading" });
     return <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.projectLoading}</Text>;
@@ -214,10 +208,11 @@ function ProjectContent(props: ObserverPanelContentProps) {
       style={{ alignSelf: "flex-start", minHeight: 44, minWidth: 44, justifyContent: "center" }}>
       <Text style={{ color: props.theme.colors.accent }}>{projects.isFetching ? localizedCopy.projectLoading : localizedCopy.setupRetry}</Text>
     </Pressable>
+    {limitsLink}
   </View>;
   if (directory && !active) {
     reportNativeDiagnostic("observer-first-branch", { branch: "project-setup" });
-    return <ProjectSetup
+    return <ProjectSetup footer={limitsLink}
     key={contextKey}
     directory={directory}
     theme={props.theme}
@@ -230,7 +225,7 @@ function ProjectContent(props: ObserverPanelContentProps) {
   }
   if (!active || (pickingProject && !hostContextRequired && !directory)) {
     reportNativeDiagnostic("observer-first-branch", { branch: "project-picker" });
-    return <View style={{ padding: 12, gap: 8 }}>
+    return <ScrollView contentContainerStyle={{ padding: 12, gap: 8 }}>
     {!props.hostWorkspaceId ? <Text style={{ color: props.theme.colors.foregroundMuted }}>{localizedCopy.globalProjectSelectionHint}</Text> : null}
     <Text style={{ color: props.theme.colors.foreground }}>{!projects.data?.length ? localizedCopy.noRegisteredProjects : localizedCopy.selectProject}</Text>
     {projects.data?.map((p) => <Pressable key={p.configPath} onPress={() => {
@@ -241,7 +236,8 @@ function ProjectContent(props: ObserverPanelContentProps) {
       // the current workspace on the next global opening.
       memory.remember(p.configPath);
     }}><Text style={{ color: props.theme.colors.foreground }}>{p.displayName}</Text></Pressable>)}
-    </View>;
+    {limitsLink}
+    </ScrollView>;
   }
   reportNativeDiagnostic("observer-first-branch", { branch: "project-panel", project: active.configPath });
   return <View style={{ flex: 1 }}>
@@ -281,6 +277,7 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
   const [panelWidth, setPanelWidth] = useState(0);
   const [panelHeight, setPanelHeight] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [pickerRefresh, setPickerRefresh] = useState(0);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
@@ -1040,7 +1037,9 @@ function ProjectPanel(props: ObserverPanelContentProps & { projectConfig: string
       {fileDirectorySettingsOpen ? <Suspense fallback={null}><FileDirectorySettings project={projectConfig} store={fileStore} theme={theme} sessionDirectory={workspaceDirectory} onClose={()=>setFileDirectorySettingsOpen(false)} onSaved={()=>{void refreshArea('workspace-list');}} /></Suspense> : null}
       {workflowDialog?<WorkspaceWorkflowDialog projectConfig={projectConfig} mode={workflowDialog.mode} workspace={workflowDialog.workspace} workspaces={observedWorkspaces} theme={theme} onClose={()=>setWorkflowDialog(null)} onSaved={async()=>{await Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);setSessionRefreshNonce(n=>n+1);}}/>:null}
       {integrationOpen && selectedWorkspace ? <Suspense fallback={null}><WorkspaceIntegrationDialog key={projectConfig + ':' + hostWorkspaceId + ':' + selectedWorkspace.instanceKey} projectConfig={projectConfig} workspace={selectedWorkspace} workspaces={observedWorkspaces} enabled={backendQuery.data?.readCapabilities?.workspaceIntegrationProtocol === 1} agentId={agentId} hostWorkspaceId={hostWorkspaceId} theme={theme} onClose={()=>setIntegrationOpen(false)} onApplied={()=>{void Promise.all([refreshArea('workspace-list'),refreshArea('workspace-detail')]);}} onOpenSession={props.navigation ? id=>props.navigation!.openAgent({agentId:id}) : undefined}/></Suspense> : null}
+      {limitsOpen && <HostLimits host={props.host} theme={theme} layout={props.layout} zh={locale==="zh-CN"} onClose={()=>setLimitsOpen(false)}/>}
       <LayoutMenu
+        onOpenLimits={()=>{setLayoutMenuOpen(false);setLimitsOpen(true);}}
         onOpenIntegration={selectedWorkspace?.managed && selectedWorkspace.id !== 'main' && (backendQuery.data?.readCapabilities?.workspaceIntegrationProtocol === 1 || backendQuery.data?.readCapabilities?.workspaceIntegrationRecords) ? ()=>{setLayoutMenuOpen(false);setIntegrationOpen(true);} : undefined}
         onOpenWorkflowSettings={folderOnly ? undefined : ()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'settings'});}}
         onOpenWorkspaceUsage={selectedWorkspace?.managed&&selectedWorkspace.state==='active'?()=>{setLayoutMenuOpen(false);setWorkflowDialog({mode:'usage',workspace:selectedWorkspace?{...selectedWorkspace,advisories:displayDetail?.workspace.id===selectedWorkspace.id?displayDetail.workspace.advisories:undefined}:undefined});}:undefined}

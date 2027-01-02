@@ -53,6 +53,7 @@ export function LayoutMenu({
   onReset,
   onCreate,
   onSwitchProject,
+  onOpenLimits,
   onOpenStorage,
   onOpenFileDirectories,
   fullActivity,
@@ -78,6 +79,7 @@ export function LayoutMenu({
   onReset: () => void;
   onCreate?: () => void;
   onSwitchProject?: () => void;
+  onOpenLimits?: () => void;
   onOpenStorage?: () => void;
   onOpenFileDirectories?: () => void;
   fullActivity?: { scan: WorkspaceActivityScan | null; busy: boolean; start(): void; cancel(): void };
@@ -122,6 +124,7 @@ export function LayoutMenu({
   const settings:Command[]=[
     ['Package',zh?'模型设置':'Model settings',onOpenModelSettings],
     ['FolderTree',zh?'开发流程设置':'Workflow settings',onOpenWorkflowSettings],
+    ['Activity',zh?'本机额度':'Host limits',onOpenLimits],
     ['Database',localizedCopy.storageMenu,onOpenStorage],
     ['Folder',zh?'文件目录设置':'File directory settings',onOpenFileDirectories],
     ['Play',localizedCopy.runtimeSettingsMenu,onOpenRuntimeSettings],

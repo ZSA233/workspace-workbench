@@ -24,6 +24,24 @@ Paseo 模板保留同源 Access HTTP 下载交接，不读取正常 Paseo home�
 在 wb.16 的隔离命令末尾追加 `--touch-menu` 可验证触摸打开原菜单、关闭、按住后移动排序、
 关闭未选中标签和鼠标右键。该模式要求同时指定 `--phone --touch-close`，触摸验证不回退到鼠标。
 
+这三个标签适配各自检查相关源码，无发行版本白名单或文件哈希限制。上游
+[修复 #15860](https://github.com/getpaseo/paseo/pull/15860) 保留了标签的拖拽保护。
+长按步骤还会检查 ContextMenuTrigger、触摸激活计时器和 Web 指针驱动。
+发现官方手势协调、未知依赖、已适配或不匹配的源码时，相关步骤打印
+`[tabs:…] skip: …` 并成功退出。长按仅在命中后创建辅助文件，保留已有同名文件。
+小 × 与首次定位分别验证紧凑关闭策略和布局回调。其他适配及真实文件读写错误仍按原流程处理。
+
+在仓库根目录运行以下命令可独立验证。源码步骤会修改指定目录，请使用可写的测试副本。
+`WW_TAB_FIXTURES` 指向只读夹具父目录，包含 0.22.4、0.23.0 至 0.23.3 和 tip 的源码子集。
+测试只操作临时副本。
+
+```sh
+for name in touch-close tab-reveal tab-hold; do
+  node "web-assets/recipes/paseo/web/integrate-$name.mjs" "$PASEO_SOURCE" || exit 1
+done
+WW_TAB_FIXTURES=/path/to/fixtures node --test web-assets/test/paseo-{tab-sources,tab-hold,touch-close}.test.mjs
+```
+
 ### wb.16 手机网页单独关闭活动标签
 
 在 Paseo 0.23.2 的紧凑标签栏中，点已选标签上的小 × 可关闭该页，右上角 × 仍然收起侧栏。

@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const recipe = new URL("../recipes/paseo/", import.meta.url);
 const script = "web/integrate-touch-close.mjs";
 const fixture = `
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { isWeb } from "@/constants/platform";
 function TabChip({ isWeb, isActive, allowCloseButton, presentation, revealsWithoutHover }) {
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
   const reserveCloseButtonSpace = showCloseButton && revealsWithoutHover;
@@ -34,22 +36,34 @@ test("compact Web exposes only the selected closable chip and preserves other po
   await mkdir(dir, { recursive: true });
   const file = join(dir, "tab-strip.tsx");
   const run = () => spawnSync(process.execPath, [fileURLToPath(new URL(script, recipe)), root], { encoding: "utf8" });
+  const policy = join(dir, "../workspace-tab-layout.ts");
+  await writeFile(policy, 'function computeWorkspaceTabLayout(input) { const closeButtonPolicy = input.compact ? "none" : "all"; }');
+  await mkdir(join(root, "packages/app/src/hooks"));
+  await writeFile(join(root, "packages/app/src/hooks/hover-reveal.ts"), `
+    function resolveRevealsWithoutHover(pointer, isCompact) { return !pointer.finePointer || isCompact; }
+    function useRevealsWithoutHover() { return resolveRevealsWithoutHover(usePointerCapabilities(), useIsCompactFormFactor()); }`);
   await writeFile(file, fixture);
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   const source = await readFile(file, "utf8");
-  const policy = source.slice(0, source.indexOf("const reserveCloseButtonSpace"));
-  const show = Function(policy + "return showCloseButton; } return TabChip;")();
+  const body = source.slice(source.indexOf("function TabChip"), source.indexOf("const reserveCloseButtonSpace"));
+  const show = Function(body + "return showCloseButton; } return TabChip;")();
   for (let mask = 0; mask < 32; mask++) {
     const [isWeb, isActive, allowCloseButton, closable, revealsWithoutHover] = [1, 2, 4, 8, 16].map(bit => !!(bit & mask));
     assert.equal(show({ isWeb, isActive, allowCloseButton, presentation: { showCloseButton: closable }, revealsWithoutHover }),
       closable && (allowCloseButton || (isWeb && isActive && revealsWithoutHover)));
   }
-  for (const changed of [fixture.replace("tab.tabId", "otherId"), fixture + fixture, fixture.replace("CLOSE_BUTTON_DRAG_BLOCKERS", "props")]) {
+  for (const changed of [source, fixture.replace("@/hooks/hover-reveal", "@/other"), fixture.replace("tab.tabId", "otherId"), fixture + fixture, fixture.replace("CLOSE_BUTTON_DRAG_BLOCKERS", "props")]) {
     await writeFile(file, changed);
-    assert.equal(run().status, 78);
+    const skipped = run();
+    assert.equal(skipped.status, 0);
+    assert.match(skipped.stdout, /skip:/);
     assert.equal(await readFile(file, "utf8"), changed);
   }
+  await writeFile(file, fixture);
+  await writeFile(policy, 'function computeWorkspaceTabLayout() { const closeButtonPolicy = "all"; }');
+  assert.match(run().stdout, /skip: upstream compact close policy/);
+  assert.equal(await readFile(file, "utf8"), fixture);
 });
 
 test("a hidden Web strip reveals once, cleans up on replacement and leaves visible strips alone", async t => {
@@ -57,7 +71,9 @@ test("a hidden Web strip reveals once, cleans up on replacement and leaves visib
   t.after(() => rm(root, { recursive: true, force: true }));
   const dir = join(root, "packages/app/src/screens/workspace");
   await mkdir(join(dir, "tabs"), { recursive: true });
-  await writeFile(join(dir, "tabs/tab-strip.tsx"), fixture);
+  await writeFile(join(dir, "tabs/tab-strip.tsx"), `
+    function TabStrip() { useWorkspaceTabsScroll(layout.requiresHorizontalScrollFallback, activeTabKey, tabKeys); }
+    function OverflowTabScrollView() { boundary({onViewportChange: scroll.onViewportChange}); }`);
   const file = join(dir, "workspace-tabs-scroll.web.ts");
   const source = `function useWorkspaceTabsScroll(enabled, activeTabKey) {
     useLayoutEffect(() => {
@@ -112,5 +128,13 @@ test("a hidden Web strip reveals once, cleans up on replacement and leaves visib
   mount(true, "visible");
   assert.equal(strip.scrollLeft, 126);
   assert.equal(resize, null);
-  assert.equal(run().status, 78);
+  const once = await readFile(file, "utf8");
+  for (const upstream of [once, source.replace("useLayoutEffect", "useOtherEffect"),
+    source.replace("useLayoutEffect", "const onViewportChange = reveal; useLayoutEffect")]) {
+    await writeFile(file, upstream);
+    const result = run();
+    assert.equal(result.status, 0);
+    assert.match(result.stdout.toString(), /skip:/);
+    assert.equal(await readFile(file, "utf8"), upstream);
+  }
 });

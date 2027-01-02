@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -14,7 +14,7 @@ const helper = "web/tab-hold-menu.ts";
 test("only the plugin tab context menu gets the hold adapter", async t => {
   const spec = JSON.parse(await readFile(new URL("recipe.json", recipe), "utf8"));
   assert.equal(spec.source_transforms.filter(name => name === script).length, 1);
-  assert.equal(spec.copies[helper], "packages/app/src/screens/workspace/ww-tab-hold-menu.ts");
+  assert.equal(spec.copies[helper], undefined);
   const root = await mkdtemp(join(tmpdir(), "hold-menu-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const run = () => spawnSync(process.execPath, [fileURLToPath(new URL(script, recipe)), root]);
@@ -22,7 +22,32 @@ test("only the plugin tab context menu gets the hold adapter", async t => {
   const dir = join(root, "packages/app/src/screens/workspace/tabs");
   await mkdir(dir, { recursive: true });
   const file = join(dir, "tab-strip.tsx");
-  const source = `function TabChip() {
+  const base = join(root, "packages/app/src");
+  const target = join(dir, "../ww-tab-hold-menu.ts");
+  const ui = join(base, "components/ui/context-menu.tsx");
+  const controller = join(base, "dnd/internal/driver/controllers.ts");
+  const pointer = join(base, "dnd/internal/driver/pointer-driver.web.tsx");
+  await mkdir(join(base, "components/ui"), { recursive: true });
+  await mkdir(join(base, "dnd/internal/driver"), { recursive: true });
+  const menu = `export function useContextMenu() { return useMenuContext("menu"); }
+    function ContextMenuTrigger() {
+      const handleLongPress = isWeb ? propsOnLongPress : handleNativeLongPress;
+      assignRef(ctx.triggerRef,node); ctx.setAnchorRect(rect); ctx.setOpen(true);
+      return <Button onLongPress={handleLongPress}/>;
+    }`;
+  const drag = `export const WEB_TOUCH_HOLD_MS = 180, WEB_TOUCH_SLOP_PX = 6;
+    function createWebPointerController() {
+      phase = "active"; cleanups.push(host.capturePointer(pid), host.suspendSurfaces());
+      timer.start(() => { if (phase === "pending" && pid === downId) arm(last.x, last.y); }, WEB_TOUCH_HOLD_MS);
+    }`;
+  const web = 'import { createWebPointerController } from "./controllers"; function PointerDriverHost() { const ctrl = createWebPointerController(); el.setPointerCapture(pid); ctrl.onPointerDown(toSample(e), false); }';
+  await writeFile(ui, menu);
+  await writeFile(controller, drag);
+  await writeFile(pointer, web);
+  const source = `import { isWeb } from "@/constants/platform";
+  import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
+  function TabChip({isClosingTab}) {
+    const cursor = isWeb && isDragging;
     const id = tab.target.kind, show = presentation.showCloseButton;
     return <ContextMenu key={tab.key}>
       <ContextMenuTrigger enabled={!isDragging}></ContextMenuTrigger>
@@ -30,13 +55,41 @@ test("only the plugin tab context menu gets the hold adapter", async t => {
     </ContextMenu>;
   }`;
   await writeFile(file, source);
+  for (const [path, prior, changed] of [
+    [ui, menu, menu.replace("isWeb ? propsOnLongPress", "isWeb ? openMenu")],
+    [ui, menu, menu + "const touchHolds = useTouchHolds();"],
+    [controller, drag, drag + "const HELD_ITEM_DRAG_PX = 10;"],
+    [controller, drag, drag.replace("arm(last.x, last.y)", "waitForMovement()")],
+    [pointer, web, web.replace("ctrl.onPointerDown", "other.onPointerDown")],
+    [pointer, web, web.replace("./controllers", "./new-controllers")],
+    [controller, drag, drag.replace("180", "750")],
+    [ui, menu, menu.replace("export function", "function")],
+    [ui, menu, null],
+  ]) {
+    if (changed) await writeFile(path, changed);
+    else await rm(path);
+    const skipped = run();
+    assert.equal(skipped.status, 0);
+    assert.match(skipped.stdout.toString(), /skip:/);
+    assert.equal(await readFile(file, "utf8"), source);
+    await assert.rejects(access(target), { code: "ENOENT" });
+    await writeFile(path, prior);
+  }
+  await writeFile(target, "owned");
+  assert.match(run().stdout.toString(), /skip: helper destination/);
+  assert.equal(await readFile(target, "utf8"), "owned");
+  assert.equal(await readFile(file, "utf8"), source);
+  await rm(target);
   assert.equal(run().status, 0);
+  assert.equal(await readFile(target, "utf8"), await readFile(new URL(helper, recipe), "utf8"));
   const result = await readFile(file, "utf8");
   assert.match(result, /isWeb && tab.target.kind === "plugin" && presentation.showCloseButton && !isClosingTab/);
   assert.match(result, /enabled=\{!isDragging\}/);
   for (const changed of [result, source + source, source.replace("!isDragging", "true")]) {
     await writeFile(file, changed);
-    assert.equal(run().status, 78);
+    const skipped = run();
+    assert.equal(skipped.status, 0);
+    assert.match(skipped.stdout.toString(), /skip:/);
     assert.equal(await readFile(file, "utf8"), changed);
   }
 });
